@@ -16,13 +16,17 @@ willing than a hosted one:
 Schemas are OpenAI function-calling shape, which is what Ollama's /api/chat
 accepts and what the OpenAI-compatible backend needs too.
 """
+import datetime
 import json
+import os
 import random
 import re
 import urllib.parse
+import uuid
 
 import hosted_image
 import sb
+import video_capabilities as VC
 from status import log
 
 MAX_ROUNDS = 6          # tool calls per turn before we make it answer
@@ -121,8 +125,10 @@ SCHEMAS = [
          "limit": {"type": "integer"}}),
     _fn("plan_storyboard",
         "Queue a full storyboard plan from a brief: scenes, beats, draft bible "
-        "entries, and reference sheets. tier 1 renders automatically, tier 2 "
-        "stops for review.",
+        "entries, and reference sheets. tier 2 stops for review (the default, "
+        "and the only tier a paid account may use: its storyboard is approved "
+        "before any video is quoted); tier 1 renders automatically, studio "
+        "accounts only.",
         {"logline": {"type": "string"}, "notes": {"type": "string"},
          "duration_target_ms": {"type": "integer"},
          "audio_asset_id": {"type": "string"},
@@ -134,9 +140,21 @@ SCHEMAS = [
         # so leaving it implicit lets a model spend GPU time by omission.
         ["logline", "duration_target_ms", "tier"]),
     _fn("launch_render",
-        "Queue every planned block of a storyboard for rendering.",
+        "Queue every planned block of a storyboard for rendering. A launch "
+        "REPLACES any previous plan and its takes. For a PILOT pass "
+        "render_scenes; resume: true later queues the rest without re-planning.",
         {"storyboard_id": {"type": "string"},
-         "width": {"type": "integer"}, "height": {"type": "integer"}},
+         "width": {"type": "integer"}, "height": {"type": "integer"},
+         "render_scenes": {"type": "array", "items": {"type": "string"},
+                           "description": "PILOT: scene slugs or ids to render now"},
+         "resume": {"type": "boolean",
+                    "description": "queue the blocks a pilot left planned"},
+         "sparse_attention": {"type": "boolean",
+                              "description": "render every block with block-sparse "
+                                             "attention: 1.5-1.8x faster on H3 PDD "
+                                             "blocks, an APPROXIMATION (a 4-block A/B "
+                                             "found no ghosting past the floor) — off "
+                                             "by default, only when asked for speed"}},
         ["storyboard_id"]),
     _fn("retake_block",
         "Re-roll one block as a new take. The existing take is kept for "
@@ -297,6 +315,19 @@ SCHEMAS = [
         "spends the same time on a film nobody is looking at.",
         {"timeline_id": {"type": "string"}},
         ["timeline_id"]),
+    _fn("render_animatic",
+        "Queue an ANIMATIC of a storyboard: every shot's panel (or its still, the "
+        "location plate, or a card with its action) timed to the plan, with the "
+        "recorded dialogue spine as sound and SRT + WebVTT captions beside it. CPU "
+        "only — no GPU time — so it is how to WATCH a long episode's pacing, voices "
+        "and story before the render is launched. Renders silent, and says so, when "
+        "a speaker is uncast or no voice engine answers.",
+        {"storyboard_id": {"type": "string",
+                           "description": "defaults to the open episode's current storyboard"},
+         "captions": {"type": "string", "enum": ["auto", "sidecar", "burn", "off"],
+                      "description": "auto burns them in only where the renderer's "
+                                     "ffmpeg can; the SRT/VTT sidecars are written unless off"}},
+        []),
     _fn("note_brief",
         "Write down what you have established in the brief interview. Send only "
         "what is new or changed — it merges into the brief the user sees. Call "
@@ -522,6 +553,10 @@ SCHEMAS = [
         {"prompt": {"type": "string"},
          "mode": {"type": "string", "enum": ["t2v", "i2v", "flf", "r2v"]},
          "ref_asset_ids": {"type": "array", "items": {"type": "string"}},
+         "width": {"type": "integer", "minimum": 1},
+         "height": {"type": "integer", "minimum": 1},
+         "ref_video_asset_ids": {"type": "array", "items": {"type": "string"}},
+         "ref_audio_asset_ids": {"type": "array", "items": {"type": "string"}},
          "start_asset_id": {"type": "string"},
          "end_asset_id": {"type": "string"},
          "model_key": {"type": "string"},
@@ -539,7 +574,13 @@ SCHEMAS = [
         "almost verbatim and takes a descriptive CAPTION — genre and tempo, "
         "then the voice, then the arrangement; acestep-1.5 is ~4x faster, "
         "better for beds, and takes comma-separated TAGS with bpm/key/time "
-        "signature as separate arguments.",
+        "signature as separate arguments. yue2-3b renders a written SCORE "
+        "(`abc`, the native two-voice ABC; a Vocal line of rests makes it "
+        "instrumental) — to revise a YuE2 track, start from the score on its "
+        "asset (meta.abc), change only what was asked and pass the old track "
+        "as `revision_of`. YuE2 is LOCAL-ONLY: the desktop app renders it on a "
+        "project stored on the user's computer and the studio cloud refuses it "
+        "(CC BY-NC weights, no commercial licence).",
         {"prompt": {"type": "string", "description": "caption (music3) or tags (acestep)"},
          "lyrics": {"type": "string",
                     "description": "what the voice sings, with [Verse]/[Chorus] "
@@ -549,7 +590,15 @@ SCHEMAS = [
                          "description": "up to 360000 on music3, 300000 on acestep"},
          "model_key": {"type": "string",
                        "enum": ["minimax-music3", "acestep-1.5", "acestep-1.5-xl",
-                                "acestep-1.5-xl-sft"]},
+                                "acestep-1.5-xl-sft", "yue2-3b", "yue2-3b-bf16"]},
+         "abc": {"type": "string",
+                 "description": "yue2 only: the native two-voice ABC score to render"},
+         "revision_of": {"type": "string",
+                         "description": "yue2 only: the asset id of the track this score revises"},
+         "revision_note": {"type": "string",
+                           "description": "yue2 only: what the revision was asked to change"},
+         "mode": {"type": "string", "enum": ["full", "melody"],
+                  "description": "yue2 only: full = melody and chords, melody = melody alone"},
          "bpm": {"type": "integer",
                  "description": "acestep only; also becomes the beat grid when attached"},
          "key_scale": {"type": "string", "description": "acestep only, e.g. 'A minor'"},
@@ -559,6 +608,58 @@ SCHEMAS = [
                     "description": "make it this episode's master track (music videos lock to it)"},
          "seed": {"type": "integer"}},
         ["prompt"]),
+    _fn("cue_sheet",
+        # THE CUE SHEET (COSTU-59): the hosted twin's three tools, same names and
+        # arguments, acting through worker/cue_sheet.py itself.
+        "Read the episode's CUE SHEET — the soundtrack plan, timed against the cut: "
+        "music cues (which theme each restates, intensity 0-5, the backend that "
+        "renders it, its status), ambience and effects cues, and intentional "
+        "silence. Without `cue_id` it lists the music and silence cues and COUNTS "
+        "the ambience/effects ones (pass `kind` to list them). With `cue_id` it "
+        "returns that cue in full, its render job, and the YuE2 SCORE it renders "
+        "from or last rendered: the text to revise with edit_cue.",
+        {"cue_id": {"type": "string", "description": "one cue in full, e.g. mu-CANAL_CHASE"},
+         "kind": {"type": "string", "enum": ["music", "ambience", "sfx", "silence"],
+                  "description": "list only this kind"},
+         "storyboard_id": {"type": "string",
+                           "description": "defaults to the open episode's current storyboard"}}),
+    _fn("edit_cue",
+        "Edit ONE cue of the cue sheet, or the THEME its music is composed from. A "
+        "cue's `patch` takes intensity (0 = silence), purpose, prompt, backend "
+        "(ace-step | music3 | stable-audio | mmaudio | yue2 | import), fade_in_ms, "
+        "fade_out_ms, transition, duck, native_audio_policy, locked, start_ms, "
+        "end_ms, reviewed and `abc` — a YuE2 score of the cue's OWN that replaces "
+        "the one composed from its theme (revise from the score cue_sheet returns: "
+        "change only what was asked, keep the Ins voice's notes and every Vocal bar "
+        "a rest). `theme` ({id, key, bpm, motif_abc, motif_chords, instrumentation, "
+        "name, description}) changes what every music cue without a score of its "
+        "own restates. Saved at once; NOTHING renders until run_cue_sheet render.",
+        {"cue_id": {"type": "string"},
+         "patch": {"type": "object", "description": "the cue fields to change"},
+         "theme": {"type": "object",
+                   "description": "change a theme instead: {id, key?, bpm?, motif_abc?, "
+                                  "motif_chords?, instrumentation?, name?, description?}"},
+         "storyboard_id": {"type": "string"}}),
+    _fn("run_cue_sheet",
+        "Run one of the cue sheet's operations as a job: `derive` (build or "
+        "refresh from the score, re-timed onto a cut when timeline_id is given), "
+        "`render` (the cues that need audio, or exactly the named cue_ids — each "
+        "cue its own GPU render, so it ASKS FIRST: call without confirm to see the "
+        "list, then with confirm:true), `place` (onto the cut's Music / Ambience / "
+        "SFX lanes with fades, ducked under dialogue; needs timeline_id), `check` "
+        "(the mix report; needs timeline_id; read it with get_job). YuE2 cues render "
+        "only in the desktop app; the studio cloud skips them and says so.",
+        {"op": {"type": "string", "enum": ["derive", "render", "place", "check"]},
+         "timeline_id": {"type": "string",
+                         "description": "the cut: required for place and check; derive re-times to it"},
+         "cue_ids": {"type": "array", "items": {"type": "string"},
+                     "description": "render / place only these cues"},
+         "confirm": {"type": "boolean", "description": "render: required to queue"},
+         "duck": {"type": "boolean", "description": "place: duck music under dialogue"},
+         "detach_dialogue": {"type": "boolean",
+                             "description": "place: move each block's sound to a Dialogue lane first"},
+         "storyboard_id": {"type": "string"}},
+        ["op"]),
     _fn("edit_video",
         "Change ONE thing about a take that already exists and keep everything "
         "else. The clip becomes the model's video reference and the render is "
@@ -1650,6 +1751,37 @@ def _latest_storyboard_id(episode_ids):
     return None
 
 
+def _local_tier():
+    """This worker is the user's own machine (the desktop's bundled Python), where
+    a local-only backend such as YuE2 may render."""
+    return os.environ.get("MODEL_TIER") == "desktop"
+
+
+def _cue_board(pid, eid, args):
+    """-> ({id, episode_id, meta, sheet}, None) or (None, error dict)."""
+    sid = _current_storyboard_id(pid, eid, args.get("storyboard_id"))
+    if not sid:
+        return None, _no_storyboard(eid)
+    row = (sb.get(f"storyboards?id=eq.{sid}&select=id,episode_id,audio_meta") or [None])[0]
+    if not row:
+        return None, {"error": f"no storyboard {sid}"}
+    meta = dict(row.get("audio_meta") or {})
+    return {"id": row["id"], "episode_id": row.get("episode_id"), "meta": meta,
+            "sheet": meta.get("cue_sheet") or None}, None
+
+
+def _cue_row(c):
+    """One cue as a list row — `cueRow`'s twin."""
+    return {"id": c.get("id"), "kind": c.get("kind"), "scene": c.get("scene_slug"),
+            "start_s": round((c.get("start_ms") or 0) / 1000, 1),
+            "end_s": round((c.get("end_ms") or 0) / 1000, 1),
+            "intensity": c.get("intensity"), "theme": c.get("theme_id"),
+            "backend": c.get("backend"), "status": c.get("status"),
+            "attempts": c.get("attempts") or 0, "has_score": bool(c.get("abc")),
+            "purpose": (c.get("purpose") or "")[:140] or None,
+            "needs_review": c.get("needs_review") or None, "locked": bool(c.get("locked"))}
+
+
 # Anything a human asked for outruns the machine's own queue: the wizard's
 # masters run at 50 and the reviewer's auto-retakes at 8. Same constant as
 # src/lib/db/jobs.ts.
@@ -1889,15 +2021,105 @@ def _block_shots(block):
             for i, b in enumerate(ids) if b in rows]
 
 
-def _queue_rerender(block, args, pid, eid, depends_on=None, suffix=""):
-    """-> (job, renders_on). The checkpoint this run renders on is resolved
-    here rather than left to the worker's fallback: explicit `model_key` >
-    the block's own stored pick > the project's default video model (the
-    dock's VIDEO picker). The block's pick wins over the picker because an
-    episode must not switch checkpoints shot to shot; the picker wins over
-    `H3_MODEL` because a block planned with no pick was rendering on plain H3
-    while the chip at the top of the chat said PDD — and the queue then filed
-    it under "h3-local" anyway."""
+
+def _rerender_refusal(block, args, pid):
+    """A re-render on a DIFFERENT model must fit that model's block ceiling
+    (COSTU-20) — a 14.3 s H3 block cannot be handed to LTX 2.5's 9.125 s pass.
+    Refused before anything is queued or quoted, with the re-plan it needs;
+    the worker refuses the same block at render time as the backstop. None
+    when it fits (or when the model or its map is unknown here)."""
+    want = {"model_key": _model_key(args["model_key"])} if args.get("model_key") else {}
+    model_key = _render_params(block.get("params") or {}, want, pid).get("model_key")
+    if not model_key:
+        return None
+    lim = VC.model_block_limits(model_key,
+                                extended=bool((block.get("params") or {}).get("extended_duration")))
+    span = int(block.get("t_end_ms") or 0) - int(block.get("t_start_ms") or 0)
+    if lim is None or span <= lim["block_max_ms"]:
+        return None
+    return {"error": f"{_block_label(block)} is {span / 1000:.2f}s and {model_key} renders at "
+                     f"most {lim['block_max_ms'] / 1000:.3f}s per block. Re-plan the episode for "
+                     f"this model (launch_render) or keep the block's own model.",
+            "needs_replan": True, "max_ms": lim["block_max_ms"], "block_ms": span,
+            "capability_version": VC.VERSION}
+
+# ------------------------------------------ paid work waits for approval ---
+
+#: The wallet refusals a member resolves by APPROVING A QUOTE (COSTU-28/58).
+#: The pod inserts with the service key, so the jobs gate charges a member
+#: only up to their own auto-approve threshold and refuses anything above it.
+#: That refusal used to reach the chat as "HTTPError: 400 Client Error",
+#: which neither the model nor the person could act on. Anything else the
+#: wallet says (no credits, pricing not active, a budget) is not fixed by
+#: approving, so it stays an error — named, with the wallet's own hint.
+APPROVABLE = ("approval_required", "paid_job_requires_quote")
+#: The columns enqueue_paid_jobs accepts; a proposal carries nothing else.
+PROPOSAL_FIELDS = ("id", "kind", "lane", "model_id", "payload", "priority",
+                   "depends_on", "project_id", "episode_id")
+
+
+class PaidWorkNeedsApproval(Exception):
+    """Raised by `_insert_job` when the wallet wants the member to approve.
+    `execute` turns it into a proposal; nothing was queued or held."""
+
+    def __init__(self, rows, refusal, hint=""):
+        super().__init__(refusal)
+        self.rows, self.refusal, self.hint = list(rows), refusal, hint or ""
+
+    def result(self, queued=None):
+        jobs = [{k: r[k] for k in PROPOSAL_FIELDS if k in r} for r in self.rows]
+        return {
+            "needs_approval": True, "refusal": self.refusal,
+            "proposal": {"jobs": jobs},
+            **({"queued": queued} if queued else {}),
+            "note": ("Nothing was queued or charged for this: it is paid work, and the "
+                     "person approves its cost themselves. A 'Review cost' button sits "
+                     "under this reply; it re-prices exactly these jobs before anything "
+                     "is held. Say so, and do not call the tool again for it."),
+        }
+
+
+def _wallet_error(e):
+    """(message, hint) of a PostgREST error the jobs gate raised, or None."""
+    resp = getattr(e, "response", None)
+    if resp is None:
+        return None
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001 — not a PostgREST error body
+        return None
+    if not isinstance(body, dict) or not body.get("message"):
+        return None
+    return str(body["message"]), str(body.get("hint") or "")
+
+
+def _insert_job(row):
+    """Every job the Director's tools queue goes through here. The id is
+    assigned BEFORE the insert so a proposal names the same job its approval
+    queues — enqueue_paid_jobs keys idempotency on it, so approving twice is
+    one job, not two."""
+    row = {**row, "id": row.get("id") or str(uuid.uuid4())}
+    try:
+        return sb.insert("jobs", row)
+    except Exception as e:  # noqa: BLE001 — classified below
+        why = _wallet_error(e)
+        if why and why[0] in APPROVABLE:
+            raise PaidWorkNeedsApproval([row], why[0], why[1]) from None
+        if why:
+            raise ValueError(f"the wallet refused this {row.get('kind')} job: {why[0]}"
+                             + (f" — {why[1]}" if why[1] else "")) from None
+        raise
+
+
+def _rerender_row(block, args, pid, eid, depends_on=None, suffix=""):
+    """-> (row, effective params, stored model). The checkpoint this run
+    renders on is resolved here rather than left to the worker's fallback:
+    explicit `model_key` > the block's own stored pick > the project's
+    default video model (the dock's VIDEO picker). The block's pick wins over
+    the picker because an episode must not switch checkpoints shot to shot;
+    the picker wins over `H3_MODEL` because a block planned with no pick was
+    rendering on plain H3 while the chip at the top of the chat said PDD —
+    and the queue then filed it under "h3-local" anyway."""
     payload = _rerender_payload(block, args, suffix)
     effective = _render_params(block.get("params") or {}, payload, pid)
     stored = (block.get("params") or {}).get("model_key")
@@ -1906,7 +2128,7 @@ def _queue_rerender(block, args, pid, eid, depends_on=None, suffix=""):
     # the moment to rewrite what the episode was planned with.
     if effective.get("model_key") and effective["model_key"] != stored:
         payload["model_key"] = effective["model_key"]
-    job = sb.insert("jobs", {
+    row = {
         "kind": "master_pass", "lane": "gpu", "status": "queued",
         "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
         # The catalog id the block REALLY renders on, not a constant: this
@@ -1914,7 +2136,14 @@ def _queue_rerender(block, args, pid, eid, depends_on=None, suffix=""):
         # time under and what `model_visibility` is checked against.
         "model_id": _job_model_id(effective, pid),
         **({"depends_on": depends_on} if depends_on else {}),
-        "payload": payload})
+        "payload": payload}
+    return row, effective, stored
+
+
+def _queue_rerender(block, args, pid, eid, depends_on=None, suffix=""):
+    """-> (job, renders_on, instead_of). Queues `_rerender_row`'s job."""
+    row, effective, stored = _rerender_row(block, args, pid, eid, depends_on, suffix)
+    job = _insert_job(row)
     sb.patch(f"generation_blocks?id=eq.{block['id']}", {"status": "queued"})
     return job, (effective.get("model_key") or "the worker's default (plain MiniMax H3)"), (
         stored if (stored and effective.get("model_key") != stored) else None)
@@ -2042,12 +2271,44 @@ def _kind_label(kind, idx):
     return f"{_KIND_NOUN.get(kind, 'Block')} {int(idx) + 1}"
 
 
+_PICTURE_EXT = re.compile(r"\.(jpe?g|png|webp|gif|avif|bmp)$", re.I)
+
+
+def _is_picture(row):
+    """Is this `assets` row a PICTURE? Twin of `isPictureAsset` in
+    director/asset_kind.js, the same cases pinned in both languages. Kind
+    decides; a row whose kind says video or audio is trusted over its
+    filename, and anything else falls back on content type then extension.
+    It matters because every pinned reference is staged as an IMAGE —
+    `blocks.py` reads no kind for a `look` — so an audio or video id pinned
+    here is a render that dies in ComfyUI's image loader once claimed."""
+    if not row:
+        return False
+    kind = row.get("kind")
+    if kind in ("image", "frame"):
+        return True
+    if kind in ("video", "audio"):
+        return False
+    if str(row.get("content_type") or "").startswith("image/"):
+        return True
+    return bool(_PICTURE_EXT.search(str(row.get("b2_key") or "")))
+
+
+def _not_pictures(ids, known):
+    """The ids that resolved to an asset which is not a picture, with its
+    kind — reported beside `not_found`, never staged."""
+    return [{"asset_id": x, "kind": known[x].get("kind")}
+            for x in ids if x in known and not _is_picture(known[x])]
+
+
 def _apply_user_refs(block, args):
     """Stage the pictures a tool was handed onto a block's plan — twin of
     `applyUserRefs` in director/tools.js, same two mechanisms: the FIRST look
     lands on the first beat as `meta.still_asset_id` (staged by every worker
     build), and EVERY look is pinned into `ref_plan`, which a recompute
-    carries across. A beat that already holds a user still keeps it."""
+    carries across. A beat that already holds a user still keeps it. An id
+    that names something other than a picture is reported in
+    `not_pictures` and never staged."""
     looks, seen = [], set()
     for x in (args.get("ref_asset_ids") or []):
         x = str(x or "").strip()
@@ -2058,10 +2319,12 @@ def _apply_user_refs(block, args):
     if not looks and not start:
         return None
     ids = list(dict.fromkeys(looks + ([start] if start else [])))
-    known = {r["id"] for r in sb.get("assets?id=in.(%s)&select=id,kind" % ",".join(ids))}
-    out = {"staged": [], "not_found": [x for x in ids if x not in known]}
-    usable = [x for x in looks if x in known]
-    start_ok = start if (start and start in known) else None
+    known = {r["id"]: r for r in sb.get(
+        "assets?id=in.(%s)&select=id,kind,b2_key,content_type" % ",".join(ids))}
+    out = {"staged": [], "not_found": [x for x in ids if x not in known],
+           "not_pictures": _not_pictures(ids, known)}
+    usable = [x for x in looks if _is_picture(known.get(x))]
+    start_ok = start if (start and _is_picture(known.get(start))) else None
     if not usable and not start_ok:
         return out
     first_beat = (block.get("beat_ids") or [None])[0]
@@ -2169,6 +2432,42 @@ def _add_block_mode(wanted, has_refs, chained):
     return "i2v" if chained else "t2v"
 
 
+
+
+def _shot_block_limits(model_key):
+    """The capability contract's block limits for the model a new shot renders
+    on (COSTU-20), off its model_map entry; plain H3's when the model has no
+    grid on this tier (the worker's own default)."""
+    lim = VC.model_block_limits(model_key) if model_key else None
+    return lim or VC.grid_limits("h3")
+
+def _clip_duration_refusal(model, mode, duration):
+    """The capability contract's verdict on a standalone clip's length
+    (COSTU-20), as a tool error, or None. Over the model's single-pass ceiling
+    is refused with the split it needs; under a hosted endpoint's minimum is
+    refused rather than silently padded; a local frame grid rounds a short
+    request up onto its grid, which is what clip_gen renders."""
+    import math
+    if (isinstance(duration, bool) or not isinstance(duration, (int, float))
+            or not math.isfinite(duration) or duration <= 0):
+        return {"error": "Duration is outside the selected model's limits."}
+    try:
+        cap = VC.video_limits(model, mode)
+    except VC.CapabilityError as e:
+        return {"error": str(e)}
+    name = model.get("display_name") or model.get("id")
+    span = (f"{(cap['min_ms'] or 0) / 1000:g}–{cap['max_ms'] / 1000:g}s"
+            if cap.get("max_ms") else "")
+    if cap.get("max_ms") is not None and duration > cap["max_ms"]:
+        return {"error": f"Duration is outside the selected model's limits: {name} renders "
+                         f"{span} in one pass. Split the clip or re-plan it.",
+                "needs_replan": True, "max_ms": cap["max_ms"],
+                "capability_version": VC.VERSION}
+    if cap["source"] != "grid" and cap.get("min_ms") and duration < cap["min_ms"]:
+        return {"error": f"Duration is outside the selected model's limits: {name} renders {span}.",
+                "min_ms": cap["min_ms"], "capability_version": VC.VERSION}
+    return None
+
 def _add_block(args, pid, eid, after=None, before=None):
     """Add a shot to the storyboard — the Python twin of `addBlock` in
     director/tools.js (and of createManualBlock in src/lib/db/director.ts).
@@ -2198,21 +2497,6 @@ def _add_block(args, pid, eid, after=None, before=None):
 
     blocks = sb.get(f"generation_blocks?storyboard_id=eq.{sid}&order=idx"
                     f"&select=id,idx,t_start_ms,t_end_ms,active_take_id,params,scene_ids,beat_ids")
-    requested_ms = int(args.get("duration_ms") or 6000)
-    # A LINE HAS A MEASURED SPEAKING TIME AND THE SHOT HAS TO CLEAR IT. That is
-    # `storyplan.shot_floor_ms`'s rule, applied by the planner to every dialogue
-    # shot it writes and by nothing at all to a shot added by hand: the 6s
-    # default takes a twenty-word line and delivers DIALOGUE_CUTOFF. The floor
-    # RAISES an explicit duration_ms rather than yielding to it — a shot that
-    # cuts off its own line is not what was asked for — and says so in the
-    # result. It has to happen HERE, before the followers are shifted by
-    # `duration_ms`, or the block and the blocks after it disagree about where
-    # the episode's clock is.
-    want_lines = [d for d in (args.get("dialogue") or []) if isinstance(d, dict)]
-    speech_ms = storyplan.dialogue_ms(want_lines)
-    duration_ms = max(2000, min(max(requested_ms, speech_ms),
-                                h3_timing.MAX_CONTENT_MS))
-    plan = h3_timing.plan_block(duration_ms)
 
     # INSERTING AT THE START WAS INEXPRESSIBLE. `after_block` was the only
     # positional argument and `at_idx` reached 0 solely on an EMPTY
@@ -2230,6 +2514,31 @@ def _add_block(args, pid, eid, after=None, before=None):
         prev = after or (blocks[-1] if blocks else None)
         at_idx = (prev["idx"] + 1) if prev else 0
         start_ms = int(prev["t_end_ms"]) if prev else 0
+    requested_ms = int(args.get("duration_ms") or 6000)
+    # A LINE HAS A MEASURED SPEAKING TIME AND THE SHOT HAS TO CLEAR IT. That is
+    # `storyplan.shot_floor_ms`'s rule, applied by the planner to every dialogue
+    # shot it writes and by nothing at all to a shot added by hand: the 6s
+    # default takes a twenty-word line and delivers DIALOGUE_CUTOFF. The floor
+    # RAISES an explicit duration_ms rather than yielding to it — a shot that
+    # cuts off its own line is not what was asked for — and says so in the
+    # result. It has to happen HERE, before the followers are shifted by
+    # `duration_ms`, or the block and the blocks after it disagree about where
+    # the episode's clock is.
+    want_lines = [d for d in (args.get("dialogue") or []) if isinstance(d, dict)]
+    speech_ms = storyplan.dialogue_ms(want_lines)
+    # THE BLOCK'S CEILING IS ITS MODEL'S (COSTU-20): the model this shot will
+    # render on — the neighbour's, an explicit pick, or the project default,
+    # resolved as the params below are — and the capability contract's block
+    # limit for it. H3 keeps its 14.292 s; an LTX 2.5 episode's shot stops at
+    # 9.125 s instead of being planned past the model's range.
+    _mp = _inherit_params(prev)
+    if args.get("model_key"):
+        _mp["model_key"] = _model_key(args["model_key"])
+    lim = _shot_block_limits(_render_params(_mp, None, pid).get("model_key"))
+    cap_ms = lim["block_max_ms"]
+    duration_ms = max(2000, min(max(requested_ms, speech_ms), cap_ms))
+    plan = (VC.plan_render("ltx", duration_ms) if lim["grid"] == "ltx"
+            else h3_timing.plan_block(duration_ms))
     # Inserting in the middle: shift the followers back-to-front, because the
     # (storyboard_id, idx) pair is unique and a forward shift collides with the
     # row it is about to move. Same rule as add_scene.
@@ -2405,12 +2714,14 @@ def _add_block(args, pid, eid, after=None, before=None):
             want_looks.append(x)
     want_start = str(args.get("start_frame_asset_id") or "").strip() or None
     ref_ids = list(dict.fromkeys(want_looks + ([want_start] if want_start else [])))
-    known = set()
+    known = {}
     if ref_ids:
-        known = {r["id"] for r in sb.get("assets?id=in.(%s)&select=id" % ",".join(ref_ids))}
-    looks = [x for x in want_looks if x in known]
-    start_frame = want_start if (want_start and want_start in known) else None
+        known = {r["id"]: r for r in sb.get(
+            "assets?id=in.(%s)&select=id,kind,b2_key,content_type" % ",".join(ref_ids))}
+    looks = [x for x in want_looks if _is_picture(known.get(x))]
+    start_frame = want_start if (want_start and _is_picture(known.get(want_start))) else None
     refs_not_found = [x for x in ref_ids if x not in known]
+    refs_not_pictures = _not_pictures(ref_ids, known)
 
     beat_meta = {}
     # `ref_plan_for` reads the BEAT's cast for video blocks, not the
@@ -2499,10 +2810,10 @@ def _add_block(args, pid, eid, after=None, before=None):
         # The one case the floor cannot fix: a block has a ceiling, so past it
         # the line is cut off however long the shot is asked to be. Say it here
         # rather than let it turn up as DIALOGUE_CUTOFF in a review.
-        if speech_ms > h3_timing.MAX_CONTENT_MS:
+        if speech_ms > cap_ms:
             warnings.append(
                 f"these lines need about {speech_ms / 1000:.1f}s and a block maxes "
-                f"at {h3_timing.MAX_CONTENT_MS / 1000:.1f}s — the last line will be "
+                f"at {cap_ms / 1000:.1f}s — the last line will be "
                 "cut off. Split them across two shots.")
         if warnings:
             out["warnings"] = warnings
@@ -2513,6 +2824,8 @@ def _add_block(args, pid, eid, after=None, before=None):
                                 for x in looks if x != start_frame])
     if refs_not_found:
         out["refs_not_found"] = refs_not_found
+    if refs_not_pictures:
+        out["refs_not_pictures"] = refs_not_pictures
     if unknown:
         out["not_in_bible"] = unknown
     if not has_refs:
@@ -2524,7 +2837,7 @@ def _add_block(args, pid, eid, after=None, before=None):
                        "is no final frame to open on. Render it first, then set the "
                        "chain if the action should continue.")
     if args.get("render", True):
-        job = sb.insert("jobs", {
+        job = _insert_job({
             "kind": "master_pass", "lane": "gpu", "status": "queued",
             "priority": USER_PRIORITY, "project_id": pid, "episode_id": episode_id,
             "model_id": _job_model_id(effective, pid),
@@ -2708,7 +3021,7 @@ def execute(name, args, ctx):
             return {"assets": sb.get("assets?" + "&".join(parts))}
 
         if name == "plan_storyboard":
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "llm_task", "lane": "llm", "status": "queued", "priority": 30,
                 "project_id": pid, "episode_id": args.get("episode_id") or eid,
                 "model_id": ctx.get("backend"),
@@ -2724,20 +3037,33 @@ def execute(name, args, ctx):
             return {"job_id": job["id"], "note": "queued — runs on the worker"}
 
         if name == "launch_render":
-            job = sb.insert("jobs", {
+            scenes = [s for s in (args.get("render_scenes") or []) if s]
+            pl = {"storyboard_id": args.get("storyboard_id"),
+                  "dims": ({"w": args["width"], "h": args.get("height")}
+                           if args.get("width") else {})}
+            if scenes:
+                pl["render_scenes"] = scenes
+            if args.get("resume"):
+                pl["resume"] = True
+            if isinstance(args.get("sparse_attention"), bool):
+                # lifted onto every planned block by _block_params
+                pl["sparse_attention"] = args["sparse_attention"]
+            job = _insert_job({
                 "kind": "launch_render", "lane": "cpu", "status": "queued", "priority": 30,
-                "project_id": pid, "episode_id": eid,
-                "payload": {"storyboard_id": args.get("storyboard_id"),
-                            "dims": ({"w": args["width"], "h": args.get("height")}
-                                     if args.get("width") else {})},
+                "project_id": pid, "episode_id": eid, "payload": pl,
             })
-            return {"job_id": job["id"]}
+            out = {"job_id": job["id"]}
+            if args.get("resume"):
+                out["note"] = "queues the planned blocks a pilot held; nothing is re-planned"
+            elif scenes:
+                out["note"] = f"pilot: only {', '.join(scenes)} render; resume: true queues the rest"
+            return out
 
         if name == "retake_block":
             blocks = sb.get(f"generation_blocks?id=eq.{args.get('block_id')}&select=id,idx")
             if not blocks:
                 return {"error": "block not found"}
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "master_pass", "lane": "gpu", "status": "queued", "priority": 10,
                 "project_id": pid, "episode_id": eid, "model_id": "h3-local",
                 "payload": {"block_id": args["block_id"], "auto_activate": False, "take_of": True,
@@ -2779,7 +3105,7 @@ def execute(name, args, ctx):
             # carries a prompt_spec and an anchor, so it composes on the worker
             # and stays where it is — see hosted_image.image_lane.
             row = sb.model_catalog().get(img_m) if img_m else None
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "image_gen", "lane": hosted_image.image_lane(row),
                 "status": "queued", "priority": 20,
                 "project_id": pid, "episode_id": eid,
@@ -2906,6 +3232,14 @@ def execute(name, args, ctx):
                 patch["dialogue"] = lines
             if not patch:
                 return {"error": "nothing to change"}
+            # A3: a written end state describes the shot as it WAS; an edited
+            # action or cast makes it stale, and the compiler then falls back
+            # to the positions rather than handing a wrong state across a cut.
+            if (("action" in patch or "meta" in patch)
+                    and (patch.get("meta") or beat.get("meta") or {}).get("state_after")):
+                meta = dict(patch.get("meta") or beat.get("meta") or {})
+                meta.pop("state_after", None)
+                patch["meta"] = meta
             sb.patch(f"beats?id=eq.{beat['id']}", patch)
             warnings = []
             if "dialogue" in patch:
@@ -3087,7 +3421,7 @@ def execute(name, args, ctx):
                                if (parent.get("doc") or {}).get("voice") else {})},
                     "status": "draft"})
             proj = sb.get(f"projects?id=eq.{pid}&select=style")
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "image_gen", "lane": "gpu", "status": "queued", "priority": 20,
                 "project_id": pid, "episode_id": eid,
                 "payload": {
@@ -3205,13 +3539,167 @@ def execute(name, args, ctx):
             mk = _model_key(args.get("model_key"))
             if mk:
                 payload["image_model"] = mk
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "llm_task", "lane": "llm", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 "payload": payload})
             return {"job_id": job["id"], "panels": len(drawn), "scenes": plan,
                     "note": "queued — each panel lands on its shot as it finishes. "
                             "A still the user pinned themselves is left alone."}
+
+        if name == "cue_sheet":
+            board, err = _cue_board(pid, eid, args)
+            if err:
+                return err
+            sheet = board["sheet"]
+            if not (sheet or {}).get("cues"):
+                return {"storyboard_id": board["id"], "cues": [],
+                        "note": "no cue sheet yet — run_cue_sheet derive builds one from the score"}
+            themes = [{"id": t.get("id"), "name": t.get("name"), "key": t.get("key"),
+                       "bpm": t.get("bpm"), "motif_abc": t.get("motif_abc"),
+                       "motif_chords": t.get("motif_chords"),
+                       "instrumentation": t.get("instrumentation") or []}
+                      for t in sheet.get("themes") or []]
+            if args.get("cue_id"):
+                cue = next((c for c in sheet["cues"] if c.get("id") == args["cue_id"]), None)
+                if not cue:
+                    return {"error": f"no cue {args['cue_id']} on this sheet",
+                            "music_cues": [c["id"] for c in sheet["cues"] if c.get("kind") == "music"]}
+                score = cue.get("abc") or None
+                score_from = "the cue's own score — renders as written" if score else None
+                if not score and cue.get("asset_id"):
+                    a = (sb.get(f"assets?id=eq.{cue['asset_id']}&select=id,meta") or [None])[0]
+                    if a and (a.get("meta") or {}).get("abc"):
+                        score = a["meta"]["abc"]
+                        score_from = f"the score its current render (asset {a['id']}) played"
+                if not score and cue.get("backend") == "yue2":
+                    score_from = ("none yet — composed from the theme at render time; give "
+                                  "the cue its own with edit_cue, or change the theme")
+                job = None
+                if cue.get("job_id"):
+                    job = (sb.get(f"jobs?id=eq.{cue['job_id']}&select=id,status,error_msg,progress")
+                           or [None])[0]
+                rest = {k: v for k, v in cue.items() if k != "history"}
+                rest["history"] = (cue.get("history") or [])[-4:]
+                return {"storyboard_id": board["id"], "cue": rest, "score": score,
+                        "score_from": score_from, "job": job,
+                        "theme": next((t for t in themes
+                                       if t["id"] == (cue.get("theme_id") or "main")), None)}
+            kinds = [args["kind"]] if args.get("kind") else ["music", "silence"]
+            counts = {}
+            for c in sheet["cues"]:
+                counts.setdefault(c.get("kind"), {})
+                counts[c.get("kind")][c.get("status")] = counts[c.get("kind")].get(c.get("status"), 0) + 1
+            out = {"storyboard_id": board["id"], "themes": themes,
+                   "cues": [_cue_row(c) for c in sheet["cues"] if c.get("kind") in kinds],
+                   "counts": counts}
+            if not args.get("kind"):
+                out["note"] = "ambience and effects cues are counted, not listed — pass kind to list them"
+            return out
+
+        if name == "edit_cue":
+            import cue_sheet as CS
+            board, err = _cue_board(pid, eid, args)
+            if err:
+                return err
+            sheet = board["sheet"]
+            if not (sheet or {}).get("cues"):
+                return {"error": "no cue sheet yet — run_cue_sheet derive builds one"}
+            if args.get("theme"):
+                themes, terr = CS.upsert_theme(sheet.get("themes") or [], args["theme"], by="director")
+                if terr:
+                    return {"error": terr}
+                tid = str(args["theme"].get("id")).strip()
+                sb.patch(f"storyboards?id=eq.{board['id']}",
+                         {"audio_meta": {**board["meta"], "cue_sheet": {**sheet, "themes": themes}}})
+                follow = [c["id"] for c in sheet["cues"] if c.get("kind") == "music"
+                          and not c.get("abc") and (c.get("theme_id") or "main") == tid]
+                return {"theme": next((t for t in themes if t.get("id") == tid), None),
+                        "follows": follow,
+                        "note": f"saved — {len(follow)} music cue(s) without a score of their own "
+                                "restate this theme on their next render (run_cue_sheet render "
+                                "with their cue_ids re-renders them)"}
+            if not args.get("cue_id"):
+                return {"error": "name a cue_id, or pass `theme`"}
+            cue = next((c for c in sheet["cues"] if c.get("id") == args["cue_id"]), None)
+            if not cue:
+                return {"error": f"no cue {args['cue_id']} on this sheet",
+                        "music_cues": [c["id"] for c in sheet["cues"] if c.get("kind") == "music"]}
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            nxt, errors = CS.apply_patch(cue, args.get("patch") or {}, by="director", now=now)
+            if errors:
+                return {"error": "; ".join(errors)}
+            changed = nxt["history"][-1]["changed"] \
+                if len(nxt.get("history") or []) > len(cue.get("history") or []) else []
+            if not changed:
+                return {"cue": _cue_row(nxt), "changed": [], "note": "nothing to change"}
+            cues = [nxt if c.get("id") == nxt["id"] else c for c in sheet["cues"]]
+            sb.patch(f"storyboards?id=eq.{board['id']}",
+                     {"audio_meta": {**board["meta"], "cue_sheet": {**sheet, "cues": cues}}})
+            note = "saved — nothing renders until run_cue_sheet render"
+            if "abc" in changed:
+                note += " (the score is checked in YuE2's own dialect then, before any GPU time)"
+            return {"cue": _cue_row(nxt), "changed": changed, "note": note}
+
+        if name == "run_cue_sheet":
+            import cue_sheet as CS
+            op = args.get("op")
+            if op not in ("derive", "render", "place", "check"):
+                return {"error": "op must be derive, render, place or check"}
+            board, err = _cue_board(pid, eid, args)
+            if err:
+                return err
+            sheet = board["sheet"] or {}
+            if op != "derive" and not sheet.get("cues"):
+                return {"error": "no cue sheet yet — run_cue_sheet derive builds one first"}
+            ep = board.get("episode_id") or eid
+            if args.get("timeline_id") or op in ("place", "check"):
+                cuts = _list_cuts(sb, pid, ep)
+                if not args.get("timeline_id"):
+                    return {"error": f"{op} needs the cut — pass timeline_id", "timelines": cuts}
+                if not any(t["id"] == args["timeline_id"] for t in cuts):
+                    return {"error": f"no cut {args['timeline_id']} on this episode", "timelines": cuts}
+            ids = [str(x) for x in (args.get("cue_ids") or []) if x] or None
+            if ids:
+                unknown = [i for i in ids if not any(c.get("id") == i for c in sheet.get("cues") or [])]
+                if unknown:
+                    return {"error": f"no such cue(s): {', '.join(unknown)}"}
+            if op == "render":
+                local = _local_tier()
+                plan = CS.render_plan(sheet, ids, None, local_ok=local)
+                todo = [c["id"] for c in plan["cues"]]
+                skipped = [c["id"] for c in plan["skipped"]]
+                held = [] if local else [
+                    c["id"] for c in sheet["cues"]
+                    if (CS.BACKENDS.get(c.get("backend") or "") or {}).get("local_only") and (
+                        c["id"] in ids if ids else
+                        c.get("status") not in ("rendered", "placed", "silent", "native"))]
+                if not todo:
+                    return {"would_render": [], "skipped": skipped, "local_only_skipped": held,
+                            "note": "nothing to render — name cue_ids to re-render rendered cues"
+                                    + ("; YuE2 cues render only in the desktop app" if held else "")}
+                if args.get("confirm") is not True:
+                    note = (f"{len(todo)} cue(s), each its own GPU render — call again with "
+                            "confirm:true to queue them")
+                    if held:
+                        note += (f". {len(held)} YuE2 cue(s) are left out: YuE2 renders only in "
+                                 "the desktop app (CC BY-NC weights the user downloads)")
+                    return {"would_render": todo, "skipped": skipped, "local_only_skipped": held,
+                            "confirm_required": True, "note": note}
+            payload = {k: v for k, v in {
+                "op": op, "storyboard_id": board["id"], "timeline_id": args.get("timeline_id"),
+                "cue_ids": ids,
+                "duck": args.get("duck") if op == "place" else None,
+                "detach_dialogue": args.get("detach_dialogue") if op == "place" else None,
+                "label": f"cue sheet · {op}"}.items() if v is not None}
+            job = _insert_job({"kind": "cue_sheet", "lane": "cpu", "status": "queued",
+                                     "priority": USER_PRIORITY, "project_id": pid,
+                                     "episode_id": ep, "payload": payload})
+            note = ("queued — each cue becomes its own render job and lands on its cue"
+                    if op == "render" else
+                    "queued — read the mix report with get_job when it is done"
+                    if op == "check" else "queued")
+            return {"job_id": job["id"], "op": op, "ran": "the studio cloud", "note": note}
 
         if name == "list_timelines":
             return {"timelines": _list_cuts(sb, pid, args.get("episode_id") or eid)}
@@ -3226,12 +3714,41 @@ def execute(name, args, ctx):
             if not want:
                 return {"error": f"no cut {args.get('timeline_id')} on this episode",
                         "timelines": cuts}
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "tl_render", "lane": "cpu", "status": "queued", "priority": 30,
                 "project_id": pid, "episode_id": eid,
                 "payload": {"timeline_id": args.get("timeline_id")},
             })
             return {"job_id": job["id"], "rendering": want["name"]}
+
+        if name == "render_animatic":
+            # No GPU: the pod's cpu lane runs it (this twin runs ON the pod),
+            # and the hosted twin routes to this machine where it can.
+            sid = _current_storyboard_id(pid, eid, args.get("storyboard_id"))
+            if not sid:
+                return _no_storyboard(eid)
+            board = (sb.get(f"storyboards?id=eq.{sid}&select=id,episode_id") or [None])[0]
+            if not board:
+                return {"error": f"no storyboard {sid}"}
+            scenes = sb.get(f"scenes?storyboard_id=eq.{sid}&select=id,duration_ms")
+            if not scenes:
+                return {"error": "this storyboard has no scenes to preview"}
+            captions = args.get("captions") if args.get("captions") in (
+                "auto", "sidecar", "burn", "off") else "auto"
+            job = _insert_job({
+                "kind": "animatic_render", "lane": "cpu", "status": "queued",
+                "priority": USER_PRIORITY, "project_id": pid,
+                "episode_id": board.get("episode_id") or eid,
+                "payload": {"storyboard_id": sid, "captions": captions,
+                            "label": "Animatic"},
+            })
+            ms = sum(int(s.get("duration_ms") or 0) for s in scenes)
+            return {"job_id": job["id"], "storyboard_id": sid, "scenes": len(scenes),
+                    "seconds": round(ms / 1000), "ran": "the studio cloud",
+                    "note": "queued — no GPU. It lands in the library tagged 'animatic' "
+                            "with SRT and WebVTT captions; a shot with no panel shows the "
+                            "location plate or a card with its action. If a speaker is "
+                            "uncast or no voice engine answers it renders SILENT and says so."}
 
         # ------------------------------------------------------- editing ----
         if name == "list_blocks":
@@ -3375,6 +3892,9 @@ def execute(name, args, ctx):
             # Pictures handed over for THIS shot are staged before the job is
             # written, and they force a recompute — a plan that is not rebuilt
             # is a plan the attachment never reached.
+            refusal = _rerender_refusal(block, args, pid)
+            if refusal:
+                return refusal
             refs = _apply_user_refs(block, args)
             if refs and refs["staged"]:
                 args = {**args, "recompute_refs": True}
@@ -3399,6 +3919,8 @@ def execute(name, args, ctx):
                 out["references"] = refs["staged"]
                 if refs["not_found"]:
                     out["refs_not_found"] = refs["not_found"]
+                if refs["not_pictures"]:
+                    out["refs_not_pictures"] = refs["not_pictures"]
             if dep:
                 out["after"] = "waits for the queued re-render of the block it "
                 out["after"] += "chains from, so it opens on the NEW final frame"
@@ -3422,6 +3944,14 @@ def execute(name, args, ctx):
                                               "matches its plan"}
             listing = [{"ref": _block_label(b), "seconds": _block_seconds(b)} for b in blocks]
             total_s = sum(x["seconds"] for x in listing)
+            # Every block must fit the model it would render on BEFORE any is
+            # queued: a fan-out that stops halfway is worse than one refused.
+            misfits = [r for r in (_rerender_refusal(b, args, pid) for b in blocks) if r]
+            if misfits:
+                return {"error": f"{len(misfits)} block(s) are longer than the model renders "
+                                 f"per block — re-plan the episode for this model first.",
+                        "needs_replan": True, "blocks": [m["error"] for m in misfits],
+                        "capability_version": VC.VERSION}
             # A dry run by default. This is the one tool that can spend real
             # money at scale, and a model that has just been told "fix it" will
             # otherwise re-render an episode on its own initiative.
@@ -3431,14 +3961,29 @@ def execute(name, args, ctx):
                         "note": f"{len(listing)} block(s) would be re-rendered. Show the "
                                 f"user this list and call again with confirm=true only "
                                 f"after they agree."}
-            jobs, prev = [], None
+            jobs, prev, wanted = [], None, None
             for b in blocks:
                 # Chained blocks must render in order — a successor's opening
                 # frame is its predecessor's last one.
                 dep = [prev] if (prev and b.get("chain_from_block_id")) else None
-                job, _, _sw = _queue_rerender(b, args, pid, eid, depends_on=dep, suffix=" (stale)")
+                if wanted is not None:
+                    # Once the wallet wants approval, the rest of the run is
+                    # proposed with it: ONE approval for the whole fan-out,
+                    # in order, rather than a proposal per block.
+                    row = {**_rerender_row(b, args, pid, eid, dep, " (stale)")[0],
+                           "id": str(uuid.uuid4())}
+                    wanted.rows.append(row)
+                    prev = row["id"]
+                    continue
+                try:
+                    job, _, _sw = _queue_rerender(b, args, pid, eid, depends_on=dep, suffix=" (stale)")
+                except PaidWorkNeedsApproval as p:
+                    wanted, prev = p, p.rows[-1]["id"]
+                    continue
                 jobs.append({"ref": _block_label(b), "job_id": job["id"]})
                 prev = job["id"]
+            if wanted is not None:
+                return {**wanted.result(queued=jobs or None), "total_seconds": round(total_s, 1)}
             return {"queued": jobs, "total_seconds": round(total_s, 1)}
 
         if name == "add_block":
@@ -3455,36 +4000,76 @@ def execute(name, args, ctx):
             return _add_block(args, pid, eid, after, before)
 
         if name == "generate_clip":
-            job = sb.insert("jobs", {
-                "kind": "clip_gen", "lane": "gpu", "status": "queued",
+            key = _model_key(args.get("model_key") or _project_settings(pid).get("video_model") or "h3-local")
+            model = next((dict(row, id=cid) for cid, row in (sb.model_catalog() or {}).items()
+                          if _model_key(cid) == key), None)
+            if not model or model.get("enabled") is False or model.get("kind") != "video":
+                return {"error": "Selected video model is unavailable; choose an enabled catalog model."}
+            hosted = model.get("provider") != "local"
+            mode = args.get("mode") or ("r2v" if any(args.get(k) for k in
+                ("ref_asset_ids", "ref_video_asset_ids", "ref_audio_asset_ids")) else "t2v")
+            if model.get("modes") and mode not in model["modes"]:
+                return {"error": "Selected model does not support this input mode."}
+            duration = args.get("duration_ms", 5000)
+            refusal = _clip_duration_refusal(model, mode, duration)
+            if refusal:
+                return refusal
+            # A WRITTEN TAG IS NOT A BOUND REFERENCE (COSTU-20).
+            unbound = VC.unbound_reference_tags(args.get("prompt"), {
+                "images": len(args.get("ref_asset_ids") or []),
+                "videos": len(args.get("ref_video_asset_ids") or []),
+                "audio": len(args.get("ref_audio_asset_ids") or []),
+                "frames": (1 if args.get("start_asset_id") else 0) + (1 if args.get("end_asset_id") else 0)})
+            if unbound:
+                return {"error": f"The prompt names {', '.join(unbound)}, which is not attached. "
+                                 "Attach that media (ref_asset_ids, ref_video_asset_ids, "
+                                 "ref_audio_asset_ids, start/end frames) or describe it in words "
+                                 "— a written tag is not a bound continuation."}
+            if hosted and args.get("loras"):
+                return {"error": "Hosted video does not support this LoRA stack."}
+            job = _insert_job({
+                "kind": "api_generate" if hosted else "clip_gen", "lane": "api" if hosted else "gpu", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
-                "model_id": "h3-local",
+                "model_id": model["id"],
                 "payload": {k: v for k, v in {
                     "prompt": args["prompt"],
-                    "mode": args.get("mode") or ("r2v" if args.get("ref_asset_ids")
-                                                 else "t2v"),
-                    "model_key": _model_key(args.get("model_key")),
+                    "mode": mode,
+                    "model_key": key,
+                    "width": args.get("width"), "height": args.get("height"),
+                    "ref_video_asset_ids": args.get("ref_video_asset_ids"),
+                    "ref_audio_asset_ids": args.get("ref_audio_asset_ids"),
                     "loras": args.get("loras"),
                     "ref_asset_ids": args.get("ref_asset_ids"),
                     "start_asset_id": args.get("start_asset_id"),
                     "end_asset_id": args.get("end_asset_id"),
-                    "duration_ms": args.get("duration_ms"),
+                    "duration_ms": duration,
                     "seed": args.get("seed"),
                     "project_id": pid,
                     "label": f"clip · {str(args['prompt'])[:48]}",
+                    # the limits this request was checked against (COSTU-20)
+                    "capability_version": VC.VERSION,
                 }.items() if v is not None}})
             return {"job_id": job["id"], "note": "a standalone clip — it lands in the library"}
 
         if name == "generate_music":
             key = args.get("model_key") or "minimax-music3"
             ace = key.startswith("acestep")
+            yue = key.startswith("yue2")
+            # YuE2 IS LOCAL-ONLY, and this twin runs on the studio's own worker:
+            # the render would be refused minutes later (and nothing a chat sends
+            # can carry the owner's override), so it is refused here.
+            if yue and not _local_tier():
+                return {"error": "YuE2 renders only in the desktop app, on the user's own "
+                                 "machine — each user downloads its CC BY-NC weights, and the "
+                                 "studio cloud does not run it. Use acestep-1.5 or "
+                                 "minimax-music3 here."}
             target = None
             if args.get("attach"):
                 sid = _current_storyboard_id(pid, eid)
                 if not sid:
                     return {"error": "no storyboard to attach a master track to — plan one first"}
                 target = {"storyboard_id": sid}
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "music_gen", "lane": "gpu", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 "model_id": f"{key}-local",
@@ -3503,6 +4088,13 @@ def execute(name, args, ctx):
                     "bpm": args.get("bpm") if ace else None,
                     "key_scale": args.get("key_scale") if ace else None,
                     "time_signature": args.get("time_signature") if ace else None,
+                    # A score, its lineage and its mode reach only the model
+                    # that reads them.
+                    "abc": args.get("abc") if yue else None,
+                    "abc_source": "director" if yue and args.get("abc") else None,
+                    "revision_of": args.get("revision_of") if yue else None,
+                    "revision_note": args.get("revision_note") if yue else None,
+                    "mode": args.get("mode") if yue else None,
                     "seed": args.get("seed"),
                     "target": target,
                     "project_id": pid,
@@ -3516,6 +4108,8 @@ def execute(name, args, ctx):
                 out["warning"] = ("MiniMax Music 3 has no BPM or key inputs — put the "
                                   "tempo and key in the caption prose instead. They "
                                   "were dropped.")
+            if not yue and (args.get("abc") or args.get("revision_of")):
+                out["warning"] = "only yue2-3b renders a score — `abc` and `revision_of` were dropped"
             return out
 
         if name == "edit_video":
@@ -3524,7 +4118,7 @@ def execute(name, args, ctx):
                 block, err = _resolve_block(args["block"], pid, eid=eid)
                 if block is None:
                     return err
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "video_edit", "lane": "gpu", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 "model_id": "h3-local",
@@ -3703,7 +4297,7 @@ def execute(name, args, ctx):
             # replaces once the render lands, and it reads live rows only —
             # archiving first would withdraw the very pictures the take is
             # built from.
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "orbit_sheet", "lane": "gpu", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid,
                 "payload": {"entry_id": entry["id"], "sheet_mode": "coverage",
@@ -3781,7 +4375,7 @@ def execute(name, args, ctx):
             # keeps speaking in the voice that was just replaced.
             sb.patch(f"bible_entries?id=eq.{entry['id']}", {"voice_ref_asset_id": None})
             cleared = _clear_voice_pins(entry, pid)
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "tts", "lane": "api", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 "payload": {"text": f"This is {entry['name'].split(' — ')[0]}. "
@@ -3802,7 +4396,7 @@ def execute(name, args, ctx):
                 take_id = block.get("active_take_id")
                 if not take_id:
                     return {"error": f"{_block_label(block)} has no take to look at yet"}
-            job = sb.insert("jobs", {
+            job = _insert_job({
                 "kind": "llm_task", "lane": "llm", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 # `model_id` is load-bearing, not decoration: worker.py only
@@ -3872,6 +4466,8 @@ def execute(name, args, ctx):
             return {"choice": {"question": args["question"], "options": clean}}
 
         return {"error": f"unknown tool {name}"}
+    except PaidWorkNeedsApproval as p:          # a proposal, not a failure
+        return p.result()
     except Exception as e:                      # noqa: BLE001 — see docstring
         return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 

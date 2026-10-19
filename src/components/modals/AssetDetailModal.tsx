@@ -254,7 +254,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
               <>
                 <audio ref={mediaRef as React.RefObject<HTMLAudioElement>} src={url}
                        onEnded={() => setPlaying(false)} />
-                <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#5e6678" }}>
+                <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
                   <Music size={44} />
                 </div>
               </>

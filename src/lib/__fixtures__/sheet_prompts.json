@@ -577,6 +577,58 @@
       "prompt": "Villian Rei, short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers. Full-body shot, standing in a neutral pose, front view, even neutral studio key light from the front, plain seamless mid-grey backdrop, Make it rain. Rendered in anime style, with consistent character design and high detail."
     },
     {
+      "name": "style leads a face plate",
+      "family": "openai",
+      "spec": {
+        "kind": "character",
+        "role": "face",
+        "name": "Villian Rei",
+        "identity": "short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers",
+        "style": "anime",
+        "style_position": "lead"
+      },
+      "prompt": "Rendered in anime style, with consistent character design and high detail. A tight head-and-hair portrait that fills the frame, front view, neutral expression, cropped at the neck. Villian Rei, short black bob with a white streak at the left temple, amber eyes, even neutral studio key light from the front, plain seamless mid-grey backdrop."
+    },
+    {
+      "name": "style leads a location, which keeps its terminal empty-place line",
+      "family": "openai",
+      "spec": {
+        "kind": "environment",
+        "role": "master",
+        "name": "Alternate City — Astronaut Rei Flashback",
+        "identity": "a rain-slicked alternate-city street under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles",
+        "style": "anime",
+        "style_position": "lead"
+      },
+      "prompt": "Rendered in anime style, with coherent art direction and high detail. A rain-slicked alternate-city street under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. The location alone, architecture and props only, wide establishing shot at eye level, motivated natural light. The place stands completely empty of people — no person, no figure, no crowd, no silhouette anywhere in the frame."
+    },
+    {
+      "name": "style leads with no style named",
+      "family": "openai",
+      "spec": {
+        "kind": "character",
+        "role": "full_body",
+        "name": "Villian Rei",
+        "identity": "short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers",
+        "style": "",
+        "style_position": "lead"
+      },
+      "prompt": "Consistent character design, high detail. Villian Rei, short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers. Full-body shot, standing in a neutral pose, front view, even neutral studio key light from the front, plain seamless mid-grey backdrop."
+    },
+    {
+      "name": "an unknown position is the tail",
+      "family": "openai",
+      "spec": {
+        "kind": "character",
+        "role": "full_body",
+        "name": "Villian Rei",
+        "identity": "short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers",
+        "style": "anime",
+        "style_position": "middle"
+      },
+      "prompt": "Villian Rei, short black bob with a white streak at the left temple, amber eyes, a slight build, wearing a cropped red jacket over a grey tee, black cargo trousers and scuffed white trainers. Full-body shot, standing in a neutral pose, front view, even neutral studio key light from the front, plain seamless mid-grey backdrop. Rendered in anime style, with consistent character design and high detail."
+    },
+    {
       "name": "google composes identically",
       "family": "google",
       "spec": {

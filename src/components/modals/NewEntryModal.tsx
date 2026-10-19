@@ -93,14 +93,14 @@ function LoreForm({
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             In one line
-            <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", marginLeft: 8 }}>
+            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginLeft: 8 }}>
               always in the director's context
             </span>
           </span>
           <input className="ws-input" value={summary} style={{ height: 42, fontSize: 14 }}
                  placeholder="Treaty that ended the ash wars — and the reason nobody speaks the old names aloud."
                  onChange={(e) => setSummary(e.target.value)} />
-          <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#5e6678" }}>
+          <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
             Every plan sees this line for every lore entry, so it has to carry the
             <i> consequence</i>, not the label. The full text below is read when it is
             relevant to the scene being written.
@@ -124,7 +124,7 @@ function LoreForm({
                       + "Markdown headings are respected when this is indexed: a retrieved passage "
                       + "arrives carrying the section it came from."}
                     onChange={(e) => setBody(e.target.value)} />
-          <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
             {words.toLocaleString()} word{words === 1 ? "" : "s"}
             {chunks > 0 && ` · ${chunks} retrievable passage${chunks === 1 ? "" : "s"}`}
           </span>
@@ -140,7 +140,7 @@ function LoreForm({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 9, marginTop: 2 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 10, color: "#6fd08c", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c", flex: "0 0 auto", marginTop: 2 }}>
                 ALWAYS
               </span>
               <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#9aa4b6" }}>
@@ -148,7 +148,7 @@ function LoreForm({
               </span>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 10, color: "#8fc2ff", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "0 0 auto", marginTop: 2 }}>
                 WHEN&nbsp;RELEVANT
               </span>
               <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#9aa4b6" }}>
@@ -177,7 +177,7 @@ function LoreForm({
           </div>
         ) : null}
 
-        <div style={{ fontSize: 11, lineHeight: 1.6, color: "#5e6678" }}>
+        <div style={{ fontSize: 11, lineHeight: 1.6, color: "#7d869a" }}>
           Importing a longer document — a whole world bible, a script — is better done from
           the Lore tab's document shelf, which keeps it as one searchable document instead
           of one entry.
@@ -403,7 +403,7 @@ export default function NewEntryModal({
       title="New bible entry"
       context="saved as draft until you confirm"
       footer={<>
-        <span className="sum" style={{ color: "#5e6678" }}>
+        <span className="sum" style={{ color: "#7d869a" }}>
           {err ? <span style={{ color: "#ff8080" }}>{err}</span>
                : isLore ? "Lore is read by the director and the planner — it is never rendered"
                : "Confirming bumps the bible version and marks affected blocks stale"}
@@ -454,7 +454,7 @@ export default function NewEntryModal({
                           ? "Ward archivist, late twenties, shaved temples with a long black fringe, grey eyes, wire earpiece always in the right ear, ink-stained fingers, oversized cardigan over a uniform shirt."
                           : "One sentence of concrete, repeatable visual attributes."}
                         onChange={(e) => setLine(e.target.value)} />
-              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#5e6678" }}>
+              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
                 Six to eight concrete visual attributes. This exact sentence is repeated verbatim in
                 every compiled prompt — it <i>is</i> the {kind}.
               </span>
@@ -478,14 +478,14 @@ export default function NewEntryModal({
                                     ...(slotUrls[i]
                                       ? { background: "#0b0e14", border: "1px solid rgba(255,255,255,.08)" }
                                       : { border: "1px dashed rgba(255,255,255,.15)", background: "rgba(255,255,255,.02)",
-                                          display: "grid", placeItems: "center", color: "#5e6678" }) }}>
+                                          display: "grid", placeItems: "center", color: "#7d869a" }) }}>
                       {slotUrls[i]
                         ? <img src={slotUrls[i]!} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         : <Upload size={16} />}
                       <input type="file" accept="image/*" hidden
                              onChange={(e) => e.target.files?.[0] && void uploadSlot(i, e.target.files[0])} />
                     </label>
-                    <span className="mono" style={{ fontSize: 11, fontWeight: 500, color: "#5e6678", textAlign: "center" }}>
+                    <span className="mono" style={{ fontSize: 11, fontWeight: 500, color: "#7d869a", textAlign: "center" }}>
                       {slotLabel(s)}
                     </span>
                   </div>

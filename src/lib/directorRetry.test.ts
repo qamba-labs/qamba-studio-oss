@@ -222,8 +222,13 @@ test("a revert of the last exchange hands the message back to the composer", () 
     "nothing puts a reverted turn back in the composer");
   assert.match(dock, /setAttachments\(turn\.attachments as ChatAttachment\[\]\)/,
     "the pictures come back too, or the turn cannot be sent again as it was");
-  assert.match(dock, /isLast: m\.id === lastId/,
+  // COSTU-47: Revert sits under the USER's message; which reply it reverts,
+  // and whether that reply is the last thing said, is decided by
+  // `turnActions` (tested in directorTurns.test.ts) and passed through here.
+  assert.match(dock, /isLast: turn\.isLast/,
     "the conversation is only taken back when the reply IS the last thing said");
+  assert.match(dock, /messageId: turn\.lastReplyId!/,
+    "a revert must walk back from the turn's own newest reply");
   // …and the writes go back BEFORE the transcript does: a revert that cleared
   // the conversation and then failed would leave no record of what was done.
   const dlg = read("../components/modals/RevertTurnDialog.tsx");

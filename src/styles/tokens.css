@@ -26,7 +26,10 @@
   --elev: #141a26;
   --hi: #eaeef6;
   --mid: #9aa4b6;
-  --low: #5e6678;
+  /* Tertiary text: 5.0:1 on --surface, 4.8:1 on --elev. It was #5e6678
+     (3.2:1), which failed AA for every caption, timecode and hint that used
+     it — the most-used text colour in the app after --hi. */
+  --low: #7d869a;
   --line: rgba(255, 255, 255, 0.07);
   --line2: #222a39;
   --blue: #5aa2ff;
@@ -59,12 +62,77 @@
 :root {
   --body-dim: #c8cfdb;
   --text-soft: #dfe4ec;
-  --st-planned: #5b6478;
+  /* Readable as text as well as a dot: status chips print the word in it. */
+  --st-planned: #7d869a;
   --st-queued: #8b93a7;
   --st-generating: #e8c268;
   --st-generated: #6fd08c;
   --st-failed: #e46e6e;
   --st-stale: #c98fe8;
+}
+
+/* UI redesign (hive/ui-redesign/design-contract.md): motion, spacing and
+   radius tokens. Motion: strong ease-out for enter/exit, short durations,
+   transform/opacity only. Spacing: the gap BETWEEN groups is always well over
+   the gap inside one, which is what lets a dense panel read as calm. */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-fast: 120ms;
+  --dur-med: 200ms;
+  --gap-item: 6px;
+  --gap-group: 16px;
+  --radius-ctl: 7px;
+  --radius-card: 10px;
+  --focus-ring: 2px solid var(--blue);
+}
+
+/* UI craft pass (2026-09-27). One type scale, one space scale, the control
+   boundary and the accent's "ink" colour — so a surface is built from these
+   rather than from the 22 font sizes and dozens of literal greys the app had
+   accumulated. Existing rules are migrated onto them surface by surface.
+
+   Type: a ~1.125 step for a dense working tool; body (13–14px) to page title
+   (28px) is the ≥2× range hierarchy needs. Nothing renders below 10.5px —
+   8–9.5px captions were unreadable at laptop distance. */
+:root {
+  --fs-label: 10.5px;   /* tracked caps section labels only */
+  --fs-2xs: 11px;       /* meta rows, timecodes, counts */
+  --fs-xs: 12px;        /* secondary text inside panels */
+  --fs-sm: 13px;        /* panel body, controls */
+  --fs-md: 14px;        /* reading text */
+  --fs-lg: 16px;        /* card and dialog titles */
+  --fs-xl: 20px;        /* section heads */
+  --fs-2xl: 28px;       /* page titles */
+  --lh-tight: 1.15;
+  --lh-snug: 1.35;
+  --lh-body: 1.55;
+  --tracking-caps: 0.12em;
+
+  /* Space: 4px base. Group gap always ≥ 2× item gap. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s12: 48px;
+
+  /* Radii, concentric: child ≤ parent − padding. */
+  --r-xs: 6px; --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px;
+
+  /* Surfaces, tonal (dark themes signal elevation by lightness, not shadow). */
+  --surface-2: #1a2030;           /* a card inside a panel */
+  --hover: rgba(255, 255, 255, 0.045);
+  --press: rgba(255, 255, 255, 0.08);
+
+  /* The edge of a control whose border is its only outline (inputs, selects):
+     3.4:1 on --surface, 3.3:1 on --elev, 3.0:1 on --surface-2 (WCAG 1.4.11).
+     Hairlines (--line) stay for decoration and dividers. */
+  --line-ctl: #626b80;
+
+  /* Text on the filled accent (7.2:1; 8.6:1 on hover). */
+  --on-blue: #051224;
+  --blue-hover: #74b3ff;
+
+  --dur-press: 140ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-med: 80ms; }
 }
 
 /* Boot fallback (main.tsx's Suspense): shown before ANY route chunk or its
@@ -73,7 +141,7 @@
    bare dark window until the whole Workspace chunk parsed. */
 .boot-load {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-  gap: 10px; background: #07090e; color: #5e6678;
+  gap: 10px; background: #07090e; color: #7d869a;
   font: 500 13px/1 "Space Grotesk", system-ui, sans-serif;
 }
 .boot-load i {
@@ -118,6 +186,6 @@
 .crash-go { border: 1px solid #5aa2ff; background: rgba(90, 162, 255, 0.13); color: #eaeef6; }
 .crash-go:hover { background: rgba(90, 162, 255, 0.22); }
 .crash-alt { border: 1px solid #222a39; background: transparent; color: #9aa4b6; }
-.crash-alt:hover { color: #eaeef6; border-color: #5e6678; }
-.crash-id { margin: 14px 0 0; font-size: 11px; color: #5e6678; }
+.crash-alt:hover { color: #eaeef6; border-color: #7d869a; }
+.crash-id { margin: 14px 0 0; font-size: 11px; color: #7d869a; }
 .crash-id code { font-family: "JetBrains Mono", ui-monospace, monospace; color: #9aa4b6; }

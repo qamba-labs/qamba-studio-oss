@@ -124,10 +124,12 @@ def test_a_bodiless_speaker_gets_their_own_speaker_id():
                       ["Osei Kofi"],
                       [{"speaker": "Mara Vale", "line": "The mainspring is cracked.",
                         "offscreen": True}])],
-                cast=[CAST[1]])  # Osei is S1; Mara is not present
+                cast=[CAST[1]])  # Mara is not present, and speaks first
     d = out["description"]
-    assert "(S2)" in d
-    assert f"(S1) {VO.split(' ', 1)[0]}" not in d   # her line is not labelled S1
+    # her voice is the first heard, so it is S1 (FMT 24: speaker order), and
+    # it is HER OWN label — Osei, who never speaks, does not share it
+    assert f"Mara Vale (S1) {VO}" in d
+    assert d.count("(S1)") == 1
 
 
 def test_an_offscreen_only_speaker_does_not_block_the_cast_close():

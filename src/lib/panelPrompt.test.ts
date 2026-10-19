@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
-  cap, clean, finalizeSpec, panelPrompt, panelProse, shotFraming, PROSE_FAMILIES,
+  cap, clean, finalizeSpec, panelPrompt, panelProse, shotFraming, stillAction, PROSE_FAMILIES,
 } from "./panelPrompt.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -94,6 +94,29 @@ test("LONGEST framing key wins, not the first in the table", () => {
 test("a camera line naming nothing yields no framing rather than a guess", () => {
   assert.deepEqual(shotFraming("the camera does something new"), ["", ""]);
   assert.deepEqual(shotFraming(null), ["", ""]);
+});
+
+test("stillAction leaves an action that names no motion effect exactly as written", () => {
+  // Byte-for-byte: every panel planned before the strip existed composes as
+  // it did, which is what keeps the rest of the golden unchanged.
+  for (const t of ["A blurry figure waits behind Rei in the rain.",
+                   "The camera holds on Rei as the train passes.", ""]) {
+    assert.equal(stillAction(t), t);
+  }
+});
+
+test("stillAction takes out the effect clause and repairs the sentence", () => {
+  // The same cases worker/tests/test_panel_still_effects.py pins on the Python.
+  assert.equal(stillAction("Rei sprints across the roof, motion blur streaking behind her."),
+               "Rei sprints across the roof.");
+  assert.equal(stillAction("The train roars past; the camera shakes. Rei covers her ears."),
+               "The train roars past. Rei covers her ears.");
+  assert.equal(stillAction("Speed lines, a blur of neon, Rei dashes forward."),
+               "A blur of neon, Rei dashes forward.");
+  assert.equal(stillAction("Rei swings the staff with motion-blurred speed"),
+               "Rei swings the staff with speed");
+  assert.equal(stillAction("Rei sprints across the roof, motion blur streaking behind her"),
+               "Rei sprints across the roof");
 });
 
 test("the style article follows the first letter, not the word", () => {

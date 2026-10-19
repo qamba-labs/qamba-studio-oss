@@ -64,6 +64,22 @@ async function openTab(page, label) {
   await page.waitForTimeout(120);
 }
 
+/** The engine's Models tab opens on "Fits this machine"; the assertions that
+ *  are about every family (including the ones that cannot run here) switch to
+ *  "All" first, the way a person looking for them would. */
+async function showAllModels(page) {
+  await page.locator(`[role="radio"]`, { hasText: /^All/ }).first().click();
+  await page.waitForTimeout(120);
+}
+
+/** Get is two clicks now: the first shows what the download will cost (size,
+ *  disk before and after, licence), the second starts it. */
+async function getFirstModel(modal) {
+  await modal.locator("button:not([disabled])", { hasText: /^\s*(Get|Resume)\s*$/ }).first().click();
+  await modal.locator('[role="group"][aria-label^="Download "] button', { hasText: /Download|Resume/ })
+    .last().click();
+}
+
 async function open(page, screen, query) {
   await page.goto(`${BASE}/ui/${screen}?${query}`, { waitUntil: "domcontentloaded" });
   // The banner is the signal that the fake bridge installed at all; without
@@ -166,6 +182,12 @@ async function run() {
     // nobody sees.
     console.log("\n▸ models and add-ons");
     await openTab(page, "Models");
+    // The default view is "fits this machine": everything that cannot run is
+    // one filter away rather than inline. The claims below are about the
+    // whole catalogue, so they read it under "All".
+    check("the default view hides what cannot run here",
+      !/out of reach on this machine/i.test(await modal.innerText()));
+    await showAllModels(page);
     t = await modal.innerText();
     check("a family is offered", /Stable Diffusion 1.5/.test(t));
     check("with its real size", /4\.0 GB|3\.97 GB/.test(t), "no size");
@@ -202,7 +224,7 @@ async function run() {
       await modal.locator("button[disabled]", { hasText: "Start engine" }).count() > 0
       || !/Start engine/.test(t));
 
-    await modal.locator("button:not([disabled])", { hasText: /^\s*Get\s*$/ }).first().click();
+    await getFirstModel(modal);
     // Wait for the note rather than a fixed 700ms: the mock's tick is derived
     // from `stepms` and a slow machine slid the whole download past the sleep,
     // which reported as "the note never appeared".
@@ -228,7 +250,7 @@ async function run() {
     // download unambiguously in flight across the remount.
     await open(page, "engine", "desktop=m3air&engine=installed&stepms=9000");
     await openTab(page, "Models");
-    await modal.locator("button:not([disabled])", { hasText: /^\s*Get\s*$/ }).first().click();
+    await getFirstModel(modal);
     await page.waitForTimeout(600);
     const midText = await modal.innerText();
     check("the download is genuinely in flight before the remount",
@@ -281,7 +303,7 @@ async function run() {
     // correctly dead.
     await open(page, "engine", "desktop=m3air&engine=installed&stepms=120");
     await openTab(page, "Models");
-    await modal.locator("button:not([disabled])", { hasText: /^\s*Get\s*$/ }).first().click();
+    await getFirstModel(modal);
     await page.waitForFunction(
       () => /installed/.test(document.querySelector(".ws-modal")?.textContent ?? ""),
       null, { timeout: 40000 });
@@ -564,10 +586,19 @@ async function run() {
       // SCOPED TO THE LIST, not to the tab. "Nano Banana" also appears in the
       // Google CARD's own blurb, which is present whether or not there is a
       // Google key — a whole-tab match tests the copy, not the filtering.
+      //
+      // fal's half of the list is its VIDEO row. It used to be Seedream, fal's
+      // only image model — until `BETA_HELD_ROWS` held both Seedream rows back
+      // from EVERY account, the owner included. The harness still primes
+      // `seedream-5-pro` (HOSTED_FIXTURE in components/harness/harnessCatalog.ts)
+      // and there is a fal key here, so its absence below is the hold and
+      // nothing else.
       const picker = k.split("In your pickers")[1] ?? "";
       check("the model list is exactly what those two keys unlock",
-        /GPT Image 2/.test(picker) && /Seedream/.test(picker) && !/Nano Banana/.test(picker),
+        /GPT Image 2/.test(picker) && /MiniMax H3 via fal/.test(picker) && !/Nano Banana/.test(picker),
         `list was: ${picker.replace(/\s+/g, " ").slice(0, 160)}`);
+      check("…minus the rows the beta holds from every account, the owner's included",
+        !/Seedream/.test(picker), `list was: ${picker.replace(/\s+/g, " ").slice(0, 160)}`);
       check("a keyed provider offers Check and Remove; an unkeyed one does not",
         (k.match(/Check/g) ?? []).length === 2, `${(k.match(/Check/g) ?? []).length} Check buttons`);
       check("fal — the only provider with no fixed list — can be given models",
@@ -849,6 +880,95 @@ async function run() {
     // ONCE on a heading rather than on all seven rows, and a card is refused
     // by ITS OWN plane — which is what a project living on this disk broke,
     // taking the download button off the one section that could fix it.
+    // THE RENDER-TIME CARD MAY ONLY CLAIM WHAT ITS HISTORY SUPPORTS. It was
+    // hidden while every number in it was a constant; what matters now is
+    // that a card with no history says "calibrating", a desktop with no local
+    // renders shows no number or clock at all, and a learned one carries its
+    // range beside the number.
+    console.log("\n▸ wizard · render time");
+    {
+      await page.goto(`${BASE}/ui/eta?desktop=m3air`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("[data-eta]", { timeout: 15000 });
+      const card = (name) => page.locator(`[data-case="${name}"]`);
+      check("a learned estimate shows its range and a completion clock",
+        /usually/.test(await card("learned (high)").innerText())
+        && /done around/.test(await card("learned (high)").innerText()));
+      check("no history is labelled calibrating, not presented as measured",
+        /calibrating/.test(await card("no history (prior)").innerText()));
+      const desk = await card("desktop, first render").innerText();
+      check("a machine that has not rendered the model gives no number and no clock",
+        /calibrating/.test(desk) && !/~\d/.test(desk) && !/done around/.test(desk), desk);
+      await shot(page, "29-render-time");
+    }
+
+    // A MEASURED "does not fit" refuses and keeps its way out; a render that
+    // only streams weights — the ordinary case on a laptop — says nothing.
+    console.log("\n▸ composer · memory preflight");
+    {
+      await page.goto(`${BASE}/ui/preflight?desktop=m3air`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("[data-verdict]", { timeout: 15000 });
+      const over = page.locator('[data-machine="RTX 4070 Ti"][data-verdict="over"]').first();
+      check("a measured refusal names the length that fits and offers to try anyway",
+        /fit here/.test(await over.innerText()) && await over.locator(".gd-hint-act").count() === 1);
+      const stream = page.locator('[data-machine="RTX 4090"][data-verdict="stream"]').first();
+      check("a render that only streams weights keeps the ordinary hint",
+        /⌘↵ to queue/.test(await stream.innerText()));
+      await over.locator(".gd-hint-act").click();
+      check("try anyway clears the refusal's button",
+        await over.locator(".gd-hint-act").count() === 0);
+      await shot(page, "29b-memory-preflight");
+    }
+
+    // A local render that ran out of memory says which kind, on evidence only,
+    // and offers renders that would fit HERE — and nothing under an ordinary
+    // failure.
+    console.log("\n▸ queue · out-of-memory remedies");
+    {
+      await page.goto(`${BASE}/ui/oom?desktop=rtx4090`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("[data-oom]", { timeout: 15000 });
+      const card = (name) => page.locator(`[data-case="${name}"]`);
+      check("an ordinary failure gets no memory panel",
+        await card("an ordinary failure").locator(".ws-oom").count() === 0);
+      const vram = await card("graphics memory").innerText();
+      check("a graphics OOM offers a shorter and a smaller render that fit",
+        /Retry at \d+\.\ds/.test(vram) && /Retry at \d+×\d+/.test(vram), vram);
+      const ram = await card("system memory").innerText();
+      check("a system-memory OOM is not offered a smaller render",
+        !/Retry at \d/.test(ram) && /Close other apps/.test(ram), ram);
+      check("a graphics OOM can reserve more of the card at the next start",
+        /Reserve 1GB more/.test(vram), vram);
+      await shot(page, "29c-oom-remedies");
+    }
+
+    // The engine's memory flags follow a revisioned rule for the machine, and
+    // a changed flag says it waits for the NEXT start — then stops saying so
+    // once the engine has been restarted with it (the card re-reads after the
+    // restart; its `running` prop never changes across one).
+    console.log("\n▸ engine · memory flags");
+    {
+      const notice = () => page.evaluate(() =>
+        /apply at the next start/.test(document.querySelector("[data-launch]")?.textContent ?? ""));
+      await page.goto(`${BASE}/ui/engine?desktop=rtx4070ti&engine=running`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("[data-launch]", { timeout: 15000 });
+      const card = page.locator("[data-launch]");
+      const args = await card.locator("[data-args]").innerText();
+      check("Auto keeps 1GB of a discrete Windows card back", /--reserve-vram 1\b/.test(args), args);
+      await card.locator('label:has-text("Auto") input').uncheck();
+      await card.locator("select").selectOption("4");
+      await page.waitForFunction(() => /apply at the next start/
+        .test(document.querySelector("[data-launch]")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+      check("a changed flag says it applies at the next start", await notice());
+      await shot(page, "29d-engine-memory");
+      await card.locator('button:has-text("Restart engine")').click();
+      await page.waitForFunction(() => !/apply at the next start/
+        .test(document.querySelector("[data-launch]")?.textContent ?? ""), null, { timeout: 8000 }).catch(() => {});
+      check("a restart clears the notice", !(await notice()));
+      await page.goto(`${BASE}/ui/engine?desktop=m3air&engine=running`, { waitUntil: "domcontentloaded" });
+      await page.waitForSelector("[data-launch] [data-args]", { timeout: 15000 });
+      const mac = await page.locator("[data-launch] [data-args]").innerText();
+      check("unified memory keeps the OS's 40% back", /--reserve-vram 6\.4/.test(mac), mac);
+    }
+
     console.log("\n▸ wizard · model pickers");
     {
       await open(page, "wizmodels", "desktop=m3air&case=nothing%20downloaded");
@@ -1103,6 +1223,42 @@ async function run() {
         [...document.querySelectorAll(".ws-scrim")]
           .some((e) => getComputedStyle(e).zIndex === "150")));
       await shot(page, "33b-nested-new-entry");
+    }
+
+    // ── the LoRA stack editor: the author's range, the split pass's tail, and
+    // who adds a trigger. Offline — fixtures, and it queues nothing.
+    console.log("\n▸ lora stack");
+    await open(page, "lorastack", "desktop=m3air");
+    {
+      const geo = await page.evaluate(() => {
+        const hub = document.querySelector('[data-demo="hub"] .ws-lorarow');
+        const ib = hub?.querySelector("input")?.getBoundingClientRect();
+        const bb = hub?.querySelector(".band")?.getBoundingClientRect();
+        return {
+          band: !!bb, inside: !!(ib && bb && bb.left >= ib.left && bb.right <= ib.right && bb.width > 4),
+          // 0.4–0.8 on a 0.1–2 track sits in the left half
+          leftHalf: !!(ib && bb && bb.right < ib.left + ib.width / 2),
+          out: hub?.querySelector(".v")?.classList.contains("out") ?? false,
+          tails: document.querySelectorAll('[data-demo="studio"] .ws-loratail').length,
+          hubTails: document.querySelectorAll('[data-demo="hub"] .ws-loratail').length,
+          text: document.body.innerText,
+        };
+      });
+      check("the author's range is drawn under the slider, where its numbers are",
+        geo.band && geo.inside && geo.leftHalf, JSON.stringify(geo).slice(0, 120));
+      check("a strength outside the author's range says so", geo.out);
+      check("the tail sliders appear only when the render splits", geo.tails === 2 && geo.hubTails === 0,
+        `${geo.tails}/${geo.hubTails}`);
+      check("the trigger note says the studio places a catalogued one",
+        /camera motion — added to the prompt for you/.test(geo.text));
+      check("…and that nothing places a downloaded LoRA's",
+        /Say "hubstyle" in your prompt/.test(geo.text) && /nothing adds it for you/.test(geo.text));
+      await shot(page, "07c-lora-stack");
+      // "auto" puts a picked tail back on the recipe: 0.65 × the strength above
+      await page.locator('[data-demo="studio"] .ws-loratail button', { hasText: "auto" }).first().click();
+      await page.waitForTimeout(150);
+      const back = await page.locator('[data-demo="studio"] .ws-loratail .v').first().innerText();
+      check("auto returns a tail to the recipe", back.trim() === "0.65", back);
     }
 
     console.log("\n▸ civitai hub");
@@ -1567,8 +1723,98 @@ async function run() {
       }
     }
 
+    // ── the hub's filters, and what this machine already has from it. The
+    // filter checks read the REQUEST the hub sends, which exists whether or not
+    // Civitai answers it, so none of this depends on the network.
+    console.log("\n▸ civitai hub · filters and downloads");
+    {
+      const sent = [];
+      // `+` is a space in a query string and decodeURIComponent leaves it alone
+      const onReq = (r) => {
+        if (r.url().includes("civitai.com/api/v1/models?")) {
+          sent.push(decodeURIComponent(r.url().replace(/\+/g, " ")));
+        }
+      };
+      page.on("request", onReq);
+      await page.evaluate(() => {
+        localStorage.removeItem("qamba.hub.filters");
+        localStorage.setItem("qamba.local.loras", JSON.stringify({
+          "ace_table.safetensors": { filename: "ace_table.safetensors", family: "minimax-h3",
+            name: "Ace", words: ["aceword", "second word"], range: { min: 0.4, max: 0.8 },
+            guide: { author: "Use it at 0.6.", stray: ["aceword1"] }, source: "civitai/1" },
+          "gone.safetensors": { filename: "gone.safetensors", family: "sdxl", name: "Gone" },
+        }));
+      });
+      await open(page, "civitai", "desktop=m3air&engine=running&loras=ace_table.safetensors");
+      await page.waitForTimeout(1200);
+      const chipTexts = await page.evaluate(() =>
+        [...document.querySelectorAll(".cv-filters button")].map((b) => (b.innerText || "").trim()));
+      check("the filter row offers Any model, then families",
+        chipTexts[0] === "Any model" && chipTexts.length > 5, JSON.stringify(chipTexts.slice(0, 4)));
+      // m3air's default mock checkpoint is SD 1.5, so that family is installed
+      check("…installed families first, marked",
+        /●\s*Stable Diffusion 1\.5/.test(chipTexts[1] ?? ""), chipTexts[1]);
+
+      sent.length = 0;
+      await page.locator(".cv-filters button", { hasText: "Stable Diffusion 1.5" }).click();
+      await page.waitForTimeout(600);
+      // Civitai's baseModels filter is case-sensitive: a lower-cased tag
+      // filters to nothing, silently.
+      check("a family chip sends its tags in the API's own casing",
+        sent.some((u) => u.includes("baseModels=SD 1.5") && u.includes("baseModels=SD 1.5 LCM")),
+        sent.at(-1) ?? "no request");
+
+      await page.selectOption('.cv-filters select[aria-label="Sort"]', "Newest");
+      check("Newest has no window to narrow",
+        await page.locator('.cv-filters select[aria-label="Counted over"]').isDisabled());
+      await page.selectOption('.cv-filters select[aria-label="Sort"]', "Highest Rated");
+      sent.length = 0;
+      await page.selectOption('.cv-filters select[aria-label="Counted over"]', "Month");
+      await page.waitForTimeout(600);
+      check("a ranked sort sends its window",
+        sent.some((u) => u.includes("sort=Highest Rated") && u.includes("period=Month")),
+        sent.at(-1) ?? "no request");
+      await shot(page, "09b-civitai-filters");
+
+      await page.locator(".ws-modal button", { hasText: "Downloaded LoRAs" }).click();
+      await page.waitForTimeout(900);
+      t = await page.locator(".ws-modal").innerText();
+      check("the Downloaded tab lists each hub LoRA with where it stands",
+        /Ace/.test(t) && /Gone/.test(t) && /not on disk/.test(t), t.slice(0, 160));
+      check("…with every trained word, the author's range and the stray token",
+        /"aceword", "second word"/.test(t) && /0\.4–0\.8/.test(t) && /"aceword1"/.test(t));
+      check("…and the author's own words, quoted", /The author: “Use it at 0\.6\.”/.test(t));
+      await shot(page, "09c-civitai-downloaded");
+      await page.locator(".ws-card", { hasText: "Gone" }).getByRole("button", { name: /Forget/ }).click();
+      await page.waitForTimeout(300);
+      t = await page.locator(".ws-modal").innerText();
+      check("Forget takes a row out", !/gone\.safetensors/.test(t));
+
+      page.off("request", onReq);
+      await page.evaluate(() => {
+        localStorage.removeItem("qamba.hub.filters");
+        localStorage.removeItem("qamba.local.loras");
+      });
+    }
+
     console.log("\n▸ workflow repair");
+    // THE CLOUD'S INVENTORY IS A LIVE OBJECT, so it is ROUTED here, never read.
+    // With no engine on this machine the panel falls through to what the
+    // render pod last published (`podEngine` — engine/<tier>/object_info.json
+    // on the CDN), and whether that exists, and how fast its ~1MB arrives, is a
+    // fact about the pod's last boot rather than about this screen. This
+    // section was written while it was a 404. Once the pod published, the same
+    // page diagnosed against the cloud and every "no engine" assertion failed —
+    // or, read before the fetch landed, sat on "Reading the graph…". Both
+    // states are real, so both are pinned below, each with the network fixed.
+    const POD_INVENTORY = "**/engine/*/object_info.json";
+    const repairSettled = () => page.waitForFunction(
+      () => /Checked against|No engine answered/.test(
+        document.querySelector(".ws-card")?.textContent ?? ""),
+      null, { timeout: 20000 });
+    await page.route(POD_INVENTORY, (r) => r.fulfill({ status: 404, body: "" }));
     await open(page, "repair", "desktop=m3air&engine=absent");
+    await repairSettled();
     const rep = await page.locator(".ws-card").first().innerText();
     // The engine's own answer and a model's opinion must not read alike — if
     // they did, a user would either distrust the exact ones or over-trust the
@@ -1594,6 +1840,46 @@ async function run() {
       /No engine answered/.test(rep) && /studio cloud/.test(rep), rep.slice(-200));
     check("…and does not offer a node swap it could not validate",
       !/Ask AI/.test(rep));
+    await shot(page, "14b-repair-no-engine");
+
+    // …and the other state: the pod HAS published. A fixture rather than the
+    // live object, for the same reason — what is under test is what the panel
+    // does WITH an inventory, not which one the pod wrote last. The shape is
+    // `worker/engine_manifest.py`'s: the graph's own classes, SaveImage's real
+    // schema (so the preview swap is checked rather than guessed), stock
+    // classes to clear `parseManifest`'s 50-class floor — and the custom node
+    // deliberately absent, which is the one fault a model can help with.
+    const inventory = {
+      format: 1, tier: "aws", at: "2026-09-01T12:00:00Z",
+      nodes: Object.fromEntries([
+        ["UnetLoaderGGUF", {}], ["CLIPTextEncode", {}], ["PreviewImage", {}],
+        ["SaveImage", { input: { required: {
+          images: ["IMAGE"], filename_prefix: ["STRING", { default: "ComfyUI" }] } } }],
+        ...Array.from({ length: 60 }, (_, i) => [`StockNode${i}`, {}]),
+      ]),
+    };
+    await page.unroute(POD_INVENTORY);
+    await page.route(POD_INVENTORY, (r) => r.fulfill({
+      status: 200, contentType: "application/json", body: JSON.stringify(inventory) }));
+    await open(page, "repair", "desktop=m3air&engine=absent");
+    await repairSettled();
+    const cloud = await page.locator(".ws-card").first().innerText();
+    check("with the cloud's inventory it names the machine that answered, and when",
+      /Checked against the studio cloud \(aws\), as it reported on 2026-09-01/.test(cloud),
+      cloud.slice(-160));
+    // With the schema in hand the preview swap is the engine's answer too — it
+    // fills `filename_prefix` from SaveImage's own default — so it is ticked
+    // beside the file swap, and Apply counts both.
+    const cloudTicks = await page.evaluate(() =>
+      [...document.querySelectorAll(".ws-card input[type=checkbox]")].map((b) => b.checked));
+    check("…the preview swap becomes exact, because the schema was consulted",
+      /Turn #9 into a SaveImage\s+exact/.test(cloud) && /filename_prefix/.test(cloud)
+        && cloudTicks.filter(Boolean).length === 2 && /Apply 2/.test(cloud),
+      `${JSON.stringify(cloudTicks)} · ${cloud.replace(/\s+/g, " ").slice(0, 200)}`);
+    check("…and a node swap is offered, because there is an engine to validate it against",
+      /Ask AI about 1 unknown node/.test(cloud), cloud.slice(-160));
+    await page.unroute(POD_INVENTORY);
+    await shot(page, "14c-repair-cloud");
 
     // ── the workflow inspector's tier
     //
@@ -2104,7 +2390,9 @@ async function run() {
     // settings that happen to agree.
     check("each override is listed once, not once per table",
       (jpCompiled.match(/minimax-h3/g) || []).length === 1, jpCompiled);
-    await page.getByRole("button", { name: "Close" }).click();
+    // The FOOTER's Close: the shell's header close is a named button too now
+    // (aria-label "Close"), so a page-wide role lookup matches both.
+    await page.locator(".ws-modal-foot").getByRole("button", { name: "Close" }).click();
     await page.waitForTimeout(200);
 
     // ---- the take assembly viewer ---------------------------------------

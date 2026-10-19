@@ -3,16 +3,19 @@
 // panel, choose one, use it as the start frame), time + camera +
 // split/rewrite/delete, action, dialogue and sfx. Right — the scene's
 // storyboard, key still, environment, cast, look, blocks & chain. Edits
-// write through saveScene/saveBeat; "Save & recompile" marks the scene's
-// blocks stale (the compiler re-runs at the next generation — money
-// is never spent silently).
-import React, { useMemo, useRef, useState } from "react";
+// write through saveScene/saveBeat as they happen, and every one that changes
+// what renders marks the scene's rendered blocks stale (`markStale`) — the
+// compiler re-runs at the next retake, and money is never spent silently.
+// "Done" only closes: there is nothing left to save by then.
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, Camera, Check, ChevronLeft, ChevronRight, GripVertical, Image as ImageIcon,
+  AlertTriangle, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, GripVertical, Image as ImageIcon,
   Images, Layers, LayoutGrid, LayoutList, Lock, Loader2, Plus, RefreshCw, Scissors, Sparkles,
-  Trash2, Wand2, X, Swords, Cpu,
+  Trash2, Wand2, X, Swords,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
+import QuoteSlot from "../ui/QuoteSlot";
+import "../../styles/redesign.css";
 import Dropdown from "../ui/Dropdown";
 import CameraPicker, { cameraChips, parseCamera } from "./CameraPicker";
 import DeleteSceneDialog from "./DeleteSceneDialog";
@@ -27,8 +30,14 @@ import {
   combatByModelKey, fightPatch, sceneFightState, type FightBlock,
 } from "../../lib/sceneFight";
 import {
-  modelNameByKey, modelPatch, sceneModelState, type ModelBlock,
+  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, MODEL_OF, modelNameByKey, modelPatch,
+  sceneModelState, type ModelBlock,
 } from "../../lib/blockModel";
+import TieredModelMenu from "../ui/TieredModelMenu";
+import { useMarkedCatalog } from "../../hooks/useSheetModels";
+import { isDesktop } from "../../lib/desktop";
+import { isLocalProject } from "../../lib/localPlane";
+import { desktopRenderModels, type DesktopRenderModel } from "../../lib/desktopPlanner";
 import {
   modelKeyOf, resolveDefaults, styleTextFor, withStyle, type LoraPick, type ProjectSettings,
 } from "../../lib/projectSettings";
@@ -88,7 +97,7 @@ function CameraTrigger({ beat, onOpen }: { beat: Beat; onOpen: () => void }) {
           </span>
         )}
         <span style={{ fontSize: chips.length ? 11.5 : 12.5, fontWeight: chips.length ? 500 : 600,
-                       color: chips.length ? "#5e6678" : "#8fc2ff", lineHeight: 1.5 }}>
+                       color: chips.length ? "#7d869a" : "#8fc2ff", lineHeight: 1.5 }}>
           {beat.camera || "pick a camera"}
         </span>
       </span>
@@ -170,7 +179,7 @@ function BeatTakes({ block, beatCount, takes, assets, sceneId, onChanged, traili
            e.preventDefault(); setDropping(false);
            void handleUpload(e.dataTransfer.files);
          }}>
-      <span className="ws-mlabel" style={{ fontSize: 10, flexShrink: 0 }}
+      <span className="ws-mlabel" style={{ fontSize: 10.5, flexShrink: 0 }}
             title={`block ${blockRef(block.idx)}${beatCount > 1 ? ` · covers ${beatCount} beats` : ""} — drop a file here to add a take`}>
         takes
       </span>
@@ -255,6 +264,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   const [vmBusy, setVmBusy] = useState(false);
   const [vmNote, setVmNote] = useState<string | null>(null);
   const [armedDelete, setArmedDelete] = useState<string | null>(null);
+  /** Which scene this visit has changed something in (see `markStale`).
+   *  Keyed by id because the header nav swaps scenes under a mounted modal,
+   *  and an edit to S1 says nothing about S2. */
+  const [editedScene, setEditedScene] = useState<string | null>(null);
   // The SCENE delete's dialog, captured by value — see below for why this
   // cannot be `data.scene`.
   const [delScene, setDelScene] =
@@ -281,9 +294,14 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   const [queuingBeatIds, setQueuingBeatIds] = useState<Set<string>>(new Set());
   const dragIdx = useRef<number | null>(null);
 
-  const { data, error: loadError, reload } = useLiveQuery(
+  const { data, error: loadError, loading, reload } = useLiveQuery(
     async () => {
-      const { data: scene } = await supabase.from("scenes").select("*").eq("id", sceneId).single();
+      const { data: scene, error: sceneErr } = await supabase.from("scenes").select("*").eq("id", sceneId).single();
+      // A failed read is an error to SHOW, not a scene that does not exist:
+      // swallowing it resolved the loader to null and left the modal on
+      // "Loading scene…" for good. PGRST116 is `.single()` finding no row —
+      // the scene is gone — which the render below says in its own words.
+      if (sceneErr && sceneErr.code !== "PGRST116") throw new Error(sceneErr.message);
       if (!scene) return null;
       const s = scene as Scene;
       const full = await loadStoryboardFull(s.storyboard_id);
@@ -385,6 +403,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
         ep, bible, refByEntry, refCount, faceByEntry,
         settings: proj.settings, projectStyle: proj.style, pending: proj.pending,
         catalog: proj.catalog.filter((m) => m.kind === "image"),
+        // The video rows, for the scene's video-model picker (the rail).
+        videoCatalog: proj.catalog.filter((m) => m.kind === "video"),
         combat: combatByModelKey(proj.catalog, modelKeyOf),
         // Display names for the VIDEO rows, so the model card can say
         // "MiniMax H3 · Turbo" rather than printing a model_map key at
@@ -419,23 +439,86 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       onDeleted={() => { setDelScene(null); close(); }} />
   );
 
+  // THE VIDEO PICKER'S ROWS, above the early return because they are hooks.
+  // The rows a key of yours re-enables join the catalogue (useMarkedCatalog),
+  // and a project ON THIS COMPUTER asks the desktop model map which of them
+  // this machine can render a block on — its blocks render here, not on the
+  // studio's pod. See blockModel.markBlockRowsHere.
+  const markedVideo = useMarkedCatalog(data?.videoCatalog);
+  const scenePid = data?.ep?.project_id ?? null;
+  const localScene = !!scenePid && isLocalProject(scenePid);
+  const [deskModels, setDeskModels] = useState<DesktopRenderModel[] | null>(null);
+  useEffect(() => {
+    if (!localScene || !isDesktop()) { setDeskModels(null); return; }
+    let alive = true;
+    void desktopRenderModels().then((m) => { if (alive) setDeskModels(m); })
+      .catch(() => { if (alive) setDeskModels(null); });
+    return () => { alive = false; };
+  }, [localScene]);
+  const videoRows = useMemo(
+    () => markBlockRowsHere(markedVideo, localScene ? deskModels : null),
+    [markedVideo, localScene, deskModels]);
+
   // The frame opens on the CLICK, not on the data: this loader is many round
   // trips deep, and returning null here meant pressing "edit scene" did
   // nothing on screen for its whole duration.
   if (!data) {
+    // Three states, and only one of them is "loading". Settled with no row
+    // means the scene is gone (deleted here, in another tab, or by the
+    // director); settled with an error means the read failed. Both used to
+    // render the spinner forever, which reads as a hang with no way out.
+    const gone = !loading && !loadError;
+    if (!gone && !loadError) {
+      return delDialog ?? (
+        <ModalShell width={1200} tall z={94} onClose={close}
+                    icon={<LayoutList size={16} />} title="Scene editor"
+                    loading loadingLabel="Loading scene…" />
+      );
+    }
     return delDialog ?? (
-      <ModalShell width={1200} tall z={94} onClose={close}
+      <ModalShell width={560} z={94} onClose={close}
                   icon={<LayoutList size={16} />} title="Scene editor"
-                  loading loadingLabel="Loading scene…" loadError={loadError} />
+                  footer={<>
+                    <span className="sum" />
+                    <button className="ws-ghost" onClick={close}>Close</button>
+                    {loadError && (
+                      <button className="ws-primary" onClick={reload}>
+                        <RefreshCw size={14} />Try again
+                      </button>
+                    )}
+                  </>}>
+        <div className="se-loadfail" role="alert">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>
+            {loadError
+              ? `Couldn't load this scene — ${String(loadError.message ?? loadError).slice(0, 140)}`
+              : "This scene isn't there any more — it may have been deleted."}
+          </span>
+        </div>
+      </ModalShell>
     );
   }
   const { scene, beats, blocks, allBeats, scenes, ep, bible,
           refByEntry, refCount, faceByEntry,
           settings, projectStyle, catalog, combat, videoNames, pending } = data;
+  /** Every edit here that changes what renders goes through this. It marks the
+   *  scene's rendered blocks stale — the record the director's
+   *  `rerender_stale` reads, the same mark its `update_beat` makes for the
+   *  same edit — and notes that this visit changed something, so the footer
+   *  can say how the change reaches the video.
+   *
+   *  The brief, cast, camera and shot structure always marked; the beat text,
+   *  dialogue and sfx did not, and a second footer button ("Done · mark for
+   *  re-render") existed to catch them. That left two ways out of the editor
+   *  that differed only by a mark nothing on screen shows. Marking at the edit
+   *  makes closing a non-decision. */
+  const markStale = () => {
+    setEditedScene(scene.id);
+    return markSceneBlocksStale(scene.id);
+  };
   const env = bible.find((b) => b.id === scene.environment_id) ?? null;
   const cast = (scene.cast_ids ?? []).map((id) => bible.find((b) => b.id === id)).filter(Boolean) as BibleEntry[];
   const blockFor = (beat: Beat): GenerationBlock | undefined => blocks.find((b) => b.beat_ids.includes(beat.id));
-  const est = (blocks.length * 0.31).toFixed(2);
   /** How much more scene the current blocks can hold before one more is
    *  needed — the pacing question the old "blocks cap at 15s" sentence made
    *  you do in your head. */
@@ -513,17 +596,25 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   const vmodel = sceneModelState(scene, blocks as unknown as ModelBlock[], projModelKey);
   const nameOfKey = (k: string) => videoNames.get(k) ?? k;
 
-  const useProjectModel = async () => {
-    if (vmBusy || !projModelKey) return;
+  /** Re-stamp this scene's blocks onto a checkpoint — the picker's pick, or
+   *  the project default. Both keys move together (blockModel.modelPatch). */
+  const stampModel = async (catalogId: string) => {
+    const key = modelKeyOf(catalogId);
+    if (vmBusy || !key) return;
     setVmBusy(true);
     setVmNote(null);
     try {
-      const patches = modelPatch(
-        scene, blocks as unknown as ModelBlock[], projModelKey, projModelId);
-      const n = await setBlocksParams(patches);
-      setVmNote(n === 0
-        ? "Already on it — nothing to change."
-        : `${n} block${n === 1 ? "" : "s"} moved to ${nameOfKey(projModelKey)}. `
+      const mine = (blocks as unknown as ModelBlock[])
+        .filter((b) => (b.scene_ids ?? []).includes(scene.id));
+      // The receipt counts CHECKPOINT changes. A patch may also just record
+      // the catalog id beside a key that was already right (bookkeeping, see
+      // modelPatch) — reporting that as "moved" would claim a change in what
+      // renders that did not happen.
+      const moving = mine.filter((b) => MODEL_OF(b) !== key).length;
+      await setBlocksParams(modelPatch(scene, mine, key, catalogId));
+      setVmNote(moving === 0
+        ? `Already on ${nameOfKey(key)} — nothing to change.`
+        : `${moving} block${moving === 1 ? "" : "s"} moved to ${nameOfKey(key)}. `
           + "Retake the scene to render on it.");
       reload();
     } catch (e) {
@@ -532,6 +623,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       setVmBusy(false);
     }
   };
+  const vmCurrentId = vmodel.mixed || !vmodel.byKey.length
+    ? null : catalogIdForKey(videoRows, vmodel.byKey[0].key);
 
   const savePalette = (next: string[]) =>
     void saveScene(scene.id, { meta: { ...(scene.meta ?? {}), palette: next } }).then(reload);
@@ -651,7 +744,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       setNote(b.meta?.still_asset_id
         ? "Set as this shot's panel — your own picture still outranks it on screen."
         : "Set as this shot's panel.");
-      void markSceneBlocksStale(scene.id);
+      void markStale();
       reload();
     });
 
@@ -694,7 +787,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       },
     }).then(() => {
       setNote(b.meta?.panel_asset_id ? "Back to the drawn panel." : "Removed.");
-      void markSceneBlocksStale(scene.id);
+      void markStale();
       reload();
     });
 
@@ -721,7 +814,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
           : b.meta?.panel_asset_id
           ? `${what} It outranks the drawn panel, which is kept underneath.`
           : what);
-        void markSceneBlocksStale(scene.id);
+        void markStale();
         reload();
       });
   };
@@ -735,7 +828,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       scene_id: scene.id, idx: b.idx + 1, duration_ms: b.duration_ms - half,
       camera: b.camera, action: `${b.action} — held a moment longer.`, sfx: b.sfx, meta: {},
     });
-    await markSceneBlocksStale(scene.id);
+    await markStale();
     reload();
   };
 
@@ -744,7 +837,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
     await supabase.from("beats").delete().eq("id", b.id);
     const later = beats.filter((x) => x.idx > b.idx).sort((a, c) => a.idx - c.idx);
     for (const x of later) await saveBeat(x.id, { idx: x.idx - 1 } as Partial<Beat>);
-    await markSceneBlocksStale(scene.id);
+    await markStale();
     reload();
   };
 
@@ -776,13 +869,13 @@ export default function SceneEditorModal({ sceneId, onClose }: {
     await saveBeat(a.id, { idx: -1 } as Partial<Beat>);
     await saveBeat(b.id, { idx: a.idx } as Partial<Beat>);
     await saveBeat(a.id, { idx: b.idx } as Partial<Beat>);
-    await markSceneBlocksStale(scene.id);
+    await markStale();
     reload();
   };
 
-  // Blocks the recompile will actually touch: markSceneBlocksStale only moves
-  // rows that already generated, so promising more than that would be a lie.
-  const willRecompile = blocks.filter((b) => b.status === "generated").length;
+  // Blocks with a take on screen: an edit is saved at once but those takes
+  // were rendered before it, so they only change when the block is retaken.
+  const rendered = blocks.filter((b) => !!b.active_take_id).length;
   // Gated on `STALE_UI` (see lib/staleBlocks): while it is off this scene has
   // no `stale` to report, and the two write receipts below stop naming it too.
   const stale = STALE_UI ? blocks.filter((b) => b.status === "stale").length : 0;
@@ -809,23 +902,25 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 modal, and an uncontrolled input keeps whatever it was first
                 given — S2 rendered with S1's title. */}
             <input key={scene.id} className="ws-titleinput" defaultValue={scene.slug ?? ""}
-                   placeholder="Scene title"
+                   placeholder="Scene title" aria-label="Scene title"
                    onBlur={(e) => e.target.value !== (scene.slug ?? "") &&
                      saveScene(scene.id, { slug: e.target.value }).then(reload)} />
             {/* Scene nav: reading the next scene shouldn't cost closing this. */}
             <span className="ws-scenenav">
-              <button title="Previous scene" disabled={sceneAt <= 0} onClick={() => goScene(-1)}>
+              <button title="Previous scene" aria-label="Previous scene" disabled={sceneAt <= 0} onClick={() => goScene(-1)}>
                 <ChevronLeft size={14} />
               </button>
               <span>{sceneAt + 1} / {data.scenes.length}</span>
-              <button title="Next scene" disabled={sceneAt >= data.scenes.length - 1}
+              <button title="Next scene" aria-label="Next scene" disabled={sceneAt >= data.scenes.length - 1}
                       onClick={() => goScene(1)}>
                 <ChevronRight size={14} />
               </button>
             </span>
           </span>
         }
-        context={`${ep?.code ?? ""} · ${fmtT(t0)}–${fmtT(t0 + scene.duration_ms)}s · ${fmtT(scene.duration_ms)}s · ${beats.length} BEATS · ${blocks.length} BLOCKS`.toUpperCase()}
+        // Units stay lowercase and counts agree with their noun: an uppercased
+        // line printed "15.0S" and "1 BLOCKS".
+        context={`${ep?.code ?? ""} · ${fmtT(t0)}–${fmtT(t0 + scene.duration_ms)}s · ${fmtT(scene.duration_ms)}s · ${beats.length} beat${beats.length === 1 ? "" : "s"} · ${blocks.length} block${blocks.length === 1 ? "" : "s"}`}
         headActions={<>
           {stale > 0 && (
             <span className="ws-dirty" title="Edited since they last rendered — retake to pick the changes up">
@@ -833,8 +928,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             </span>
           )}
           <span className="ws-pill mono" style={{ flexShrink: 0, fontSize: 11, padding: "4px 9px",
-                                                  background: `${ST[scene.status] ?? "#5b6478"}1f`,
-                                                  borderColor: `${ST[scene.status] ?? "#5b6478"}52`,
+                                                  background: `${ST[scene.status] ?? "#7d869a"}1f`,
+                                                  borderColor: `${ST[scene.status] ?? "#7d869a"}52`,
                                                   color: ST[scene.status] ?? "#8b93a7" }}>
             {scene.status}
           </span>
@@ -862,20 +957,22 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             <Trash2 size={14} />Delete scene
           </button>
           <span className="sum">
-            {fmtT(scene.duration_ms)}s · {beats.length} beats · est. <b style={{ color: "#ffb454", fontWeight: 600 }}>${est}</b>
-            {willRecompile > 0 && (
-              <span style={{ color: "#ffb454" }}>
-                {" "}· recompiles {willRecompile} block{willRecompile === 1 ? "" : "s"}
-              </span>
-            )}
+            {fmtT(scene.duration_ms)}s · {beats.length} beat{beats.length === 1 ? "" : "s"}{" "}
+            <QuoteSlot projectId={ep?.project_id ?? ""} scope="scene" id={scene.id} stage="video" />
+            {/* How an edit reaches the video, said where the one way out is.
+                Nothing here renders on its own: a take on screen changes only
+                when its block is retaken. */}
+            {editedScene === scene.id && rendered > 0
+              ? <span className="se-foothint on"> · saved · retake a block to render the change</span>
+              : <span className="se-foothint"> · saves as you go</span>}
             {note && <span style={{ color: "#6fd08c", marginLeft: 10 }}>{note}</span>}
           </span>
-          <button className="ws-ghost" onClick={close}>Cancel</button>
-          <button className="ws-primary glow" onClick={async () => {
-            await markSceneBlocksStale(scene.id);
-            close();
-          }}>
-            <Check size={15} />Save & recompile
+          {/* ONE way out. It used to be two — Close, and "Done · mark for
+              re-render" — that differed only by a stale mark nothing on screen
+              shows; every edit makes that mark itself now (`markStale`). */}
+          <button className="ws-primary glow se-done" onClick={close}
+                  title="Close the editor — every edit is already saved.">
+            <Check size={15} />Done
           </button>
         </>}
       >
@@ -883,7 +980,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             before another block is a gap you can see. Beats are written above
             it; this is what they compile into. */}
         <div className="ws-blockruler">
-          <span className="mono" style={{ fontSize: 9.5, letterSpacing: "0.12em", color: "#5e6678" }}>BLOCKS</span>
+          <span className="mono" style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "#7d869a" }}>BLOCKS</span>
           <div className="segs">
             {blocks.map((b, i) => {
               const acc = BLOCK_ACCENTS[i % BLOCK_ACCENTS.length];
@@ -915,14 +1012,16 @@ export default function SceneEditorModal({ sceneId, onClose }: {
           <span className="cap">cap {fmtT(BLOCK_CAP_MS)}s / block</span>
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 18, padding: "14px 22px 4px" }}>
+        {/* Two columns on a desktop; one scrolling column below 900px, brief
+            first (se-rail takes order -1 there). Classes rather than inline
+            styles so the breakpoint can reach them. */}
+        <div className="se-body">
           {/* ── left: beats ── */}
-          <div className="ns-scroll" style={{ flex: 1, minWidth: 0, overflowY: "auto",
-                                              display: "flex", flexDirection: "column", gap: 12, paddingBottom: 14 }}>
+          <div className="ns-scroll se-beats">
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <span className="ws-mlabel">Beats</span>
               <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-              <span className="mono" style={{ fontSize: 11.5, color: "#5e6678" }}>
+              <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
                 drag to reorder · 2–12s each
               </span>
             </div>
@@ -948,20 +1047,20 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                      onDragStart={() => { dragIdx.current = bi; }}
                      onDragOver={(e) => e.preventDefault()}
                      onDrop={() => { if (dragIdx.current != null) void reorder(dragIdx.current, bi); dragIdx.current = null; }}>
-                  <div style={{ width: 34, flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 7, paddingTop: 2 }}>
+                  <div className="se-gripcol">
                     <span className="ws-griphandle"><GripVertical size={12} /></span>
                     {blk && (
                       // Same accent the ruler gave this block, so "which render
                       // am I editing" is answered by colour in both places.
                       <span className="mono"
                             title={`block ${blockRef(blk.idx)} · ${planBlockStatus(blk.status, !!blk.active_take_id)}`}
-                            style={{ fontSize: 10, fontWeight: 700,
+                            style={{ fontSize: 10.5, fontWeight: 700,
                                      color: BLOCK_ACCENTS[blocks.indexOf(blk) % BLOCK_ACCENTS.length] }}>
                         {blockRef(blk.idx)}
                       </span>
                     )}
                   </div>
-                  <div style={{ width: 132, flexShrink: 0, display: "flex", flexDirection: "column", gap: 7 }}>
+                  <div className="se-thumbcol">
                     <div style={{ position: "relative", aspectRatio: "16/9", borderRadius: 13, overflow: "hidden",
                                   background: "#0b0e14",
                                   border: `1px solid ${isDrawing ? "rgba(143,194,255,.45)" : isQueued ? "rgba(255,180,84,.4)" : "rgba(255,255,255,.08)"}` }}>
@@ -980,7 +1079,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                       alignItems: "center", justifyContent: "center", gap: 4,
                                       background: bstill ? "rgba(11,14,20,0.72)" : "rgba(11,14,20,0.45)", zIndex: 2 }}>
                           <Loader2 size={16} className="ns-spin" style={{ color: isDrawing ? "#8fc2ff" : "#ffb454" }} />
-                          <span className="mono" style={{ fontSize: 9.5, fontWeight: 600,
+                          <span className="mono" style={{ fontSize: 10.5, fontWeight: 600,
                                                           color: isDrawing ? "#8fc2ff" : "#ffb454",
                                                           background: isDrawing ? "rgba(14,28,54,0.9)" : "rgba(44,28,12,0.9)",
                                                           padding: "1px 5px", borderRadius: 4,
@@ -996,7 +1095,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       <span className="mono ws-microbadge"
                             style={{
                               color: bPending ? (isDrawing ? "#8fc2ff" : "#ffb454")
-                                : bstill ? (isPanel ? "#8fc2ff" : "#6fd08c") : "#5e6678",
+                                : bstill ? (isPanel ? "#8fc2ff" : "#6fd08c") : "#7d869a",
                               zIndex: 3,
                             }}
                             title={bPending ? (isDrawing ? "Actively rendering this panel on the GPU" : "Waiting in queue to render this panel")
@@ -1121,7 +1220,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                     setNote(id === "start"
                                       ? "Opens the block on this frame — replaces the chain anchor."
                                       : "Used as a look reference — its framing won't be copied.");
-                                    void markSceneBlocksStale(scene.id);
+                                    void markStale();
                                     reload();
                                   })}>
                             {label}
@@ -1130,17 +1229,17 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       })}
                     </div>
                   </div>
-                  <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div className="se-beatmain">
                     <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
                       <span className="mono ws-durchip">{fmtT(b.duration_ms)}s</span>
-                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "#5e6678" }}>
+                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "#7d869a" }}>
                         {fmtT(s0)} → {fmtT(bt)}
                       </span>
                       {/* A beat outside 2–12s isn't wrong, it's a warning: under
                           two seconds barely registers as a shot, and over twelve
                           leaves no room for anything else in its block. */}
                       {(b.duration_ms < 2000 || b.duration_ms > 12000) && (
-                        <span className="ws-pill mono" style={{ fontSize: 9.5, padding: "3px 8px",
+                        <span className="ws-pill mono" style={{ fontSize: 10.5, padding: "3px 8px",
                                 background: "rgba(255,180,84,.1)", borderColor: "rgba(255,180,84,.28)",
                                 color: "#ffb454" }}>
                           {b.duration_ms < 2000 ? "under 2s minimum" : "over 12s"}
@@ -1176,8 +1275,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     <CameraTrigger beat={b} onOpen={() => setCamFor(b)} />
                     <textarea rows={4} className="ws-input ns-scroll" defaultValue={b.action}
                               style={{ fontSize: 13.5, lineHeight: 1.6, borderRadius: 15 }}
+                              aria-label={`Beat ${bi + 1} action`}
                               onBlur={(e) => e.target.value !== b.action &&
-                                saveBeat(b.id, { action: e.target.value }).then(reload)} />
+                                saveBeat(b.id, { action: e.target.value })
+                                  .then(() => { void markStale(); reload(); })} />
                     {asArray<NonNullable<Beat["dialogue"]>[number]>(b.dialogue).map((d, di) => {
                       const speaker = bible.find((x) => x.id === d.speaker_id);
                       return (
@@ -1189,27 +1290,39 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                     const nx = cast[(cur + 1) % cast.length];
                                     const dl = [...(b.dialogue ?? [])];
                                     dl[di] = { ...d, speaker_id: nx.id, speaker: nx.name };
-                                    void saveBeat(b.id, { dialogue: dl }).then(reload);
+                                    void saveBeat(b.id, { dialogue: dl })
+                                      .then(() => { void markStale(); reload(); });
                                   }}>
                             {(speaker?.name ?? d.speaker ?? "?").toUpperCase()}<ChevronRight size={11} />
                           </button>
+                          {/* Both fields saved on EVERY blur, changed or not — so
+                              tabbing through a line was a write, and would now
+                              be a stale mark too. Only a real change is. */}
                           <input className="ws-input" defaultValue={d.line} style={{ flex: 1, minWidth: 0, height: 34, fontStyle: "italic", fontSize: 13.5 }}
+                                 aria-label={`${speaker?.name ?? d.speaker ?? "Speaker"}'s line`}
                                  onBlur={(e) => {
+                                   if (e.target.value === (d.line ?? "")) return;
                                    const dl = [...asArray<NonNullable<Beat["dialogue"]>[number]>(b.dialogue)];
                                    dl[di] = { ...d, line: e.target.value };
-                                   void saveBeat(b.id, { dialogue: dl }).then(reload);
+                                   void saveBeat(b.id, { dialogue: dl })
+                                     .then(() => { void markStale(); reload(); });
                                  }} />
                           <input className="ws-input" defaultValue={d.delivery ?? ""} placeholder="delivery"
+                                 aria-label="Delivery"
                                  style={{ width: 118, flexShrink: 0, height: 34, fontSize: 12, color: "#9aa4b6" }}
                                  onBlur={(e) => {
+                                   if ((e.target.value || undefined) === (d.delivery || undefined)) return;
                                    const dl = [...asArray<NonNullable<Beat["dialogue"]>[number]>(b.dialogue)];
                                    dl[di] = { ...d, delivery: e.target.value || undefined };
-                                   void saveBeat(b.id, { dialogue: dl }).then(reload);
+                                   void saveBeat(b.id, { dialogue: dl })
+                                     .then(() => { void markStale(); reload(); });
                                  }} />
                           <button className="ws-microbtn sq danger" style={{ height: 34, width: 30 }}
+                                  aria-label="Remove this line" title="Remove this line"
                                   onClick={() => {
                                     const dl = asArray<NonNullable<Beat["dialogue"]>[number]>(b.dialogue).filter((_, i) => i !== di);
-                                    void saveBeat(b.id, { dialogue: dl.length ? dl : null }).then(reload);
+                                    void saveBeat(b.id, { dialogue: dl.length ? dl : null })
+                                      .then(() => { void markStale(); reload(); });
                                   }}>
                             <X size={12} />
                           </button>
@@ -1219,9 +1332,11 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     <div style={{ display: "flex", gap: 9, alignItems: "center" }}>
                       <span className="ws-mlabel" style={{ fontSize: 10.5 }}>sfx</span>
                       <input className="ws-input" defaultValue={b.sfx ?? ""} placeholder="none"
+                             aria-label={`Beat ${bi + 1} sound effects`}
                              style={{ flex: 1, minWidth: 0, height: 30, fontSize: 12, color: "#9aa4b6" }}
                              onBlur={(e) => e.target.value !== (b.sfx ?? "") &&
-                               saveBeat(b.id, { sfx: e.target.value || null }).then(reload)} />
+                               saveBeat(b.id, { sfx: e.target.value || null })
+                                 .then(() => { void markStale(); reload(); })} />
                     </div>
                     {blk ? (
                       <BeatTakes
@@ -1235,7 +1350,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       />
                     ) : (
                       <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                        <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>
+                        <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
                           no block yet — planned at launch
                         </span>
                         <span style={{ flex: 1 }} />
@@ -1251,13 +1366,19 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               <Plus size={15} />Add a beat
             </button>
 
+            {/* A second opinion needs something to read: on a scene with no
+                beats it offered to "re-pace these beats against the 0-block
+                plan", and Add a beat above is the only useful next step. */}
+            {beats.length > 0 && (
             <div style={{ display: "flex", gap: 11, padding: 14, borderRadius: 18,
                           background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)" }}>
               <Sparkles size={15} style={{ color: "#c97aff", flexShrink: 0, marginTop: 2 }} />
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 9 }}>
                 <span style={{ fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
                   Want a second pair of eyes? The directing expert can propose an insert or re-pace
-                  these beats against the {blocks.length}-block plan.
+                  these beats{blocks.length
+                    ? ` against the ${blocks.length}-block plan.`
+                    : " before the blocks are planned."}
                 </span>
                 <div style={{ display: "flex", gap: 7 }}>
                   <button style={{ height: 30, padding: "0 12px", borderRadius: 14, border: "1px solid rgba(201,122,255,.45)",
@@ -1269,128 +1390,33 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* ── right rail ── */}
-          <div className="ns-scroll" style={{ flex: "0 0 auto", width: 314, overflowY: "auto",
-                                              display: "flex", flexDirection: "column", gap: 12, paddingBottom: 14 }}>
-            {/* The scene's STORYBOARD, in reading order — the same panels the
-                storyboard page shows and the same ones that stage into the
-                render. This slot used to be the scene's single "key still": a
-                picture composed from the scene's prose that answered no
-                question the beats below don't answer better, while the actual
-                per-shot panels weren't shown here at all. */}
-            <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9, flexShrink: 0 }}>
+          <div className="ns-scroll se-rail">
+            {/* THE BRIEF FIRST (COSTU-56): what this scene is for. The flow
+                reads top to bottom — brief, references, panels + model; the
+                beats on the left say what each shot does, and a block's
+                Retake renders them. Saved on blur like every other field. */}
+            <div className="ws-card sc-brief" style={{ display: "flex", flexDirection: "column", gap: 8, flexShrink: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                <span className="ws-mlabel">Storyboard</span>
+                <span className="ws-mlabel">Scene brief</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10, color: drawn === beats.length && beats.length ? "#6fd08c" : "#5e6678" }}>
-                  {beats.length ? `${drawn} / ${beats.length} shots` : "no shots yet"}
-                </span>
+                <span className="sc-step" aria-hidden="true">1</span>
               </div>
-              <ScenePanelGrid
-                beats={beats}
-                sceneNo={scenes.findIndex((x) => x.id === scene.id) + 1 || 1}
-                assetOf={(id) => (id ? data.stills.get(id) : null)}
-                busy={(b) => pending.get(`b:${b.id}`) ?? (queuingBeatIds.has(b.id) ? { status: "queued" } : null)}
-                onOpen={(b) => setLightbox(scenePanels.findIndex((x) => x.beat.id === b.id))}
-                onFill={(b) => setPickFor(b)}
-              />
-              <button className="ws-microbtn accent" style={{ height: 30 }}
-                      disabled={!beats.length || queuingBeatIds.size > 0}
-                      title="One panel per shot, anchored on this scene's cast and location sheets"
-                      onClick={() => void genScenePanels()}>
-                {queuingBeatIds.size > 0
-                  ? <Loader2 size={12} className="ns-spin" />
-                  : <Sparkles size={12} />}
-                {drawn ? "Re-draw panels" : "Draw storyboard panels"}
-              </button>
-              {/* The panels above are N separate renders and drift apart —
-                  different grade, different place, sometimes a different time
-                  of day — and only TWO of them fit a block's slot budget. This
-                  draws each block's shots as ONE numbered sheet instead: one
-                  picture, one grade, every shot, one slot. It replaces the
-                  panels in the render rather than joining them (two pictures
-                  claiming one shot's composition is a contradiction), which is
-                  why it sits under them and says so. */}
-              <button className="ws-microbtn" style={{ height: 30 }}
-                      disabled={!beats.length || !blocks.length}
-                      title={blocks.length
-                        ? `One numbered contact sheet per block (${blocks.length} here), `
-                          + "staged whole into the render in place of the per-shot panels — "
-                          + "one grade and one location across every shot"
-                        : "this scene has no generation blocks yet"}
-                      onClick={() => void genBlockSheets()}>
-                <LayoutGrid size={12} />
-                {sheeted ? "Re-draw segment storyboards" : "Draw segment storyboards"}
-                {blocks.length > 1 && ` (${blocks.length})`}
-              </button>
+              <textarea key={`brief-${scene.id}`} className="ws-input sc-brieftext" rows={3}
+                        aria-label="Scene brief"
+                        defaultValue={scene.scene_prompt ?? ""}
+                        placeholder="What this scene is for — intent, mood, light."
+                        onBlur={(e) => e.target.value !== (scene.scene_prompt ?? "") &&
+                          saveScene(scene.id, { scene_prompt: e.target.value })
+                            .then(() => { void markStale(); reload(); })} />
             </div>
-
-            {/* The key still is display-only material (a scene card thumbnail,
-                the collapsed storyboard row) — it hasn't ridden into a render
-                since prose-composed stills were demoted for inventing faces.
-                So it keeps its controls and loses the hero slot. */}
-            <div className="ws-card" style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-              <span className="ws-entthumb" style={{ width: 54, height: 32, borderRadius: 9, flexShrink: 0 }}>
-                {still ? <img src={assetUrl(still) ?? undefined} alt=""
-                              title="open in the library viewer" style={{ cursor: "zoom-in" }}
-                              onClick={() => ws.openModal({ kind: "asset", assetId: still.id, fromScene: scene.id })} />
-                  : pending.get(`s:${scene.id}`)
-                  ? <Loader2 size={13} className="ns-spin" style={{ color: "#8fc2ff" }} />
-                  : <ImageIcon size={13} />}
-              </span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="ws-mlabel">Key still</div>
-                <div className="mono" style={{ fontSize: 10, color: "#5e6678", marginTop: 3 }}>
-                  card thumbnail · not a render reference
-                </div>
-              </div>
-              <button className="ws-microbtn" style={{ padding: "0 10px", flexShrink: 0 }}
-                      disabled={!!pending.get(`s:${scene.id}`)}
-                      onClick={() => enqueueJob({
-                        kind: "image_gen", lane: "gpu", priority: 20, project_id: ep?.project_id,
-                        model_id: modelId ?? resolveDefaults(settings).image_model,
-                        payload: {
-                          prompt: withStyle(styleTextFor(settings, projectStyle).text || undefined,
-                                            scene.scene_prompt ?? scene.slug ?? "scene still"),
-                          model_key: modelKeyOf(modelId ?? resolveDefaults(settings).image_model),
-                          width: 1280, height: 720,
-                          ...loraFor(modelId ?? resolveDefaults(settings).image_model),
-                          target: { scene_id: scene.id }, auto_accept: true,
-                          ref_asset_ids: castAnchors(),
-                        },
-                      }).then(() => { setNote("New key still queued"); reload(); })}>
-                <RefreshCw size={11} />New
-              </button>
-            </div>
-
-            <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                <span className="ws-mlabel">Image model</span>
-                <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
-                  {castAnchors().length
-                    ? `${castAnchors().length} anchor${castAnchors().length === 1 ? "" : "s"}`
-                    : "no anchors"}
-                </span>
-              </div>
-              <ImageModelPicker models={catalog} value={modelId ?? resolveDefaults(settings).image_model}
-                                onPick={setModelId} withRefs={castAnchors().length > 0} compact
-                                loras={effLoras} onLoras={setLoras} />
-              {/* With anchors the header already says how many; the note is
-                  only worth a row when it's telling you to go fix something. */}
-              {!castAnchors().length && (
-                <div className="ws-warnline">
-                  <AlertTriangle size={13} />
-                  <p>No cast refs — stills will invent whoever appears in them. Add a face reference in the bible first.</p>
-                </div>
-              )}
-            </div>
-
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 11 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Environment</span>
+                <span className="sc-step" aria-hidden="true">2</span>
                 <span style={{ flex: 1 }} />
                 <Dropdown width={252} align="right"
                   trigger={({ toggle }) => (
@@ -1406,7 +1432,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                 onClick={() => {
                                   close();
                                   void saveScene(scene.id, { environment_id: b.id })
-                                    .then(() => { void markSceneBlocksStale(scene.id); reload(); });
+                                    .then(() => { void markStale(); reload(); });
                                 }}>
                           <EntityThumb asset={refByEntry.get(b.id)} size={22} radius={7} />
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
@@ -1424,7 +1450,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                   onClick={() => {
                                     close();
                                     void saveScene(scene.id, { environment_id: null })
-                                      .then(() => { void markSceneBlocksStale(scene.id); reload(); });
+                                      .then(() => { void markStale(); reload(); });
                                   }}>
                             <X size={13} />Unlink
                           </button>
@@ -1446,7 +1472,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   </div>
                 </div>
               ) : (
-                <div style={{ fontSize: 12.5, color: "#5e6678" }}>
+                <div style={{ fontSize: 12.5, color: "#7d869a" }}>
                   No environment linked — the model invents the place on every block.
                 </div>
               )}
@@ -1456,7 +1482,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Cast</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>identity lines locked</span>
+                <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>identity lines locked</span>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {cast.map((c) => (
@@ -1474,13 +1500,13 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     <button className="ws-microbtn sq danger rm" title="Remove from scene"
                             onClick={() => saveScene(scene.id, {
                               cast_ids: (scene.cast_ids ?? []).filter((id) => id !== c.id),
-                            }).then(() => { void markSceneBlocksStale(scene.id); reload(); })}>
+                            }).then(() => { void markStale(); reload(); })}>
                       <X size={13} />
                     </button>
                   </div>
                 ))}
                 {!cast.length && (
-                  <div style={{ fontSize: 12.5, color: "#5e6678" }}>Nobody in this scene yet.</div>
+                  <div style={{ fontSize: 12.5, color: "#7d869a" }}>Nobody in this scene yet.</div>
                 )}
               </div>
               <Dropdown width={252}
@@ -1500,7 +1526,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                 onClick={() => {
                                   close();
                                   void saveScene(scene.id, { cast_ids: [...(scene.cast_ids ?? []), b.id] })
-                                    .then(() => { void markSceneBlocksStale(scene.id); reload(); });
+                                    .then(() => { void markStale(); reload(); });
                                 }}>
                           <EntityThumb asset={refByEntry.get(b.id)} size={22} radius={7} />
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
@@ -1524,6 +1550,233 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               </Dropdown>
             </div>
 
+            {/* The scene's STORYBOARD, in reading order — the same panels the
+                storyboard page shows and the same ones that stage into the
+                render. This slot used to be the scene's single "key still": a
+                picture composed from the scene's prose that answered no
+                question the beats below don't answer better, while the actual
+                per-shot panels weren't shown here at all. */}
+            <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9, flexShrink: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <span className="ws-mlabel">Storyboard panels</span>
+                <span className="sc-step" aria-hidden="true">3</span>
+                <span style={{ flex: 1 }} />
+                <span className="mono" style={{ fontSize: 10.5, color: drawn === beats.length && beats.length ? "#6fd08c" : "#7d869a" }}>
+                  {beats.length ? `${drawn} / ${beats.length} shots` : "no shots yet"}
+                </span>
+              </div>
+              <ScenePanelGrid
+                beats={beats}
+                sceneNo={scenes.findIndex((x) => x.id === scene.id) + 1 || 1}
+                assetOf={(id) => (id ? data.stills.get(id) : null)}
+                busy={(b) => pending.get(`b:${b.id}`) ?? (queuingBeatIds.has(b.id) ? { status: "queued" } : null)}
+                onOpen={(b) => setLightbox(scenePanels.findIndex((x) => x.beat.id === b.id))}
+                onFill={(b) => setPickFor(b)}
+              />
+              <button className="ws-microbtn accent" style={{ height: 30 }}
+                      disabled={!beats.length || queuingBeatIds.size > 0}
+                      title={beats.length
+                        ? "One panel per shot, anchored on this scene's cast and location sheets"
+                        : "Add a beat first — a panel is drawn for each shot"}
+                      onClick={() => void genScenePanels()}>
+                {queuingBeatIds.size > 0
+                  ? <Loader2 size={12} className="ns-spin" />
+                  : <Sparkles size={12} />}
+                {drawn ? "Re-draw panels" : "Draw storyboard panels"}
+              </button>
+            </div>
+
+            {/* VIDEO MODEL, just above the image model and the same kind of
+                picker: the grouped menu every other model picker uses. What it
+                sets is the BLOCKS' checkpoint, not the project's —
+                `handle_launch_render` copies the wizard's pick onto every block
+                once, at plan time, so an episode cannot switch checkpoints
+                shot to shot, and `_block_model` reads it back off the block on
+                every render, retakes included. So picking here re-stamps this
+                scene's blocks (both keys, blockModel.modelPatch) for their
+                next retake. A row a block cannot render on — a hosted model,
+                a composer recipe — stays listed, greyed, with the reason. */}
+            <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <span className="ws-mlabel">Video model</span>
+                <span style={{ flex: 1 }} />
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                  {vmodel.total
+                    ? `${vmodel.total} block${vmodel.total === 1 ? "" : "s"}`
+                    : "no blocks yet"}
+                </span>
+              </div>
+              {vmodel.total > 0 ? (
+                <Dropdown width={330}
+                  trigger={({ toggle }) => (
+                    <button type="button" className="ws-ghost" onClick={toggle} disabled={vmBusy}
+                            title="The checkpoint this scene's blocks render on at their next retake"
+                            style={{ height: 30, width: "100%", justifyContent: "space-between",
+                                     padding: "0 11px", fontSize: 11.5 }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {vmodel.mixed
+                          ? `${vmodel.byKey.length} models · mixed`
+                          : nameOfKey(vmodel.byKey[0].key)}
+                      </span>
+                      {vmBusy
+                        ? <Loader2 size={12} className="ns-spin" style={{ flex: "none" }} />
+                        : <ChevronDown size={12} style={{ flex: "none" }} />}
+                    </button>
+                  )}>
+                  {(close) => (
+                    <>
+                      <TieredModelMenu models={videoRows} value={vmCurrentId} close={close}
+                                       onPick={(id) => void stampModel(id)}
+                                       refuse={blockRenderRefusal}
+                                       noteFor={(m) => (m.id === projModelId ? "project default" : null)} />
+                      <div className="ws-menu-empty" style={{ fontSize: 10.5 }}>
+                        Sets what this scene's blocks render on at their next retake.
+                      </div>
+                    </>
+                  )}
+                </Dropdown>
+              ) : (
+                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" }}>
+                  Blocks are planned on the project's video model
+                  {projModelKey ? ` — ${nameOfKey(projModelKey)}` : ""}.
+                </span>
+              )}
+
+              {/* Mixed: which block is on what, since the trigger cannot say. */}
+              {vmodel.mixed && (
+                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#9aa4b6" }}>
+                  {vmodel.byKey.map((g) =>
+                    `${nameOfKey(g.key)} (${g.idxs.map((i) => blockRef(i)).join(", ")})`
+                  ).join(" · ")}
+                </span>
+              )}
+
+              {/* The project setting and what renders are two different facts,
+                  and only one of them is on the settings panel — so the drift
+                  is said here, in one line, with the one-click way back. */}
+              {vmodel.drifted && projModelKey && (
+                <div className="se-vmdrift">
+                  <span>
+                    Project default is <b>{nameOfKey(projModelKey)}</b>
+                  </span>
+                  <button type="button" className="ws-microbtn" disabled={vmBusy}
+                          title={`Re-stamp this scene's blocks onto ${nameOfKey(projModelKey)}, `
+                            + "the project's default. They render on it at the next retake."}
+                          onClick={() => void stampModel(projModelId)}>
+                    Use it
+                  </button>
+                </div>
+              )}
+
+              {/* Same rule as the fight toggle: a block spans one location and
+                  may span two scenes, and it renders on one checkpoint for the
+                  whole of itself. */}
+              {vmodel.shared.length > 0 && (
+                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#9aa4b6" }}>
+                  {vmodel.shared.map((x) => blockRef(x.idx)).join(", ")}
+                  {vmodel.shared.length === 1 ? " also covers " : " also cover "}
+                  {[...new Set(vmodel.shared.flatMap((x) => x.otherSceneIds))]
+                    .map((id) => scenes.find((sc) => sc.id === id)?.slug ?? "another scene")
+                    .join(", ")}
+                  {" — a change here renders there too."}
+                </span>
+              )}
+
+              {vmNote && (
+                <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>{vmNote}</span>
+              )}
+            </div>
+
+            <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                <span className="ws-mlabel">Image model</span>
+                <span style={{ flex: 1 }} />
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                  {castAnchors().length
+                    ? `${castAnchors().length} anchor${castAnchors().length === 1 ? "" : "s"}`
+                    : "no anchors"}
+                </span>
+              </div>
+              <ImageModelPicker models={catalog} value={modelId ?? resolveDefaults(settings).image_model}
+                                onPick={setModelId} withRefs={castAnchors().length > 0} compact
+                                loras={effLoras} onLoras={setLoras} />
+              {/* With anchors the header already says how many; the note is
+                  only worth a row when it's telling you to go fix something. */}
+              {!castAnchors().length && (
+                <div className="ws-warnline">
+                  <AlertTriangle size={13} />
+                  <p>No cast refs — stills will invent whoever appears in them. Add a face reference in the bible first.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Less-used storyboard tools, disclosed rather than removed. */}
+            <details className="ps-adv sc-adv">
+              <summary>
+                <span className="ws-mlabel">More storyboard tools</span>
+                <span className="ps-count">{sheeted ? "sheets drawn" : "2 tools"}</span>
+              </summary>
+              <div className="ps-adv-body">
+              {/* The panels above are N separate renders and drift apart —
+                  different grade, different place, sometimes a different time
+                  of day — and only TWO of them fit a block's slot budget. This
+                  draws each block's shots as ONE numbered sheet instead: one
+                  picture, one grade, every shot, one slot. It replaces the
+                  panels in the render rather than joining them (two pictures
+                  claiming one shot's composition is a contradiction), which is
+                  why it sits under them and says so. */}
+              <button className="ws-microbtn" style={{ height: 30 }}
+                      disabled={!beats.length || !blocks.length}
+                      title={blocks.length
+                        ? `One numbered contact sheet per block (${blocks.length} here), `
+                          + "staged whole into the render in place of the per-shot panels — "
+                          + "one grade and one location across every shot"
+                        : "this scene has no generation blocks yet"}
+                      onClick={() => void genBlockSheets()}>
+                <LayoutGrid size={12} />
+                {sheeted ? "Re-draw segment storyboards" : "Draw segment storyboards"}
+                {blocks.length > 1 && ` (${blocks.length})`}
+              </button>
+            {/* The key still is display-only material (a scene card thumbnail,
+                the collapsed storyboard row) — it hasn't ridden into a render
+                since prose-composed stills were demoted for inventing faces.
+                So it keeps its controls and loses the hero slot. */}
+            <div className="ws-card" style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+              <span className="ws-entthumb" style={{ width: 54, height: 32, borderRadius: 9, flexShrink: 0 }}>
+                {still ? <img src={assetUrl(still) ?? undefined} alt=""
+                              title="open in the library viewer" style={{ cursor: "zoom-in" }}
+                              onClick={() => ws.openModal({ kind: "asset", assetId: still.id, fromScene: scene.id })} />
+                  : pending.get(`s:${scene.id}`)
+                  ? <Loader2 size={13} className="ns-spin" style={{ color: "#8fc2ff" }} />
+                  : <ImageIcon size={13} />}
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="ws-mlabel">Key still</div>
+                <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 3 }}>
+                  card thumbnail · not a render reference
+                </div>
+              </div>
+              <button className="ws-microbtn" style={{ padding: "0 10px", flexShrink: 0 }}
+                      disabled={!!pending.get(`s:${scene.id}`)}
+                      onClick={() => enqueueJob({
+                        kind: "image_gen", lane: "gpu", priority: 20, project_id: ep?.project_id,
+                        model_id: modelId ?? resolveDefaults(settings).image_model,
+                        payload: {
+                          prompt: withStyle(styleTextFor(settings, projectStyle).text || undefined,
+                                            scene.scene_prompt ?? scene.slug ?? "scene still"),
+                          model_key: modelKeyOf(modelId ?? resolveDefaults(settings).image_model),
+                          width: 1280, height: 720,
+                          ...loraFor(modelId ?? resolveDefaults(settings).image_model),
+                          target: { scene_id: scene.id }, auto_accept: true,
+                          ref_asset_ids: castAnchors(),
+                        },
+                      }).then(() => { setNote("New key still queued"); reload(); })}>
+                <RefreshCw size={11} />New
+              </button>
+            </div>
+
+              </div>
+            </details>
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               {/* Label inline with the tags: this card is two short rows of
                   content and was spending a third on its own name. */}
@@ -1564,7 +1817,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   <input type="color" defaultValue="#5aa2ff"
                          onChange={(e) => savePalette([...palette, e.target.value])} />
                 </label>
-                <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", marginLeft: 2 }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginLeft: 2 }}>
                   {sceneHasPalette ? "scene palette" : env ? "from environment" : "scene palette"}
                 </span>
               </div>
@@ -1584,12 +1837,12 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             {fight.total > 0 && (
               <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Swords size={13} style={{ color: fight.checked ? "#8fc2ff" : "#5e6678", flexShrink: 0 }} />
+                  <Swords size={13} style={{ color: fight.checked ? "#8fc2ff" : "#7d869a", flexShrink: 0 }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span style={{ display: "block", fontSize: 12.5, color: fight.checked ? "#eaeef6" : "#9aa4b6" }}>
                       Combat adapter
                     </span>
-                    <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                       {(fight.sceneType ?? "untyped") + " scene · "}
                       {fight.mixed ? `${fight.on} of ${fight.total} blocks`
                         : fight.checked ? `all ${fight.total} block${fight.total === 1 ? "" : "s"}`
@@ -1612,7 +1865,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     having been turned off, and it is the only one worth
                     offering to fix. */}
                 {fight.drifted && (
-                  <span className="mono" style={{ fontSize: 10, color: "#e0a23c" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "#e0a23c" }}>
                     {fight.undecided === fight.total && fight.planned
                       ? "This is an action scene and its blocks were never marked — "
                         + "planned before the flag existed, or retyped since."
@@ -1627,7 +1880,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     rule is whole-block — so there is no way to change half of
                     one, only to say which other scene this reaches. */}
                 {fight.shared.length > 0 && (
-                  <span className="mono" style={{ fontSize: 10, color: "#9aa4b6" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "#9aa4b6" }}>
                     {fight.shared.map((x) => blockRef(x.idx)).join(", ")}
                     {fight.shared.length === 1 ? " also covers " : " also cover "}
                     {[...new Set(fight.shared.flatMap((x) => x.otherSceneIds))]
@@ -1639,93 +1892,14 @@ export default function SceneEditorModal({ sceneId, onClose }: {
 
                 {/* And where it cannot reach the render at all. */}
                 {fight.inert.length > 0 && (
-                  <span className="mono" style={{ fontSize: 10, color: "#e0a23c" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "#e0a23c" }}>
                     {fight.inert.map((x) => `${blockRef(x.idx)} renders on ${x.model}`).join(", ")}
                     {`, which does not declare \`combat\` — the switch changes nothing there.`}
                   </span>
                 )}
 
                 {fightNote && (
-                  <span className="mono" style={{ fontSize: 10, color: "#8fc2ff" }}>{fightNote}</span>
-                )}
-              </div>
-            )}
-
-            {/* VIDEO MODEL. The checkpoint is the BLOCK's, not the
-                project's: `handle_launch_render` copies the wizard's pick onto
-                every block once, at plan time, so an episode cannot switch
-                checkpoints shot to shot — and `_block_model` reads it back off
-                the block on every render, retakes included. The consequence
-                surprised the studio's own owner: the project was set to PDD,
-                every block still carried turbo from the day the board was
-                planned, and the storyboard's retake rendered turbo while the
-                settings panel said PDD. Nothing was wrong; nothing said so
-                either. This card is the saying, and the button is the
-                deliberate re-stamp. */}
-            {vmodel.total > 0 && (
-              <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Cpu size={13} style={{ color: vmodel.drifted ? "#e0a23c" : "#5e6678", flexShrink: 0 }} />
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: "block", fontSize: 12.5, color: "#9aa4b6" }}>
-                      Video model
-                    </span>
-                    <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
-                      {vmodel.byKey.map((g) =>
-                        `${nameOfKey(g.key)} (${g.idxs.map((i) => blockRef(i)).join(", ")})`
-                      ).join(" · ")}
-                    </span>
-                  </span>
-                  {/* `.ws-microbtn.accent` is `flex: 1`, which in this row
-                      would stretch the button and squash the model list. */}
-                  {vmodel.drifted && projModelKey && (
-                    <button className="ws-microbtn accent" disabled={vmBusy}
-                            style={{ flex: "0 0 auto" }}
-                            title={`Re-stamp this scene's blocks onto ${nameOfKey(projModelKey)}, `
-                              + "the project's default. They render on it at the next retake."}
-                            onClick={() => void useProjectModel()}>
-                      {vmBusy ? "…" : `Use ${nameOfKey(projModelKey)}`}
-                    </button>
-                  )}
-                </div>
-
-                {/* The whole point of the card: the project setting and what
-                    renders are two different facts, and only one of them is on
-                    the settings panel. */}
-                {vmodel.drifted && projModelKey && (
-                  <span className="mono" style={{ fontSize: 10, color: "#e0a23c" }}>
-                    {`The project's default is ${nameOfKey(projModelKey)}. A block keeps the `}
-                    {"checkpoint it was planned with, so retakes render what is listed above "}
-                    {"until this is changed."}
-                  </span>
-                )}
-
-                {/* A key with no catalog row — a desktop `local:` pick, or a
-                    catalog that has not loaded. Say that rather than claiming
-                    the scene has drifted from something unreadable. */}
-                {!projModelKey && (
-                  <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
-                    {"The project's default does not resolve to a known checkpoint, so there "}
-                    {"is nothing to compare against."}
-                  </span>
-                )}
-
-                {/* Same rule as the fight toggle one card up: a block spans one
-                    location and may span two scenes, and it renders on one
-                    checkpoint for the whole of itself. */}
-                {vmodel.drifted && vmodel.shared.length > 0 && (
-                  <span className="mono" style={{ fontSize: 10, color: "#9aa4b6" }}>
-                    {vmodel.shared.map((x) => blockRef(x.idx)).join(", ")}
-                    {vmodel.shared.length === 1 ? " also covers " : " also cover "}
-                    {[...new Set(vmodel.shared.flatMap((x) => x.otherSceneIds))]
-                      .map((id) => scenes.find((sc) => sc.id === id)?.slug ?? "another scene")
-                      .join(", ")}
-                    {" — this changes what renders there too."}
-                  </span>
-                )}
-
-                {vmNote && (
-                  <span className="mono" style={{ fontSize: 10, color: "#8fc2ff" }}>{vmNote}</span>
+                  <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>{fightNote}</span>
                 )}
               </div>
             )}
@@ -1746,7 +1920,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
           onClose={() => setCamFor(null)}
           onApply={(camera) => {
             void saveBeat(camFor.id, { camera }).then(() => {
-              void markSceneBlocksStale(scene.id);
+              void markStale();
               setCamFor(null);
               reload();
             });

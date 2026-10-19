@@ -6,6 +6,7 @@ assets and can auto-attach them to a bible entry slot or scene still — that's
 what lets a tier-1 one-shot run build its own character sheets unattended.
 """
 import os
+import re
 import time
 
 import comfy
@@ -60,7 +61,7 @@ def _slice_grid_panels(png, grid_asset, grid, jid, project_id):
             part = f"/tmp/{jid}_p{k}.png"
             im.crop((x, y, x + w, y + h)).save(part)
             pkey = f"stills/panels/{bid}/{jid}_p{k}.png"
-            media.b2_put(part, pkey, content_type="image/png")
+            media.b2_put(part, pkey, content_type="image/png", ai="generated")
             passet = sb.register_asset(
                 pkey, "image", project_id=project_id,
                 content_type="image/png", source_job_id=jid,
@@ -104,6 +105,130 @@ def resolve_kind(kind):
 # the sole row of its role. blocks.py's ref plan has always filtered; this did
 # not.
 ARCHIVE_SLOT = 90
+
+
+def gguf_arch_missing(unet, arch, comfy_root=None):
+    """The reason a GGUF unet cannot load here, or None.
+
+    stable-diffusion.cpp writes no `general.architecture`, so ComfyUI-GGUF
+    identifies such a file from its tensor names by the templates in its own
+    `tools/convert.py` — and a file no template matches dies INSIDE ComfyUI,
+    after the models load, on "Unknown model architecture!". Qwen Image 2.1's
+    GGUFs need `qwen_image21`, which only leejet's fork has (COSTU-44); a pod
+    or engine still on city96's checkout is the case this names.
+
+    Answers None when it cannot LOOK (no checkout at the expected path, e.g. a
+    ComfyUI linked from elsewhere): "could not ask" is not "absent", and the
+    render then fails in ComfyUI's own words rather than being refused here.
+    """
+    if not str(unet or "").endswith(".gguf"):
+        return None
+    path = os.path.join(comfy_root or COMFY_ROOT, "custom_nodes", "ComfyUI-GGUF",
+                        "tools", "convert.py")
+    try:
+        src = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return None
+    if re.search(r"""^\s*arch\s*=\s*["']%s["']""" % re.escape(arch), src, re.M):
+        return None
+    return (f"{unet} needs ComfyUI-GGUF's '{arch}' template, and the installed "
+            f"pack has none — it is city96's, and only leejet's fork identifies "
+            f"these files. Redeploy (infra/comfy_lock.json pins the fork) or, on "
+            f"the desktop, update the engine.")
+
+
+def qwen21_seed(seed, jid, n_refs):
+    """The seed a Qwen Image 2.1 render samples at.
+
+    SEED 0 WITH A REFERENCE STAGED COMES BACK DEEP-FRIED, and every sheet and
+    panel in this studio renders at `payload.seed or 0`. Measured on the pod
+    (COSTU-44, 2026-09-23), ComfyUI v0.37, cu130: all 10 full-body sheets and
+    all 39 derived location plates of a real episode came back as HDR-burnt
+    copies of their reference's framing — psychedelic noise ground, halos,
+    crushed micro-contrast, a "full body" that was still the face plate. The
+    same job graph replayed from ComfyUI's own history at seed 0 reproduced it
+    byte for byte; at seeds 1, 2, 3, 7 and 21 it rendered clean, and the full
+    body came back head to boots in the written wardrobe. Ruled out one at a
+    time on the same graph: the prefix cache, the reference budget, the edit
+    path, the step count, the prompt length and the RGB flatten. Text-to-image
+    at seed 0 is clean, so the substitution is scoped to reference renders.
+
+    So a missing or zero seed on a reference render becomes one derived from
+    the job id: deterministic (a retry of the same row samples the same seed),
+    different per job, never 0. An explicit non-zero seed is honoured."""
+    if seed or not n_refs:
+        return seed
+    import zlib
+    return (zlib.crc32(str(jid).encode()) & 0x7FFFFFFF) or 1
+
+
+def _flatten_near_opaque(png, floor=224, tolerance=0.0005):
+    """Drop an alpha channel that carries no transparency. Returns True if the
+    file was rewritten as RGB.
+
+    Qwen Image 2.1 decodes FOUR channels on every render, so an opaque frame
+    comes back RGBA with the VAE's alpha wandering just below full: measured
+    across ten t2i/edit/compose renders on the pod (COSTU-44), the minimum was
+    244-252 out of 255. That is not a picture anybody asked to be see-through —
+    over a light surface it is a faint tint, and it rides into every sheet,
+    panel and derived still built from it. A genuine cutout is a different
+    shape entirely: the transparency prompt came back 0-255 with 68% of the
+    frame below 16. So the test is how much of the frame sits below `floor`,
+    not whether any pixel does: at most `tolerance` of the pixels (a stray
+    speck) and it is opaque; more and the alpha is real and is kept."""
+    try:
+        from PIL import Image
+        with Image.open(png) as im:
+            if im.mode not in ("RGBA", "LA"):
+                return False
+            alpha = im.getchannel("A")
+            hist = alpha.histogram()
+            below = sum(hist[:floor])
+            if below > tolerance * im.width * im.height:
+                return False
+            rgb = im.convert("RGB")
+        rgb.save(png)
+        return True
+    except Exception as e:  # noqa: BLE001 — a picture that cannot be checked is kept as rendered
+        log(f"image_gen: alpha check skipped ({type(e).__name__}: {e})")
+        return False
+
+
+_CHARACTER_ROLES = {"turnaround", "full_body", "outfit", "face"}
+
+
+def qwen21_panel_anchors(anchors):
+    """On Qwen Image 2.1, a shot staging TWO OR MORE people takes each person's
+    FULL-BODY sheet, not the six-view turnaround. Pure; returns the list
+    unchanged when there is nothing to reorder.
+
+    Qwen 2.1 splices every reference in as a pixel latent, and a turnaround is
+    a grid of the same person from six angles — so a two-hander came back with
+    four people. Measured on the COSTU pilot panels (2026-09-23), original
+    seeds, one variable: TIDEWORKS b2 went from 4 people (two Satos, two
+    Ruis) to exactly Sato and Rui, STILTS b3 from Pim and two Miras to Pim and
+    Mira, wardrobe intact. Face sheets also stopped the duplicates but lost the
+    wardrobe. Neither a grey canvas in image_1 nor vision-only references
+    (VAE disconnected) helped: the first changed nothing and the second drew
+    the reference sheets themselves.
+
+    A SOLO shot keeps the turnaround: there the solo framing text removes the
+    duplicate (image_prompt.solo_prose_framing), and the full-body sheet copied
+    its own crossed-arms pose into the shot. Only character anchors move — a
+    location plate's preference order is its own. Applied at resolution time
+    so a job queued before this rule renders by it."""
+    if not isinstance(anchors, list):
+        return anchors
+    people = [i for i, a in enumerate(anchors)
+              if isinstance(a, dict) and set(a.get("roles") or []) & _CHARACTER_ROLES]
+    if len(people) < 2:
+        return anchors
+    out = list(anchors)
+    for i in people:
+        roles = list(out[i].get("roles") or [])
+        if "full_body" in roles and roles[0] != "full_body":
+            out[i] = {**out[i], "roles": ["full_body"] + [r for r in roles if r != "full_body"]}
+    return out
 
 
 def _resolve_anchor(payload, taken=None):
@@ -408,6 +533,13 @@ def _resolve_loras(payload, imodels, model):
     return stack, triggers
 
 
+def _unrunnable(imodels, key):
+    """`R.apply_rungs` tagged this entry: its weights are a precision this
+    machine's GPU cannot run (an fp8 or int8 checkpoint on Apple silicon)."""
+    e = imodels.get(key)
+    return isinstance(e, dict) and bool(e.get("_unrunnable"))
+
+
 def _h3_files(tier, spec):
     """Flatten the video-side H3 entry into what h3_image_graph wants.
 
@@ -618,12 +750,22 @@ def handle_image_gen(job):
     # so those decisions can say "not for a custom graph" instead of computing
     # an answer nobody will use and logging it as if it mattered.
     custom_id = payload.get("workflow_id")
+    tier = _load_map_tier()
+    imodels = tier.get("image_models") or {}
+    # Decided BEFORE the anchors resolve, off the model the job names: on Qwen
+    # 2.1 a shot staging several people takes full-body sheets, not
+    # turnarounds (qwen21_panel_anchors). A job naming no model is not Qwen 2.1.
+    if (payload.get("model_key") in imodels
+            and _family(imodels, payload.get("model_key")) == "qwen21"):
+        a21 = qwen21_panel_anchors(payload.get("anchors"))
+        if a21 is not payload.get("anchors"):
+            log("image_gen qwen21: several people staged — full-body sheets "
+                "in place of turnarounds")
+            payload = {**payload, "anchors": a21}
     anchor_roles = []
     ref_ids = (list(payload.get("ref_asset_ids") or [])
                or _resolve_anchor(payload, anchor_roles))
 
-    tier = _load_map_tier()
-    imodels = tier.get("image_models") or {}
     model = payload.get("model_key")
     if not model:
         # Krea 2 is the quality default for fresh text-to-image (ref sheets).
@@ -636,7 +778,11 @@ def handle_image_gen(job):
             order = ("qwen-edit", "klein", "flux2", "krea2", "flux")
         else:
             order = ("krea2", "klein", "flux2", "flux")
-        model = next((m for m in order if m in imodels), "gpt-image-1.5")
+        # …and never one THIS GPU cannot run (`R.apply_rungs` tags an fp8 or
+        # int8 entry on Apple silicon): the default is a choice nobody made, so
+        # it moves to the next family rather than refusing the job.
+        model = next((m for m in order
+                      if m in imodels and not _unrunnable(imodels, m)), "gpt-image-1.5")
     wanted = model
     fam = _family(imodels, model)
     has_refs = bool(ref_ids)
@@ -716,11 +862,18 @@ def handle_image_gen(job):
         # Qwen-Image-Edit 2509 is the target now, Klein only if it is absent:
         # Qwen is built for exactly this, and its encode node ships with
         # ComfyUI so the substitution can't itself fall through.
-        sub = next((m for m in ("qwen-edit", "klein") if imodels.get(m)), None)
+        sub = next((m for m in ("qwen-edit", "klein")
+                    if imodels.get(m) and not _unrunnable(imodels, m)), None)
         if sub:
             model, fam = sub, _family(imodels, sub)
             if payload.get("model_key"):
                 log(f"image_gen: {wanted} cannot take references — running {model} instead")
+
+    # A MODEL THIS GPU CANNOT RUN is refused on the FINAL pick, after every
+    # substitution above — and before anything is staged or composed. ComfyUI's
+    # own answer is `Undefined type Float8_e4m3fn` (or a missing `_int_mm`) at
+    # the first sampling step, naming neither the model nor the reason.
+    R.refuse_unrunnable("image model", model, imodels.get(model))
 
     # Compose here, not at enqueue time: the family is only final after the
     # reference fallback above may have swapped Krea 2 for Klein, and each
@@ -935,6 +1088,42 @@ def handle_image_gen(job):
             outs = comfy.wait(pid, on_tick=tick)
             comfy.fetch_output(outs, list(outs.keys()), png)
             width, height = gw, gh
+        elif fam == "qwen21" and imodels.get(model):
+            # Qwen Image 2.1 (COSTU-44): t2i, compose and edit in one graph,
+            # TEN references. Core nodes since ComfyUI v0.37.0 — an older
+            # engine lacks TextEncodeQwenImage21, and failing here says so
+            # instead of ComfyUI answering "node does not exist" mid-render.
+            if not _has_node("TextEncodeQwenImage21"):
+                raise RuntimeError(
+                    "Qwen Image 2.1 needs ComfyUI v0.37.0 or later — this engine "
+                    "has no TextEncodeQwenImage21 node")
+            q21 = imodels[model]
+            why = gguf_arch_missing(q21.get("unet"), "qwen_image21")
+            if why:
+                raise RuntimeError(why)
+            s21 = qwen21_seed(seed, jid, len(ref_names))
+            if s21 != seed:
+                log(f"image_gen qwen21: seed {seed} with references staged renders "
+                    f"burnt — sampling at {s21} (derived from the job)")
+                seed = s21   # the asset's meta records the seed it really used
+            cap = int(q21.get("max_refs") or graphs.QWEN21_MAX_REFS)
+            if len(ref_names) > cap:
+                log(f"image_gen qwen21: {len(ref_names)} refs staged, the encode "
+                    f"takes {cap} — the last {len(ref_names) - cap} won't reach it")
+            log(f"image_gen {model}: '{prompt[:60]}' {width}x{height} "
+                f"refs={min(len(ref_names), cap)}{' EDIT' if editing else ''}{loras_note}")
+            pid = comfy.submit(graphs.qwen21_graph(
+                q21, prompt, seed, width, height, refs=ref_names, edit=editing,
+                negative=payload.get("negative") or q21.get("negative") or "",
+                steps=int(payload.get("steps") or q21.get("steps") or 40),
+                cfg=payload.get("cfg"), loras=lora_stack,
+                node_spec=_node_spec("TextEncodeQwenImage21"),
+                cache_spec=_node_spec("QwenImage21Cache")))
+            sb.job_patch(jid, {"comfy_prompt_id": pid})
+            outs = comfy.wait(pid, on_tick=tick)
+            comfy.fetch_output(outs, list(outs.keys()), png)
+            if _flatten_near_opaque(png):
+                log("image_gen qwen21: near-opaque alpha flattened to RGB")
         elif fam == "qwen" and imodels.get(model):
             qe = imodels[model]
             neg_ref_names, _ = _stage_refs(
@@ -1169,8 +1358,8 @@ def handle_image_gen(job):
         # the provider's own usage block, same rule providers.dispatch follows.
         # Without this an image_gen on a hosted row spent money with no
         # cost_ledger row, which is the one thing the api lane never does.
-        sb.record_cost(job, hosted_cost, "image", provider=model, estimate=False)
-    media.b2_put(png, key, content_type="image/png")
+        sb.record_cost(job, hosted_cost, "api_generation", provider=model, estimate=False)
+    media.b2_put(png, key, content_type="image/png", ai="generated")
     try:
         from PIL import Image
         with Image.open(png) as im:
@@ -1181,6 +1370,7 @@ def handle_image_gen(job):
                               content_type="image/png", source_job_id=jid,
                               width=width, height=height,
                               meta={"prompt": prompt, "seed": seed,
+                                    **({"batch": payload["batch"]} if payload.get("batch") else {}),
                                     # A custom graph names its own checkpoint,
                                     # so recording the model_map key the
                                     # picker happened to resolve would state a
@@ -1377,7 +1567,7 @@ def handle_sheet_compose(job):
         out = f"/tmp/sheet_{jid}_board.png"
         bw, bh = boardsheet.compose(images, out)
         key = f"stills/sheets/{block_id}/{jid}.png"
-        media.b2_put(out, key, content_type="image/png")
+        media.b2_put(out, key, content_type="image/png", ai="generated")
         tmp.append(out)
         asset = sb.register_asset(
             key, "image", project_id=job.get("project_id"), content_type="image/png",

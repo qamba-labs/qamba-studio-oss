@@ -838,13 +838,13 @@ export default function TakeAssemblyModal({ blockId }: { blockId: string }) {
                                    color={w.severity === "high" ? BAD : w.severity === "medium" ? "#d4a87f" : "#9397ab"} />
                     <span>
                       <span className="tas-cd" style={{ color: w.severity === "high" ? BAD : "#d4a87f" }}>
-                        {w.code} <span style={{ color: "#75798c" }}>@{fmtTime(w.at_ms)}</span>
+                        {w.code} <span style={{ color: "#7d869a" }}>@{fmtTime(w.at_ms)}</span>
                       </span>
                       <span className="tas-dt">{w.detail}</span>
                     </span>
                   </button>
                 ))}
-              <p style={{ margin: "6px 7px 2px", font: "400 10.5px/1.5 var(--font-ui)", color: "#75798c" }}>
+              <p style={{ margin: "6px 7px 2px", font: "400 10.5px/1.5 var(--font-ui)", color: "#7d869a" }}>
                 Measured without pixels. Continuity across a cut is judged after the render —
                 the assembled take is reviewed like any other.
               </p>
@@ -862,7 +862,7 @@ export default function TakeAssemblyModal({ blockId }: { blockId: string }) {
             <Frame src={urlOf(drag.slice.takeId)} at={drag.slice.in_ms} />
             <span className="tas-tx">
               {label(drag.slice.takeId)} · {((drag.slice.out_ms - drag.slice.in_ms) / 1000).toFixed(1)}s
-              {drag.at == null && <i style={{ color: "#75798c" }}> · off the cut</i>}
+              {drag.at == null && <i style={{ color: "#7d869a" }}> · off the cut</i>}
             </span>
           </div>
         </div>, document.body)}
@@ -961,9 +961,9 @@ function Transport({ player }: { player: ReturnType<typeof useAssemblyPlayer> })
       <button className="tas-ico" onClick={player.toggle} title="Play / pause (Space)">
         {player.playing ? <Pause size={13} /> : <Play size={13} />}
       </button>
-      <button className="tas-ico" style={{ fontSize: 9 }} onClick={() => player.step(-1)}
+      <button className="tas-ico" style={{ fontSize: 10.5 }} onClick={() => player.step(-1)}
               title="Back one frame (←)">◀</button>
-      <button className="tas-ico" style={{ fontSize: 9 }} onClick={() => player.step(1)}
+      <button className="tas-ico" style={{ fontSize: 10.5 }} onClick={() => player.step(1)}
               title="Forward one frame (→)">▶</button>
       <span className="mono tas-time">
         <span ref={readout}>0:00.0</span> <i>/ {fmtTime(player.spanMs)}</i>

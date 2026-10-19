@@ -21,7 +21,7 @@ import {
 } from "../../lib/workflowFixer";
 import type { Repair } from "../../lib/workflowRepair";
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 const C_OK = "#6fd08c";
 const C_RISK = "#e8a13a";
 const C_BROKEN = "#e8734a";
@@ -153,19 +153,19 @@ export default function WorkflowRepairPanel(
               <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ fontSize: 12.5 }}>{r.title}</span>
                 <span className="mono" title={c.hint} style={{
-                  fontSize: 9.5, padding: "1px 5px", borderRadius: 5, color: c.color,
+                  fontSize: 10.5, padding: "1px 5px", borderRadius: 5, color: c.color,
                   border: `1px solid ${c.color}55`,
                 }}>{c.label}</span>
                 {r.ai && (
                   <span className="mono" title="written by a model, checked against the engine"
-                        style={{ fontSize: 9.5, padding: "1px 5px", borderRadius: 5,
+                        style={{ fontSize: 10.5, padding: "1px 5px", borderRadius: 5,
                                  color: "#a97bff", border: "1px solid #a97bff55",
                                  display: "inline-flex", alignItems: "center", gap: 3 }}>
                     <Sparkles size={8} /> AI
                   </span>
                 )}
                 {!r.patch && (
-                  <span className="mono" style={{ fontSize: 9.5, color: INK_MUTE }}>advice only</span>
+                  <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>advice only</span>
                 )}
               </span>
               <span style={{ display: "block", fontSize: 11.5, color: INK_MUTE, marginTop: 2 }}>

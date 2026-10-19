@@ -28,6 +28,7 @@
 // file is really about — resolving a model and shaping a provider call — have
 // no dependencies at all.
 import { attachToClip } from "./clipAttachIo.ts";
+import { markGeneratedImage } from "../../director/aiMarking.js";
 import { runAdapter, type ByokOutput, type ByokRequest, type Transport } from "./byokAdapters.ts";
 import { customRow, parseByokId, specFor } from "./byokCatalog.ts";
 import type { JobIO } from "./jobIO.ts";
@@ -188,7 +189,7 @@ export async function runByokJob(
   // inline data instead. Written as a SET rather than as `!== "fal-queue"`,
   // which is what it was: the moment a second url-taking adapter landed, that
   // test silently started downloading every reference for it.
-  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video"]);
+  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video"]);
   const wantsBytes = !URL_ADAPTERS.has(spec.adapter);
 
   /** One asset id -> its public url, or a failure that names WHICH one.
@@ -249,12 +250,25 @@ export async function runByokJob(
     });
   }
 
+  // The measured length of each reference clip rides along, so the capability
+  // check can refuse a clip the endpoint documents as too long or too short
+  // BEFORE the paid submit (COSTU-20). A null is "not measured yet" and is
+  // left to the provider, never guessed.
+  const lengthsOf = async (ids: string[] | undefined) => {
+    if (!ids?.length) return [];
+    const { data } = await io.from("assets").select("id,duration_ms").in("id", ids);
+    const ms = new Map(((data ?? []) as { id: string; duration_ms: number | null }[])
+      .map((a) => [a.id, a.duration_ms ?? null]));
+    return ids.map((id) => ms.get(id) ?? null);
+  };
   const shot = wantsBytes ? undefined : {
     start: p.start_asset_id ? await urlOf(p.start_asset_id, "the opening frame") : null,
     end: p.end_asset_id ? await urlOf(p.end_asset_id, "the closing frame") : null,
     images: refUrls,
     videos: await urlsOf(p.ref_video_asset_ids, "reference video"),
     audio: await urlsOf(p.ref_audio_asset_ids, "reference audio"),
+    videoMs: await lengthsOf(p.ref_video_asset_ids),
+    audioMs: await lengthsOf(p.ref_audio_asset_ids),
   };
 
   const req: ByokRequest = {
@@ -284,7 +298,9 @@ export async function runByokJob(
     : await fetchResult(out.url!, out.contentType);
   const ext = EXT[out.contentType] ?? (out.kind === "video" ? "mp4" : "png");
   const key = `byok/${row.provider}/${job.id}.${ext}`;
-  await io.upload(new File([blob], `${job.id}.${ext}`, { type: out.contentType }), key);
+  // EU AI Act Art. 50(2) marking (PNG; a provider C2PA manifest is kept as delivered).
+  const marked = out.contentType === "image/png" ? markGeneratedImage(new Uint8Array(await blob.arrayBuffer()), out.contentType) : blob;
+  await io.upload(new File([marked], `${job.id}.${ext}`, { type: out.contentType }), key);
 
   const asset = await io.register({
     b2_key: key,

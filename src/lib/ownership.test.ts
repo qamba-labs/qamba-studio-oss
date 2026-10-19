@@ -30,6 +30,10 @@ const ACCOUNTS = path.join(MIGRATIONS, "20260812190000_accounts.sql");
  *  not by `owner_id`). Kept here rather than derived: leaving a table out of
  *  the owned list must be a decision someone wrote down. */
 const SHARED = new Set([
+  // Service-only billing receipts and checkout/change locks: RLS denies all client access.
+  "billing_stripe_events", "billing_payments", "billing_checkout_locks", "billing_plan_changes",
+  // Mode bindings and live admission are service-only; clients have no policies or grants.
+  "billing_live_owners", "billing_customer_bindings", "billing_price_bindings",
   "model_catalog", "pod_status", "job_timings", "profiles", "allowed_emails",
   // The grant table itself. Not owner-scoped by design: its policies are
   // written the other way round — the project's OWNER manages the row, and the
@@ -53,6 +57,31 @@ const SHARED = new Set([
   // readable by anyone signed in because the app states the date, and writable
   // by admins only. Owner-scoping a singleton is a contradiction.
   "app_config",
+  // The Studio Cloud wallet (COSTU-35/36, 20260929100000). Money belongs to an
+  // ACCOUNT, not a project: a grant, a reservation, a charge and a ledger line
+  // are keyed by the payer (`owner_id` = the wallet's holder) and a
+  // collaborator spends the owner's wallet only through `project_shares.
+  // can_spend`. So none of them is in `neon_owned_tables()` — `set_row_owner`
+  // would derive the payer from a project and re-bill a shared render to
+  // whoever happens to own the row it hangs off. RLS is select-own plus admin,
+  // and every write goes through SECURITY DEFINER functions; the rate card and
+  // the SKU list are studio-wide reference data.
+  "rate_cards", "rate_card_items", "billing_skus", "billing_accounts",
+  "billing_trial_claims", "billing_usage", "billing_events",
+  "credit_grants", "credit_reservations", "credit_reservation_allocations",
+  "credit_charges", "credit_ledger", "credit_budgets",
+  // The fleet executor (COSTU-27, 20261004200052 + 20261004201607). Leases and
+  // worker registrations belong to the studio's machines, not to an account:
+  // RLS is on with NO policy and no client grant, so only service_role (the
+  // executors) reads or writes them; a job's payer stays on `jobs` and on
+  // `job_leases.owner_id`, which is never exposed to a browser.
+  "executor_config", "executor_workers", "job_leases",
+  // Consumer rights (20261007212158). Account-scoped records, not project
+  // rows: RLS on, a member SELECTs only `owner_id = auth.uid()` and writes go
+  // through SECURITY DEFINER functions (`submit_withdrawal`) or service_role
+  // (the webhook, the notice sender). Config and fee changes have no client
+  // policy at all.
+  "consumer_rights_config", "purchase_consents", "customer_notices", "withdrawal_requests", "fee_changes",
 ]);
 
 /** v1 tables, created by hand years before this migrations directory existed
@@ -161,6 +190,8 @@ const ALREADY_SCOPED = new Set([
   // Created after sharing shipped, so they carry `project_id` from their own
   // CREATE TABLE and have no pre-existing rows to bring into scope.
   "film_shares", "product_events",
+  // The same: created after sharing, `project_id` in its own CREATE TABLE.
+  "timeline_markers",
 ]);
 /** Series-rooted v1 tables: no project exists above them, so they are
  *  deliberately never shareable. */

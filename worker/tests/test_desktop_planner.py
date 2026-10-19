@@ -250,6 +250,16 @@ def test_the_kinds_it_does_claim_all_resolve_to_a_real_handler():
         assert handlers.resolve_handler({"kind": kind}) is not None, kind
 
 
+def test_the_animatic_runs_on_the_desktop_with_ffmpeg_and_no_engine():
+    # A storyboard preview is pictures already drawn, the dialogue spine and
+    # ffmpeg: it must run with the pod stopped, so it is on the allow-list,
+    # demands ffmpeg, writes media, and never waits on ComfyUI.
+    import plan_cli
+    assert plan_cli.KINDS["animatic_render"] == "ffmpeg"
+    assert "animatic_render" in plan_cli.MEDIA_KINDS
+    assert "animatic_render" not in plan_cli.RENDER_KINDS
+
+
 def test_preflight_names_what_is_missing_rather_than_raising(monkeypatch):
     """A plan is minutes of model time; discovering the environment is wrong
     halfway through wastes all of it and reports as a traceback."""
@@ -421,6 +431,64 @@ def test_the_desktop_bundle_carries_every_module_the_runner_can_reach():
     assert missing == [], (
         f"the runner reaches {missing}, which this build does not ship — "
         f"add it to tauri.conf.json's bundle.resources or to UNBUNDLED with a reason")
+
+
+def test_the_desktop_bundle_carries_the_data_files_its_modules_read_at_import():
+    """A JSON file a bundled module reads AT IMPORT is part of that module.
+
+    `video_capabilities` (COSTU-20) loads director/video_capabilities.json and
+    director/atlas_schemas.json when it is imported, and `handlers.blocks`
+    imports it from launch_render, master_pass and clip_gen — launch_render is
+    a kind this runner claims. A bundle that ships the .py and not the JSON is
+    a FileNotFoundError on the first block plan, after the writer, the editor
+    and the cinematographer have already run. The module test above cannot see
+    it: it walks imports, and a data file is not one.
+    """
+    import ast
+    import json
+    import os
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    repo = os.path.dirname(here)
+    conf = json.load(open(os.path.join(repo, "src-tauri", "tauri.conf.json"),
+                          encoding="utf-8"))
+    res = conf["bundle"]["resources"]
+    shipped_dirs = {g.split("/")[2] for g in res
+                    if g.startswith("../worker/") and g.count("/") == 3}
+    files = [os.path.join(here, f) for f in sorted(os.listdir(here)) if f.endswith(".py")]
+    for pkg in sorted(shipped_dirs):
+        files += [os.path.join(here, pkg, f) for f in sorted(os.listdir(os.path.join(here, pkg)))
+                  if f.endswith(".py")]
+    director = set(os.listdir(os.path.join(repo, "director")))
+
+    def module_level_json(path):
+        """String constants naming a .json, in MODULE-LEVEL statements only —
+        a read inside a function happens when that feature runs, not when the
+        module is imported."""
+        out = set()
+        for stmt in ast.parse(open(path, encoding="utf-8").read()).body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            for n in ast.walk(stmt):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) \
+                        and n.value.endswith(".json"):
+                    out.add(os.path.basename(n.value))
+        return out
+
+    missing = []
+    for path in files:
+        for name in sorted(module_level_json(path) & director):
+            if f"../director/{name}" not in res:
+                missing.append(f"{os.path.relpath(path, here)} reads director/{name}")
+    assert missing == [], (
+        f"{missing} — add each to tauri.conf.json's bundle.resources at its full "
+        f"destination path (a single-file resource maps to a PATH, not a directory)")
+    # Every mapping names its own file: a literal resource's value is the
+    # destination path inside the bundle, and "director/" would land the JSON
+    # as a FILE called director. (A GLOB maps to a directory — this build
+    # bundles `director/knowledge/*.md` that way — so it is the one exception.)
+    for src, dest in res.items():
+        if src.startswith("../director/") and "*" not in src:
+            assert dest == src[3:], (src, dest)
 
 
 def test_nothing_shipped_imports_a_heavyweight_dependency_at_MODULE_level():

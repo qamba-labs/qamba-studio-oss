@@ -42,6 +42,7 @@ export const LOCAL_TABLES: readonly string[] = [
   "storyboards",
   "take_assemblies",
   "take_reviews",
+  "timeline_markers",
   "timelines",
   "tracks",
   "voice_clones"
@@ -192,6 +193,10 @@ export const DEFAULTS: Readonly<Record<string, Record<string, ColumnDefault>>> =
     "created_at": {
       "kind": "now"
     },
+    "disabled": {
+      "kind": "value",
+      "value": false
+    },
     "gain_db": {
       "kind": "value",
       "value": 0
@@ -206,6 +211,10 @@ export const DEFAULTS: Readonly<Record<string, Record<string, ColumnDefault>>> =
     "ops": {
       "kind": "value",
       "value": []
+    },
+    "take_states": {
+      "kind": "value",
+      "value": {}
     },
     "updated_at": {
       "kind": "now"
@@ -536,6 +545,29 @@ export const DEFAULTS: Readonly<Record<string, Record<string, ColumnDefault>>> =
       "value": {}
     }
   },
+  "timeline_markers": {
+    "color": {
+      "kind": "value",
+      "value": "amber"
+    },
+    "created_at": {
+      "kind": "now"
+    },
+    "id": {
+      "kind": "uuid"
+    },
+    "label": {
+      "kind": "value",
+      "value": ""
+    },
+    "t_ms": {
+      "kind": "value",
+      "value": 0
+    },
+    "updated_at": {
+      "kind": "now"
+    }
+  },
   "timelines": {
     "created_at": {
       "kind": "now"
@@ -637,6 +669,7 @@ export const TOUCH_UPDATED_AT: readonly string[] = [
   "scenes",
   "storyboards",
   "take_assemblies",
+  "timeline_markers",
   "timelines",
   "voice_clones"
 ];
@@ -715,6 +748,9 @@ export const PRIMARY_KEYS: Readonly<Record<string, readonly string[]>> = {
     "id"
   ],
   "take_reviews": [
+    "id"
+  ],
+  "timeline_markers": [
     "id"
   ],
   "timelines": [
@@ -988,6 +1024,13 @@ export const FOREIGN_KEYS: Readonly<Record<string, readonly {
       "onDelete": "cascade"
     }
   ],
+  "timeline_markers": [
+    {
+      "column": "timeline_id",
+      "parent": "timelines",
+      "onDelete": "cascade"
+    }
+  ],
   "timelines": [
     {
       "column": "episode_id",
@@ -1123,6 +1166,10 @@ export const OWNERSHIP_PARENTS: Readonly<Record<string, readonly string[]>> = {
     "block_id",
     "storyboards",
     "storyboard_id"
+  ],
+  "timeline_markers": [
+    "timelines",
+    "timeline_id"
   ],
   "timelines": [
     "episodes",

@@ -75,6 +75,17 @@ pub struct OllamaModel {
     pub size_mb: u64,
 }
 
+/// A resident model that did not fit on the GPU (LLM-8): `/api/ps` reports
+/// `size_vram` below `size`, i.e. part of it runs on the CPU. It still answers
+/// — minutes per turn instead of seconds — which reads as a hung director
+/// unless something says so.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct OllamaOffload {
+    pub name: String,
+    pub size_mb: u64,
+    pub vram_mb: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct OllamaStatus {
     /// our own binary is on disk (whether or not it is the one running)
@@ -99,6 +110,8 @@ pub struct OllamaStatus {
     pub version_ok: bool,
     pub min_version: String,
     pub models: Vec<OllamaModel>,
+    /// loaded models partly on the CPU — empty when everything fits
+    pub offload: Vec<OllamaOffload>,
     pub port: u16,
     pub root: String,
 }
@@ -277,6 +290,11 @@ pub async fn ollama_status(app: AppHandle, proc: State<'_, OllamaProc>) -> Resul
     let bundled_version = bundled.then(|| bin_version(&bin)).flatten();
     let bundled_version_ok = bundled_version.as_deref().map(version_ok).unwrap_or(false);
     let version_ok = version.as_deref().map(version_ok).unwrap_or(false);
+    let offload = if reachable {
+        get_json("/api/ps").await.map(|ps| offloaded(&ps)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     Ok(OllamaStatus {
         bundled,
@@ -290,9 +308,34 @@ pub async fn ollama_status(app: AppHandle, proc: State<'_, OllamaProc>) -> Resul
         version_ok,
         min_version: MIN_VERSION.into(),
         models,
+        offload,
         port: PORT,
         root: root_dir(&app).to_string_lossy().into_owned(),
     })
+}
+
+/// The models `/api/ps` reports as partly on the CPU. Pure.
+pub fn offloaded(ps: &serde_json::Value) -> Vec<OllamaOffload> {
+    let mb = |v: Option<&serde_json::Value>| v.and_then(|x| x.as_u64()).unwrap_or(0) / 1_000_000;
+    ps.get("models")
+        .and_then(|m| m.as_array())
+        .map(|models| {
+            models
+                .iter()
+                .filter_map(|m| {
+                    let size = mb(m.get("size"));
+                    let vram = mb(m.get("size_vram"));
+                    // A model with no VRAM at all on a machine with no GPU is
+                    // the normal CPU path, not a spill; only a PARTIAL fit is.
+                    (size > 0 && vram > 0 && vram < size).then(|| OllamaOffload {
+                        name: m.get("name").and_then(|n| n.as_str()).unwrap_or("").into(),
+                        size_mb: size,
+                        vram_mb: vram,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Pull the CLIENT's version out of `ollama --version`.
@@ -690,6 +733,129 @@ pub struct ChatReq {
     /// one-shot rewrite — and it must stay ABSENT rather than empty there:
     /// handing a model an empty tool array is not the same as handing it none.
     pub tools: Option<Vec<serde_json::Value>>,
+    /// The context window this model is run at (LLM-3), from `LOCAL_LLMS`.
+    /// Fixed per model on the TypeScript side, because a model re-asked with
+    /// a different window is a model reloaded.
+    pub num_ctx: Option<u32>,
+}
+
+/// How long a model stays resident after a turn. Said explicitly rather than
+/// left to the daemon (whose default can be anything a user configured): the
+/// director's next turn is usually within minutes, and a render never waits on
+/// it — `ollama_evict` empties the card before one starts.
+const KEEP_ALIVE: &str = "5m";
+
+/// The window a turn gets when the caller names none. The tool block alone is
+/// ~6.5K tokens; the daemon's own default below 24GB of VRAM is 4K.
+const DEFAULT_NUM_CTX: u32 = 16384;
+
+/// Tokens a reply must leave free. A prompt that evaluated to within this of
+/// the window has, for practical purposes, filled it.
+const CTX_MARGIN: u64 = 256;
+
+/// About 4 characters to a token for English prose and JSON. The pre-flight
+/// check refuses only what this ruler puts over the WHOLE window.
+const CHARS_PER_TOKEN: u64 = 4;
+
+/// Rough token count of a whole turn. Pure.
+pub fn estimate_tokens(system: &str, messages: &[serde_json::Value],
+                       tools: Option<&Vec<serde_json::Value>>) -> u64 {
+    let mut chars = system.chars().count() as u64;
+    for m in messages {
+        chars += match m.get("content") {
+            Some(serde_json::Value::String(c)) => c.chars().count() as u64,
+            Some(v) => v.to_string().chars().count() as u64,
+            None => 0,
+        };
+        if let Some(calls) = m.get("tool_calls") {
+            chars += calls.to_string().chars().count() as u64;
+        }
+    }
+    if let Some(t) = tools {
+        chars += serde_json::Value::Array(t.clone()).to_string().chars().count() as u64;
+    }
+    chars / CHARS_PER_TOKEN
+}
+
+/// Why this turn cannot fit, or None. Ollama does not refuse a prompt past the
+/// window: it drops the FRONT of it — the system prompt and the tool list —
+/// and answers 200, which is a director that has silently forgotten its tools.
+pub fn preflight(estimate: u64, num_ctx: u32) -> Option<String> {
+    (estimate > num_ctx as u64).then(|| format!(
+        "context window exceeded: this turn is about {estimate} tokens and the local \
+         model runs at {num_ctx} — start a new chat, or use a model with a larger window"))
+}
+
+/// Why this reply cannot be trusted, or None. `prompt_eval_count` UNDER-states
+/// a prompt whose prefix was cached, so this only ever catches a certain
+/// overflow; `preflight` is the other half.
+pub fn postflight(prompt_eval_count: u64, num_ctx: u32) -> Option<String> {
+    (prompt_eval_count + CTX_MARGIN >= num_ctx as u64).then(|| format!(
+        "context window exceeded: the prompt filled {prompt_eval_count} of the local \
+         model's {num_ctx} tokens, so the start of the conversation was dropped"))
+}
+
+/// Does this text say the model ran out of memory? The one condition under
+/// which a failure is CALLED that (LLM-8) — anything else is quoted as is.
+pub fn mentions_oom(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["out of memory", "requires more system memory", "cudamalloc failed",
+     "failed to allocate", "insufficient memory", "unable to allocate", "oom"]
+        .iter()
+        .any(|k| t.contains(k))
+}
+
+/// The last `n` lines of the daemon log WE write (`start_ollama`). A daemon
+/// the user started logs somewhere we do not know, and guessing is worse than
+/// saying nothing.
+fn log_tail(app: &AppHandle, n: usize) -> Option<String> {
+    let text = std::fs::read_to_string(root_dir(app).join("ollama.log")).ok()?;
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    (!lines.is_empty()).then(|| lines[lines.len().saturating_sub(n)..].join("\n"))
+}
+
+/// A failed turn, explained. Memory is named only on evidence — the daemon's
+/// own error, or its log — never guessed from a status code.
+pub fn explain_failure(what: &str, tail: Option<&str>) -> String {
+    let oom = mentions_oom(what) || tail.map(mentions_oom).unwrap_or(false);
+    let mut out = if oom { format!("out of memory — {what}") } else { what.to_string() };
+    if let Some(t) = tail {
+        out.push_str("\n\nlast lines of ollama.log:\n");
+        out.push_str(t);
+    }
+    out
+}
+
+/// Unload every model the daemon holds, before a render needs the memory
+/// (LLM-2) -> how many were resident. Never an error: a daemon that is not
+/// running holds nothing, and a render must not fail because the memory it
+/// was clearing was already clear.
+#[tauri::command]
+pub async fn ollama_evict() -> Result<u32, String> {
+    use tauri_plugin_http::reqwest;
+    let Some(ps) = get_json("/api/ps").await else { return Ok(0) };
+    let names: Vec<String> = ps
+        .get("models")
+        .and_then(|m| m.as_array())
+        .map(|a| a.iter().filter_map(|m| m.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
+        .unwrap_or_default();
+    let Ok(c) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build() else {
+        return Ok(0);
+    };
+    let mut n = 0;
+    for name in names {
+        let body = serde_json::json!({ "model": name, "keep_alive": 0 });
+        if c.post(format!("{}/api/generate", base_url()))
+            .header("content-type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .is_ok()
+        {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// One non-streaming chat turn against the local daemon.
@@ -710,8 +876,12 @@ pub struct ChatReq {
 /// which here would read as a director that answered with a blank message.
 /// `worker/llm.py` sends the same flag for the same reason; keep them in step.
 #[tauri::command]
-pub async fn ollama_chat(req: ChatReq) -> Result<serde_json::Value, String> {
+pub async fn ollama_chat(app: AppHandle, req: ChatReq) -> Result<serde_json::Value, String> {
     use tauri_plugin_http::reqwest;
+    let num_ctx = req.num_ctx.unwrap_or(DEFAULT_NUM_CTX);
+    if let Some(e) = preflight(estimate_tokens(&req.system, &req.messages, req.tools.as_ref()), num_ctx) {
+        return Err(e);
+    }
     let c = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(1800))
         .build()
@@ -722,6 +892,8 @@ pub async fn ollama_chat(req: ChatReq) -> Result<serde_json::Value, String> {
         "model": req.model,
         "stream": false,
         "think": false,
+        "keep_alive": KEEP_ALIVE,
+        "options": { "num_ctx": num_ctx },
         "messages": msgs,
     });
     if let Some(tools) = req.tools {
@@ -735,14 +907,19 @@ pub async fn ollama_chat(req: ChatReq) -> Result<serde_json::Value, String> {
         .body(body.to_string())
         .send()
         .await
-        .map_err(|e| format!("ollama: {e}"))?;
+        .map_err(|e| explain_failure(&format!("ollama: {e}"), log_tail(&app, 12).as_deref()))?;
     if !r.status().is_success() {
         let code = r.status();
         let body = r.text().await.unwrap_or_default();
-        return Err(format!("ollama {code}: {}", body.trim()));
+        return Err(explain_failure(&format!("ollama {code}: {}", body.trim()),
+                                   log_tail(&app, 12).as_deref()));
     }
     let text = r.text().await.map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let evaluated = v.get("prompt_eval_count").and_then(|x| x.as_u64()).unwrap_or(0);
+    if let Some(e) = postflight(evaluated, num_ctx) {
+        return Err(e);
+    }
     let mut msg = v.get("message").cloned().unwrap_or_default();
     // `think: false` should keep the reply in `content`; a build that ignores
     // it puts everything in `thinking` and leaves `content` empty. Fold it
@@ -814,6 +991,48 @@ mod tests {
         assert_eq!(parse_version("ollama version is 0.32.15").as_deref(), Some("0.32.15"));
         assert_eq!(parse_version(""), None);
         assert_eq!(parse_version("command not found"), None);
+    }
+
+    #[test]
+    fn a_turn_past_the_window_is_refused_before_it_is_sent() {
+        let big = "x".repeat(70_000);
+        let est = estimate_tokens(&big, &[], None);
+        assert_eq!(est, 17_500);
+        assert!(preflight(est, 16384).unwrap().contains("context window exceeded"));
+        assert!(preflight(est, 32768).is_none());
+        let msgs = vec![serde_json::json!({"role": "user", "content": "abcd".repeat(10)})];
+        let tools = vec![serde_json::json!({"name": "t"})];
+        assert!(estimate_tokens("", &msgs, Some(&tools)) > estimate_tokens("", &msgs, None));
+    }
+
+    #[test]
+    fn a_prompt_that_filled_the_window_is_an_error_not_an_answer() {
+        assert!(postflight(16384 - 100, 16384).is_some());
+        assert!(postflight(9000, 16384).is_none());
+    }
+
+    #[test]
+    fn out_of_memory_is_said_only_on_evidence() {
+        let plain = explain_failure("ollama 500: llama runner process has terminated: exit status 2", None);
+        assert!(!plain.contains("out of memory"));
+        let oom_log = explain_failure("ollama 500: runner terminated",
+                                      Some("ggml_metal: failed to allocate buffer"));
+        assert!(oom_log.starts_with("out of memory"));
+        assert!(oom_log.contains("last lines of ollama.log"));
+        let oom_body = explain_failure(
+            "ollama 500: model requires more system memory (21 GiB) than is available", None);
+        assert!(oom_body.starts_with("out of memory"));
+    }
+
+    #[test]
+    fn a_partial_fit_is_offload_and_a_whole_or_cpu_only_one_is_not() {
+        let ps = serde_json::json!({"models": [
+            {"name": "big:27b", "size": 21_000_000_000u64, "size_vram": 12_000_000_000u64},
+            {"name": "fits:8b", "size": 9_000_000_000u64, "size_vram": 9_000_000_000u64},
+            {"name": "cpu:8b", "size": 9_000_000_000u64, "size_vram": 0}]});
+        assert_eq!(offloaded(&ps), vec![OllamaOffload {
+            name: "big:27b".into(), size_mb: 21_000, vram_mb: 12_000 }]);
+        assert!(offloaded(&serde_json::json!({})).is_empty());
     }
 
     #[test]

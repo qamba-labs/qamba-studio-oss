@@ -54,6 +54,10 @@ SHAPES = {
     # naming each reference's ROLE plus an explicit keep/change split.
     # A comma-tag stack is the shape it likes least.
     "sensenova": "prose",
+    # Qwen Image 2.1 conditions through a Qwen3-VL-8B encoder and its own
+    # guide asks for descriptive prose; references are addressed in the
+    # prompt as `<image1>`… in their staged order (see _qwen21_bind).
+    "qwen21": "prose",
 }
 
 
@@ -236,6 +240,11 @@ _BELOW_COLLAR = (
     "gloves", "gauntlet", "greaves", "armour", "armor", "shield", "sword",
     "cloak", "cape", "robe", "mail", "chestplate", "breastplate",
     "build", "frame", "figure", "physique", "shoulders", "torso", "waist",
+    # The body below the neck. A forearm accessory ("a battered wrist console
+    # strapped to her left forearm") survived without these and H3 answered
+    # it by raising a hand into all 12 face plates of the A21 test.
+    "wrist", "forearm", "arm", "elbow", "hand", "palm", "finger", "knuckle",
+    "hip", "leg", "thigh", "knee", "ankle", "foot", "feet",
 )
 
 
@@ -334,6 +343,25 @@ def _style_clause(style, shape, kind):
     return f"Rendered in {s} style, with {consistency} and high detail."
 
 
+# WHERE THE STYLE CLAUSE GOES — an A/B arm, OFF by default
+# (research/maestro2/director-prompting.md A21). `spec.style_position` "tail"
+# (today, and the default) keeps the clause LAST and cap-exempt; "lead" moves
+# the SAME clause, word for word, to the FRONT, so the one variable measured is
+# its position. The reason to ask: a trailing style clause is measured absent
+# when it goes missing (the photoreal face plates in an anime bible), and one
+# other studio reports that a trailing medium does not hold on a model it uses
+# while a leading one does. Its position has never been measured HERE, on the
+# families these sheets are drawn with, and subject-first ordering is itself a
+# measured rule ("these models read the head hardest"), so it stays an arm
+# until a render says otherwise. Twinned in src/lib/sheetPrompt.ts and
+# src/lib/panelPrompt.ts.
+STYLE_POSITIONS = ("tail", "lead")
+
+
+def _style_leads(spec):
+    return (spec or {}).get("style_position") == "lead"
+
+
 def _cap(text, words=WORD_CAP):
     """SDXL attention thins past ~70 words; cut on a clause, never mid-phrase."""
     parts = text.split()
@@ -345,6 +373,33 @@ def _cap(text, words=WORD_CAP):
 
 
 def compose(spec, family=None):
+    """compose_body, plus the one family-specific tail a model's reference
+    format requires. Qwen Image 2.1 reads its references by POSITION as
+    `<image1>`…: without naming them, a panel staging three sheets is three
+    pictures the encoder has to guess the roles of — the drift H3 showed before
+    its envelope named `<Picture N>`."""
+    body = compose_body(spec, family)
+    if family == "qwen21":
+        bind = _qwen21_bind(spec)
+        if bind:
+            body = f"{body} {bind}"
+    return body
+
+
+def _qwen21_bind(spec):
+    """'<image1> is …; <image2> is …' from the spec's staged reference labels,
+    in staged order, or '' when nothing is staged. Pure."""
+    spec = spec if isinstance(spec, dict) else {}
+    labels = [_clean(str(r)) for r in (spec.get("refs") or []) if _clean(str(r))]
+    if not labels:
+        return ""
+    listed = "; ".join(f"<image{i + 1}> is {lab}" for i, lab in enumerate(labels[:10]))
+    return (f"References: {listed}. Keep each person's face, hair and wardrobe "
+            f"and each place's design exactly as in its reference; take the "
+            f"framing from this description, not from the references.")
+
+
+def compose_body(spec, family=None):
     """spec = {kind, role, identity, name, style, note, world}. Returns a prompt.
 
     `kind` is "character", "environment", "scene" (a designed frame for one
@@ -499,12 +554,20 @@ def compose(spec, family=None):
     if vfx and kind == "scene":
         parts.append(f"all magical effects rendered as {vfx}")
     parts.append(_style_clause(spec.get("style"), shape, kind))
+    lead = _style_leads(spec)
 
     if shape == "prose":
         head = parts[0].rstrip(".")
         body = ", ".join(p.rstrip(".") for p in parts[1:-1])
         body = body[:1].upper() + body[1:]          # it is a sentence, so open like one
-        out = f"{head}. {body}. {parts[-1]}".replace("..", ".")
+        if lead:
+            # A21's arm: the same clause, as the opening sentence — so the
+            # subject that used to open the prompt now opens the SECOND one.
+            first = parts[-1].rstrip(".")
+            out = (f"{first[:1].upper() + first[1:]}. {head[:1].upper() + head[1:]}. "
+                   f"{body}.").replace("..", ".")
+        else:
+            out = f"{head}. {body}. {parts[-1]}".replace("..", ".")
         if kind == "environment":
             # Terminal and cap-exempt, same treatment as the style clause —
             # see ENVIRONMENT_EMPTY for why it exists and why it goes LAST.
@@ -522,11 +585,13 @@ def compose(spec, family=None):
     tail = parts[-1]
     body = _cap(", ".join(p.rstrip(".") for p in parts[:-1]),
                 words=160 if role == "turnaround" else WORD_CAP)
+    # A21's arm: the same cap-exempt clause, moved to the head.
+    joined = f"{tail}, {body}" if lead else f"{body}, {tail}"
     if kind == "environment":
         # Terminal and cap-exempt, same treatment as the style clause — see
         # ENVIRONMENT_EMPTY for why it exists and why it goes LAST.
-        return f"{body}, {tail}. {ENVIRONMENT_EMPTY}."
-    return f"{body}, {tail}"
+        return f"{joined}. {ENVIRONMENT_EMPTY}."
+    return joined
 
 
 # A shot size is only obeyed when it says how much of the FRAME the subject
@@ -594,6 +659,70 @@ def shot_framing(camera):
     return size, angle
 
 
+# A STILL CANNOT SMEAR. The planner writes a beat's ACTION for video, and now
+# and then it asks for what a moving camera or a slow shutter produces: "motion
+# blur streaking behind her", "speed lines", "the camera shakes", "a long
+# exposure". Handed that, a panel renders a smeared or streaked frame, and the
+# block then inherits it as its composition, since a panel is staged with its
+# framing INTENDED. 71 of 1,946 planned beats carry one
+# (research/maestro2/references-storyboards.md §4.5). `shot_framing` already
+# drops the camera line's motion grammar; this is the action prose's twin.
+# PANELS ONLY: a video prompt keeps "camera shake", which there is a real
+# instruction to the camera. Twinned in src/lib/panelPrompt.ts (`stillAction`).
+_STILL_EFFECT = re.compile(
+    r"\b(?:motion[- ]?blur(?:red|ring|s)?|speed[- ]?lines?|long[- ]?exposures?|"
+    r"camera[- ]?shak(?:e|es|ing|y)|blur(?:red|ry)?[- ]effects?)\b", re.I)
+# One clause with whatever punctuation and space follows it. Every character
+# belongs to exactly one piece, so joining the pieces gives the text back.
+_ACTION_PIECE = re.compile(r"[^,;.!?…]*[,;.!?…]*\s*")
+_PIECE_PARTS = re.compile(r"(.*?)([,;.!?…]*)(\s*)$", re.S)
+_ENDS_SENTENCE = re.compile(r"[.!?…]")
+
+
+def still_action(text):
+    """A panel's action with every clause that asks for a motion effect taken
+    out. Pure; the text comes back untouched when it names none, so every
+    action that never mentioned one composes byte-for-byte as before.
+
+    Clause by clause rather than sentence by sentence, because the effect is
+    usually one item in a list of render notes ("Strong cinematic motion blur,
+    volumetric light rays, shallow depth of field") or a tail on a real action
+    ("Rei sprints across the roof, motion blur streaking behind her"), and a
+    whole-sentence cut throws the action away with it. Two repairs keep the
+    prose a sentence: a dropped clause that ended its sentence hands its full
+    stop to the clause before it, and a clause that now opens a sentence it did
+    not open before is capitalised. When EVERY clause names an effect, only
+    the effect words go ("swings the staff with motion-blurred speed" keeps
+    "swings the staff with speed")."""
+    if not text or not _STILL_EFFECT.search(text):
+        return text
+    kept = []
+    orig_start = True                     # this piece opened a sentence as written
+    for piece in _ACTION_PIECE.findall(text):
+        if not piece:
+            continue
+        body, delim, space = _PIECE_PARTS.match(piece).groups()
+        ends = bool(_ENDS_SENTENCE.search(delim))
+        if _STILL_EFFECT.search(body):
+            if ends and kept:
+                pb, pd, _ps = _PIECE_PARTS.match(kept[-1]).groups()
+                if not _ENDS_SENTENCE.search(pd):
+                    kept[-1] = pb + re.sub(r"[,;]", "", delim) + space
+            orig_start = ends
+            continue
+        new_start = not kept or bool(_ENDS_SENTENCE.search(
+            _PIECE_PARTS.match(kept[-1]).group(2)))
+        if new_start and not orig_start:
+            piece = piece[:1].upper() + piece[1:]
+        kept.append(piece)
+        orig_start = ends
+    out = re.sub(r"[\s,;]+$", "", "".join(kept).strip())
+    if out:
+        return out
+    words = re.sub(r"\s{2,}", " ", _STILL_EFFECT.sub("", text))
+    return re.sub(r"\s+([,;])", r"\1", words).strip(" ,;")
+
+
 # Sizes where the SPACE is the subject and a face is a few dozen pixels tall.
 #
 # INSERT WAS TRIED HERE AND LOST — worth recording, because the reasoning for
@@ -635,12 +764,24 @@ def panel_cast_cap(model_key):
     at its own ceiling — a panel also stages the location plate and any prop,
     and nothing here has been measured staging more than four faces at once.
 
+    Qwen Image 2.1 is the third, on the same arithmetic: its reference stack
+    takes TEN images (`max_refs`), and the prompt names each one by position
+    (`_qwen21_bind`). Matched on "qwen-image-2" so it cannot catch Qwen-Image-
+    Edit 2511 ("qwen-edit"), whose encoder still stops at three.
+
     Matched on the substring because both spellings of a pick reach here — the
     catalog id browser-side ("h3-image-turbo-local"), the model_map key on the
     planner ("h3-image-turbo"). Twinned in panelSpec.ts.
     """
+    return 4 if _ten_ref_family(model_key) else 2
+
+
+def _ten_ref_family(model_key):
+    """The families whose reference budget does not force a choice between the
+    location plate and the cast: H3 (nine), SenseNova (ten), Qwen Image 2.1
+    (ten). Pure; both caps below read it so they cannot disagree."""
     k = str(model_key or "").lower()
-    return 4 if ("h3" in k or "sensenova" in k) else 2
+    return "h3" in k or "sensenova" in k or "qwen-image-2" in k
 
 
 def location_leads(camera):
@@ -1040,7 +1181,7 @@ def _appears_in_frame(text, name):
     return bool(featured_cast(text, [f for f in forms if f]))
 
 
-def listener_clause(speaker, cast_names):
+def listener_clause(speaker, cast_names, silently=False):
     """Name the non-speakers as non-speakers, for ONE spoken line. Pure.
 
     The wrong-speaker guard. With several faces staged, a video model syncs
@@ -1071,8 +1212,11 @@ def listener_clause(speaker, cast_names):
     if not plain or not others:
         return ""
     verb = "listens" if len(others) == 1 else "listen"
+    # `silently` is h3_prompt's `silently` arm: the word a community H3 recipe
+    # (rocky533, 2026-09) puts in every non-speaking action against mumbling.
+    how = "silently" if silently else "without speaking"
     return (f"Only {plain}'s lips move on this line; {', '.join(others)} "
-            f"{verb} without speaking, staying visibly in frame and reacting.")
+            f"{verb} {how}, staying visibly in frame and reacting.")
 
 
 def offscreen_vo_clause(cast_names):
@@ -1269,8 +1413,29 @@ def wide_face_cap(model_key):
     the cap this then rides under — this only says "do not drop below it".
     Twinned in panelSpec.ts.
     """
+    return 4 if _ten_ref_family(model_key) else 1
+
+
+def panel_ref_cap(model_key):
+    """How many reference PICTURES a panel's render family takes. Pure.
+
+    Faces and the location plate are capped by `panel_cast_cap` /
+    `wide_face_cap`; this is the ceiling the PROP sheets fill up to, and it is
+    what lets a panel stage the object its shot is about without pushing a
+    face out: the H3/SenseNova/Qwen 2.1 families take nine or ten, the hosted
+    editors (GPT Image, Nano Banana) take more than a panel ever stages, Krea
+    2's rebalance node four and Qwen-Image-Edit's encoder three — past those a
+    picture is simply dropped by the graph while the prompt still names it.
+    Twinned in panelSpec.ts.
+    """
     k = str(model_key or "").lower()
-    return 4 if ("h3" in k or "sensenova" in k) else 1
+    if _ten_ref_family(k):
+        return 9
+    if "gpt-image" in k or "nano-banana" in k:
+        return 6
+    if "qwen" in k:
+        return 3
+    return 4
 
 
 def order_anchors(camera, faces, env, *, faces_when_wide=1):
@@ -1344,6 +1509,153 @@ def solo_framing(frame, subjects):
     return tmpl.format(who=subjects[0]) if tmpl else frame
 
 
+# The PROSE twin of `_SOLO_FRAMING`, and it covers more than the two shapes
+# above because prose says "the figures" in every size from a medium out.
+# `solo_framing` only ever rewrote the bracketed `OVER-THE-SHOULDER:` form, so
+# a family that reads sentences (Qwen Image 2.1, HiDream, Seedream, GPT, and
+# the body of the H3 envelope) was still told "framed past one figure's
+# shoulder onto the other" and "the figures from the waist up" at a beat that
+# stages ONE person — and a reference-editing model draws the second one.
+# Measured on the COSTU episode's pilot panels (Qwen Image 2.1, 2026-09-23):
+# a solo medium tracking shot came back with Mira TWICE, and a solo
+# over-the-shoulder "behind Sato toward the main screen" with Sato as the
+# foreground shoulder AND as a second woman across the room. Replayed at the
+# original seeds with one variable per arm, naming the one person removed the
+# duplicate on both; swapping the turnaround sheet for the full-body one did
+# too, but copied the sheet's crossed-arms pose into the shot — so the sheet
+# stays and the TEXT is what changes.
+#
+# Gated on `cast_complete` by the caller: when the staged set is NOT the whole
+# cast (a wide that dropped a face to the slot cap) the action still names the
+# second person, and "alone" would contradict it.
+_SOLO_PROSE = {
+    "EXTREME WIDE": "a very wide view where the place itself is the subject "
+                    "and {who} is small and distant",
+    "WIDE ESTABLISHING": "a wide establishing view of the whole place, with "
+                         "{who} small in the frame",
+    "WIDE": "a wide view of the whole place, with {who} small in the frame",
+    "FULL SHOT": "a full-length view showing {who} head to foot with the "
+                 "place around them",
+    "MEDIUM WIDE": "a medium-wide view of {who} from the knees up, the space "
+                   "clearly readable behind them",
+    "TWO-SHOT": "{who} alone in frame from the waist up",
+    "MEDIUM SHOT": "{who} alone from the waist up",
+    "OVER-THE-SHOULDER": "framed past a soft, out-of-focus shoulder in the near "
+                         "foreground onto {who}, whose face is the only one visible",
+}
+# An over-the-shoulder "behind <that person>" makes them the FOREGROUND, not
+# the face — the Sato shot above. Rewritten as the facing form it would be the
+# opposite camera; said this way it rendered one Sato, back to camera, with
+# the screen she was looking at in front of her.
+_SOLO_OTS_BEHIND = ("framed from behind {who}, their shoulder and the back of "
+                    "their head soft in the near foreground, looking past them "
+                    "{toward}")
+_BEHIND = re.compile(r"\bbehind\s+(?:the\s+)?([A-Za-z][A-Za-z'’-]*)", re.I)
+_TOWARD = re.compile(r"\btowards?\s+([^;,.]+)", re.I)
+_SOLO_PRONOUNS = {"her", "him", "them"}
+
+
+# A shot that stages NOBODY — a location, a barrier, an object — was framed in
+# the same words as a portrait: "a close-up where the face fills most of the
+# frame", "the figures from the waist up". Measured on the COSTU pilot's
+# SURGE_CLIMAX (Qwen Image 2.1, 2026-09-23): with the plate staged the edit
+# behaviour hid it under the plate's own framing, and with nothing staged the
+# model obeyed the words — "a close-up of the Veil's rippling surface" came
+# back as a close-up of a stranger's FACE, and "a medium shot of the Veil
+# flexing" grew people. The subject is already in the planner's camera line
+# ("a close-up ON the Veil's hexagonal light pattern", "a medium shot OF the
+# Veil flexing"), so it is read from there; without one the framing names the
+# place rather than inventing a person.
+_EMPTY_PROSE = {
+    "EXTREME WIDE": "a very wide view where the place itself is the subject",
+    "WIDE ESTABLISHING": "a wide establishing view of the whole place",
+    "WIDE": "a wide view of the whole place",
+    "FULL SHOT": "a full view of {what} with the place around it",
+    "MEDIUM WIDE": "a medium-wide view of {what}, the space clearly readable around it",
+    "TWO-SHOT": "a medium view of {what}",
+    "MEDIUM SHOT": "a medium view of {what}, filling about half the frame",
+    "OVER-THE-SHOULDER": "a medium view of {what}",
+    "MEDIUM CLOSE-UP": "a medium close-up of {what}",
+    "CLOSE-UP": "a close-up where {what} fills most of the frame",
+    "EXTREME CLOSE-UP": "an extreme close-up of {what} filling the frame",
+    "INSERT": "{what} alone, filling the frame",
+}
+# The object of the size phrase: "a close-up on X", "a medium shot of X", cut
+# at the angle/motion clause the planner appends ("at low angle", "; the
+# camera holds").
+_SHOT_SUBJECT = re.compile(
+    r"\b(?:shot|close-up|closeup|insert|view)\s+(?:on|of)\s+(.+?)"
+    r"(?=\s+(?:at|from)\s+(?:a\s+|an\s+)?(?:low|high|eye|slight|dutch|worm|overhead|bird)"
+    r"|[;,.]|$)", re.I)
+
+
+def empty_prose_framing(head, camera=None):
+    """The prose framing for a shot that stages no person. Pure; None when the
+    size is unknown. Twinned in panelPrompt.ts."""
+    head = str(head or "").strip().upper()
+    tmpl = _EMPTY_PROSE.get(head)
+    if not tmpl:
+        return None
+    m = _SHOT_SUBJECT.search(str(camera or ""))
+    what = m.group(1).strip() if m else ""
+    if "{what}" in tmpl and not what:
+        what = "a single detail of the place" if head in (
+            "CLOSE-UP", "EXTREME CLOSE-UP", "INSERT", "MEDIUM CLOSE-UP") else "the place"
+    return tmpl.format(what=what)
+
+
+_DETAIL_SIZES = ("CLOSE-UP", "EXTREME CLOSE-UP", "INSERT", "MEDIUM CLOSE-UP")
+
+
+def detail_prose_framing(head, camera, names):
+    """A close-up whose SUBJECT is not a face — "a close-up on Bram's gloved
+    hand patting the brass rail", "an insert close-up of the bun passing
+    between their hands" — framed around that subject. Pure; None when the
+    size is not a close one or the subject is simply one of the people (their
+    face framing is then right). Measured on the COSTU pilot: both of those
+    shots came back as a portrait / a two-shot, because the framing said "a
+    close-up where the face fills most of the frame". Twinned in
+    panelPrompt.ts."""
+    head = str(head or "").strip().upper()
+    if head not in _DETAIL_SIZES:
+        return None
+    m = _SHOT_SUBJECT.search(str(camera or ""))
+    if not m:
+        return None
+    what = m.group(1).strip()
+    bare = re.sub(r"['’]s\s+face$", "", what, flags=re.I).strip().lower()
+    people = {str(n).lower() for n in names or []}
+    people |= {t.lower() for n in names or []
+               for t in re.findall(r"[A-Za-z][A-Za-z'’-]*", str(n)) if len(t) >= 3}
+    if bare in people:
+        return None
+    return _EMPTY_PROSE[head].format(what=what)
+
+
+def solo_prose_framing(head, who, camera=None):
+    """The prose framing for a shot that stages exactly one person, or None
+    when the size has no people in its wording (a close-up, an insert). Pure.
+
+    `head` is the size key (`MEDIUM SHOT`), `who` that person's name and
+    `camera` the planner's camera line, read only to tell whether an
+    over-the-shoulder stands BEHIND them. Twinned in panelPrompt.ts."""
+    head = str(head or "").strip().upper()
+    who = str(who or "").strip()
+    if not who or head not in _SOLO_PROSE:
+        return None
+    if head == "OVER-THE-SHOULDER":
+        m = _BEHIND.search(str(camera or ""))
+        if m:
+            word = re.sub(r"['’]s$", "", m.group(1)).lower()
+            tokens = {t.lower() for t in re.findall(r"[A-Za-z][A-Za-z'’-]*", who)
+                      if len(t) >= 3}
+            if word in tokens or word in _SOLO_PRONOUNS:
+                t = _TOWARD.search(str(camera or ""))
+                toward = f"toward {t.group(1).strip()}" if t else "into the scene"
+                return _SOLO_OTS_BEHIND.format(who=who, toward=toward)
+    return _SOLO_PROSE[head].format(who=who)
+
+
 def _panel_prose(spec):
     """A panel for a model that reads sentences (HiDream-O1, Seedream, GPT).
 
@@ -1355,12 +1667,26 @@ def _panel_prose(spec):
     what the reference sheets are for.
     """
     size, angle = shot_framing(spec.get("size") or spec.get("camera"))
-    frame = PROSE_FRAMING.get(size.split(":")[0] if size else "", "")
+    head = size.split(":")[0] if size else ""
+    frame = PROSE_FRAMING.get(head, "")
     loc = spec.get("location") if isinstance(spec.get("location"), dict) else {}
     place = _clean(loc.get("name"))
     place_desc = _clean(loc.get("identity"))
     names = [_clean(c.get("name")) for c in (spec.get("cast") or []) if _clean(c.get("name"))]
     who = " and ".join(names[:3])
+    if not names:
+        # Nobody staged at all: frame the shot's own subject, not a face that
+        # is not there — see _EMPTY_PROSE.
+        frame = empty_prose_framing(head, spec.get("camera")) or frame
+    else:
+        detail = detail_prose_framing(head, spec.get("camera"), names)
+        if detail:
+            # A close-up on a hand, a prop, a screen: frame that, not a face.
+            frame = detail
+        elif len(names) == 1 and spec.get("cast_complete"):
+            # One person staged and nobody else in the cast: say them, not
+            # "the figures" — see _SOLO_PROSE for what the plural drew.
+            frame = solo_prose_framing(head, names[0], spec.get("camera")) or frame
 
     out = []
     # With a location plate staged, the framing has to be an INSTRUCTION TO MOVE
@@ -1376,13 +1702,16 @@ def _panel_prose(spec):
         out.append(f"{PLATE_MOVE}"
                    + (f", {angle}" if angle else "") + f". {PLATE_MOVE_TAIL}.")
     elif frame:
-        out.append(frame.capitalize() + (f", {angle}" if angle else "") + ".")
+        # First character only: `str.capitalize()` lowercases the rest, which
+        # is invisible on the lowercase table and turns a solo framing's name
+        # into "Villian rei". Twinned in panelPrompt.ts.
+        out.append(frame[:1].upper() + frame[1:] + (f", {angle}" if angle else "") + ".")
     # The place carries the frame on a wide, so it leads and keeps its
     # distinguishing clause — trimmed, because the cap is the whole point.
     if place:
         out.append(f"The location is {place}"
                    + (f", {_cap(place_desc, words=22)}" if place_desc else "") + ".")
-    action = (_clean(spec.get("action")) or "the scene continues").rstrip(".")
+    action = (still_action(_clean(spec.get("action"))) or "the scene continues").rstrip(".")
     out.append((f"{who}: " if who else "") + _cap(action, words=30) + ".")
     tod = _clean(spec.get("time_of_day"))
     if tod:
@@ -1391,8 +1720,13 @@ def _panel_prose(spec):
     world = spec.get("world") if isinstance(spec.get("world"), dict) else {}
     pal = _clean(world.get("palette"))
     art = "an" if style[:1].lower() in "aeiou" else "a"
-    out.append(f"In the style of {art} {style} storyboard frame"
-               + (f", {_cap(pal, words=8)}" if pal else "") + ".")
+    styled = (f"In the style of {art} {style} storyboard frame"
+              + (f", {_cap(pal, words=8)}" if pal else "") + ".")
+    # A21's arm (`style_position: "lead"`): the same sentence, first.
+    if _style_leads(spec):
+        out.insert(0, styled)
+    else:
+        out.append(styled)
     return " ".join(out)
 
 
@@ -1460,6 +1794,21 @@ def _h3_panel(spec):
                              f"itself is carried over unchanged; the camera is "
                              f"repositioned for this shot, so the vantage, "
                              f"framing and composition are new.")
+        elif s.get("kind") == "prop":
+            # An OBJECT, not a person: "face, hair and wardrobe must match" is
+            # the wrong contract, and its sheet is a product shot on a plain
+            # ground whose framing must not leak into the panel. Measured on
+            # Undertow EP01 v2 (b65-b74): with no sheet staged at all, the
+            # orange skiff was a fan hovercraft in some panels and a sleek
+            # speedboat in others, and each block copied its own panel.
+            defs.append(f"<Subject {i}> is {nm}, the object in <Picture {i}>"
+                        + (f" — {_cap(who, words=20)}" if who else "")
+                        + f". Its shape, materials, colours and markings must match "
+                          f"<Picture {i}>; that picture is a product reference, so its "
+                          f"framing and plain background are not this shot's.")
+            retention.append(f"<Subject {i}> partially_preserved — the object's "
+                             f"design is carried over unchanged; where it sits and "
+                             f"how it is framed are set by this shot.")
         else:
             defs.append(f"<Subject {i}> is {nm}, the person in <Picture {i}>"
                         + (f" — {_cap(who, words=20)}" if who else "")
@@ -1578,7 +1927,7 @@ def _panel_prompt(spec, shape="stack", family=None):
                    f"camera setup in the same place, so the vantage, the "
                    f"composition and what falls where in frame are new.")
 
-    action = (_clean(spec.get("action")) or "the scene continues").rstrip(".")
+    action = (still_action(_clean(spec.get("action"))) or "the scene continues").rstrip(".")
     out.append(f"[SHOT]: {action}. "
                f"A single cinematic widescreen frame — one continuous image, "
                f"no split screen, no panels, no borders, no inset, and no "

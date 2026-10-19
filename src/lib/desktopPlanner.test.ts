@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { FFMPEG_KINDS, LOCAL_PROJECT_KINDS, PY_KINDS, RENDER_KINDS,
-         planLanes, podStillNeeded } from "./desktopPlanner.ts";
+         planLanes, podStillNeeded, speechNeedOf } from "./desktopPlanner.ts";
 
 test("a plan's lanes are claimed per KIND, and only when this machine can serve one", () => {
   // Narrow on purpose. `localImages` is what `imagesHere` answers — the
@@ -158,6 +158,17 @@ test("a LOCAL project's image job is decided by the MODEL, not by the kind", () 
   }
 });
 
+test("an animatic runs here with no engine, and brings a voice engine up", () => {
+  // The storyboard as a timed, voiced preview: panels, the dialogue spine and
+  // ffmpeg. No ComfyUI — so the engine is never pinged for it — but it records
+  // every line, so a local voice engine has to be answering.
+  assert.ok(PY_KINDS.has("animatic_render"));
+  assert.ok(LOCAL_PROJECT_KINDS.has("animatic_render"));
+  assert.ok(FFMPEG_KINDS.has("animatic_render"));
+  assert.ok(!RENDER_KINDS.has("animatic_render"));
+  assert.equal(speechNeedOf({ kind: "animatic_render", payload: {} }), "ensure");
+});
+
 test("the ffmpeg list is a subset, and names the ones that shell out", () => {
   for (const k of FFMPEG_KINDS) assert.ok(PY_KINDS.has(k), `${k} is not a Python kind`);
   assert.ok(FFMPEG_KINDS.has("tl_render"), "the cut render is ffmpeg from end to end");
@@ -165,4 +176,59 @@ test("the ffmpeg list is a subset, and names the ones that shell out", () => {
   // `tts` is on it: `handle_tts` measures the file it just wrote whenever the
   // provider reported no duration, and every path enqueues an `asset_ingest`.
   assert.ok(FFMPEG_KINDS.has("tts"));
+});
+
+/* ── one rule about the GPU, in three languages ─────────────────────────── */
+//
+// An fp8 or int8 checkpoint does not run on Apple silicon in this engine. The
+// recommender and the composer ask `engineCatalog`; the bundled pipeline asks
+// `resolve.py` (what a render LOADS) and `planner.rs` (what the pickers call
+// READY). Three copies of one set, and a disagreement is silent in the worst
+// direction: a row called ready whose render then dies at the first step.
+
+const read = (rel: string) =>
+  fs.readFileSync(path.join(import.meta.dirname, "..", "..", rel), "utf8").replace(/\r\n/g, "\n");
+
+test("the precisions Apple silicon cannot run agree across TS, Python and Rust", async () => {
+  const { MPS_CANNOT_RUN } = await import("./engineCatalog.ts");
+  const ts = [...MPS_CANNOT_RUN].sort();
+  const py = read("worker/resolve.py").match(/^MPS_CANNOT_RUN = frozenset\(\{([^}]*)\}\)/m);
+  const rs = read("src-tauri/src/planner.rs").match(/const MPS_CANNOT_RUN: \[&str; \d+\] = \[([^\]]*)\];/);
+  assert.ok(py && rs, "both twins still declare the set");
+  const list = (s: string) => [...s.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(list(py[1]), ts, "worker/resolve.py");
+  assert.deepEqual(list(rs[1]), ts, "src-tauri/src/planner.rs");
+});
+
+test("the refusal the pickers show is the sentence the render raises", () => {
+  // Rust's copy is what a picker reads; Python's is what a job's error says.
+  // Two wordings for one fact is how "why is this greyed" and "why did it
+  // fail" come to sound like two different problems.
+  const rs = read("src-tauri/src/planner.rs")
+    .match(/format!\("(its weights are \{prec\} \(\{file\}\)[^"]*)"\)/);
+  const py = read("worker/resolve.py")
+    .match(/return \(f"(its weights are \{prec\} \(\{file\}\)[^"]*)"\s*\n\s*"([^"]*)"\)/);
+  assert.ok(rs && py, "both twins still build the sentence");
+  assert.equal(py[1] + py[2], rs[1]);
+});
+
+test("renderableHere says UNRUNNABLE before it says 'not downloaded'", () => {
+  // "Not downloaded" on an int8 H3 would send a Mac to fetch 32GB that then
+  // fails at the first sampling step. Parsed: the function reaches Tauri.
+  const src = read("src/lib/desktopPlanner.ts");
+  const body = src.slice(src.indexOf("export async function renderableHere"));
+  const un = body.indexOf("if (m.unrunnable)");
+  assert.ok(un > 0, "renderableHere reads unrunnable");
+  assert.ok(un < body.indexOf("if (!m.ready)"), "…before the not-ready branch");
+});
+
+test("the pipeline's Python is told the SAME answer the pickers used", () => {
+  // `desktop_render_models` judges readiness with `host_mps()`; `plan_run`
+  // must hand the child that very value, or the picker and the render can
+  // disagree about the machine — a row called ready that the render refuses.
+  const rs = read("src-tauri/src/planner.rs");
+  assert.match(rs, /env\.insert\("QAMBA_HOST_MPS"\.into\(\), if host_mps\(\)/);
+  assert.match(rs, /let mps = host_mps\(\);\s*\n\s*let chosen/);
+  assert.match(read("worker/resolve.py"),
+    /apply_rungs\(tier, mps=host_mps\(\), precision=mm\.get\("_precision"\)\)/);
 });

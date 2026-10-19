@@ -307,3 +307,13 @@ def test_the_guard_names_every_other_staged_character():
     beat = _spoken(cast_names=["Rei", "Miko", "Guide Rei"])
     desc = L.compile_block(render_ms=6000, beats=[beat])["description"]
     assert "Miko, Guide Rei listen without speaking" in desc
+
+
+def test_the_sound_prose_is_scrubbed_of_voices_too():
+    """LTX speaks what it is told to hear, exactly as H3 does (A7)."""
+    beat = dict(BEAT, sfx="Crystal groans; distant crowd murmuring and sirens")
+    out = _compile(beats=[beat])
+    assert out["soundscape"] == "Crystal groans; nonverbal room tone and sirens."
+    silent = _compile(beats=[dict(BEAT, sfx="murmuring voices; a PA announcement")])
+    assert silent["soundscape"] == "Natural nonverbal ambience of Alternate City."
+    assert _compile()["soundscape"] == "Crystal groans and boots drag across suspended glass."

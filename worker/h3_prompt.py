@@ -34,9 +34,12 @@ format byte-for-byte. fmt_version bumps on any output change.
 import re
 
 import image_prompt
+import storyplan
 import vocal_events as VE
 
-FMT_VERSION = 20    # a location's picture may be its coverage contact sheet
+FMT_VERSION = 31    # no name without a picture in positions or carried context; a design-language state clause only where the block is in that state; alarm colours only in an alarm
+# 29: voice sources scrubbed from the sound field a clause at a time; "No …" dropped (A7)
+# 28: vendor task types (audio reuse / audio reference / video continuation); voices cited at the line
 
 # The two labels `full_prompt_text` puts the description behind — six-section
 # form and three-field form. `with_triggers` needs them to find where the prose
@@ -232,6 +235,218 @@ _NO_SPEECH = ("No character speaks, and there is no narration, voice-over or "
               "sung vocal anywhere in the clip.")
 _SPEECH_MARKERS = ("says:", "<d>", "speaks", "dialogue:", "voice-over", "voiceover",
                    "narrat", "whispers", "shouts", "replies")
+# The SPEAKING block's twin of `_NO_SPEECH`: the quoted lines are the whole of
+# the dialogue, once each. "no other ... voice-over" rather than "no
+# voice-over", so a line bound as an off-screen V.O. is not contradicted.
+_ONLY_THE_LINES = ("The quoted lines are the only words spoken in the target video, "
+                   "each exactly once — before, between and after them no one "
+                   "talks, and there is no other murmuring, narration or "
+                   "voice-over.")
+
+# PROMPT ARMS (`params.prompt_arms`) — the A/B levers of research/maestro2/
+# director-prompting.md A2 and A8, each OFF by default so every stored prompt
+# compiles byte-identically until a measurement moves a default. Qamba's own
+# wording throughout (R1: the Maestro originals stay out of this shared file).
+#   speech_guard  "A" (today: a listener clause per line + _ONLY_THE_LINES),
+#                 "B" (no listener clause; lines spoken once, in order),
+#                 "C" (B, plus the speaker closing their lips after each line —
+#                 the vendor example's follow-through),
+#                 "E" (B, plus silence with lips closed after the last line).
+#   quote_lines   False: a recording's definition names speaker, (Sx) and shot
+#                 but never the words, which then appear once, inside <d>.
+#   identity      True: a reference says what it is FOR, affirmatively — a
+#                 person's sheet supplies identity and appearance, a prop sheet
+#                 the object's design — plus a principal count (people only)
+#                 and one appearance-only sentence for every reference.
+#   voice_room    False: a timbre voice reference is NOT told to sit in the
+#                 scene's room (A10's sentence, compiled whenever the arm is
+#                 unset); True states it. The pod A/B lever of research/
+#                 maestro2/audio-voice.md item #14 — unmeasured either way.
+#   plain_defs    True: a person's definition reads the vendor's way — "<Subject 1>
+#                 is Mira, shown in <Picture 2>, with this appearance — early
+#                 thirties, …" — with no colon and no "speaking in the target
+#                 video" before the identity line. H3 has been heard SAYING the
+#                 opening of an identity line ("early thirties"), and the
+#                 colon form reads like a speaker label (the dialogue A/B).
+#   silently      True: the word "silently" in every non-speaking action — a
+#                 shot with no line gets it on its action, a listener "listens
+#                 silently" rather than "without speaking" (rocky533's H3 tip
+#                 against mumbling, 2026-09; the dialogue A/B's lever).
+#   base_envelope True: an fl2va block (t2v / i2v / flf) compiles to that
+#                 checkpoint's own format — the vendor's alignment line where
+#                 frames are supplied, then the three core fields, with what
+#                 the six-section form put in its definitions folded into the
+#                 opening of [Shot 1] (director-prompting.md A4). Today every
+#                 mode compiles the reference-mode envelope, which the fl2va
+#                 checkpoint was not trained to read. r2v is untouched.
+_LINES_ONCE = "Each tagged line is spoken once, in the order it is listed."
+_LINES_ONCE_THEN_QUIET = (_LINES_ONCE + " After the last line, everyone stays "
+                          "silent with lips closed.")
+_APPEARANCE_ONLY = ("Every reference picture of a person or an object supplies "
+                    "appearance only; each shot's setting, composition, pose, "
+                    "camera view and motion come from its own description.")
+
+# The base envelope's fixed sentences (arm `base_envelope`, A4). The I2VA line
+# is the vendor's own instruction, word for word from its base-modes guide
+# (director/knowledge/h3_official_base_modes.md §2.1), which the fl2va
+# checkpoint expects as the first line of the prompt; the FL2VA one is
+# `flf_alignment_line`. The rest is ours.
+I2V_ALIGNMENT = ("For the target video, at 0.00 seconds into the target video, "
+                 "<Picture 1> (from [Shot 1]) is fully referenced.")
+_I2V_OPENS = ("It opens exactly on <Picture 1>: the people in it, their clothing and "
+              "where they stand, the setting and the light all carry over, and the "
+              "action develops forward from that frame.")
+_FLF_OPENS = ("It opens exactly on Picture 1 and travels continuously to Picture 2, "
+              "which it reaches in its final frame.")
+_FLF_CLOSING = ("The final shot arrives at Picture 2's framing, poses and positions "
+                "exactly in its last frame.")
+
+
+def _names_phrase(names):
+    """'A', 'A and B', 'A, B and C'."""
+    names = [n for n in names if n]
+    if len(names) < 2:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def window_beats(beats, t0_ms, t1_ms):
+    """The shots a window [t0_ms, t1_ms) of a take overlaps, clipped to it and
+    rebased so the window starts at 0 — what a PATCH renders, on its own clock.
+
+    `beats` are compiler beats on the take's clock (content-relative
+    `start_ms`, which is the delivered take's own time: the warmup is trimmed
+    off). A line is kept only when its estimated span (`native_line_onsets`,
+    H3's measured pace) lies wholly inside the window: a patch replaces the
+    picture and keeps the take's own sound, so the prompt should ask for the
+    mouths that sound holds and no others. Pure."""
+    t0, t1 = int(t0_ms), int(t1_ms)
+    out = []
+    for b in beats or []:
+        s = int(b.get("start_ms") or 0)
+        e = s + int(b.get("duration_ms") or 0)
+        lo, hi = max(s, t0), min(e, t1)
+        if hi <= lo:
+            continue
+        lines = list(b.get("dialogue") or [])
+        spans = native_line_onsets(lines)
+        keep = [d for d, (a, z) in zip(lines, spans) if t0 <= s + a and s + z <= t1]
+        out.append({**b, "start_ms": lo - t0, "duration_ms": hi - lo, "dialogue": keep})
+    return out
+
+
+def _pronouns(identity_line: str):
+    """(subject, possessive) for a lips-closed follow-through. Pure; from the
+    identity line's own words, and neutral when it names no gender."""
+    t = f" {(identity_line or '').lower()} "
+    if re.search(r"\b(woman|girl|she|her|lady|mother|sister|daughter|wife|queen)\b", t):
+        return "She", "her"
+    if re.search(r"\b(man|boy|he|his|gentleman|father|brother|son|husband|king)\b", t):
+        return "He", "his"
+    return "They", "their"
+
+
+# A block with no lines gets the speech channel closed too (FMT 24). The
+# dialogue twin above (`_ONLY_THE_LINES`) was the only one a block could get, so
+# a dialogue-free block said nothing about voices at all — and 8 of Undertow's
+# 62 dialogue-free blocks needed their babble gated out (research/maestro2/
+# audio-voice.md §1.3). Wordless vocal sounds the ACTION asks for are not
+# speech; saying so keeps the guard from silencing a gasp the shot is about.
+_NONVERBAL = re.compile(r"(?i)\b(grunt|gasp|scream|laugh|sob|cr(?:y|ies)|sigh|pant|groan|"
+                        r"whimper|wail|roar|cough|audible breath)\w*\b")
+_NONVERBAL_OK = "Only the wordless vocal sounds the action describes are heard."
+
+# SPEECH-LIKE AMBIENCE BECOMES ROOM TONE (FMT 24; a clause at a time since FMT
+# 29, A7). A soundscape that names chatter, murmuring voices or a crowd talking
+# is an instruction to generate speech nobody scripted: H3 performs it, and the
+# reviewer then flags EXTRA_SPEECH / UNSCRIPTED_SPEECH (Undertow's most
+# frequent audio defect). FMT 24 replaced matching WORDS, which caught one of
+# Undertow's three real cases and broke the grammar of two ("…nonverbal room
+# tone rise below"). Now any CLAUSE (split on , ; "and" and sentence ends) that
+# names a human voice source is replaced whole by "nonverbal room tone", once
+# per sound field; the clauses around it (sirens, woks, chopsticks) survive.
+# Deliberately left out: "whispers" (wind), "calls" (gulls), "laughing" (not
+# speech), "dialogue" (a sound field naming it is an acoustic note about the
+# scripted lines). "singing" and "talking" count only with a person doing it.
+# A SCRIPTED speaker's voice ("Sato's voice echoes…", "their voices echo…",
+# "character voices sound natural") is acoustics of real lines and is kept.
+# Negations backfire at cfg 1.0: a "No …" sentence or clause is dropped,
+# keeping a contrast tail ("No music, only rain" -> "rain").
+_HUMAN = (r"(?:crowds?|people|vendors|customers|patrons|guests|passengers|onlookers|audience|"
+          r"diners|shoppers|workers|students|children|kids|neighbou?rs|tourists|men|women|"
+          r"someone|somebody|a\s+(?:man|woman|child|girl|boy|voice))")
+_VOICE_SOURCE = re.compile(
+    r"(?i:\b(?:voices?|chatter(?:ing|s)?|babbl(?:e|es|ing)|conversations?|shouting|shouts|"
+    r"yelling|calling\s+out|announcements?|announcer|public\s+address|paging(?!\s+through)|"
+    r"speech|vocali[sz]ations?|"
+    rf"{_HUMAN}\s+(?:\w+\s+)?(?:talking|singing|humming|speaking|arguing|murmur\w*)|"
+    rf"{_HUMAN}(?:'s)?\s+(?:\w+\s+){{0,2}}murmur\w*|"
+    rf"murmur\w*\s+of\s+(?:voices|conversations?|the\s+crowd|{_HUMAN})|"
+    rf"murmuring\s+(?:voices|{_HUMAN})|"
+    r"(?:distant|background|indistinct|muffled|faint|overlapping|nearby)\s+talking)\b)"
+    r"|(?<![A-Za-z])P\.A\.(?![A-Za-z])|\bPA\b")
+_SCRIPTED_VOICE = re.compile(
+    r"\b(?:(?i:their|his|her|its|the\s+characters?'?|characters?'?)\s+|[A-Z][\w-]*'s\s+)(?i:voices?|speech)\b")
+_CLAUSE_SEP = re.compile(r"(;\s*|,\s*|\s+and\s+|(?<=[.!?])\s+)")
+_NO_START = re.compile(r"(?i)^\s*no\s")
+_CONTRAST_TAIL = re.compile(r"(?i)(?:[,;:]\s*|\s+)(?:only|just|but|except(?:\s+for)?)\s+(.+)$")
+_WITHOUT_VOICES = re.compile(
+    r"(?i),?\s+without\s+(?:any\s+)?(?:voices?|chatter|talking|speech|dialogue|words)\b")
+_ONLY_ROOM_TONE = re.compile(r"(?i)^[\s.;,:!?]*(?:nonverbal\s+room\s+tone[\s.;,:!?]*)*$")
+_WATER_MURMUR = re.compile(r"(?i)\b(rain|water|wind|sea|river|stream)\s+murmur(?:s|ing)?\b")
+_WATER_VERB = {"rain": "patters", "water": "laps", "wind": "rustles", "sea": "washes",
+               "river": "runs", "stream": "runs"}
+
+
+def _contrast_tails(text):
+    """"No music, only rain" -> "rain". A "No …" sentence with no contrast
+    tail is left for the clause pass, which drops just its "no …" clause."""
+    out = []
+    for sent in re.split(r"(?<=[.!?])\s+", text):
+        tail = _CONTRAST_TAIL.search(sent) if _NO_START.match(sent) else None
+        out.append(tail.group(1) if tail else sent)
+    return " ".join(out)
+
+
+def _scrub_clauses(text):
+    """Voice clauses become one "nonverbal room tone"; "no …" clauses go."""
+    parts = _CLAUSE_SEP.split(text)
+    clauses, seps = parts[0::2], parts[1::2]
+    out, replaced = [], False
+    for i, clause in enumerate(clauses):
+        end = re.search(r"[.!?]+\s*$", clause)
+        tail = end.group(0).strip() if end else ""
+        negation = bool(_NO_START.match(clause))
+        voice = (not negation and _VOICE_SOURCE.search(clause)
+                 and not _SCRIPTED_VOICE.search(clause))
+        if negation or (voice and replaced):
+            # a dropped clause takes its separator with it; its sentence end stays
+            if tail and out and not re.search(r"[.!?]$", out[-1][1]):
+                out[-1][1] += tail
+            continue
+        if voice:
+            replaced = True
+            clause = ("Nonverbal room tone" if clause.lstrip()[:1].isupper()
+                      else "nonverbal room tone") + tail
+        out.append([seps[i - 1] if (i and out) else "", clause])
+    return "".join(sep + clause for sep, clause in out).strip()
+
+
+def sanitize_sound(text):
+    """Sound prose with no voice source left in it for H3 to perform. Pure;
+    None stays None. What is left may be empty, or only "nonverbal room
+    tone": `only_room_tone` says so and the compilers name the place instead."""
+    if not text:
+        return text
+    out = _WITHOUT_VOICES.sub("", str(text))
+    out = _scrub_clauses(_contrast_tails(out))
+    out = _WATER_MURMUR.sub(lambda m: f"{m.group(1)} {_WATER_VERB[m.group(1).lower()]}", out)
+    return out
+
+
+def only_room_tone(text):
+    """True when a scrubbed sound field says nothing but room tone (or nothing)."""
+    return bool(_ONLY_ROOM_TONE.match(text or ""))
 
 
 def with_audio_defaults(text: str, *, allow_speech: bool = False) -> str:
@@ -408,6 +623,54 @@ def _bind_subject_names(action, present, subj_no, shot_no, *, tagged=True):
     return action
 
 
+def nobody_in_frame(beats):
+    """True when the plan says outright that no one is on camera: every beat
+    carries an explicit, EMPTY `meta.cast` list and no line is spoken on
+    screen (an off-screen V.O. line puts no one in frame).
+
+    The cinematographer's `cast` is "ONLY the characters visibly in frame",
+    and an empty one is how an insert, a wall of weather or a screen close-up
+    says so. It was read as "nothing tagged" instead — the legacy case of rows
+    written before `meta.cast` existed — and both the staging and the compile
+    fell back to the SCENE's whole cast: Undertow b11, an insert pushing in on
+    Mira's personnel photo, staged Sato's and Rui's sheets, declared the video
+    "featuring" them, and rendered an invented Sato (v1 drew Rui). A beat with
+    no `cast` key at all is still a legacy row and keeps the fallback."""
+    if not beats:
+        return False
+    for b in beats:
+        meta = b.get("meta") or {}
+        if not isinstance(meta.get("cast"), list) or meta["cast"]:
+            return False
+        if any((d.get("line") or "").strip() and not d.get("offscreen")
+               for d in (b.get("dialogue") or [])):
+            return False
+    return True
+
+
+# A6 (Maestro review; OWNER_DECISIONS_v2 item 5): on the NATIVE path — H3
+# performs the line itself, no recording staged — say where each line starts
+# and ends, in seconds, from its words at H3's pace. The staged-recording path
+# has said this since FMT 29 from MEASURED durations; here the numbers are an
+# estimate, which is why it is a default-off flag (`params.native_onsets`) for
+# a native-voice episode to opt into. The same lead and gap the measured path
+# uses (dialogue_synth.SHOT_LEAD_MS / LINE_GAP_MS — pinned by a test).
+_ONSET_LEAD_MS = 700
+_ONSET_GAP_MS = 500
+
+
+def native_line_onsets(dialogue, *, lead_ms=_ONSET_LEAD_MS, gap_ms=_ONSET_GAP_MS):
+    """[(start_ms, end_ms)] per line of one shot, estimated from its words at
+    storyplan.WORDS_PER_SEC, on the shot's own clock. Pure."""
+    out, t = [], lead_ms
+    for d in dialogue or []:
+        w = storyplan.words((d or {}).get("line"))
+        dur = int(w / storyplan.WORDS_PER_SEC * 1000) if w else 0
+        out.append((t, t + dur))
+        t += dur + gap_ms
+    return out
+
+
 def compile_block(
     *,
     render_ms: int,
@@ -420,6 +683,7 @@ def compile_block(
     environment: dict | None,
     ref_slots: list,
     mode: str = "r2v",
+    native_onsets: bool = False,
     has_end_frame: bool = False,
     audio_mode: str = "native",
     lip_sync: bool = True,
@@ -427,6 +691,7 @@ def compile_block(
     locked_kind: str = "music",
     next_opening: str | None = None,
     prev_closing: str | None = None,
+    cuts_from_prev: bool = False,
     soundscape_hint: str | None = None,
     music_hint: str | None = None,
     audio_refs: list | None = None,
@@ -436,6 +701,10 @@ def compile_block(
     scene_type: str | None = None,
     props: list | None = None,
     lora_triggers: list | None = None,
+    arms: dict | None = None,
+    other_names: list | None = None,
+    prev_state: str | None = None,
+    own_state: str | None = None,
 ) -> dict:
     """Compile one master pass into the official full-reference format.
 
@@ -479,6 +748,9 @@ def compile_block(
     prev_closing: one sentence of what the preceding segment ended on (action
       and/or its final spoken line), stated with the chain declaration so the
       continuation actually continues instead of restarting the moment.
+    cuts_from_prev: the block CUTS from its predecessor even though no frame of
+      it is staged (blocks.CHAIN_OPEN "fresh"); the closing sentence then says
+      the target video cuts to what happens next.
     audio_refs: [{slot (1-based audio number), kind, name, …}] — staged
       reference AUDIO files, numbered independently of pictures (official
       §2.5). Three kinds:
@@ -516,6 +788,34 @@ def compile_block(
     beats = [{**b, "dialogue": [{**d, "line": speakable(d.get("line") or "")}
                                 for d in (b.get("dialogue") or [])]}
              for b in beats]
+    arms = {k: v for k, v in (arms or {}).items() if v is not None}
+    guard_arm = str(arms.get("speech_guard") or "A").upper()
+    quote_lines = arms.get("quote_lines", True) is not False
+    voice_room = arms.get("voice_room", True) is not False
+    identity_arm = bool(arms.get("identity"))
+    # A/B (OWNER_DECISIONS_v2 item 2c): the shot's spoken lines are written
+    # BEFORE its action, so a line hung on an action reads as said during it
+    # rather than after it. Off by default.
+    speech_first = bool(arms.get("speech_first"))
+    silently = bool(arms.get("silently"))
+    plain_defs = bool(arms.get("plain_defs"))
+    # A4: the fl2va checkpoint's own three-field format for the base modes.
+    base_env = bool(arms.get("base_envelope")) and mode in ("t2v", "i2v", "flf")
+    # What this block SHOWS, for the state-conditional design language and the
+    # palette's alarm colours (FMT 31, storyplan.stated_design/stated_palette).
+    _scene_text = " ".join(f"{b.get('action') or ''} {b.get('sfx') or ''} "
+                           f"{b.get('camera') or ''}" for b in beats)
+
+    def _follow_through(d):
+        """Arm C only: the speaker's own lips-closed follow-through after a
+        line, instead of a clause about everyone else."""
+        if guard_arm != "C":
+            return ""
+        who_ = (d.get("speaker") or "").split(" — ")[0].strip()
+        ident = next((c.get("identity_line") or "" for c in cast
+                      if (c.get("name") or "").split(" — ")[0].strip() == who_), "")
+        subj_, poss_ = _pronouns(ident)
+        return f"{subj_} closes {poss_} lips."
 
     # ---- who actually appears (beat-level cast, S-ids in cast order) --------
     present: list = []
@@ -525,35 +825,55 @@ def compile_block(
         if shots:
             present.append({**c, "shots": shots})
     # Fallback: nothing tagged (legacy rows) — treat every cast member as
-    # present everywhere rather than dropping identity anchors.
-    if not present and cast:
+    # present everywhere rather than dropping identity anchors. Not when the
+    # plan SAYS nobody is on camera (`nobody_in_frame`).
+    if not present and cast and not nobody_in_frame(beats):
         present = [{**c, "shots": list(range(1, len(beats) + 1))} for c in cast]
-    speaker_ids = {c["name"]: f"S{i + 1}" for i, c in enumerate(present)}
     locked = audio_mode == "locked"
-    if locked and locked_kind == "dialogue":
-        # ON A LOCKED TRACK THE S-IDS DESCRIBE VOICES THAT ALREADY EXIST.
-        # Native H3 invents the voices, so cast order is as good a labelling
-        # as any — the ids merely have to be distinct. A dialogue spine is the
-        # opposite: <Audio 1> is ground truth, the model has to DIARIZE it,
-        # and the natural index over a recording is order of first appearance.
-        # Cast order disagreed with it whenever the second-listed character
-        # spoke first (THE LATE SHIFT b1: Priya speaks at 3.2s and was S2,
-        # Dennis at 6.1s and was S1), which hands the model a labelling it
-        # cannot reconcile with what it hears. Number speakers by the order
-        # their first line lands in THIS segment; non-speakers keep their
-        # sheets and take the remaining ids.
-        order, seen = [], set()
-        for b in beats:
-            for d in (b.get("dialogue") or []):
-                nm = (d.get("speaker") or "").split(" — ")[0].strip()
-                if nm and nm not in seen:
-                    seen.add(nm)
-                    order.append(nm)
+    # (Sx) IS THE TARGET VIDEO'S SPEAKER ORDER — the first voice heard is S1 —
+    # ON EVERY PATH (FMT 24). The vendor's own reference-mode doc says (Sx)
+    # "comes from the target video's global speaker order" (director/knowledge/
+    # h3_official_ref_mode.md §5.4), and Maestro implements exactly that
+    # because "treating Subject 1 as Speaker 1 caused a later character who
+    # spoke first to inherit or repeat another character's line" (ref2va.py).
+    # Only the locked dialogue spine numbered this way (THE LATE SHIFT b1:
+    # Priya spoke first and was S2); every other path used CAST order, and on
+    # Undertow EP01 25 of 32 two-speaker blocks came out reversed — those
+    # averaged 0.40 dialogue issues per block against 0.14 for the 7 in order
+    # (research/maestro2/references-storyboards.md §4.2). Non-speakers keep
+    # their sheets and take the remaining ids. A line's speaker string may be a
+    # variant spelling of a present subject ("Rei — Coat"), so every spelling
+    # a line uses resolves to its subject's one id.
+    def _canon(raw):
+        raw = (raw or "").strip()
+        if not raw:
+            return ""
         for c in present:
-            if c["name"] not in seen:
-                order.append(c["name"])
-        speaker_ids = {nm: f"S{i + 1}" for i, nm in enumerate(order)
-                       if any(c["name"] == nm for c in present) or nm in seen}
+            if c["name"] == raw:
+                return c["name"]
+        base = raw.split(" — ")[0].strip()
+        for c in present:
+            if c["name"].split(" — ")[0].strip() == base:
+                return c["name"]
+        return raw
+    order, seen = [], set()
+    for b in beats:
+        for d in (b.get("dialogue") or []):
+            k = _canon(d.get("speaker"))
+            if k and k not in seen:
+                seen.add(k)
+                order.append(k)
+    for c in present:
+        if c["name"] not in seen:
+            order.append(c["name"])
+    speaker_ids = {nm: f"S{i + 1}" for i, nm in enumerate(order)}
+    for b in beats:
+        for d in (b.get("dialogue") or []):
+            raw = str(d.get("speaker") or "").strip()
+            k = _canon(raw)
+            if raw and k in speaker_ids:
+                speaker_ids.setdefault(raw, speaker_ids[k])
+                speaker_ids.setdefault(raw.split(" — ")[0].strip(), speaker_ids[k])
     # EVERY voice gets its OWN id, present or not. The map above is built
     # from `present`, so a speaker with no staged body — a phone caller, a
     # fully off-screen V.O. — was absent from it, and the dialogue loop's
@@ -586,6 +906,19 @@ def compile_block(
     # a set to address. FL2VA is not, so on those modes the same declarations
     # go out as prose and the frames are described by position instead.
     tagged = mode == "r2v"
+    # WHO THIS BLOCK MENTIONS WITHOUT A PICTURE (FMT 31). A name in the prose
+    # with no sheet staged is an instruction to invent that person: measured
+    # on Undertow EP01 v2 b88 (carried context naming Jonah; both seeds drew an
+    # unreferenced bearded man) and b122 (a positions line "facing Jonah Okafor"
+    # beside only Mira's sheet; the render drew Jonah as a second Mira). The
+    # cast this block does not stage, plus any other bible name the caller
+    # passes; r2v only — the base modes stage no pictures at all.
+    _present_names = {c["name"] for c in present}
+    unstaged = ([nm for nm in dict.fromkeys([c.get("name") for c in cast]
+                                           + list(other_names or []))
+                 if nm and nm not in _present_names] if tagged else [])
+    # A3 (research/maestro2/director-prompting.md): hand the seam a STATE.
+    seam_arm = bool(arms.get("seam_state"))
 
     def _subj(n, name):
         """How to name a subject where the tag alone reads fine (summary,
@@ -594,6 +927,10 @@ def compile_block(
         return f"<Subject {n}>" if tagged else name
 
     defs = []
+    # Which definitions are the frame sentence and which introduce a person —
+    # the base envelope (A4) folds the rest into [Shot 1] and says these its own
+    # way. Bookkeeping only: nothing here changes what the six sections say.
+    frame_def, cast_def = None, {}
     chain = next((r for r in ref_slots
                   if r.get("kind") in ("chain", "start_frame")), None)
     # r2v belongs here as much as i2v does, and its absence was silent. A
@@ -605,6 +942,15 @@ def compile_block(
     # them was GEOGRAPHY_BREAK — characters restaged from scratch because nothing
     # told the model the segment had a past. Per-shot positions are compiled
     # (the blocking pass writes them); what was missing is that the shot CONTINUES.
+    # A chained block that CUTS from its predecessor (blocks.CHAIN_OPEN): the
+    # preceding clip's final frame is continuity, not the opening frame. Told
+    # to open a new shot on the old shot's exact frame, the model dissolves
+    # from one into the other — the double exposure in a block's first second.
+    cut_from = None if chain else next(
+        (r for r in ref_slots if r.get("kind") == "chain_cut"), None)
+    # A cut that stages no frame of the predecessor (blocks CHAIN_OPEN "fresh")
+    # is still a cut: the closing sentence below must not say "continues FROM".
+    cuts = bool(cut_from) or bool(cuts_from_prev)
     continuing = bool(chain and chain.get("kind") == "chain") or \
         (mode in ("i2v", "r2v") and bool(prev_closing))
     if tagged and chain and chain.get("kind") == "start_frame":
@@ -614,8 +960,15 @@ def compile_block(
     elif tagged and chain:
         defs.append(
             f"<Picture {chain['slot']}> is the first frame of [Shot 1], "
-            f"the exact final frame of the preceding segment of this video.")
+            f"the exact final frame of the preceding clip of this video.")
+    elif tagged and cut_from:
+        defs.append(
+            f"<Picture {cut_from['slot']}> is the final frame of the preceding clip of "
+            f"this video, and the target video cuts from it to [Shot 1]. Take from it "
+            f"the space, the lighting and what each person is wearing; [Shot 1] is "
+            f"framed as it states.")
     elif mode == "i2v":
+        frame_def = len(defs)
         defs.append("The supplied image is the first frame of [Shot 1]: the target video "
                     "opens on this exact image and continues from it.")
     # A reference VIDEO is the vendor's own continuation channel (ref mode:
@@ -627,16 +980,37 @@ def compile_block(
     # signs when one was asked for.
     for v in (video_refs or []):
         defs.append(
-            f"<Video {v['slot']}> is the preceding segment of this same video, "
-            f"ending on the exact moment this segment continues from. Take from "
+            f"<Video {v['slot']}> is the preceding clip of this same video, "
+            f"ending on the exact moment the target video continues from. Take from "
             f"it the geography of the space, where each subject stands and which "
             f"way they face, and the lighting; the target video begins after its "
             f"final frame and carries that arrangement forward.")
-    if continuing and prev_closing:
-        defs.append(f"The preceding segment ended as {_clause(prev_closing)}; "
-                    f"the target video continues FROM that completed moment — the "
-                    f"actions already performed there are finished and are not "
-                    f"repeated or re-enacted.")
+    if continuing and prev_closing and unstaged:
+        # The carried context names people the block does not stage: drop
+        # those clauses, and keep the line-already-spoken guard without the
+        # name of a speaker who is not here.
+        head, sep, tail = prev_closing.partition(" — with ")
+        spk = tail.split("'s final line")[0] if sep else ""
+        head = storyplan.unnamed(head, unstaged, keep=_present_names)
+        if sep and spk and any(spk == f or spk in storyplan.name_forms(f)
+                               for f in unstaged):
+            tail = "the final line" + tail.split("'s final line", 1)[1]
+        prev_closing = (f"{head} — with {tail}" if head and sep else head) or None
+    if seam_arm and continuing and prev_state:
+        st = storyplan.unnamed(storyplan.seam_state(prev_state), unstaged, keep=_present_names)
+        if st:
+            defs.append((f"The preceding shot ended with this arrangement: {_clause(st)}; "
+                         f"[Shot 1] cuts in on it from its own angle."
+                         if cuts else
+                         f"The target video opens on the arrangement the preceding "
+                         f"shot ended with: {_clause(st)}."))
+    if continuing and prev_closing and not (seam_arm and prev_state):
+        defs.append(f"The preceding clip ended as {_clause(prev_closing)}; "
+                    + ("the target video cuts to what happens next — the "
+                       if cuts else
+                       "the target video continues FROM that completed moment — the ")
+                    + "actions already performed there are finished and are not "
+                    "repeated or re-enacted.")
         # The dialogue twin of the line above. Without it a continuation
         # re-performs its predecessor's closing line (in whichever mouth is
         # handy) and its own lines get squeezed past the cut — measured live
@@ -647,15 +1021,19 @@ def compile_block(
             if first_dlg:
                 k, d0 = first_dlg
                 who0 = (d0.get("speaker") or "the first speaker").split(" — ")[0].strip()
-                defs.append(f"No words spoken in the preceding segment are spoken "
-                            f"again in this one; the first dialogue in this segment "
+                defs.append(f"No words spoken in the preceding clip are spoken "
+                            f"again in this one; the first dialogue in the target video "
                             f"is {who0}'s line in [Shot {k}].")
-            else:
-                defs.append("No words spoken in the preceding segment are spoken "
-                            "again in this one; no dialogue from before carries over.")
+            # A block with NO lines says nothing about earlier dialogue (A16,
+            # research/maestro2/director-prompting.md): the sentence that did
+            # ("no dialogue from before carries over") is a mention of speech in
+            # a clip that should have none, and silent successors of talking
+            # blocks babbled 7 of 18 times against 2 of 28. `_NO_SPEECH` closes
+            # the channel on those blocks instead.
     elif mode == "flf":
+        frame_def = len(defs)
         defs.append("The first supplied image is the first frame of [Shot 1] and the second is "
-                    "the final frame of the segment: the target video opens on the first exactly "
+                    "the final frame of the target video: the target video opens on the first exactly "
                     "and arrives at the second exactly.")
     subj_no = {}
     n = 0
@@ -673,10 +1051,25 @@ def compile_block(
         speak_txt = ""
         if len(present) > 1 and speaks and any(p["name"] in speaks for p in present) \
                 and not all(p["name"] in speaks for p in present):
-            speak_txt = (", speaking in this segment" if c["name"] in speaks
-                         else ", who appears in this segment")
-        defs.append(f"{lead}{src_txt}{speak_txt}: "
-                    f"{_sentence(c.get('identity_line') or c['name'])}")
+            speak_txt = (", speaking in the target video" if c["name"] in speaks
+                         else ", who appears in the target video")
+        cast_def[c["name"]] = len(defs)
+        if plain_defs:
+            ident = _sentence(c.get("identity_line") or c["name"])
+            words0 = ident.split(" ", 1)[0]
+            if (ident[:1].isupper() and ident[1:2].islower()
+                    and words0.rstrip(",.") not in c["name"].split()):
+                ident = ident[0].lower() + ident[1:]
+            defs.append(f"{lead}{src_txt}, with this appearance \u2014 {ident}")
+        elif identity_arm and src and tagged:
+            verb = "supply" if len(pics) > 1 else "supplies"
+            defs.append(f"{lead} from {src}{speak_txt}: "
+                        f"{_sentence(c.get('identity_line') or c['name'])} "
+                        f"{src} {verb} this person's identity and appearance; the "
+                        f"shots below set where they are and what they do.")
+        else:
+            defs.append(f"{lead}{src_txt}{speak_txt}: "
+                        f"{_sentence(c.get('identity_line') or c['name'])}")
     env_subj = None
     # Initialised OUT here because the terminal no-grid close reads it and runs
     # for every block, environment or not — born inside the branch below it is
@@ -692,8 +1085,8 @@ def compile_block(
         src_txt = (f", shown across <Picture {env_pic['slot']}>"
                    if env_sheet else f", shown in <Picture {env_pic['slot']}>") \
             if env_pic and tagged else ""
-        pal = f"; its palette of {environment['palette']} is retained" \
-            if environment.get("palette") else ""
+        _pal = storyplan.stated_palette(environment.get("palette"), _scene_text)
+        pal = f"; its palette of {_pal} is retained" if _pal else ""
         # The writer's background_life is what keeps a location from playing
         # as an empty backdrop: it rides the environment's definition so every
         # shot inherits the same inhabitation.
@@ -744,11 +1137,11 @@ def compile_block(
             k = int(r.get("panels") or len(r.get("shot_idxs") or []) or 1)
             defs.append(
                 f"<Picture {r['slot']}> is the complete {_count_word(k)}-panel "
-                f"storyboard for this segment, numbered 1 to {k}, read "
+                f"storyboard for the target video, numbered 1 to {k}, read "
                 f"left-to-right then top-to-bottom. It is the shot-order, "
                 f"composition, camera-height, staging, action, character, "
                 f"costume, location and lighting reference for the whole "
-                f"segment. Treat each numbered panel as a separate "
+                f"target video. Treat each numbered panel as a separate "
                 f"chronological shot beat, not as one composite image: the "
                 f"target video is those {_count_word(k)} shots played in "
                 f"order, and is never a grid.")
@@ -757,9 +1150,15 @@ def compile_block(
             # as something to reproduce, and a VFX plate's framing quietly
             # replaces the shot that was actually planned.
             kindword = "an effect reference" if r.get("role") == "vfx" else "a look reference"
-            defs.append(f"<Picture {r['slot']}> is {kindword} for {target}, "
-                        f"defining {desc}. It supplies rendering only — its framing, "
-                        f"camera angle and the placement of anything in it are not copied.")
+            if identity_arm and r.get("role") == "prop":
+                defs.append(f"<Picture {r['slot']}> gives the design of {desc} — its "
+                            f"shape, materials and markings. In the target video {desc} "
+                            f"is a physical object inside the scene, held or placed as "
+                            f"the shots describe and lit by the scene's own light.")
+            else:
+                defs.append(f"<Picture {r['slot']}> is {kindword} for {target}, "
+                            f"defining {desc}. It supplies rendering only — its framing, "
+                            f"camera angle and the placement of anything in it are not copied.")
         else:
             defs.append(f"<Picture {r['slot']}> is a storyboard reference for {target}, "
                         f"defining {desc}; its framing is intended.")
@@ -779,11 +1178,25 @@ def compile_block(
                     f"appears in the target video. Every shot takes place inside "
                     f"the declared environment"
                     + (f" — the {env_name}" if env_name else "") + ".")
+        # A TURNAROUND IS SIX VIEWS OF ONE PERSON, and nothing said so (FMT
+        # 24). Every Undertow block staged one to three of them and two cut to
+        # one as a literal insert (b48, b83); the board and coverage sheets had
+        # a terminal no-grid close, a turnaround grid did not. Affirmative, per
+        # the negation rule above (research/maestro2/references-storyboards.md
+        # §4.1); the grid close itself is extended below.
+        turns = [r["slot"] for r in ref_slots
+                 if r.get("kind") == "character" and r.get("role") == "turnaround"]
+        if turns:
+            tp = ", ".join(f"<Picture {t}>" for t in turns)
+            defs.append(f"{tp} {'each show' if len(turns) > 1 else 'shows'} one person "
+                        f"from several angles on one sheet; the target video shows "
+                        f"that person once, in the setting, pose and framing each "
+                        f"shot describes.")
     if locked:
-        defs.append("<Audio 1> is the segment's complete recorded audio track: "
-                    "every spoken line of this segment, performed and placed at "
+        defs.append("<Audio 1> is the target video's complete recorded audio track: "
+                    "every spoken line of the target video, performed and placed at "
                     "its true time." if locked_kind == "dialogue" else
-                    "<Audio 1> is the supplied master music track for this segment.")
+                    "<Audio 1> is the supplied master music track for the target video.")
     # Voice-timbre references (official §2.4): the speaker keeps the reference
     # audio's timbre; the signal itself is never copied into the target.
     # Line references are the stronger form: the recorded performance itself,
@@ -830,13 +1243,31 @@ def compile_block(
                     sid_ = speaker_ids.get(nm)
                     return f"{nm} ({sid_})" if sid_ else str(nm)
                 who_list = ", ".join(_who_bit(nm) for nm in names)
+                if a.get("track"):
+                    # A BLOCK-LENGTH track: the timing is in the audio, so say
+                    # when each line is heard — on the segment's own clock —
+                    # and that the rest of it is silence.
+                    listed = "; ".join(
+                        f"at {int(l.get('track_ms') or 0) / 1000:.1f} seconds "
+                        f"{l['speaker']} ({speaker_ids.get(l['speaker'], 'S1')}) "
+                        f"in [Shot {l.get('shot_idx', 1)}]"
+                        + (f": \"{_clause(l.get('line') or '')}\"" if quote_lines else "")
+                        for l in xl)
+                    defs.append(
+                        f"<Audio {a['slot']}> is the target video's recorded dialogue "
+                        f"track, exactly as long as the target video itself: every "
+                        f"spoken line between {who_list}, in order, heard at "
+                        f"exactly its own moment — {listed}. Everywhere else it "
+                        f"is silent.")
+                    continue
                 listed = "; ".join(
                     f"{l['speaker']} ({speaker_ids.get(l['speaker'], 'S1')}) in "
-                    f"[Shot {l.get('shot_idx', 1)}]: \"{_clause(l.get('line') or '')}\""
+                    f"[Shot {l.get('shot_idx', 1)}]"
+                    + (f": \"{_clause(l.get('line') or '')}\"" if quote_lines else "")
                     for l in xl)
                 defs.append(
                     f"<Audio {a['slot']}> is the recorded conversation between "
-                    f"{who_list} — every spoken line of this segment, in order, "
+                    f"{who_list} — every spoken line of the target video, in order, "
                     f"exactly as performed: {listed}.")
                 continue
             n = subj_no.get(a.get("name") or a.get("speaker"))
@@ -849,11 +1280,17 @@ def compile_block(
                 # and the native branch then re-performs the words over it.
                 line_refs.append(a)
                 who = a.get("name") or a.get("speaker")
-                defs.append(
-                    f"<Audio {a['slot']}> is {who}'s ({sid}) spoken line "
-                    f"\"{_clause(a.get('text') or '')}\" — the "
-                    f"{_ord.get(a.get('order', 1), 'next')} line of dialogue, "
-                    f"heard as an off-screen voice in [Shot {a.get('shot_idx', 1)}].")
+                if quote_lines:
+                    defs.append(
+                        f"<Audio {a['slot']}> is {who}'s ({sid}) spoken line "
+                        f"\"{_clause(a.get('text') or '')}\" — the "
+                        f"{_ord.get(a.get('order', 1), 'next')} line of dialogue, "
+                        f"heard as an off-screen voice in [Shot {a.get('shot_idx', 1)}].")
+                else:
+                    defs.append(
+                        f"<Audio {a['slot']}> is {who}'s ({sid}) recorded "
+                        f"{_ord.get(a.get('order', 1), 'next')} line of dialogue, "
+                        f"heard as an off-screen voice in [Shot {a.get('shot_idx', 1)}].")
                 continue
             if not n or not sid:
                 continue            # not present or never speaks in this block
@@ -862,11 +1299,17 @@ def compile_block(
                 line_refs.append(a)
                 where = ("heard as an off-screen voice in"
                          if a.get("order") in offscreen_orders else "spoken in")
-                defs.append(
-                    f"<Audio {a['slot']}> is <Subject {n}>'s ({who}) ({sid}) "
-                    f"spoken line \"{_clause(a.get('text') or '')}\" — the "
-                    f"{_ord.get(a.get('order', 1), 'next')} line of dialogue, "
-                    f"{where} [Shot {a.get('shot_idx', 1)}].")
+                if quote_lines:
+                    defs.append(
+                        f"<Audio {a['slot']}> is <Subject {n}>'s ({who}) ({sid}) "
+                        f"spoken line \"{_clause(a.get('text') or '')}\" — the "
+                        f"{_ord.get(a.get('order', 1), 'next')} line of dialogue, "
+                        f"{where} [Shot {a.get('shot_idx', 1)}].")
+                else:
+                    defs.append(
+                        f"<Audio {a['slot']}> is <Subject {n}>'s ({who}) ({sid}) "
+                        f"recorded {_ord.get(a.get('order', 1), 'next')} line of "
+                        f"dialogue, {where} [Shot {a.get('shot_idx', 1)}].")
             elif a.get("kind") == "voice":
                 voice_refs.append(a)
                 # Affirmative ownership, no exclusivity prohibition. The old
@@ -879,18 +1322,29 @@ def compile_block(
                 defs.append(f"<Audio {a['slot']}> is a recording of "
                             f"<Subject {n}>'s ({who}) ({sid}) speaking voice.")
 
+    # speaker -> the <Audio N> holding their timbre clip (A1 Change 2)
+    voice_slot = {(a.get("name") or a.get("speaker")): a["slot"] for a in voice_refs}
+
     # ---- summary ------------------------------------------------------------
+    # Task types from the vendor's own table (h3_official_ref_mode.md §3,
+    # director-prompting.md A1 Change 3): a placed recording is `audio reuse`
+    # (the same signal, copied in part), a timbre-only voice clip is `audio
+    # reference`, the preceding clip staged as <Video N> is `video
+    # continuation`. `text to video` is not a vendor type and is no longer
+    # written; a block with nothing to tag falls back to reference generation.
     tasks = []
     opens_on_frame = bool(chain) or mode in ("i2v", "flf")
     if opens_on_frame:
         tasks.append("keyframe completion")
+    if video_refs and tagged:
+        tasks.append("video continuation")
     if tagged and (present or env_pic
                    or any(r.get("kind") in ("scene_ref", "look") for r in ref_slots)):
         tasks.append("reference generation")
-    if not tasks and mode == "t2v":
-        tasks.append("text to video")
-    if locked:
+    if locked or line_refs:
         tasks.append("audio reuse")
+    if voice_refs:
+        tasks.append("audio reference")
     style_word = STYLE_OPENING.get((style or "").lower(), style or "cinematic")
     label = MEDIUM_LABEL.get(medium, "video")
     first_act = _clause(beats[0].get("action"))
@@ -898,16 +1352,24 @@ def compile_block(
     subj_list = ", ".join(_subj(subj_no[c["name"]], c["name"]) for c in present) or "the scene"
     def _lc(t):  # lowercase the leading article/verb, never a name
         return (t[0].lower() + t[1:]) if t[:2].istitle() is False and t and t[0].isupper() and t.split(" ")[0] not in {c["name"] for c in cast} else t
+    # ONE ACTION IS SAID ONCE. With a single shot (or the same action at both
+    # ends) "opens as X and ends as X" described the moment twice — on Undertow
+    # b8 "…his half-laugh fades as he speaks and ends as …as he speaks", i.e.
+    # a summary telling the model the line happens at the start AND the end.
+    if first_act and (len(beats) == 1 or first_act == last_act):
+        arc = f"It plays as {_lc(first_act[:160])}."
+    else:
+        arc = (f"It opens as {_lc(first_act[:160]) if first_act else 'the target video begins'} "
+               f"and ends as {_lc(last_act[:160]) if last_act else 'the target video closes'}.")
     summary = (f"[{' + '.join(tasks) if tasks else 'reference generation'}] "
-               f"The target video is one continuous segment of a {style_word} {label} "
-               f"featuring {subj_list}. It opens as {_lc(first_act[:160]) if first_act else 'the segment begins'} "
-               f"and ends as {_lc(last_act[:160]) if last_act else 'the segment closes'}.")
+               f"The target video is one continuous part of a {style_word} {label} "
+               f"featuring {subj_list}. {arc}")
     if chain:
-        summary += " The segment begins from <Picture 1>."
+        summary += " The target video begins from <Picture 1>."
     elif mode == "i2v":
-        summary += " The segment begins from the supplied image."
+        summary += " The target video begins from the supplied image."
     elif mode == "flf":
-        summary += " The segment begins from the first supplied image and ends on the second."
+        summary += " The target video begins from the first supplied image and ends on the second."
     if locked:
         summary += " <Audio 1> is reused as the complete final audio track."
 
@@ -915,15 +1377,19 @@ def compile_block(
     ret = []
     if chain:
         origin = ("the supplied opening image" if chain.get("kind") == "start_frame"
-                  else "the preceding segment's final frame")
+                  else "the preceding clip's final frame")
         ret.append(f"<Picture {chain['slot']}> ([Shot 1] first frame): fully_preserved - "
-                   f"the segment opens on {origin} exactly, composition and lighting.")
+                   f"the target video opens on {origin} exactly, composition and lighting.")
+    elif tagged and cut_from:
+        ret.append(f"<Picture {cut_from['slot']}> (the preceding clip's final frame): "
+                   f"partially_preserved - the space, the lighting and the wardrobe carry "
+                   f"over; its framing does not, and [Shot 1] opens on a cut.")
     elif mode in ("i2v", "flf"):
         ret.append("The supplied first frame ([Shot 1] first frame): fully_preserved - the "
-                   "segment opens on it exactly, composition and lighting.")
+                   "target video opens on it exactly, composition and lighting.")
         if mode == "flf" and has_end_frame:
-            ret.append("The supplied final frame (last frame of the segment): fully_preserved - "
-                       "the segment arrives at it exactly.")
+            ret.append("The supplied final frame (last frame of the target video): fully_preserved - "
+                       "the target video arrives at it exactly.")
     for c in present:
         ret.append(f"{_subj(subj_no[c['name']], c['name'])} (appears in {_shots_list(c['shots'])}): "
                    f"fully_preserved - {c['name']}'s face, hair, outfit and accessories "
@@ -967,7 +1433,7 @@ def compile_block(
             # for. Retention is the channel H3 weighs hardest.
             k = int(r.get("panels") or len(r.get("shot_idxs") or []) or 1)
             ret.append(
-                f"<Picture {r['slot']}> (the segment's storyboard): "
+                f"<Picture {r['slot']}> (the target video's storyboard): "
                 f"fully_preserved - retain its {_count_word(k)}-stage shot "
                 f"order, its changes in camera height and distance, the "
                 f"staging and placement of the subjects in each frame, its "
@@ -1002,6 +1468,17 @@ def compile_block(
                    f"the voice timbre in <Audio {a['slot']}> so {a['name']} speaks "
                    f"with the same voice.")
     for a in line_refs:
+        if a.get("kind") == "exchange" and a.get("track"):
+            ret.append(f"<Audio {a['slot']}>: partially_copy - <Audio {a['slot']}> "
+                       f"is laid on the target video's timeline from its first "
+                       f"frame to its last, so every line plays at exactly its "
+                       f"own moment and its silences stay free of speech: it is "
+                       f"the target video's complete spoken dialogue, exactly as "
+                       f"recorded, and no line of it is re-performed. Ambience, "
+                       f"movement and all other sound are generated around it. "
+                       f"Each speaker's lips are precisely synced to their own "
+                       f"lines within it, and to no one else's.")
+            continue
         if a.get("kind") == "exchange":
             start = a.get("start") or {}
             where = (f", beginning about {start['at_ms'] / 1000:.1f} seconds "
@@ -1009,7 +1486,7 @@ def compile_block(
                      if start.get("at_ms") is not None else "")
             ret.append(f"<Audio {a['slot']}>: partially_copy - <Audio {a['slot']}> "
                        f"is placed on the target video's timeline verbatim"
-                       f"{where}: it is the segment's complete spoken dialogue, "
+                       f"{where}: it is the target video's complete spoken dialogue, "
                        f"exactly as recorded, and no line of it is re-performed. "
                        f"Ambience, movement and all other sound are generated "
                        f"around it. Each speaker's lips are precisely synced to "
@@ -1063,18 +1540,19 @@ def compile_block(
         base = name or "The speaker"
         return f"{base}, with {vtxt}," if first else base
 
-    pal = f", with a palette of {environment['palette']}" \
-        if environment and environment.get("palette") else ""
+    _pal2 = storyplan.stated_palette((environment or {}).get("palette"), _scene_text)
+    pal = f", with a palette of {_pal2}" if _pal2 else ""
     # Time of day is stated once, up front, and holds for the whole segment.
     # It was never compiled before, and H3 defaulted a night platform to
     # overcast daylight — flipping day/night between blocks of one scene.
-    when = f" The entire segment takes place at {_clause(scene_time)}; the light never changes to another time of day." \
+    when = f" The entire target video takes place at {_clause(scene_time)}; the light never changes to another time of day." \
         if scene_time else ""
     # One design grammar for every impossible effect, stated once up front —
     # without it each block invents its own magic and the same spell renders
     # three different colors across a scene.
-    fx = f" Every magical or energy effect in the segment follows one design language: {_clause(vfx_language)}." \
-        if vfx_language else ""
+    _design = storyplan.stated_design(vfx_language, _scene_text)
+    fx = f" Every magical or energy effect in the target video follows one design language: {_clause(_design)}." \
+        if _design else ""
     # Equipment discipline: name the designed objects, and in action scenes
     # close the set — H3 conjures shields and second weapons the moment fight
     # prose implies a need for one (measured live: two combatants spawned
@@ -1085,7 +1563,7 @@ def compile_block(
             p["name"] + (f" ({_clause(p['look'])})" if p.get("look") else "")
             for p in props if p.get("name"))
         if listing:
-            gear = f" The story's designed hand props in this segment: {listing}."
+            gear = f" The story's designed hand props in the target video: {listing}."
     if (scene_type or "").lower() == "action":
         gear += (" No weapon, shield, armor piece or handheld device beyond "
                  "those named in this description appears in any shot — nobody "
@@ -1112,7 +1590,11 @@ def compile_block(
         action = _bind_subject_names(_clause(b.get("action")), present, subj_no,
                                      i + 1, tagged=tagged)
         cam = _clause(b.get("camera"))
-        line = f"[Shot {i + 1}]{at} {action}."
+        # `silently` arm: a shot that carries no line says so in its action.
+        quiet = (", silently" if silently and action and not any(
+            (d or {}).get("line") for d in (b.get("dialogue") or [])) else "")
+        line = f"[Shot {i + 1}]{at} {action}{quiet}."
+        head_len, act_len = len(f"[Shot {i + 1}]{at}"), len(f" {action}{quiet}.")
         # Spatial anchors, restated per shot: independent segment renders obey
         # the sentence in front of them, not the one two shots back.
         #
@@ -1139,12 +1621,15 @@ def compile_block(
         remote |= set(image_prompt.offscreen_speakers(
             f"{b.get('camera') or ''} {b.get('action') or ''}",
             b.get("dialogue")))
-        pos = {nm: p for nm, p in (b.get("positions") or {}).items()
-               if nm not in remote}
+        pos = {nm: (storyplan.unnamed_position(p, unstaged, keep=_present_names)
+                    if unstaged else p)
+               for nm, p in (b.get("positions") or {}).items()
+               if nm not in remote and nm not in unstaged}
         if pos:
             line += (" In this shot " + ", and ".join(
                 f"{nm} is {_clause(p)}" for nm, p in pos.items()) + ".")
         line += (f" {cam[0].upper()}{cam[1:]}." if cam else "")
+        pre_vocal = len(line)
 
         if locked:
             line += _locked_audio_clause(
@@ -1153,8 +1638,10 @@ def compile_block(
                 verb="says" if locked_kind == "dialogue" else "sings")
         else:
             final_beat = i == len(beats) - 1
-            for d in (b.get("dialogue") or []):
+            onsets = native_line_onsets(b.get("dialogue")) if native_onsets else []
+            for d_k, d in enumerate(b.get("dialogue") or []):
                 sid = speaker_ids.get(d.get("speaker"))
+                first_voice = d.get("speaker") not in announced   # before vocal_who marks it
                 who = vocal_who(d.get("speaker") or "The speaker")
                 deliv = _clause(d.get("delivery") or "")
                 # "says quietly:" for adverbs, "says in a low whisper:" for phrases
@@ -1170,6 +1657,15 @@ def compile_block(
                 when = (", speaking immediately as the shot begins and completing "
                         "the line within the first half of the shot" if final_beat
                         else "")
+                if d_k < len(onsets) and onsets[d_k][1] > onsets[d_k][0]:
+                    # Shot 1 opens at render t=0 and the trim removes the
+                    # warmup, so its clock starts that much later — the rule
+                    # ref_slot_offsets follows for a placed line.
+                    base = warmup_ms if i == 0 else 0
+                    s0, s1 = onsets[d_k]
+                    when = (f", beginning about {(s0 + base) / 1000:.1f} seconds into "
+                            f"the shot and finishing the complete line by about "
+                            f"{(s1 + base) / 1000:.1f} seconds, well before the shot ends")
                 dlg_no += 1
                 slot = line_slot.get(dlg_no)
                 # A line marked `offscreen` is the cinematographer's V.O.
@@ -1230,8 +1726,9 @@ def compile_block(
                         # the timeline, H3 sometimes syncs whichever mouth is
                         # largest in frame. Name the listeners as listeners,
                         # per line.
-                        guard = image_prompt.listener_clause(
-                            d.get("speaker"), _staged_others(b, subj_no))
+                        guard = (image_prompt.listener_clause(
+                            d.get("speaker"), _staged_others(b, subj_no), silently=silently)
+                            if guard_arm == "A" else _follow_through(d))
                         if guard:
                             line += " " + guard
                 elif offscreen:
@@ -1244,6 +1741,25 @@ def compile_block(
                              f"<d>[{lang}] {_spoken(d)}</d>")
                     line += " " + image_prompt.offscreen_vo_clause(
                         _staged_others(b, subj_no))
+                elif voice_slot.get(d.get("speaker")) and subj_no.get(d.get("speaker")):
+                    # A timbre clip is staged for this speaker: CITE it at the
+                    # vocal event, the vendor's own form ("using the clear
+                    # youthful voice timbre referenced from <Audio 1>, exclaims
+                    # …", h3_official_ref_mode.md; A1 Change 2). The
+                    # descriptor moves out of the name's parentheses into it.
+                    nm = d.get("speaker")
+                    vslot = voice_slot[nm]
+                    vdesc = re.sub(r"^(?:a|an|the)\s+", "", _clause(voice_of.get(nm) or ""), flags=re.I)
+                    cite = (f"using the {vdesc or 'voice'} referenced from <Audio {vslot}>"
+                            if first_voice else
+                            f"in the same voice referenced from <Audio {vslot}>")
+                    line += (f" <Subject {subj_no[nm]}> ({nm}) ({sid or 'S1'}){evt}, {cite}, "
+                             f"says{deliv_txt}{when}: <d>[{lang}] {_spoken(d)}</d>")
+                    guard = (image_prompt.listener_clause(
+                        d.get("speaker"), _staged_others(b, subj_no), silently=silently)
+                        if guard_arm == "A" else _follow_through(d))
+                    if guard:
+                        line += " " + guard
                 else:
                     line += (f" {who} ({sid or 'S1'}){evt} says{deliv_txt}{when}: "
                              f"<d>[{lang}] {_spoken(d)}</d>")
@@ -1253,21 +1769,75 @@ def compile_block(
                     # when `place_exchange` cannot fit a run, or ElevenLabs is
                     # down. A block with three faces and no recording had
                     # nothing telling H3 whose mouth to move.
-                    guard = image_prompt.listener_clause(
-                        d.get("speaker"), _staged_others(b, subj_no))
+                    guard = (image_prompt.listener_clause(
+                        d.get("speaker"), _staged_others(b, subj_no), silently=silently)
+                        if guard_arm == "A" else _follow_through(d))
                     if guard:
                         line += " " + guard
+        if speech_first and not locked and len(line) > pre_vocal:
+            # [Shot N] + its lines + its action + positions and camera
+            line = (line[:head_len] + line[pre_vocal:] + line[head_len:head_len + act_len]
+                    + line[head_len + act_len:pre_vocal])
         body.append(line)
-    closing = "The final shot holds its composition steady through the last frame"
-    if next_opening:
-        closing += f", ending framed exactly on: {_clause(next_opening)} — the next segment opens on this composition"
-    closing += "."
-    if any(b.get("dialogue") for b in beats[-1:]) and not locked:
-        # A line that starts late in the final shot gets its tail trimmed off
-        # with the render padding. Say the timing requirement outright.
-        closing += (" Every spoken line begins early enough in its shot to "
-                    "finish completely, well before the segment ends.")
+    # THE BLOCK HANDS OFF ITS OWN FINAL STATE, NEVER THE NEXT BLOCK'S ACTION
+    # (FMT 24). This used to end "…ending framed exactly on: <the NEXT block's
+    # first action> — the next segment opens on this composition", and it cost
+    # three ways, all measured on Undertow EP01: it previewed an event the next
+    # block then performed again; it drew people this block had no picture of
+    # (b29 invented a long-haired woman to satisfy b30's opening, and b30,
+    # chained from that frame, kept her); and H3 spoke it — "…the next segment
+    # is it" was heard on 4 of 8 clean eval bases. Maestro's rule is the same:
+    # a window ends on a STATE and never on the next window's events, and its
+    # validator rejects one that "previews later" (research/maestro2/
+    # director-prompting.md §6.5). `next_opening` is accepted and ignored.
+    # No general timing note after it (FMT 26). "Every spoken line begins early
+    # enough in its shot to finish completely, well before the target video
+    # ends" was meta about the render rather than the scene, which is the prose
+    # H3 is measured voicing (research/maestro2/director-prompting.md A2), and
+    # each line now carries its own timing: a staged recording states where it
+    # begins and ends in seconds, and a native final-shot line is pinned to the
+    # first half of its shot in its own clause.
+    closing = "The final shot holds its composition steady through the last frame."
+    if seam_arm and own_state:
+        st = storyplan.unnamed(storyplan.seam_state(own_state), unstaged, keep=_present_names)
+        if st:
+            closing = (f"The final shot comes to rest on this arrangement: {_clause(st)}; "
+                       f"it holds steady through the last frame.")
+    if base_env and mode == "flf":
+        # The closing frame IS the last frame: the vendor's FL2VA rule is that
+        # the final [Shot N] reaches it, so the final shot lands there rather
+        # than holding whatever it arrived at.
+        closing = _FLF_CLOSING
     body.append(closing)
+    if base_env:
+        # THE BASE ENVELOPE HAS NO DEFINITIONS FIELD, so what the definitions
+        # carried opens [Shot 1] — the vendor's own order for a keyframe task:
+        # style, then the frame's subjects and scene anchors, then the action.
+        # The frame sentence gives way to the alignment line plus one anchor
+        # sentence, and a person the shots already introduce (their identity
+        # inline at first mention, `_bind_subject_names`) is not introduced
+        # twice; one no shot names is, so nobody present loses their look.
+        instead = {frame_def: _I2V_OPENS if mode == "i2v" else _FLF_OPENS}
+        for c in present:
+            if c["name"] not in cast_def:
+                continue
+            first = _clause(beats[c["shots"][0] - 1].get("action"))
+            ident = _clause(c.get("identity_line") or "")
+            instead[cast_def[c["name"]]] = (
+                "" if re.search(rf"\b{re.escape(c['name'])}\b", first)
+                else f"{c['name']} — {ident} — is in the scene." if ident
+                else f"{c['name']} is in the scene.")
+        lead = [body[0]]
+        for k, d in enumerate(defs):
+            # A definition addressing a reference slot has nothing to address:
+            # the fl2va checkpoint is handed frames, never a reference set.
+            if re.search(r"<(?:Picture|Audio|Video|Subject) \d+>", d):
+                continue
+            d = instead.get(k, d)
+            if d:
+                lead.append(d)
+        shot1 = body[1][len("[Shot 1]"):].lstrip()
+        body = [f"[Shot 1] {' '.join(lead)} {shot1}".rstrip()] + body[2:]
     description = "\n".join(body)
 
     # CLOSE THE CAST, when every person this block names has a staged picture.
@@ -1300,10 +1870,46 @@ def compile_block(
             f"{b.get('camera') or ''} {b.get('action') or ''}",
             b.get("dialogue")))
         named |= {n for n in roster if n not in remote}
-    if named and named <= set(subj_no):
-        description += ("\nThe only people anywhere in this segment are the "
+    if named and named <= set(subj_no) and base_env:
+        # The base envelope defines no subjects, so "the defined subjects"
+        # would point at nothing: the same close, naming the people.
+        who = _names_phrase([c["name"] for c in present if c["name"] in named])
+        description += (f"\nThe only people anywhere in the target video are {who} — "
+                        f"no other person, figure, silhouette or passer-by appears "
+                        f"in any shot.")
+    elif named and named <= set(subj_no):
+        description += ("\nThe only people anywhere in the target video are the "
                         "defined subjects — no other person, figure, silhouette "
                         "or passer-by appears in any shot.")
+    if identity_arm and tagged and present:
+        # People only: a location or a prop is never counted as a principal.
+        who_n = [f"exactly one <Subject {subj_no[c['name']]}>" for c in present]
+        tail = ", each distinct," if len(who_n) > 1 else ""
+        description += (f"\nPrincipal cast: {' and '.join(who_n)}{tail} in every "
+                        f"shot they appear in.")
+        if ref_slots:
+            description += "\n" + _APPEARANCE_ONLY
+
+    # CLOSE THE SPEECH CHANNEL on a block that speaks — the cast close's audio
+    # twin, and terminal for the same reason. A dialogue block's shots are
+    # longer than their lines (the lead-in, and on the reference path the
+    # late-start room the measured refit adds after each line), and H3 fills a
+    # silence it was not told to keep. Measured on Undertow's first scene
+    # (2026-09-23, PDD, reference path): five seconds of invented babble ahead
+    # of a line placed late in its shot, and a two-line block that opened on
+    # babble and then performed BOTH lines twice. The clip path closes the
+    # channel on dialogue-free prompts (`with_audio_defaults`); a block that
+    # speaks had nothing saying where speech stops. Not on the locked path:
+    # there the recording IS the delivered audio and H3 generates no sound.
+    if not locked and any((b.get("dialogue") or []) for b in beats):
+        description += "\n" + (_ONLY_THE_LINES if guard_arm == "A"
+                               else _LINES_ONCE_THEN_QUIET if guard_arm == "E"
+                               else _LINES_ONCE)
+    elif not locked:
+        description += "\n" + _NO_SPEECH
+        if any(_NONVERBAL.search(f"{b.get('action') or ''} {b.get('sfx') or ''}")
+               for b in beats):
+            description += " " + _NONVERBAL_OK
 
     # DISCLAIM THE SHEET'S OWN FURNITURE, terminally.
     #
@@ -1320,7 +1926,9 @@ def compile_block(
     # A staged COVERAGE sheet is the same hazard wearing a different hat: one
     # of the block's pictures is a grid, so the close has to fire whether the
     # grid arrived as the segment storyboard or as the location's plate.
-    if sheet or env_sheet:
+    turnaround = any(r.get("kind") == "character" and r.get("role") == "turnaround"
+                     for r in ref_slots)
+    if sheet or env_sheet or (tagged and turnaround):
         description += (
             "\nThe target video is ordinary full-frame footage. No storyboard "
             "grid, no panel borders, no gutters, no printed panel numbers, no "
@@ -1332,7 +1940,13 @@ def compile_block(
     # authors put it ("begin the output with <token>, "), and checked against
     # the whole description so a writer who already used the word doesn't get
     # it twice.
-    description = _trigger_prefix(lora_triggers, description) + description
+    if base_env:
+        # The base format opens its description ON [Shot 1]; the token goes
+        # just inside it, where the vendor's own examples put the style.
+        description = ("[Shot 1] " + _trigger_prefix(lora_triggers, description)
+                       + description[len("[Shot 1] "):])
+    else:
+        description = _trigger_prefix(lora_triggers, description) + description
 
     # ---- soundscape / music -------------------------------------------------
     if locked and locked_kind == "dialogue":
@@ -1340,31 +1954,75 @@ def compile_block(
         # music" would tell the model the words are non-diegetic. N/A is the
         # vendor's own no-score token.
         soundscape = ("<Audio 1> provides the complete final audio track: the "
-                      "segment's spoken dialogue and the room tone beneath it.")
+                      "target video's spoken dialogue and the room tone beneath it.")
         music = "N/A"
     elif locked:
         soundscape = ("<Audio 1> provides the complete final audio track; no separate "
                       "ambience or sound effects are added on top.")
         music = "<Audio 1> is directly reused as the complete audience-only music."
     else:
+        # One sound field, scrubbed once: "nonverbal room tone" at most once
+        # across every beat's sfx, not once per beat. A field that was all
+        # voices (or all "No …") names the place's nonverbal ambience instead:
+        # "nonverbal room tone" alone is a request for near-silence.
         sfx = [s for s in (b.get("sfx") for b in beats) if s]
-        if soundscape_hint:
-            soundscape = _sentence(soundscape_hint)
-        elif sfx:
-            soundscape = _sentence("; ".join(dict.fromkeys(sfx))[:400])
+        raw = soundscape_hint or ("; ".join(dict.fromkeys(sfx)) if sfx else "")
+        heard = sanitize_sound(raw) if raw else ""
+        env_name = environment.get("name") if environment else None
+        if heard and not only_room_tone(heard):
+            soundscape = _sentence(heard if soundscape_hint else heard[:400])
+        elif raw:
+            soundscape = _sentence(f"Natural nonverbal ambience of {env_name}"
+                                   if env_name else "Quiet natural nonverbal room ambience")
         else:
-            env_name = environment.get("name") if environment else None
             soundscape = _sentence(
                 f"Natural ambience of {env_name}" if env_name else "Quiet natural room ambience")
+        # A TIMBRE CLIP CARRIES ITS OWN ROOM (A10). A voice reference is a TTS
+        # clip or a booth recording, and staged beside the scene its acoustic
+        # can come with it — a dry studio voice in a flooded cathedral. Said
+        # affirmatively and only for timbre refs: a PLACED recording (line,
+        # exchange, track) is copied verbatim by design, so there the
+        # recording's own room is the target audio and the sentence would
+        # contradict `partially_copy`. `voice_room: false` is the A/B arm without it.
+        if voice_refs and voice_room:
+            slots = " and ".join(f"<Audio {a['slot']}>" for a in voice_refs)
+            where = env_name or "this scene"
+            soundscape += (f" Each voice from {slots} keeps its timbre and delivery and sits "
+                           f"in the space of {where}, at the distance and reflection of the shot.")
         # A bare "N/A" passes through untouched — the vendor's own no-score
-        # token, and what the ref-dialogue path sends: a score baked into one
-        # block cannot be episode-consistent, so scoring happens at assembly
-        # (`score_mix`), exactly as on the locked spine. `_sentence` would
-        # ship "N/A." — punctuation on a token the model matches literally.
-        music = ("N/A" if (music_hint or "").strip().upper() == "N/A"
-                 else _sentence(music_hint) if music_hint else
-                 "A restrained cinematic score at a moderate tempo that never dominates the scene.")
+        # token: a score baked into one block cannot be episode-consistent, so
+        # scoring happens at assembly (the cue sheet / `score_mix`), exactly as
+        # on the locked spine. `_sentence` would ship "N/A." — punctuation on
+        # a token the model matches literally.
+        #
+        # NO HINT MEANS NO SCORE. The default used to be "a restrained
+        # cinematic score…", and Undertow EP01 measured what that costs: 62 of
+        # its 145 blocks (every one without dialogue) compiled with it, H3
+        # performed a different cue in each, and the per-block music then sat
+        # on the Dialogue lane under the episode's real score. Only an
+        # explicit hint (someone asking for a cue on this block) writes music.
+        music = (_sentence(music_hint)
+                 if music_hint and music_hint.strip().upper() != "N/A" else "N/A")
 
+    if base_env:
+        # The fl2va checkpoint's format: the alignment line where frames were
+        # handed over (t2v has none), then the three core fields — no
+        # definitions, summary or retention, which `full_prompt_text` reads as
+        # the base form.
+        return {
+            "alignment": (I2V_ALIGNMENT if mode == "i2v"
+                          else flf_alignment_line(render_ms, first_shot=1,
+                                                  last_shot=len(beats))
+                          if mode == "flf" else ""),
+            "subject_definitions": None,
+            "summary": None,
+            "retention_analysis": None,
+            "description": description,
+            "soundscape": soundscape,
+            "music": music,
+            "fmt_version": FMT_VERSION,
+            "arms": arms,
+        }
     return {
         "subject_definitions": "\n".join(defs),
         "summary": summary,
@@ -1373,6 +2031,7 @@ def compile_block(
         "soundscape": soundscape,
         "music": music,
         "fmt_version": FMT_VERSION,
+        **({"arms": arms} if arms else {}),
     }
 
 
@@ -1576,7 +2235,12 @@ def dangling_picture_refs(instruction: str, *, n_ref_images: int = 0) -> list:
 
 
 def full_prompt_text(compiled: dict) -> str:
-    """The exact string handed to the H3 conditioning node's prompt input."""
+    """The exact string handed to the H3 conditioning node's prompt input.
+
+    Two forms. The six sections when there are subject definitions (every
+    reference-mode compile); otherwise the three core fields, led by the
+    fl2va alignment line when the compile carries one — the vendor's rule is
+    that it is the prompt's first line, then a blank line, then the fields."""
     if compiled.get("subject_definitions") is not None:
         return (
             "subject_definitions:\n" + compiled["subject_definitions"] +
@@ -1586,8 +2250,9 @@ def full_prompt_text(compiled: dict) -> str:
             "\n\noverall_soundscape:\n" + compiled["soundscape"] +
             "\n\nnon_diegetic_music:\n" + compiled["music"]
         )
+    head = f"{compiled['alignment']}\n\n" if compiled.get("alignment") else ""
     return (
-        "integrated_multimodal_description: " + compiled["description"] +
+        head + "integrated_multimodal_description: " + compiled["description"] +
         "\n\noverall_soundscape: " + compiled["soundscape"] +
         "\n\nnon_diegetic_music: " + compiled["music"]
     )

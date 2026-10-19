@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  AUTO_STEPS, autoBlocked, autoForTier, autoSummary, planAutoFlags, toggleAuto,
+  AUTO_STEPS, autoBlocked, autoForTier, autoSummary, planAutoFlags, reviewFirstPlanMode, toggleAuto,
   type AutoKey,
 } from "./planAuto.ts";
 
@@ -90,11 +90,18 @@ test("autoBlocked names the prerequisite and only for panels", () => {
 /* ── full auto ───────────────────────────────────────────────────────────── */
 
 test("tier 1 draws everything whatever the switches say", () => {
-  // It launches the render from the plan job, so it never reaches a step whose
-  // button would draw these — an episode rendered with no sheets invents every
-  // character per block.
+  // Full auto still prepares its anchors before the explicit render review.
   assert.deepEqual([...autoForTier(1, on())].sort(), ["panels", "sheets", "voices"]);
   assert.deepEqual([...autoForTier(2, on("voices"))], ["voices"]);
+});
+
+test("review-first planning cannot trigger the deployed worker's auto-launch gate", () => {
+  const worker = read("worker/llm.py");
+  assert.match(worker, /payload\.get\("auto_launch"\) or tier == 1/);
+  const mode = reviewFirstPlanMode();
+  assert.equal(mode.tier, 2);
+  assert.equal(mode.auto_launch, false);
+  assert.equal(mode.auto_launch || mode.tier === 1, false);
 });
 
 /* ── the copy, which is the whole control on a card this small ───────────── */

@@ -68,7 +68,7 @@ def test_the_handler_gates_on_i2v_and_only_wires_it_for_h3():
     assert '"h3" in model_key.lower()' in gate.group(0)
     assert "_motion_ctx_wanted" in gate.group(0)
     # And the trim must be wired, or the replay lands in the clip.
-    assert "if trim_f:" in body
+    assert re.search(r"if trim_f( or tail_trim_f)?:", body)
     assert "motion_ctx=motion_ctx" in body
 
 

@@ -1,0 +1,276 @@
+{
+ "cases": [
+  {
+   "cue_ids": null,
+   "local_ok": false,
+   "name": "a pass with nothing named, on the studio cloud",
+   "retry_failed": false,
+   "skipped": [
+    "mu-failed",
+    "mu-worn",
+    "mu-queued",
+    "mu-yue2",
+    "mu-import",
+    "mu-legacy"
+   ],
+   "todo": [
+    "mu-planned",
+    "mu-m3",
+    "fx-planned",
+    "fx-mma"
+   ]
+  },
+  {
+   "cue_ids": null,
+   "local_ok": true,
+   "name": "a pass with nothing named, on the user's own machine",
+   "retry_failed": false,
+   "skipped": [
+    "mu-failed",
+    "mu-worn",
+    "mu-queued",
+    "mu-import",
+    "mu-legacy"
+   ],
+   "todo": [
+    "mu-planned",
+    "mu-yue2",
+    "mu-m3",
+    "fx-planned",
+    "fx-mma"
+   ]
+  },
+  {
+   "cue_ids": null,
+   "local_ok": false,
+   "name": "retry_failed takes the failed cue back",
+   "retry_failed": true,
+   "skipped": [
+    "mu-worn",
+    "mu-queued",
+    "mu-yue2",
+    "mu-import",
+    "mu-legacy"
+   ],
+   "todo": [
+    "mu-planned",
+    "mu-failed",
+    "mu-m3",
+    "fx-planned",
+    "fx-mma"
+   ]
+  },
+  {
+   "cue_ids": [
+    "mu-rendered",
+    "mu-placed",
+    "si-1",
+    "am-native",
+    "mu-worn",
+    "mu-queued",
+    "mu-yue2-done"
+   ],
+   "local_ok": false,
+   "name": "named cues re-render what is rendered and say why not the rest",
+   "retry_failed": false,
+   "skipped": [
+    "mu-worn",
+    "mu-queued",
+    "mu-yue2-done",
+    "si-1",
+    "am-native"
+   ],
+   "todo": [
+    "mu-rendered",
+    "mu-placed"
+   ]
+  },
+  {
+   "cue_ids": [
+    "mu-yue2",
+    "mu-yue2-done"
+   ],
+   "local_ok": true,
+   "name": "named YuE2 cues render only where it is local",
+   "retry_failed": false,
+   "skipped": [],
+   "todo": [
+    "mu-yue2",
+    "mu-yue2-done"
+   ]
+  }
+ ],
+ "jobs": {
+  "ace-step": "music_gen",
+  "import": null,
+  "mmaudio": "v2a_gen",
+  "music3": "music_gen",
+  "stable-audio": "sfx_gen",
+  "yue2": "music_gen"
+ },
+ "sheet": {
+  "cues": [
+   {
+    "attempts": 0,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-planned",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "planned"
+   },
+   {
+    "asset_id": "a1",
+    "attempts": 1,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-rendered",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "rendered"
+   },
+   {
+    "asset_id": "a2",
+    "attempts": 1,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-placed",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "placed"
+   },
+   {
+    "attempts": 1,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-failed",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "failed"
+   },
+   {
+    "attempts": 3,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-worn",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "failed"
+   },
+   {
+    "attempts": 1,
+    "backend": "ace-step",
+    "end_ms": 20000,
+    "id": "mu-queued",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "queued"
+   },
+   {
+    "attempts": 0,
+    "backend": "yue2",
+    "end_ms": 20000,
+    "id": "mu-yue2",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "planned"
+   },
+   {
+    "asset_id": "a3",
+    "attempts": 1,
+    "backend": "yue2",
+    "end_ms": 20000,
+    "id": "mu-yue2-done",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "rendered"
+   },
+   {
+    "attempts": 0,
+    "backend": "music3",
+    "end_ms": 20000,
+    "id": "mu-m3",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "planned"
+   },
+   {
+    "attempts": 0,
+    "backend": "import",
+    "end_ms": 20000,
+    "id": "mu-import",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "planned"
+   },
+   {
+    "attempts": 0,
+    "backend": "yue2-eval",
+    "end_ms": 20000,
+    "id": "mu-legacy",
+    "intensity": 3,
+    "kind": "music",
+    "start_ms": 0,
+    "status": "unavailable"
+   },
+   {
+    "attempts": 0,
+    "backend": null,
+    "end_ms": 20000,
+    "id": "si-1",
+    "intensity": 0,
+    "kind": "silence",
+    "start_ms": 0,
+    "status": "silent"
+   },
+   {
+    "attempts": 0,
+    "backend": "stable-audio",
+    "end_ms": 20000,
+    "id": "am-native",
+    "intensity": 3,
+    "kind": "ambience",
+    "native_audio_policy": "keep",
+    "start_ms": 0,
+    "status": "native"
+   },
+   {
+    "attempts": 0,
+    "backend": "stable-audio",
+    "end_ms": 20000,
+    "id": "fx-planned",
+    "intensity": 3,
+    "kind": "sfx",
+    "start_ms": 0,
+    "status": "planned"
+   },
+   {
+    "attempts": 0,
+    "backend": "mmaudio",
+    "end_ms": 20000,
+    "id": "fx-mma",
+    "intensity": 3,
+    "kind": "sfx",
+    "start_ms": 0,
+    "status": "planned"
+   }
+  ],
+  "themes": [
+   {
+    "bpm": 72,
+    "id": "main",
+    "key": "D minor"
+   }
+  ]
+ }
+}

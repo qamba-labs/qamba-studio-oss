@@ -30,8 +30,10 @@ DO, and never restate wardrobe (the r2v note in our own guide).
 import re
 
 import image_prompt
+import storyplan
+from h3_prompt import only_room_tone, sanitize_sound
 
-FMT_VERSION = 1
+FMT_VERSION = 2    # sound prose scrubbed of voice sources (h3_prompt.sanitize_sound, A7)
 
 # The official motion grammar the cinematographer writes ("with large amplitude
 # at fast speed") is H3's phrasing. LTX wants the move in plain words, so the
@@ -190,6 +192,11 @@ def compile_block(*, render_ms, beats, cast=None, environment=None,
     beats = list(beats or [])
     env = environment or {}
     sents, sounds = [], []
+    # The same state gating as h3_prompt (FMT 31): a design-language clause or
+    # an alarm colour holds only where this block is in that state.
+    _scene_text = " ".join(f"{b.get('action') or ''} {b.get('sfx') or ''} "
+                           f"{b.get('camera') or ''}" for b in beats)
+    vfx_language = storyplan.stated_design(vfx_language, _scene_text)
 
     if prev_closing:
         sents.append(f"Continuing directly from the previous shot, in which "
@@ -197,7 +204,7 @@ def compile_block(*, render_ms, beats, cast=None, environment=None,
 
     place = image_prompt._clean(env.get("name"))
     look = image_prompt._clean(env.get("identity_line") or env.get("summary"))
-    palette = image_prompt._clean(env.get("palette"))
+    palette = image_prompt._clean(storyplan.stated_palette(env.get("palette"), _scene_text))
 
     for i, beat in enumerate(beats):
         frame, angle = _framing(beat.get("camera"))
@@ -260,7 +267,14 @@ def compile_block(*, render_ms, beats, cast=None, environment=None,
     # back at -46 LUFS (silence) while footsteps and a siren land at -24.
     if soundscape_hint:
         sounds.insert(0, image_prompt._clean(soundscape_hint).rstrip("."))
-    soundscape = ". ".join(sounds) + "." if sounds else ""
+    # LTX speaks what it is told to hear, exactly as H3 does: a crowd murmuring
+    # in the sound prose is unscripted speech in the render. Same scrub as the
+    # H3 compiler; a line of all voices names the place instead.
+    heard = sanitize_sound(". ".join(sounds) + ".") if sounds else ""
+    if heard and only_room_tone(heard):
+        heard = (f"Natural nonverbal ambience of {place}." if place
+                 else "Quiet natural nonverbal room ambience.")
+    soundscape = heard.rstrip(".") + "." if heard else ""
     return {"description": description, "soundscape": soundscape, "music": "",
             "fmt_version": FMT_VERSION}
 

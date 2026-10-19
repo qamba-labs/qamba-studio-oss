@@ -34,7 +34,7 @@ import { openExternal } from "../../lib/desktop";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
 const INK = "#c7cddb";
-const MUTE = "#5e6678";
+const MUTE = "#7d869a";
 const OK = "#6fd08c";
 const WARN = "#e8a13a";
 const BAD = "#e8734a";
@@ -43,7 +43,7 @@ const ACCENT = "#5aa2ff";
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
       color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
     }}>{children}</span>
   );
@@ -327,7 +327,7 @@ function ModelList({ catalog }: { catalog: ModelCatalogRow[] }) {
               <Pill tone={MUTE}>{row.kind}</Pill>
               {custom && <Pill tone={ACCENT}>yours</Pill>}
               <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10, color: MUTE }}>
+              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
                 {(row.capabilities as { endpoint?: string }).endpoint ?? row.provider}
               </span>
               {custom && (

@@ -128,7 +128,9 @@ def test_shots_official_timestamps_and_lip_sync_on():
     assert "(S1) sings, precisely lip-synced to <Audio 1>: <d>[English] I burned the map" in d
     shot3 = d.split("[Shot 3]")[1].split("[Shot 4]")[0]
     assert "every mouth stays closed" in shot3
-    assert "the next segment opens on this composition" in d
+    # FMT 24: a block never previews the next one (test_next_opening.py)
+    assert "next segment" not in d
+    assert "The final shot holds its composition steady through the last frame." in d
 
 
 def test_lip_sync_off_uses_reaches_phrase():
@@ -236,8 +238,8 @@ def test_storyboard_ref_keeps_framing():
 def test_chain_and_start_frame_are_worded_differently():
     chain = full_prompt_text(_roles_fixture([{"slot": 1, "kind": "chain"}]))
     start = full_prompt_text(_roles_fixture([{"slot": 1, "kind": "start_frame"}]))
-    assert "final frame of the preceding segment" in chain
-    assert "final frame of the preceding segment" not in start
+    assert "final frame of the preceding clip" in chain
+    assert "final frame of the preceding clip" not in start
 
 
 def test_vfx_language_weaves_once_up_front():
@@ -257,19 +259,19 @@ def test_chained_block_forbids_dialogue_echo():
                           prev_closing="Bren lowers the crossbow — with Bren's "
                                        "final line already spoken there in full")
     text = full_prompt_text(out)
-    assert "No words spoken in the preceding segment are spoken again" in text
+    assert "No words spoken in the preceding clip are spoken again" in text
     # names the first new speaker and their shot
-    assert "the first dialogue in this segment is Kira's line in [Shot 1]" in text
+    assert "the first dialogue in the target video is Kira's line in [Shot 1]" in text
     # no verbatim previous line anywhere for the model to perform
     assert "having just said" not in text
     # unchained compile carries none of it
     plain = full_prompt_text(compile_fixture(
         audio_mode="native",
         ref_slots=[s for s in REF_SLOTS if s.get("kind") != "chain"]))
-    assert "No words spoken in the preceding segment" not in plain
+    assert "No words spoken in the preceding clip" not in plain
     # locked audio reuses the track 1:1 — the clause would be nonsense there
     locked = full_prompt_text(compile_fixture(prev_closing="the beat ends"))
-    assert "No words spoken in the preceding segment" not in locked
+    assert "No words spoken in the preceding clip" not in locked
 
 
 def test_positions_restated_per_shot():
@@ -364,7 +366,7 @@ def test_exchange_ref_binds_every_speaker_to_one_clip():
                        out["description"])
     assert "recorded conversation between" in defs
     assert "<Subject 1> (Kira) (S1)" in defs and "(Juno) (S2)" in defs
-    assert "every spoken line of this segment, in order" in defs
+    assert "every spoken line of the target video, in order" in defs
     assert ret.count("partially_copy") == 1
     assert "beginning about 0.3 seconds into [Shot 1]" in ret
     assert "their own lines within it, and to no one else's" in ret
@@ -568,12 +570,12 @@ def test_chained_r2v_is_told_it_continues():
     blocks 18/19 are chained, neither mentioned a past, and the reviewer's
     complaint about both was GEOGRAPHY_BREAK — the cast restaged from scratch."""
     d = compile_block(**_chained_kw(prev_closing="Aki peeled the polaroid free"))
-    assert "preceding segment ended as" in d["subject_definitions"]
+    assert "preceding clip ended as" in d["subject_definitions"]
 
 
 def test_unchained_r2v_is_unchanged():
     d = compile_block(**_chained_kw())
-    assert "preceding segment" not in d["subject_definitions"]
+    assert "preceding clip" not in d["subject_definitions"]
     assert "<Video" not in d["subject_definitions"]
 
 
@@ -765,3 +767,46 @@ def test_the_untagged_modes_keep_their_inline_form():
     assert "<Subject" not in d
     assert "Guide Rei — a brown hooded jacket —" in d
     assert "Knight Rei — silver plate armor —" in d
+
+
+def test_a_timbre_ref_keeps_its_voice_not_its_room():
+    """A10: a timbre clip is a TTS or booth recording, and staged beside the
+    scene its acoustic can come with it. Said affirmatively, and only for
+    timbre refs — a placed recording IS the target audio."""
+    out = compile_fixture(audio_mode="native", lyrics=None,
+                          audio_refs=[{"slot": 1, "kind": "voice", "name": "Kira"}])
+    assert out["soundscape"].endswith(
+        "Each voice from <Audio 1> keeps its timbre and delivery and sits in the space of "
+        f"{ROOFTOP['name']}, at the distance and reflection of the shot.")
+    placed = compile_fixture(
+        audio_mode="native", lyrics=None,
+        audio_refs=[{"slot": 1, "kind": "line", "name": "Kira",
+                     "text": "I burned the map that led me home", "shot_idx": 1, "order": 1}])
+    assert "keeps its timbre and delivery" not in placed["soundscape"]
+    assert out["fmt_version"] >= 30
+
+
+def test_a_one_shot_block_says_its_action_once():
+    """A one-shot block's summary read "It opens as X and ends as X" — on
+    Undertow b8 a line spoken "as he speaks" at the start AND the end."""
+    one = compile_fixture(beats=BEATS[:1])
+    assert "It plays as " in one["summary"] and "and ends as" not in one["summary"]
+    two = compile_fixture()
+    assert "It opens as " in two["summary"] and " and ends as " in two["summary"]
+
+
+def test_an_explicit_empty_cast_features_nobody():
+    """The compile twin of ref_plan_for's rule: with every beat's cast an
+    explicit empty list, the summary must not claim the cast is in the video."""
+    import h3_prompt as HP
+    insert = [{**BEATS[0], "cast_names": [], "dialogue": [],
+               "meta": {"cast": []}}]
+    out = compile_fixture(beats=insert, ref_slots=[])
+    assert "featuring the scene" in out["summary"]
+    assert "<Subject 1> is " + KIRA["name"] not in out["subject_definitions"]
+    legacy = [{**BEATS[0], "cast_names": [], "dialogue": []}]       # no meta: old rows
+    assert "featuring the scene" not in compile_fixture(beats=legacy, ref_slots=[])["summary"]
+    assert HP.nobody_in_frame([{"meta": {"cast": []}, "dialogue": [
+        {"speaker": "Sato", "line": "Seven's at eighty-eight percent.", "offscreen": True}]}])
+    assert not HP.nobody_in_frame([{"meta": {"cast": []}, "dialogue": [
+        {"speaker": "Sato", "line": "Copy."}]}])

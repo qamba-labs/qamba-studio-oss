@@ -42,12 +42,21 @@ def resolve_handler(job):
     if kind == "v2a_gen":
         from . import v2a
         return v2a.resolve_kind(kind)
+    if kind == "cue_sheet":
+        from . import cues
+        return cues.handle_cue_sheet
+    if kind == "refmod_create":
+        from . import refmods
+        return refmods.handle_refmod_create
     if kind == "orbit_sheet":
         from . import orbit
         return orbit.handle_orbit_sheet
     if kind == "assemble_cut":
         from . import cut
         return cut.handle_assemble_cut
+    if kind == "animatic_render":
+        from . import animatic
+        return animatic.resolve(kind)
     # `post_ltx_refine` was missing here while `post.resolve()` had handled it
     # all along — so that job kind queued and then died on a KeyError in the
     # dispatcher rather than in anything that could explain it. Nothing emits
@@ -55,8 +64,8 @@ def resolve_handler(job):
     # it survived; a dead kind sitting beside a live one is how the next one
     # gets forgotten too.
     if kind in ("post_upscale", "post_interpolate", "post_facefix",
-                "post_h3_facefix", "post_ltx_refine", "post_grain_color",
-                "image_upscale", "gc_sweep"):
+                "post_h3_facefix", "post_lms", "post_ltx_refine",
+                "post_grain_color", "image_upscale", "gc_sweep"):
         from . import post
         return post.resolve(kind)
     if kind in ("llm_task", "embed"):
@@ -68,4 +77,7 @@ def resolve_handler(job):
     if kind == "voice_clone":
         from . import voice
         return voice.resolve_kind(kind)
+    if kind == "voice_design":
+        from . import voice_design
+        return voice_design.resolve_kind(kind)
     return None

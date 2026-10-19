@@ -174,6 +174,37 @@ export function installDesktopMock(search = window.location.search): boolean {
 
   let engine = opts.engine;
   let linkedComfy = opts.comfy;
+  // The engine's launch flags: revision-1 Auto for this mocked machine, the
+  // same table launch_flags.rs::rule_at applies.
+  const launchRule = () => {
+    const hw = MOCK_MACHINES[opts.machine];
+    const g = hw?.gpus[0];
+    const f = { reserve_vram_gb: null as number | null, vram_mode: null as string | null,
+                sage_attention: false };
+    if (g?.unified) f.reserve_vram_gb = Math.round((g.vram_mb / 1024) * 0.4 * 10) / 10;
+    else if (g) {
+      const os = hw.os.toLowerCase();
+      f.reserve_vram_gb = os.includes("windows") ? 1
+        : os.includes("darwin") || os.includes("mac") ? null : 0.5;
+      if (g.vram_mb / 1024 < 8) f.vram_mode = "lowvram";
+    }
+    return f;
+  };
+  const launch = { auto: true, applied: launchRule(), extra: 0, started: null as string[] | null };
+  const launchArgs = () => {
+    const out: string[] = [];
+    const r = (launch.applied.reserve_vram_gb ?? 0) + launch.extra;
+    if (r > 0) out.push("--reserve-vram", String(Math.round(r * 10) / 10));
+    if (launch.applied.vram_mode === "lowvram") out.push("--lowvram");
+    return out;
+  };
+  const launchView = () => ({
+    settings: { auto: launch.auto, revision: 1, applied: { ...launch.applied },
+                reserve_extra_gb: launch.extra, sage_ok: false },
+    args: launchArgs(), recommended: launchRule(), revision_current: 1,
+    restart_needed: !!launch.started && launch.started.join(" ") !== launchArgs().join(" "),
+  });
+  if (engine === "running") launch.started = launchArgs();
   /** Every ComfyUI window the app asked for. A window is the one thing a
    *  browser harness genuinely cannot show, so the review has to be able to
    *  ask what was REQUESTED — mirrored onto `window.__qambaComfyWindows`. */
@@ -196,6 +227,7 @@ export function installDesktopMock(search = window.location.search): boolean {
     });
   }
   const checkpoints = [...opts.checkpoints];
+  const canceled = new Set<string>();
   const loras = [...opts.loras];
   /** half-finished downloads on "disk", by final filename — what makes the
    *  Resume affordance reviewable without a real interrupted 6GB fetch.
@@ -269,10 +301,21 @@ export function installDesktopMock(search = window.location.search): boolean {
            ...(opts.mmaudio === "1" ? ["ComfyUI-MMAudio", "ComfyUI-VideoHelperSuite"]
              : opts.mmaudio === "broken" ? ["ComfyUI-VideoHelperSuite"] : [])],
       nodes_broken: opts.mmaudio === "broken" ? ["ComfyUI-MMAudio"] : [],
+      // `?update=stale` is an engine installed at an older pin (COSTU-43):
+      // the core and the GGUF loader both behind; `?update=prev` is the state
+      // after an update, with the replaced core kept for a rollback.
+      nodes_stale: q.get("update") === "stale" ? ["ComfyUI-GGUF"] : [],
+      core_stale: q.get("update") === "stale",
+      core_prev: q.get("update") === "prev",
+      gguf_archs: ["flux", "sd3", "wan", "qwen_image", "qwen_image21"],
       running: engine === "running",
       port: 8188,
       models_dir: linkedComfy ?? "/mock/engine/ComfyUI",
       models_linked: !!linkedComfy,
+      // `?modeldisk=<mb>` is the linked-drive case: the volume weights land on
+      // differs from the app's own (`?disk=`).
+      models_free_mb: Number(q.get("modeldisk") ?? q.get("disk")
+        ?? MOCK_MACHINES[opts.machine].free_disk_mb),
       planner: engine !== "absent" || planner,
       ffmpeg,
       ffmpeg_ours: ffmpegOurs,
@@ -338,7 +381,13 @@ export function installDesktopMock(search = window.location.search): boolean {
   const byokAccount = new Map<string, string>();
 
   const commands: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
-    detect_hardware: async () => MOCK_MACHINES[opts.machine],
+    // `?disk=<mb>` overrides free space, so the engine window's "not enough
+    // room" refusal is reviewable without filling a real disk.
+    detect_hardware: async () => {
+      const hw = MOCK_MACHINES[opts.machine];
+      const disk = q.get("disk");
+      return disk == null ? hw : { ...hw, free_disk_mb: Number(disk) };
+    },
 
     /* ── BYOK ──────────────────────────────────────────────────────────
      *
@@ -560,7 +609,12 @@ export function installDesktopMock(search = window.location.search): boolean {
     },
     // No model to run, so it says what it is rather than inventing a rewrite —
     // a mock that fakes model OUTPUT is a mock that can hide a broken prompt.
-    ollama_chat: async () => "[mock desktop] no local model — this is the bridge, not a rewrite",
+    // The real command returns the whole MESSAGE, not its text.
+    ollama_chat: async () => ({
+      role: "assistant",
+      content: "[mock desktop] no local model — this is the bridge, not a rewrite",
+    }),
+    ollama_evict: async () => 0,
 
     app_data_dir: async () => "/mock/appdata",
 
@@ -639,6 +693,31 @@ export function installDesktopMock(search = window.location.search): boolean {
         : "(engine not started)",
     engine_model_path: async (a) => `/mock/engine/ComfyUI/models/${a.kind}/${a.filename}`,
 
+    // A LoRA's header, shaped by its NAME so a harness can stage each case:
+    // "table"/"pruned" -> 8-wide AdaLN (the pod's partial trio), "full" ->
+    // 2688-wide, anything else -> no AdaLN part at all.
+    lora_header: async (a) => {
+      const f = String(a.filename);
+      const w = /table|pruned/i.test(f) ? 8 : /full/i.test(f) ? 2688 : 0;
+      const t = (name: string, shape: number[]) => ({ name, dtype: "BF16", shape });
+      const tensors = [
+        t("diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight", [16, 5376]),
+        t("diffusion_model.blocks.0.attn.qkv_proj.lora_B.weight", [21504, 16]),
+        ...(w ? [t("diffusion_model.blocks.0.adaln_proj.linear.lora_A.weight", [16, w]),
+                 t("diffusion_model.blocks.0.adaln_proj.linear.lora_B.weight", [96768, 16])] : []),
+      ];
+      return { size: 150_000_000, tensors, metadata: { ss_base_model_version: "mock" } };
+    },
+    extract_lora_pack: async (a) => {
+      const stem = String(a.filename).replace(/\.zip$/i, "");
+      return { extracted: [`${stem}-a.safetensors`, `${stem}-b.safetensors`], existing: [],
+               skipped: [["README.md", "not a .safetensors model file"]] };
+    },
+    lora_adaln_fit: async (a) => ({
+      file: String(a.filename).replace(/\.safetensors$/, `.adaln-full-${a.mode === "r2v" ? "ref2va" : "fl2va"}.safetensors`),
+      log: "[lora_adaln] mock: converted",
+    }),
+
     // The light path: one step, and the harness has to show it landing on a
     // ready planner rather than a ready ENGINE — they are different states and
     // the wizard reads the first one.
@@ -690,6 +769,10 @@ export function installDesktopMock(search = window.location.search): boolean {
       engine = "installed";
       return status();
     },
+
+    // A rollback lands the harness on an out-of-date engine, which is what
+    // the real command leaves behind (the restored core predates the pin).
+    rollback_engine_core: async () => { q.set("update", "stale"); return status(); },
 
     // `?pickdir=` is what the picker "returns"; unset means the user
     // CANCELLED, which is the outcome worth being able to review — it must
@@ -747,12 +830,37 @@ export function installDesktopMock(search = window.location.search): boolean {
       linkedComfy = d || null;
       return linkedComfy ?? "/mock/engine/ComfyUI";
     },
-    start_engine: async () => { await sleep(opts.stepMs); engine = "running"; return status(); },
-    stop_engine: async () => { engine = "installed"; return status(); },
+    start_engine: async () => {
+      await sleep(opts.stepMs); engine = "running"; launch.started = launchArgs(); return status();
+    },
+    stop_engine: async () => { engine = "installed"; launch.started = null; return status(); },
+
+    // The launch flags (src-tauri/src/launch_flags.rs). The RULE is the Rust's;
+    // this is the same table for the mocked machines, so /ui/engine can show
+    // what a 16GB Mac or a 6GB card would be started with.
+    engine_launch_settings: async () => launchView(),
+    set_engine_launch: async (a: Record<string, unknown>) => {
+      if (typeof a.auto === "boolean") {
+        launch.auto = a.auto;
+        if (a.auto) launch.applied = launchRule();
+      }
+      if (a.manual) { launch.auto = false; launch.applied = { ...(a.manual as typeof launch.applied) }; }
+      if (typeof a.reserveExtraGb === "number") launch.extra = Math.min(4, Math.max(0, a.reserveExtraGb));
+      return launchView();
+    },
 
     // The registry the real Rust side keeps, so the harness can exercise
     // "reopen the modal mid-download" — the case the UI used to get wrong.
     active_downloads: async () => [...active.values()],
+
+    // Stop keeps the part, exactly as the Rust side does: the loop below
+    // records how far it got in `partials` so the row offers Resume after.
+    cancel_download: async (a) => {
+      const id = String(a.id ?? "");
+      if (!active.has(id)) return false;
+      canceled.add(id);
+      return true;
+    },
 
     download_model_file: async (a) => {
       const id = String(a.id ?? "dl");
@@ -760,9 +868,23 @@ export function installDesktopMock(search = window.location.search): boolean {
       const total = 4_000_000_000;
       const owner = a.owner == null ? null : String(a.owner);
       active.set(id, { id, received: 0, total, dest: String(a.dest ?? ""), owner });
+      // `?dlfail=<message>` fails every download at 40% with that message —
+      // the Rust side's own sentences ("the download ended early…", "the
+      // server answered 403…") are the useful ones to pass.
+      const fail = q.get("dlfail");
+      const name0 = String(a.dest ?? "").split("/").pop() ?? id;
       try {
         for (let i = 0; i <= 10; i++) {
           const received = (total / 10) * i;
+          if (canceled.has(id)) {
+            canceled.delete(id);
+            partials[name0] = Math.round(received / 1_048_576);
+            throw new Error("canceled — the part already fetched is kept; Resume picks it up");
+          }
+          if (fail && i === 4) {
+            partials[name0] = Math.round(received / 1_048_576);
+            throw new Error(fail);
+          }
           active.set(id, { id, received, total, dest: String(a.dest ?? ""), owner });
           emit("download://progress", { id, received, total, done: i === 10 });
           await sleep(opts.stepMs / 3);
@@ -827,7 +949,17 @@ export function installDesktopMock(search = window.location.search): boolean {
       convertFileSrc: (path: string) => {
         const m = /\/mock\/appdata\/local\/([^/]+)\/media\/(.+)$/.exec(path);
         const data = m ? readMap(LS_MEDIA)[mediaKey(m[1], m[2])] : null;
-        return data ? `data:application/octet-stream;base64,${data}` : path;
+        // TYPED by extension, as the real asset protocol types a file: Chrome
+        // refuses to PLAY an `application/octet-stream` data URL at all
+        // (MEDIA_ERR_SRC_NOT_SUPPORTED), so every video in a harness project
+        // rendered as an empty box whatever the component under test did.
+        const ext = (m?.[2] ?? "").split(".").pop()?.toLowerCase() ?? "";
+        const type = ({
+          mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+          mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4",
+          png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+        } as Record<string, string>)[ext] ?? "application/octet-stream";
+        return data ? `data:${type};base64,${data}` : path;
       },
       invoke: async (
         cmd: string,

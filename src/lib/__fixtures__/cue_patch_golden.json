@@ -1,0 +1,1051 @@
+[
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "music intensity to 0 is silence",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "intensity"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 0,
+   "kind": "silence",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "silent",
+   "theme_id": "main"
+  },
+  "patch": {
+   "intensity": 0
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "backend": null,
+   "end_ms": 5000,
+   "history": [],
+   "id": "d-si-1",
+   "intensity": 0,
+   "kind": "silence",
+   "source": "user",
+   "start_ms": 0,
+   "status": "silent"
+  },
+  "errors": [],
+  "name": "silence intensity up is music again",
+  "out": {
+   "backend": "ace-step",
+   "end_ms": 5000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "intensity"
+     ]
+    }
+   ],
+   "id": "d-si-1",
+   "intensity": 4,
+   "kind": "music",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "intensity": "4"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "kind to silence clears the backend",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": null,
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "kind"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "silence",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "silent",
+   "theme_id": "main"
+  },
+  "patch": {
+   "kind": "silence"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [
+   "kind must be one of music, ambience, sfx, silence"
+  ],
+  "name": "bad enum is refused and the cue unchanged",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "kind": "karaoke"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "window move re-anchors and clears review",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 2000,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 14000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "end_ms",
+      "start_ms"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 2000,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "end_ms": 14000,
+   "start_ms": 2000
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [
+   "end_ms must be after start_ms"
+  ],
+  "name": "inverted window is refused",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "start_ms": 20000
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "reviewed clears the question",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "needs_review"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "reviewed": true
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "backend": "stable-audio",
+   "end_ms": 9000,
+   "history": [],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "sweeten",
+   "source": "derived",
+   "start_ms": 1000,
+   "status": "planned"
+  },
+  "errors": [],
+  "name": "keep policy makes ambience native",
+  "out": {
+   "backend": "stable-audio",
+   "end_ms": 9000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "native_audio_policy"
+     ]
+    }
+   ],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "keep",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 1000,
+   "status": "native"
+  },
+  "patch": {
+   "native_audio_policy": "keep"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "backend": "stable-audio",
+   "end_ms": 9000,
+   "history": [],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "sweeten",
+   "source": "derived",
+   "start_ms": 1000,
+   "status": "planned"
+  },
+  "errors": [],
+  "name": "an attached asset is an import",
+  "out": {
+   "asset_id": "a1",
+   "backend": "import",
+   "end_ms": 9000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "asset_id"
+     ]
+    }
+   ],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "sweeten",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 1000,
+   "status": "rendered"
+  },
+  "patch": {
+   "asset_id": "a1"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "yue2 is a local-only backend and stays planned",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "yue2",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "backend"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "backend": "yue2"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "the old yue2-eval slot maps to yue2",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "yue2",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "backend"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "backend": "yue2-eval"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "yue2-eval",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "unavailable",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "an unavailable cue moved to yue2 is planned again",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "yue2",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "backend"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "backend": "yue2"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "a score keeps its line breaks and loses trailing space",
+  "out": {
+   "abc": "X:1\nT:\nM:4/4\n",
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "abc"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "abc": "X:1  \r\nT:\r\nM:4/4\n\n"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "abc": "X:1\n",
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "an empty score clears it",
+  "out": {
+   "abc": null,
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "abc"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "abc": "   "
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "prompt and purpose are cleaned and capped",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "fade_in_ms": 30000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "fade_in_ms",
+      "prompt",
+      "purpose"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "prompt": "low strings pulse",
+   "purpose": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "fade_in_ms": 99999,
+   "prompt": "  low   strings\n pulse  ",
+   "purpose": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "unknown keys are dropped; no change keeps history",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "intensity": 3,
+   "nope": 1
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "backend": "stable-audio",
+   "end_ms": 9000,
+   "history": [],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "sweeten",
+   "source": "derived",
+   "start_ms": 1000,
+   "status": "planned"
+  },
+  "errors": [],
+  "name": "a numeric string fade truncates",
+  "out": {
+   "backend": "stable-audio",
+   "duck": false,
+   "end_ms": 9000,
+   "fade_out_ms": 1500,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "duck",
+      "fade_out_ms"
+     ]
+    }
+   ],
+   "id": "d-am-1",
+   "kind": "ambience",
+   "native_audio_policy": "sweeten",
+   "needs_review": null,
+   "source": "user",
+   "start_ms": 1000,
+   "status": "planned"
+  },
+  "patch": {
+   "duck": 0,
+   "fade_out_ms": "1500.9"
+  }
+ },
+ {
+  "by": "director",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "the director's edit makes a derived cue the director's",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "director",
+     "changed": [
+      "intensity"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 4,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "director",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "intensity": 4
+  }
+ },
+ {
+  "by": "director",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "the director's score revision is recorded as its",
+  "out": {
+   "abc": "X:1\nM:4/4\nL:1/32\nK:Dm\n",
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "director",
+     "changed": [
+      "abc",
+      "prompt"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "prompt": "reharmonise the bridge",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "abc": "X:1\nM:4/4\nL:1/32\nK:Dm\n",
+   "prompt": "reharmonise the bridge"
+  }
+ },
+ {
+  "by": "director",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "attempts": 3,
+   "backend": "yue2",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "a revised score restores a spent cue's attempts",
+  "out": {
+   "abc": "X:1\nM:4/4\nL:1/32\nK:Dm\n",
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "attempts": 0,
+   "backend": "yue2",
+   "end_ms": 12000,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "director",
+     "changed": [
+      "abc"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "director",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "abc": "X:1\nM:4/4\nL:1/32\nK:Dm\n"
+  }
+ },
+ {
+  "by": "user",
+  "cue": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "attempts": 3,
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "history": [],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "derived",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "errors": [],
+  "name": "a fade edit does not",
+  "out": {
+   "anchor": {
+    "base_ms": 0,
+    "offset_ms": 0,
+    "scene": "FLOOD"
+   },
+   "attempts": 3,
+   "backend": "ace-step",
+   "end_ms": 12000,
+   "fade_in_ms": 500,
+   "history": [
+    {
+     "at": "2026-09-23T00:00:00Z",
+     "by": "user",
+     "changed": [
+      "fade_in_ms"
+     ]
+    }
+   ],
+   "id": "d-mu-1",
+   "intensity": 3,
+   "kind": "music",
+   "needs_review": "scene moved",
+   "source": "user",
+   "start_ms": 0,
+   "status": "planned",
+   "theme_id": "main"
+  },
+  "patch": {
+   "fade_in_ms": 500
+  }
+ }
+]

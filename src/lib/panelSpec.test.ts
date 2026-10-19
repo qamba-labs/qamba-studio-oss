@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import {
   PANEL_ALTS, sceneStillSpec, featuredCast, locationLeads, locationPlate, orderAnchors,
   panelSpec, panelCastCap, wideFaceCap, panelChoiceMeta, beatStillMeta, platePlan, seedBase,
-  beatImageId, remoteSpeakers,
+  beatImageId, remoteSpeakers, panelRefCap, PANEL_PROP_CAP,
 } from "./panelSpec.ts";
 import type { Beat, BibleEntry, Scene } from "./db/types.ts";
 
@@ -355,6 +355,9 @@ test("panelCastCap matches the worker on both spellings", () => {
   // SenseNova takes ten references; the flat two-face cap was sized for
   // Krea 2's four and Qwen's three and is the invented-extra bug for it too.
   assert.equal(panelCastCap("sensenova-u1"), 4);
+  assert.equal(panelCastCap("qwen-image-2.1"), 4);
+  assert.equal(panelCastCap("qwen-image-2.1-local"), 4);
+  assert.equal(panelCastCap("qwen-edit-local"), 2);
 });
 
 const WIDE_BEATS = () => {
@@ -401,6 +404,8 @@ test("wideFaceCap matches the worker on both spellings", () => {
   assert.equal(wideFaceCap("sensenova-u1"), 4);
   assert.equal(wideFaceCap("h3-image-turbo-local"), 4);
   assert.equal(wideFaceCap("krea2"), 1);
+  assert.equal(wideFaceCap("qwen-image-2.1-local"), 4);
+  assert.equal(wideFaceCap("qwen-edit"), 1);
   assert.equal(wideFaceCap(null), 1);
 });
 
@@ -759,4 +764,63 @@ test("a beat naming nobody in its text still falls back to its roster", () => {
   assert.ok(anchors.some((a) => a.entry_id === "e-v-coat"),
             `roster fallback lost the cast: ${JSON.stringify(anchors)}`);
   assert.ok(!anchors.some((a) => a.entry_id === "e-guide"));
+});
+
+// ---- props: twin of worker/tests/test_panel_props.py (OWNER_DECISIONS_v2 item 8) ----
+// No caller on either side fed the prop branch, so no panel ever staged a prop
+// and Undertow EP01 v2's orange skiff changed design from panel to panel.
+
+const JONAH = entry({ id: "c-jonah", name: "Jonah Okafor", identity_line: "a man with locs" });
+const MIRA = entry({ id: "c-mira", name: "Mira Okafor", identity_line: "a woman in a field jacket" });
+const CANALS = entry({ id: "e-canals", kind: "environment", name: "Old Quarter Canals",
+                       identity_line: "drowned streets" });
+const SKIFF = entry({ id: "p-skiff", kind: "prop", name: "Jonah's skiff",
+                      identity_line: "a battered orange hover-skiff" });
+const COMPASS = entry({ id: "p-compass", kind: "prop", name: "Jonah's brass compass",
+                        identity_line: "a brass compass" });
+const CHASE = scene({ cast_ids: ["c-jonah", "c-mira"], environment_id: "e-canals" });
+
+function chase(action: string, imageModel: string) {
+  const b = beat({ id: "b0", idx: 0, camera: "a medium shot, tracking", action,
+                   meta: { cast: ["Jonah Okafor", "Mira Okafor"] } });
+  return panelSpec(CHASE, b, { bible: [JONAH, MIRA, CANALS, SKIFF, COMPASS],
+                               style: "live action", imageModel }, [b]);
+}
+
+test("a panel stages the prop sheet its shot names, after the faces and the plate", () => {
+  const { spec, anchors } = chase("Jonah swerves the orange skiff hard as Mira braces",
+                                  "gpt-image-2.5-flare");
+  const ids = anchors.map((a) => a.entry_id);
+  assert.ok(ids.includes("p-skiff") && !ids.includes("p-compass"));
+  assert.equal(ids.at(-1), "p-skiff");
+  assert.ok(spec.refs.includes("Jonah's skiff (prop reference)"));
+  assert.deepEqual(spec.ref_subjects.at(-1),
+                   { kind: "prop", name: "Jonah's skiff", identity: "a battered orange hover-skiff" });
+});
+
+test("a prop only takes a FREE slot", () => {
+  // Qwen-Image-Edit's encoder takes three: two faces and the plate fill it
+  let ids = chase("Jonah swerves the orange skiff hard as Mira braces", "qwen-edit")
+    .anchors.map((a) => a.entry_id);
+  assert.equal(ids.length, 3);
+  assert.ok(!ids.includes("p-skiff") && ids.includes("e-canals"));
+  // Krea 2's node takes four: the prop takes the one free slot
+  ids = chase("Jonah swerves the orange skiff hard as Mira braces", "krea2")
+    .anchors.map((a) => a.entry_id);
+  assert.equal(ids.length, 4);
+  assert.equal(ids.at(-1), "p-skiff");
+});
+
+test("a shot that names no prop stages none", () => {
+  const { anchors } = chase("Mira looks back over the water", "h3-image-turbo-local");
+  assert.ok(anchors.every((a) => !a.entry_id.startsWith("p-")));
+});
+
+test("the panel ref cap follows the family, like the planner's", () => {
+  assert.equal(panelRefCap("h3-image-turbo-local"), 9);
+  assert.equal(panelRefCap("qwen-edit"), 3);
+  assert.equal(panelRefCap("qwen-image-2.1"), 9);
+  assert.equal(panelRefCap("gpt-image-2.5-flare"), 6);
+  assert.equal(panelRefCap("krea2"), 4);
+  assert.equal(PANEL_PROP_CAP, 2);
 });

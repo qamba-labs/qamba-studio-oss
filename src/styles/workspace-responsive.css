@@ -1,0 +1,45 @@
+/* COSTU-31: one working surface at a time on a phone. The Director keeps its
+   own scroll/composer instead of squeezing the Library underneath it. */
+@media (max-width: 720px) {
+  .ws { --ws-touch: 44px; }
+  .ws .ws-top {
+    display: flex; flex-wrap: wrap; height: auto;
+    gap: var(--s1); padding: var(--s2);
+  }
+  .ws .ws-top-left { width: 100%; flex: 1 0 100%; gap: var(--s2); }
+  .ws .ws-top-right {
+    width: 100%; margin: 0; overflow-x: auto; gap: var(--s1);
+    scrollbar-width: thin;
+  }
+  .ws .ws-nav {
+    order: 3; width: 100%; flex: 1 0 100%; position: static;
+    transform: none; justify-content: space-between;
+  }
+  .ws .ws-top :is(button, a), .ws .ws-rail button {
+    min-height: var(--ws-touch); min-width: var(--ws-touch);
+  }
+  .ws .ws-body { position: relative; }
+  /* Hidden surfaces leave the tab order and accessibility tree while the
+     Director covers them. Their layout remains intact for collapse. */
+  .ws .ws-body:has(> .ws-dock:not(.closed)) > :not(.ws-dock) {
+    visibility: hidden;
+  }
+  .ws .ws-body > .ws-dock:not(.closed) {
+    position: absolute; inset: 0; width: auto; z-index: 50;
+    border-left: 0; padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ws .ws-body > .ws-dock.lifted { z-index: 96; }
+  .ws .ws-dock :is(button, [role="button"]) {
+    min-height: var(--ws-touch); min-width: var(--ws-touch);
+  }
+  .ws .ws-dock :is(.ws-dock-ico, .ws-send, .ws-attach, .ws-mic) {
+    min-width: var(--ws-touch);
+  }
+  .ws .ws-dock textarea { font-size: var(--fs-lg); }
+  .ws .ws-dock-head { padding: var(--s3); }
+  .ws .ws-gendock { padding: var(--s2); }
+  .ws .gd-row { flex-direction: column; align-items: stretch; }
+  .ws .gd-kind { flex-direction: row; }
+  .ws .gd-bar { flex-wrap: wrap; }
+  .ws .gd-bar :is(button, [role="button"]) { min-height: var(--ws-touch); }
+}

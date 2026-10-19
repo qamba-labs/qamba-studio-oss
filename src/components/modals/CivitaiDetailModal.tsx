@@ -38,11 +38,12 @@ import {
   type CivitaiMedia, type CivitaiModel, type CivitaiVersion,
 } from "../../lib/civitai";
 import { familyForBaseModel, registerLocalLora } from "../../lib/localLoras";
+import { importGuidance } from "../../lib/loraGuide";
 import { FAMILIES } from "../../lib/engineCatalog";
 import { isDesktop, openExternal } from "../../lib/desktop";
 import type { CompatReport } from "../../lib/compat";
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 const C_OK = "#6fd08c";
 const C_RISK = "#e8a13a";
 
@@ -51,7 +52,7 @@ export function Chip({ color = INK_MUTE, children, title }: {
 }) {
   return (
     <span className="mono" title={title} style={{
-      fontSize: 10, padding: "2px 6px", borderRadius: 6, whiteSpace: "nowrap",
+      fontSize: 10.5, padding: "2px 6px", borderRadius: 6, whiteSpace: "nowrap",
       color, background: `${color}1a`, border: `1px solid ${color}3d`,
     }}>{children}</span>
   );
@@ -208,11 +209,14 @@ export default function CivitaiDetailModal({
   const blurredCount = media.filter((m) => explicit(m.nsfwLevel) && !revealed.has(m.url)).length;
   const revealAll = () => setRevealed(new Set(media.map((m) => m.url)));
   const wf = ver ? workflowFile(ver) : null;
-  const weights = ver ? weightFile(ver) : null;
   // Where this KIND of model belongs in ComfyUI. Null means we do not know,
   // and a weight file in the wrong directory is invisible to the loader that
   // wants it — so the download declines rather than guessing.
   const dir = modelDir(full.type);
+  // A zipped pack is offered for LoRAs only: models/loras is the one place
+  // something unpacks it once it lands (`loraReconcile`).
+  const weights = ver ? weightFile(ver, { packs: dir === "loras" }) : null;
+  const isPackFile = !!weights && /\.zip$/i.test(weights.name);
 
   // WHICH MODEL A LORA IS FOR is the one thing the engine cannot work out for
   // itself: `models/loras/` gives filenames, and nothing in a filename says
@@ -229,6 +233,13 @@ export default function CivitaiDetailModal({
   useEffect(() => { setFamPick(null); }, [verIdx, full.id]);
   const loraFamily = famPick ?? guessed;
   const famName = (id: string | null) => FAMILIES.find((f) => f.id === id)?.name ?? id;
+  // What the AUTHOR says about using it, read off the version's notes and the
+  // model page (in that order) — the one moment both are in hand. Kept as a
+  // hint: every trained word is shown, the stated range becomes the slider's
+  // band, and nothing is written into a prompt (`loraGuide.ts`).
+  const guidance = useMemo(
+    () => (isLora ? importGuidance([ver?.description, full.description], ver?.trainedWords ?? []) : {}),
+    [isLora, ver, full.description]);
 
   /**
    * Stream the weights into the engine's models directory.
@@ -271,13 +282,20 @@ export default function CivitaiDetailModal({
           ...(ver?.trainedWords?.[0] ? { trigger: ver.trainedWords[0] } : {}),
           ...(ver?.baseModel ? { baseModel: ver.baseModel } : {}),
           source: `civitai/${full.id}`,
+          ...(guidance.words ? { words: guidance.words } : {}),
+          ...(guidance.range ? { range: guidance.range } : {}),
+          ...(guidance.strength !== undefined ? { strength: guidance.strength } : {}),
+          ...(guidance.guide ? { guide: guidance.guide } : {}),
         });
       }
       setDlMsg({
         bad: false,
         text: isLora && loraFamily
-          ? `Downloading ${weights.name}. It will appear in the LoRA picker for `
-            + `${famName(loraFamily)}.`
+          ? isPackFile
+            ? `Downloading ${weights.name}, a pack. It is unpacked once it lands, and the `
+              + `adapters inside appear in the LoRA picker for ${famName(loraFamily)}.`
+            : `Downloading ${weights.name}. It will appear in the LoRA picker for `
+              + `${famName(loraFamily)}.`
           : `Downloading ${weights.name} into models/${dir}/.`,
       });
     } catch (e) {
@@ -462,7 +480,7 @@ export default function CivitaiDetailModal({
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 5 }}>
               {versions.map((v, i) => {
                 const on = i === verIdx;
-                const f = kind === "workflows" ? workflowFile(v) : weightFile(v);
+                const f = kind === "workflows" ? workflowFile(v) : weightFile(v, { packs: dir === "loras" });
                 return (
                   <button key={v.id} onClick={() => setVerIdx(i)} style={{
                     textAlign: "left", padding: 9, borderRadius: 9,
@@ -498,6 +516,29 @@ export default function CivitaiDetailModal({
                   ))}
                 </div>
               </div>
+            )}
+
+            {/* The author's stated weight, QUOTED so it can be checked against
+                the description below — the parse is guarded, not infallible. */}
+            {isLora && (guidance.range || guidance.strength !== undefined) && (
+              <div style={{ marginTop: 9 }}>
+                <span className="ws-mlabel">WEIGHT, PER THE AUTHOR</span>
+                <div className="mono" style={{ fontSize: 11.5, marginTop: 4 }}>
+                  {guidance.range ? `${guidance.range.min}–${guidance.range.max}` : ""}
+                  {guidance.range && guidance.strength !== undefined ? " · " : ""}
+                  {guidance.strength !== undefined ? `a new pick starts at ${guidance.strength}` : ""}
+                </div>
+                {guidance.quote && (
+                  <div style={{ fontSize: 10.5, color: INK_MUTE, marginTop: 3 }}>“{guidance.quote}”</div>
+                )}
+              </div>
+            )}
+            {isLora && !!guidance.guide?.stray?.length && (
+              <p style={{ fontSize: 11, color: C_RISK, margin: "7px 0 0" }}>
+                The description also names{" "}
+                {guidance.guide.stray.slice(0, 3).map((w) => `"${w}"`).join(", ")}, which this
+                version's training does not list — a token it never learned does nothing in a prompt.
+              </p>
             )}
 
             {kind === "workflows" ? (

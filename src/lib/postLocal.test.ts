@@ -62,6 +62,10 @@ function stocked(): Inventory {
 }
 
 const ALL_OPS = POST_OPS.map((o) => o.id);
+/** Every op a fully stocked DESKTOP can run. LMS is the one that never can:
+ *  its two adapters are not in the engine catalogue (pinned below), so a
+ *  "stocked machine has no gaps" claim is about the rest. */
+const DESKTOP_OPS = ALL_OPS.filter((o) => o !== "lms");
 
 /* ── the table against the worker ───────────────────────────────────────── */
 
@@ -74,7 +78,8 @@ test("every node the table names is one the worker really demands", () => {
   // Both grade methods, since the table branches on one.
   for (const op of ALL_OPS) {
     for (const opts of [POST_OPTIONS_DEFAULT,
-                        { ...POST_OPTIONS_DEFAULT, post_grade_method: "vcg" as const }]) {
+                        { ...POST_OPTIONS_DEFAULT, post_grade_method: "vcg" as const },
+                        { ...POST_OPTIONS_DEFAULT, post_h3face_recipe: "reference" as const }]) {
       for (const cls of needsFor(op, opts).nodes) {
         assert.ok(WORKER_NODES.has(cls),
           `${op} names ${cls}, which worker/handlers/post.py never requires`);
@@ -83,9 +88,19 @@ test("every node the table names is one the worker really demands", () => {
   }
 });
 
+/** Keys the table names ON PURPOSE that no model_map carries: a pass whose
+ *  weights this build cannot download says so through `unsupported`. */
+const SENTINEL_MODELS = new Set(["lms-adapter", "h3-ref2v-turbo"]);
+
 test("every model_map key the table names is one the worker reads", () => {
+  const REF = { ...POST_OPTIONS_DEFAULT, post_h3face_recipe: "reference" as const };
   for (const op of ALL_OPS) {
-    for (const key of needsFor(op, POST_OPTIONS_DEFAULT).models) {
+    for (const key of [...needsFor(op, POST_OPTIONS_DEFAULT).models,
+                       ...needsFor(op, REF).models]) {
+      if (SENTINEL_MODELS.has(key)) {
+        assert.ok(!WORKER_MODELS.has(key), `${key} is a sentinel and must stay one`);
+        continue;
+      }
       assert.ok(WORKER_MODELS.has(key),
         `${op} names model_map key ${key}, which post.py never loads`);
     }
@@ -122,7 +137,7 @@ test("every catalogue row the table names exists", () => {
 /* ── the comparison ─────────────────────────────────────────────────────── */
 
 test("a stocked machine reports nothing", () => {
-  assert.deepEqual(postLocalGaps(ALL_OPS, POST_OPTIONS_DEFAULT, stocked()), []);
+  assert.deepEqual(postLocalGaps(DESKTOP_OPS, POST_OPTIONS_DEFAULT, stocked()), []);
 });
 
 test("grain never needs anything", () => {
@@ -255,7 +270,7 @@ test("a dead engine reports no NODE gap, because nothing was asked", () => {
   // of them should refuse a render. The place check already blocks a ComfyUI
   // chain on a dead engine, so this is not a hole.
   const inv: Inventory = { ...stocked(), nodes: null };
-  assert.deepEqual(postLocalGaps(ALL_OPS, POST_OPTIONS_DEFAULT, inv), []);
+  assert.deepEqual(postLocalGaps(DESKTOP_OPS, POST_OPTIONS_DEFAULT, inv), []);
   // …and a WEIGHT gap is still reported, because that question needs no engine.
   const dry: Inventory = { files: new Set(), nodes: null, models: new Map() };
   assert.ok(postLocalGaps(["upscale"], POST_OPTIONS_DEFAULT, dry).length === 1);
@@ -300,4 +315,80 @@ test("three passes read as a list", () => {
   const s = gapSentence(postLocalGaps(["upscale", "interpolate", "h3_facefix"],
                                       POST_OPTIONS_DEFAULT, inv));
   assert.match(s, /Upscale, Interpolate and Face Refine/);
+});
+
+test("the render dialog re-asks the machine when any setting the table reads changes", () => {
+  // The requirements are computed inside an effect whose dependencies NAME the
+  // option fields (a fresh `opts` object per render would re-run it forever),
+  // so a field `needsFor` reads and the list omits is a picker that goes on
+  // offering "On this machine" for a recipe it cannot run. The face recipe was
+  // exactly that when it arrived.
+  const TABLE = readFileSync(new URL("./postLocal.ts", import.meta.url), "utf8");
+  const MODAL = readFileSync(
+    new URL("../components/modals/RenderSettingsModal.tsx", import.meta.url), "utf8");
+  const body = TABLE.slice(TABLE.indexOf("export function needsFor"),
+                           TABLE.indexOf("const NODE_ALTERNATIVES"));
+  const read = new Set([...body.matchAll(/opts\.(post_[a-z0-9_]+)/g)].map((m) => m[1]));
+  assert.ok(read.size >= 3, `only found ${[...read]}`);
+  const deps = MODAL.match(/\}, \[placeFacts,([\s\S]*?)\]\);/);
+  assert.ok(deps, "could not find the facts effect's dependency list");
+  for (const f of read) assert.match(deps![1], new RegExp(`opts\\.${f}\\b`), f);
+});
+
+test("the reference face recipe says this build cannot download its distillation", () => {
+  // The standard recipe runs on a stocked machine; the reference one needs the
+  // ref2v 4-step turbo, which no desktop map carries — so the picker refuses
+  // the local plane for it BEFORE a render, naming the adapter, rather than
+  // the pass raising on its own adapter check after the passes ahead of it.
+  assert.deepEqual(postLocalGaps(["h3_facefix"], POST_OPTIONS_DEFAULT, stocked()), []);
+  const ref = { ...POST_OPTIONS_DEFAULT, post_h3face_recipe: "reference" as const };
+  const [g] = postLocalGaps(["h3_facefix"], ref, stocked());
+  assert.deepEqual(g.unsupported, ["h3-ref2v-turbo"]);
+  assert.ok(gapLines([g]).some((l) => /4-step distillation/.test(l.label) && !l.fixable));
+});
+
+test("LMS says this build cannot download its adapters, even on a stocked machine", () => {
+  const [g] = postLocalGaps(["lms"], POST_OPTIONS_DEFAULT, stocked());
+  assert.deepEqual(g.unsupported, ["lms-adapter"]);
+  const lines = gapLines([g]);
+  assert.ok(lines.some((l) => /LMS sharpness adapter/.test(l.label) && !l.fixable));
+});
+
+/* ── a pass this GPU cannot run ─────────────────────────────────────────── */
+
+const MAC = { unified: true, mps: true };
+
+test("on Apple silicon the upscale is a HARDWARE gap, not a download", () => {
+  // Every SeedVR2 checkpoint is int8, which an Apple silicon GPU cannot run in
+  // this engine. Offering its 3.5GB as a Get button is a download that ends in
+  // a failed render — so it is named as the machine, with no fix.
+  const inv = { ...stocked(), files: new Set<string>(), host: MAC };
+  const [g] = postLocalGaps(["upscale"], POST_OPTIONS_DEFAULT, inv);
+  assert.ok(g, "the upscale has a gap");
+  assert.equal(g.downloads.length, 0, "no Get button for a checkpoint that cannot run");
+  assert.match(g.hardware[0]?.why ?? "", /Apple silicon/);
+  const [line] = gapLines([g]);
+  assert.equal(line.fixable, false);
+  assert.doesNotMatch(gapSentence([g]), /yet/, "no fix is coming, so no 'yet'");
+  // The same machine without the host is a download, as it always was.
+  assert.equal(postLocalGaps(["upscale"], POST_OPTIONS_DEFAULT,
+    { ...stocked(), files: new Set<string>() })[0].downloads.length, 1);
+});
+
+test("a pass reading a model the map calls unrunnable is a hardware gap too", () => {
+  const inv = stocked();
+  const models = new Map(inv.models);
+  models.set("ltx-25", { ready: false, missing: [],
+    unrunnable: "its weights are int8 (x.safetensors), which Apple silicon's GPU cannot run in this engine" });
+  const [g] = postLocalGaps(["ltx_refine"], POST_OPTIONS_DEFAULT, { ...inv, models });
+  assert.equal(g.models.length, 0, "not 'files missing'");
+  assert.equal(g.hardware[0]?.name, "LTX 2.5");
+});
+
+test("the SeedVR2 rows say int8, which is what the worker's refusal rests on", () => {
+  // `apply_upscale` refuses on an Apple GPU unconditionally (test_mps_rungs.py
+  // pins every checkpoint int8 on the worker side); this is the browser half.
+  for (const t of POST_PROCESS.filter((x) => x.id.startsWith("seedvr2-"))) {
+    assert.equal(t.precision, "int8", t.id);
+  }
 });

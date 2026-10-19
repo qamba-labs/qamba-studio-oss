@@ -152,3 +152,163 @@ def test_extract_sheet_pools_the_window_not_one_moment(tmp_path):
     # discriminating assertion is the BLACK-CELL one: a padded sheet reads
     # ~53. Within 3 of the mean covers rate jitter but not a black ninth.
     assert abs(yavg - 60) < 5
+
+
+# ---------------------------------------------------------------------------
+# The join has to be SAMPLE-exact, not just frame-exact. A `-c copy` concat of
+# the pieces' AAC carried every piece's encoder priming (and its last frame's
+# padding) into the programme as audible samples: 21.3ms per join, 4.2s over a
+# 149-clip cut, all of it under timestamps that still said the cut was on time.
+# The frame-count test above passed throughout — it measures the picture.
+
+SR = 48000
+
+
+def _click_piece(path, slot_ms, color, click_at=0.1):
+    """A piece the way render_clip_file makes one, fitted to a slot that is NOT
+    a frame multiple (as real slots are): silence with one click `click_at`
+    seconds in, so where the piece's sound landed can be read off the output."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", f"color=c={color}:s={W}x{H}:r={FPS}",
+         "-f", "lavfi", "-i",
+         f"aevalsrc=exprs='if(between(t\\,{click_at}\\,{click_at + 0.002})\\,0.9\\,0)':s={SR}:c=stereo",
+         "-t", f"{slot_ms / 1000.0:.3f}",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+         "-preset", "veryfast"] + TAGS
+        + ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", str(SR),
+           "-movflags", "+faststart", path],
+        check=True)
+
+
+def _pcm(path):
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-vn", "-ac", "1",
+                          "-ar", str(SR), "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, dtype="<f4")
+
+
+def _first_frames(path, colors):
+    """-> {color: pts of the first frame showing it} (r/g/b dominant channel)."""
+    import numpy as np
+    def decode(mode):
+        # every STORED frame once — the default output rate would duplicate one
+        # to hold a constant rate across a join, and then frames and pts differ
+        return subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", *mode, "-vf",
+                               "scale=8:8,format=rgb24", "-f", "rawvideo", "-"],
+                              capture_output=True)
+    r = decode(["-fps_mode", "passthrough"])       # ffmpeg >= 5.1
+    if r.returncode:
+        r = decode(["-vsync", "passthrough"])      # the pod's 4.4
+    out = r.stdout
+    # `pts_time` since ffprobe 5; the pod's 4.4 calls it `pkt_pts_time`
+    rows = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v",
+                           "-show_entries", "frame=pts_time,pkt_pts_time", "-of", "csv=p=0",
+                           path], capture_output=True, text=True, check=True).stdout.split()
+    pts = [next(v for v in r.split(",") if v) for r in rows if r.strip(",")]
+    frames = np.frombuffer(out, dtype=np.uint8).reshape(-1, 8, 8, 3).mean(axis=(1, 2))
+    assert len(frames) == len(pts), (len(frames), len(pts))
+    seen = {}
+    for f, t in zip(frames, pts):
+        c = ("red", "green", "blue")[int(np.argmax(f))]
+        seen.setdefault(c, float(t))
+    return {c: seen.get(c) for c in colors}
+
+
+def test_the_join_is_sample_exact_on_the_timeline_clock(tmp_path):
+    pytest.importorskip("numpy")
+    from handlers import render
+    slots = [2010, 1525, 404, 1717, 1000]            # ms; none a frame multiple but 1000
+    colors = ["red", "green", "blue", "red", "green"]
+    parts = []
+    for k, (ms, col) in enumerate(zip(slots, colors)):
+        p = str(tmp_path / f"p{k}.mp4")
+        _click_piece(p, ms, col)
+        parts.append((p, ms))
+    out = str(tmp_path / "out.mp4")
+    render._concat_exact("t", parts, out)
+
+    x = _pcm(out)
+    total = sum(slots) * SR // 1000
+    # The whole programme is the slots' sum — at most the one AAC frame of
+    # padding the single final encode adds at the very END (never between).
+    assert total <= len(x) < total + 1024 + 1, (len(x), total)
+    # Every piece's click is where its slot starts, not a join's worth later.
+    start = 0
+    for k, ms in enumerate(slots):
+        want = start + int(0.1 * SR)
+        lo, hi = start + int(0.05 * SR), start + int(0.15 * SR)
+        got = lo + int(abs(x[lo:hi]).argmax())
+        assert abs(got - want) <= int(0.003 * SR), (k, got - want)
+        start += ms * SR // 1000
+    # And the picture: piece k's first frame is on its slot too (a frame grid
+    # away at most), not on the previous file's container length.
+    firsts = _first_frames(out, ["green", "blue"])
+    assert abs(firsts["green"] - 2.010) < 1.0 / FPS + 1e-3, firsts
+    assert abs(firsts["blue"] - (2.010 + 1.525)) < 1.0 / FPS + 1e-3, firsts
+
+
+def test_the_naive_copy_concat_is_what_drifted(tmp_path):
+    """The control: the SAME pieces through a bare `-c copy` concat come back
+    with every join's priming audible. If a future ffmpeg stops doing this the
+    test says so, and `_concat_exact` is merely careful instead of necessary."""
+    pieces = []
+    for k, ms in enumerate([2010, 1525, 404, 1717]):
+        p = str(tmp_path / f"n{k}.mp4")
+        _click_piece(p, ms, "red")
+        pieces.append((p, ms))
+    listf = str(tmp_path / "l.txt")
+    with open(listf, "w") as f:
+        for p, _ms in pieces:
+            f.write(f"file '{p}'\n")
+    out = str(tmp_path / "naive.mp4")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                    "-i", listf, "-c", "copy", out], check=True)
+    extra = len(_pcm(out)) - sum(ms for _p, ms in pieces) * SR // 1000
+    if extra < (len(pieces) - 1) * 1024:
+        pytest.skip(f"this ffmpeg joins AAC copies cleanly ({extra} extra samples)")
+    assert extra >= (len(pieces) - 1) * 1024
+
+
+def test_an_xfade_join_keeps_the_programme_length(tmp_path):
+    """ED-2: a dissolve holds A's last frame and brings B in AT THE CUT, so the
+    join is a + b long and B's sound starts where the timeline puts it — the
+    audio lanes sit at absolute times and would otherwise drift by `d` per
+    transition."""
+    pytest.importorskip("numpy")
+    from handlers import render
+    a, b = str(tmp_path / "a.mp4"), str(tmp_path / "b.mp4")
+    _click_piece(a, 2010, "red")
+    _click_piece(b, 1525, "blue", click_at=0.8)
+    pieces = [{"clip": {"id": "a"}, "file": a, "ms": 2010},
+              {"clip": {"id": "b", "transition_in": {"type": "xfade", "dur_ms": 500}},
+               "file": b, "ms": 1525}]
+    out = str(tmp_path / "x.mp4")
+    render._assemble_pairwise("t", pieces, 0, out)
+    x = _pcm(out)
+    total = (2010 + 1525) * SR // 1000
+    assert total <= len(x) < total + 1024 + 1, (len(x), total)
+    # b's click sits 0.8s into b, and b starts exactly at a's slot end
+    want = 2010 * SR // 1000 + int(0.8 * SR)
+    lo = want - int(0.05 * SR)
+    got = lo + int(abs(x[lo:lo + int(0.1 * SR)]).argmax())
+    assert abs(got - want) <= int(0.003 * SR), got - want
+    # the picture is as long as the sound, red through the cut, blended across
+    # the dissolve, blue after it
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=duration", "-of", "csv=p=0", out],
+                               capture_output=True, text=True).stdout.strip() or 0)
+    assert abs(dur - 3.535) < 0.05, dur
+
+    def rgb(t):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", out, "-frames:v", "1",
+                              "-vf", "scale=8:8", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             capture_output=True, check=True).stdout
+        return raw[0], raw[2]
+    r, bl = rgb(1.9)
+    assert r > 150 and bl < 80, (r, bl)
+    r, bl = rgb(2.26)
+    assert 60 < r < 200 and 60 < bl < 200, (r, bl)
+    r, bl = rgb(2.7)
+    assert r < 80 and bl > 150, (r, bl)

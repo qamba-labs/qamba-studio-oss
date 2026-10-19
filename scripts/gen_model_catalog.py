@@ -100,6 +100,12 @@ def row(id, family, display_name, kind, provider, **kw):
 # headers (lora_A input width vs the base layer's) and confirmed on a live
 # render: a clip stacking two such adapters logged exactly 100 errors, all
 # adaln_proj, 50 from each, and nothing else — then finished clean.
+#
+# The skipped part is RECOVERABLE: `scripts/convert_h3_adaln_lora.py`
+# rewrites a table-layout adapter for the full layout (one sibling per trunk,
+# which model_map then names mode-keyed). Clear `partial` on a row only once
+# model_map names its converted siblings AND a render logs no `ERROR lora`
+# for it.
 ADALN_PARTIAL = ("Part of this adapter (its 50 AdaLN modulation tensors) does "
                  "not fit H3's layout and is skipped; the 400 attention/MLP "
                  "tensors apply, so the style still lands and the render "
@@ -338,18 +344,63 @@ row("h3-api-regen2k", "minimax-h3", "H3 Regenerate-2K (mastering)", "video", "mi
                   # in front of someone whose only outcome is a failure.
                   "blocked": "video-to-video is not wired on either plane yet"},
     enabled=False, sort=22)
+# H3 ON fal IS THREE ENDPOINTS, and the one id this row shipped with was never
+# one of them. `fal-ai/minimax/hailuo-3` answers fal's registry with an id-only
+# stub, and its schema and model page are 404 — found by
+# `scripts/validate_catalog_live.py` (COSTU-40), which reads each endpoint's
+# PUBLISHED schema rather than trusting this file. What that schema says:
+#   * `image-to-video` declares `end_image_url`, so a CHAIN is expressible here
+#     (the row said flf: False);
+#   * `reference-to-video` caps EACH list — 9 images, 3 videos, 3 audio clips —
+#     so one shared ceiling would send a fourth video into a field that
+#     rejects it;
+#   * `duration` is an INTEGER 5..15, so a 3s chain is a 422 unless snapped;
+#   * `prompt_expansion_mode` defaults to "balanced": fal REWRITES the prompt
+#     before rendering. A compiled H3 envelope rewritten by the provider is
+#     invariant #6 broken by somebody else, so it is pinned "disabled" on every
+#     request (`pin`, sent last so nothing can switch it back on).
+#   * `resolution` is 480P/768P/2K/4K; this is the 2K row by name and by price,
+#     so it asks for 2K and nothing else.
+#   * `aspect_ratio` is PER ENDPOINT, three different ways (checked 2026-09-28):
+#     `text-to-video` takes 21:9/16:9/4:3/1:1/3:4/9:16 and NOTHING else (no
+#     "auto", default 16:9 — so with no field a portrait t2v rendered
+#     landscape); `reference-to-video` takes those six plus "adaptive" (its
+#     default); `image-to-video` declares none — the staged frame decides. So
+#     t2v always sends the NEAREST of the six (`aspect_fallback: None`: there
+#     is no free value to fall back to, and nothing staged to crop), r2v sends
+#     the nearest within tolerance and "adaptive" otherwise (MiniMax's own
+#     API's rule, `minimax_api.ratio`), and i2v/flf send nothing.
+_FAL_H3_NO_REFS = {"images": None, "videos": None, "audios": None}
+_FAL_H3 = {
+    "endpoints": {"t2v": {"id": "minimax/h3/text-to-video", **_FAL_H3_NO_REFS,
+                          "aspect": True, "aspect_fallback": None},
+                  "i2v": {"id": "minimax/h3/image-to-video", **_FAL_H3_NO_REFS},
+                  "flf": {"id": "minimax/h3/image-to-video", **_FAL_H3_NO_REFS},
+                  "r2v": {"id": "minimax/h3/reference-to-video",
+                          "aspect": True, "aspect_fallback": "adaptive"}},
+    "duration": "int", "durations": [str(n) for n in range(5, 16)],
+    "resolutions": ["2K"], "aspect": False,
+    "start": "image_url", "end": "end_image_url",
+    "images": "reference_image_urls", "videos": "reference_video_urls",
+    "audios": "reference_audio_urls",
+    "max_images": 9, "max_videos": 3, "max_audios": 3,
+    "pin": {"prompt_expansion_mode": "disabled"},
+}
 row("fal-h3-2k", "minimax-h3", "MiniMax H3 via fal · 2K", "video", "fal",
-    modes=["t2v", "i2v", "r2v"], max_seconds=15, fps=24,
-    pricing={"unit": "second", "usd": 0.26, "estimate": True,
-             "note": "$3.90 per 15s — official API is cheaper"},
-    capabilities={**H3_CAPS, "adapter": "fal_video", "flf": False,
-                  "blocked": _NO_KEY},
-    local_files={"adapter": "fal_video", "fal": {
-        "endpoints": {"t2v": "fal-ai/minimax/hailuo-3",
-                      "i2v": "fal-ai/minimax/hailuo-3",
-                      "r2v": "fal-ai/minimax/hailuo-3"},
-        "duration": "int", "aspect": False,
-        "start": "image_url", "images": "reference_image_urls", "max_refs": 9}},
+    modes=["t2v", "i2v", "flf", "r2v"], max_seconds=15, fps=24,
+    # fal PUBLISHES these (read keylessly off each endpoint's model page by
+    # scripts/validate_catalog_live.py, which fails when `billing` drifts):
+    # $0.05/s at 480p, $0.06 at 768p, $0.13 at 2K, $0.16 at 4K, and on r2v the
+    # first 5 reference images free, then $0.08 each. This row asks for 2K only.
+    pricing={"unit": "second", "usd": 0.13, "by_resolution": {"2K": 0.13},
+             "ref_images": {"free": 5, "usd": 0.08}, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {e: {"unit": "seconds", "price": 0.05} for e in (
+                 "minimax/h3/text-to-video", "minimax/h3/image-to-video",
+                 "minimax/h3/reference-to-video")},
+             "note": "2K; r2v: first 5 reference images free, then $0.08 each"},
+    capabilities={**H3_CAPS, "adapter": "fal_video", "flf": True,
+                  "refAudios": 3, "blocked": _NO_KEY},
+    local_files={"adapter": "fal_video", "fal": _FAL_H3},
     enabled=False, sort=23)
 
 # ---- ByteDance Seedance ----------------------------------------------------
@@ -361,30 +412,54 @@ row("fal-h3-2k", "minimax-h3", "MiniMax H3 via fal · 2K", "video", "fal",
 # start frame at all. Sending one body to the other endpoint drops every
 # reference silently — fal ignores an input the endpoint does not declare — and
 # returns a perfectly good clip of the wrong thing.
+#
+# Checked against the live schemas 2026-09-23 (`validate_catalog_live.py`):
+# `text-to-video` declares no reference lists, only `reference-to-video`
+# declares a `seed` (a seed sent to the others is DROPPED, so a render the
+# studio believes reproducible is not), and every endpoint now serves 1080p —
+# the row offered 480p/720p, so a 1080p cut was quietly clamped to 720p.
+_SEEDANCE_NO_REFS = {"images": None, "videos": None, "audios": None}
 _SEEDANCE_25 = {
-    "endpoints": {"t2v": "bytedance/seedance-2.5/text-to-video",
+    "endpoints": {"t2v": {"id": "bytedance/seedance-2.5/text-to-video",
+                          **_SEEDANCE_NO_REFS},
                   # THE i2v ENDPOINT HAS NO REFERENCE LIST. It declares
                   # `image_url` and `end_image_url` and nothing else, so a
                   # model-level `image_urls` written here is dropped by fal and
                   # the extend silently loses the identity sheets staged for
                   # it. Wan 3.0 is the row that can do both at once.
+                  # Nor does it take a RATIO: `aspect_ratio` is `const: "auto"`
+                  # there (the frame decides), and "16:9" sent into it on every
+                  # extend went unflagged until the validator read `const`.
                   "i2v": {"id": "bytedance/seedance-2.5/image-to-video",
-                          "images": None, "videos": None, "audios": None},
+                          "images": None, "videos": None, "audios": None,
+                          "aspect": False},
                   "flf": {"id": "bytedance/seedance-2.5/image-to-video",
-                          "images": None, "videos": None, "audios": None},
-                  "r2v": "bytedance/seedance-2.5/reference-to-video"},
+                          "images": None, "videos": None, "audios": None,
+                          "aspect": False},
+                  "r2v": {"id": "bytedance/seedance-2.5/reference-to-video",
+                          "seed": True}},
     "duration": "string", "durations": _SEEDANCE_DUR,
-    "resolutions": ["480p", "720p"], "aspect": True,
-    "audio_flag": "generate_audio",
+    "resolutions": ["480p", "720p", "1080p"], "aspect": True,
+    "audio_flag": "generate_audio", "seed": False,
     "start": "image_url", "end": "end_image_url",
     "images": "image_urls", "videos": "video_urls", "audios": "audio_urls",
     "max_refs": 50,
 }
 row("seedance-2.5", "seedance", "Seedance 2.5", "video", "fal",
     modes=["t2v", "i2v", "flf", "r2v"], max_seconds=30, fps=24,
-    pricing={"unit": "second", "usd": 0.05, "estimate": True,
-             "note": "fal does not publish a flat per-second figure for 2.5 — "
-                     "unverified, and only the ledger reads it"},
+    # fal bills TOKENS — (height x width x (input video + output) seconds x 24)
+    # / 1024, at $0.0214/1k (480p, 720p) and $0.0234/1k (1080p) — and publishes
+    # the per-second figures below. The flat $0.05 this row carried booked a
+    # 720p second at a tenth of its price. REFERENCE-VIDEO seconds are billed
+    # too; the ledger does not see those yet (COSTU-29).
+    pricing={"unit": "second", "usd": 0.473,
+             "by_resolution": {"480p": 0.2205, "720p": 0.473, "1080p": 1.164},
+             "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {e: {"unit": "1000 tokens", "price": 0.0214} for e in (
+                 "bytedance/seedance-2.5/text-to-video",
+                 "bytedance/seedance-2.5/image-to-video",
+                 "bytedance/seedance-2.5/reference-to-video")},
+             "note": "with audio; r2v reference-video seconds are billed on top"},
     capabilities={"audio": True, "multiRef": 50, "refVideos": 50,
                   "refAudios": 50, "flf": True, "adapter": "fal_video",
                   "note": "30s in one pass, up to 50 mixed image/video/audio "
@@ -398,13 +473,30 @@ row("seedance-2.5", "seedance", "Seedance 2.5", "video", "fal",
 # pick, not a superseded one. Its own endpoints follow the same dialect.
 row("seedance-2-fast", "seedance", "Seedance 2.0 Fast", "video", "fal",
     modes=["t2v", "i2v"], max_seconds=8, fps=24,
-    pricing={"unit": "second", "usd": 0.022, "estimate": True, "note": "1080p, no audio"},
+    # fal's FAST endpoints — this row pointed at the STANDARD 2.0 ones
+    # ($0.3034/s at 720p, 1080p and 4k) under a "Fast" name and a $0.022 price.
+    # 720p is published ($0.2419/s = 1280x720x24/1024 tokens at $0.0112/1k,
+    # exactly); 480p is derived from 2.5's published 480p figure at fast's token
+    # rate, so it carries `estimate`.
+    pricing={"unit": "second", "usd": 0.2419,
+             "by_resolution": {"480p": 0.1154, "720p": 0.2419},
+             "estimate": True, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {e: {"unit": "1000 tokens", "price": 0.0112} for e in (
+                 "bytedance/seedance-2.0/fast/text-to-video",
+                 "bytedance/seedance-2.0/fast/image-to-video")},
+             "note": "with audio; 720p published, 480p derived from the token rate"},
     capabilities={"adapter": "fal_video", "blocked": _NO_KEY},
+    # `duration` is the string enum "auto", "4".."15" — with no list to snap
+    # onto, a 2s request sent "2" and was a 422 (validator, 2026-09-23). No
+    # seed on either endpoint. The fast endpoints serve 480p and 720p only
+    # (the standard 2.0 ones add 1080p and 4k, at up to 2.8x the price).
     local_files={"adapter": "fal_video", "fal": {
-        "endpoints": {"t2v": "bytedance/seedance-2.0/text-to-video",
-                      "i2v": "bytedance/seedance-2.0/image-to-video"},
-        "duration": "string", "resolutions": ["480p", "720p", "1080p"],
-        "aspect": True, "start": "image_url", "max_refs": 4}},
+        "endpoints": {"t2v": "bytedance/seedance-2.0/fast/text-to-video",
+                      "i2v": "bytedance/seedance-2.0/fast/image-to-video"},
+        "duration": "string",
+        "durations": ["auto"] + [str(n) for n in range(4, 16)],
+        "resolutions": ["480p", "720p"],
+        "aspect": True, "seed": False, "start": "image_url", "max_refs": 4}},
     enabled=False, sort=60)
 
 # ---- Alibaba Wan 3.0 -------------------------------------------------------
@@ -453,19 +545,28 @@ row("wan3-video-prime", "wan3", "Wan 3.0 Prime (fast)", "video", "alibaba",
 # confirmed. Add the modes when the ids are.
 row("flux-3-video", "flux3", "FLUX 3 Video", "video", "fal",
     modes=["t2v"], max_seconds=20, fps=24,
-    pricing={"unit": "second", "usd": 0.08, "estimate": True,
-             "note": "fal does not publish a flat per-second figure — unverified"},
+    pricing={"unit": "second", "usd": 0.17,
+             "by_resolution": {"720p": 0.17, "1080p": 0.29}, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {"blackforestlabs/flux-3/text-to-video":
+                         {"unit": "seconds", "price": 0.085}},
+             "note": "with audio"},
     capabilities={"audio": True, "adapter": "fal_video",
                   "note": "20s with native audio. Only text-to-video is "
                           "documented on fal; BFL's own API adds image-to-video "
                           "and video continuation on one endpoint.",
                   "blocked": _NO_KEY},
+    # `duration` is "auto" plus INTEGER seconds 5..20 in fal's published
+    # schema (the enum carries no `type`; "auto" is its one string), so a
+    # length goes as an int snapped onto that range. It went as a STRING for
+    # the row's first life — "7" against an enum holding 7, a 422 unless fal
+    # coerces — until the validator's flag was closed (COSTU-40). No seed is
+    # declared, so none is sent.
     local_files={"adapter": "fal_video", "fal": {
         "endpoints": {"t2v": "blackforestlabs/flux-3/text-to-video"},
-        "duration": "string",
+        "duration": "int",
         "durations": ["auto"] + [str(n) for n in range(5, 21)],
         "resolutions": ["720p", "1080p"], "aspect": True,
-        "audio_flag": "generate_audio"}},
+        "audio_flag": "generate_audio", "seed": False}},
     enabled=False, sort=27)
 
 # ---- Google Gemini Omni Flash ---------------------------------------------
@@ -614,6 +715,24 @@ row("qwen-edit-local", "qwen", "Qwen-Image-Edit 2511", "image", "local",
     capabilities={"refs": 3, "multiRef": 3, "edit": True,
                   "note": "reference-driven editing; strong text rendering"},
     local_files=im["qwen-edit"], sort=49)
+
+# Qwen Image 2.1 (COSTU-44) — t2i, reference COMPOSE and EDIT in one
+# checkpoint, TEN references addressed in the prompt as <image1>…, and an
+# RGBA-native VAE (transparent output on request). Not a Qwen-Image finetune:
+# a new architecture that needs ComfyUI v0.37.0+ (TextEncodeQwenImage21). Its
+# licence is the Qwen Research License — NON-COMMERCIAL — which is why the
+# note says so on the row and why its weights are never mirrored to our public
+# bucket. cfg 1 is the official recipe, so no negative prompt is offered.
+row("qwen-image-2.1-local", "qwen21", "Qwen Image 2.1", "image", "local",
+    modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING,
+    capabilities={"refs": 10, "multiRef": 10, "edit": True, "alpha": True,
+                  "maxLoras": 3, "license": "non-commercial",
+                  "note": "Generation and editing in one model, up to ten "
+                          "references (name them <image1>, <image2>… in the "
+                          "prompt), transparent PNG on request. Qwen Research "
+                          "License: NON-COMMERCIAL use only. Needs ComfyUI "
+                          "0.37+."},
+    local_files=im["qwen-image-2.1"], sort=47)
 
 # SenseNova U1.5 — a UNIFIED multimodal model (generation + editing +
 # understanding in one 18B checkpoint), not a diffusion model with a text
@@ -803,6 +922,26 @@ row("gpt-image-2", "openai", "GPT Image 2", "image", "openai",
     capabilities={"multiRef": 8, "edit": True,
                   "note": "keeps the source plate; the local edit models cannot"},
     local_files={"model": "gpt-image-2"}, sort=59)
+# GPT Image 2.5 Flare (OpenAI, 2026-09-08) — the storyboard panel model for the
+# COSTU episode. WHY: measured on the pilot panels (2026-09-23), the SAME
+# staged references (two character turnarounds + a location plate) and the
+# same composed prompt through four models. Qwen Image 2.1 drew FOUR people
+# for a two-hander and copied the plate's wide framing for "a close-up on the
+# Veil's hexagonal light pattern"; H3 PDD image drew the right two people but
+# stayed near the plate; gpt-image-2.5 flare and sunburst, at low and medium,
+# drew exactly the two staged people with strong identity AND a real close
+# view. Flare and sunburst were indistinguishable at panel scale; flare low
+# was the fastest (10-17 s). Token rates from OpenAI's model page ($/1M):
+# text in 5, image in 8, image out 30 — providers/openai_image.py books the
+# exact figure from them. Tier-1 accounts are capped at 5 images a minute.
+row("gpt-image-2.5-flare", "openai", "GPT Image 2.5 Flare", "image", "openai",
+    modes=["t2i", "edit"],
+    pricing={"unit": "image", "usd": 0.035, "estimate": True,
+             "text_in": 5.0, "image_in": 8.0, "image_out": 30.0,
+             "note": "billed on tokens: ~$0.035 for a three-reference low panel"},
+    capabilities={"multiRef": 8, "edit": True,
+                  "note": "holds a staged cast's count and follows the written camera"},
+    local_files={"model": "gpt-image-2.5-flare"}, sort=64)
 # ---- Gemini image (Nano Banana) -------------------------------------------
 #
 # WHY: measured on Rei E3's storyboard, CITY_CAPTURE_2 b5, one variable changed
@@ -855,22 +994,44 @@ row("nano-banana-pro", "gemini", "Nano Banana Pro", "image", "google",
 # unimplemented when what it was actually missing is the studio's fal key. Two
 # different facts, and only one of them is something a user can fix, which is
 # why `blocked` now says the fixable one.
+#
+# THE MODE PICKS THE ENDPOINT. fal publishes Seedream 5 as `…/text-to-image`
+# and `…/edit` per tier, and `edit` REQUIRES the `image_urls` that
+# `text-to-image` does not declare. The single ids these rows carried
+# (`fal-ai/bytedance/seedream/v5/{pro,lite}`) were never published — the
+# validator found an id-only registry stub and a 404 schema — so they are the
+# `fal_image` pair now, read by `providers/seedream.build_request` and its
+# browser twin `falImage.ts`.
+def _seedream(tier):
+    return {"endpoints": {"t2i": f"bytedance/seedream/v5/{tier}/text-to-image",
+                          "edit": f"bytedance/seedream/v5/{tier}/edit"},
+            "size": "image_size", "images": "image_urls"}
+
+
 row("seedream-5-pro", "seedream", "Seedream 5.0 Pro", "image", "fal",
     modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.075,
-             "note": "<=2.36MP; $0.150 above; extra refs $0.003-0.005"},
+    pricing={"unit": "image", "usd": 0.0675, "usd_above": 0.135,
+             "above_px": 1536 * 1536, "ref_images": {"free": 1, "usd": 0.0045},
+             "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {e: {"unit": "units", "price": 0.0675} for e in (
+                 "bytedance/seedream/v5/pro/text-to-image",
+                 "bytedance/seedream/v5/pro/edit")},
+             "note": "<=1536x1536; $0.135 up to 2048x2048; each input image "
+                     "after the first $0.0045"},
     capabilities={"multiRef": 14, "edit": True, "adapter": "seedream",
                   "blocked": _NO_KEY},
-    local_files={"adapter": "seedream",
-                 "endpoint": "fal-ai/bytedance/seedream/v5/pro"},
+    local_files={"adapter": "seedream", "fal_image": _seedream("pro")},
     enabled=False, sort=65)
 row("seedream-5-lite", "seedream", "Seedream 5.0 Lite", "image", "fal",
     modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.035, "note": "reasoning + up to 14 references"},
+    pricing={"unit": "image", "usd": 0.035, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+             "billing": {e: {"unit": "images", "price": 0.035} for e in (
+                 "bytedance/seedream/v5/lite/text-to-image",
+                 "bytedance/seedream/v5/lite/edit")},
+             "note": "reasoning + up to 14 references"},
     capabilities={"multiRef": 14, "edit": True, "adapter": "seedream",
                   "blocked": _NO_KEY},
-    local_files={"adapter": "seedream",
-                 "endpoint": "fal-ai/bytedance/seedream/v5/lite"},
+    local_files={"adapter": "seedream", "fal_image": _seedream("lite")},
     enabled=False, sort=66)
 
 # --- local music (text -> song, kind 'audio') --------------------------------

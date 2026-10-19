@@ -31,7 +31,7 @@
 // PURE. `postLocalGaps` is a comparison between a requirement table and an
 // inventory; gathering the inventory is `renderPlace.renderPlaceFacts`.
 import { POST_OP, type PostOpId, type PostOptions } from "./postChain.ts";
-import { POST_PROCESS, type PostTool } from "./engineCatalog.ts";
+import { POST_PROCESS, precisionBlocker, type FitHost, type PostTool } from "./engineCatalog.ts";
 
 /** What one pass demands of the machine. */
 export interface OpNeed {
@@ -71,6 +71,16 @@ export function needsFor(op: PostOpId, opts: PostOptions): OpNeed {
         // third-party pack that was never installed here.
         nodes: ["SeedVR2Preprocess", "SeedVR2Conditioning", "SeedVR2PostProcessing"],
       };
+    case "lms":
+      // The ref2va checkpoint comes with MiniMax H3's reference add-on; the
+      // two ADAPTERS the pass stacks (LMS itself, a Civitai download, and
+      // lightx2v's ref2v 4-step turbo) are not in the engine catalogue, so
+      // `lms-adapter` is deliberately a key no desktop map carries: the pass
+      // reports "this build cannot download it" rather than a download that
+      // does not exist. All five classes are core.
+      return { tools: [], models: ["minimax-h3", "lms-adapter"],
+               nodes: ["MiniMaxH3AddGuide", "MiniMaxH3SigmaShift",
+                       "EmptyMiniMaxH3LatentAV", "LTXVSeparateAVLatent"] };
     case "ltx_refine":
       return { tools: [], models: ["ltx-25"],
                nodes: ["LTXVConcatAVLatent", "LTXVAudioVAEEncode"] };
@@ -94,16 +104,25 @@ export function needsFor(op: PostOpId, opts: PostOptions): OpNeed {
       // have the pack, and the pass is still selectable.
       return { tools: ["face-detector"], models: ["krea2"],
                nodes: ["FaceDetailer", "UltralyticsDetectorProvider"] };
-    case "h3_facefix":
+    case "h3_facefix": {
+      // The REFERENCE recipe samples under lightx2v's ref2v 4-step turbo —
+      // the same adapter LMS stacks, and just as absent from the engine
+      // catalogue — so `h3-ref2v-turbo` is a key no desktop map carries and
+      // the pass reports "this build cannot download it" instead of failing
+      // its own adapter check after the passes ahead of it have run.
+      const ref = opts.post_h3face_recipe === "reference";
       return {
         // The SAME detector file — `H3FaceTrackCrop` takes it directly. One
         // download serves either pass.
-        tools: ["face-detector"], models: ["minimax-h3"],
+        tools: ["face-detector"],
+        models: ref ? ["minimax-h3", "h3-ref2v-turbo"] : ["minimax-h3"],
         // `VRGDG_MiniMaxH3AudioDrive` is left out on purpose: the pass only
         // asks for it when the CLIP has audio, which this cannot know.
         nodes: ["H3FaceTrackCrop", "H3InjectVideoLatent", "H3PerFrameDenoise",
-                "H3FaceStitch", "MiniMaxH3ReferenceToVideo"],
+                "H3FaceStitch", "MiniMaxH3ReferenceToVideo",
+                ...(ref ? ["ManualSigmas"] : [])],
       };
+    }
     case "color_match":
       // The transfer runs on whichever of the two KJNodes classes is present
       // (`_color_match_node` prefers V2), so EITHER satisfies it — expressed
@@ -144,7 +163,16 @@ export interface Inventory {
   nodes: ReadonlySet<string> | null;
   /** `desktop_render_models`, by model_map key. A key that is ABSENT from the
    *  map is a different gap from one that is present and not downloaded. */
-  models: ReadonlyMap<string, { ready: boolean; missing: string[] }>;
+  models: ReadonlyMap<string, {
+    ready: boolean; missing: string[];
+    /** this machine's GPU cannot run it whatever is downloaded */
+    unrunnable?: string | null;
+  }>;
+  /** The GPU KIND (`machineHost`). An Apple silicon GPU cannot run an fp8 or
+   *  int8 checkpoint at all, which no download fixes — a THIRD kind of gap,
+   *  and the one pass it bites hardest is the upscale: every SeedVR2 file is
+   *  int8. Absent is a discrete card, which refuses nothing. */
+  host?: FitHost;
 }
 
 export interface OpGap {
@@ -158,6 +186,10 @@ export interface OpGap {
   unsupported: string[];
   /** Classes the running engine does not have. Not a download. */
   nodes: string[];
+  /** Weights this machine's GPU cannot run at ANY size — an fp8 or int8
+   *  checkpoint on Apple silicon. Not a download and not a pack: the pass
+   *  renders in the cloud or not at all. */
+  hardware: { name: string; why: string }[];
 }
 
 const toolById = (id: string): PostTool | undefined =>
@@ -186,7 +218,7 @@ export function postLocalGaps(
     const need = needsFor(op, opts);
     const gap: OpGap = {
       op, label: POST_OP[op]?.label ?? op,
-      downloads: [], models: [], unsupported: [], nodes: [],
+      downloads: [], models: [], unsupported: [], nodes: [], hardware: [],
     };
 
     for (const id of need.tools) {
@@ -195,6 +227,10 @@ export function postLocalGaps(
       // state of the machine — reported as unsupported rather than silently
       // skipped, which would let the pass through and fail at render time.
       if (!t) { gap.unsupported.push(id); continue; }
+      // BEFORE the download check: offering 3.5GB of SeedVR2 to a Mac whose
+      // GPU cannot run it is a Get button that ends in a failed render.
+      const cant = precisionBlocker(t.precision, inv.host);
+      if (cant) { gap.hardware.push({ name: t.name, why: cant }); continue; }
       if (toolMissing(t, inv.files)) {
         gap.downloads.push({ id: t.id, name: t.name, sizeMb: toolMb(t) });
       }
@@ -203,6 +239,10 @@ export function postLocalGaps(
     for (const key of need.models) {
       const m = inv.models.get(key);
       if (!m) { gap.unsupported.push(key); continue; }
+      if (m.unrunnable) {
+        gap.hardware.push({ name: MODEL_NAME[key] ?? key, why: m.unrunnable });
+        continue;
+      }
       if (!m.ready) {
         gap.models.push({ key, missing: m.missing.length, first: m.missing[0] ?? "" });
       }
@@ -216,7 +256,7 @@ export function postLocalGaps(
     }
 
     if (gap.downloads.length || gap.models.length
-        || gap.unsupported.length || gap.nodes.length) {
+        || gap.unsupported.length || gap.nodes.length || gap.hardware.length) {
       out.push(gap);
     }
   }
@@ -234,6 +274,8 @@ const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb}
  *  what the worker resolves; these are what a person reads. */
 const MODEL_NAME: Record<string, string> = {
   "ltx-25": "LTX 2.5", "minimax-h3": "MiniMax H3", krea2: "Krea 2",
+  "lms-adapter": "the LMS sharpness adapter",
+  "h3-ref2v-turbo": "the face reference recipe's 4-step distillation",
 };
 
 export function gapLines(gaps: readonly OpGap[]): GapLine[] {
@@ -260,6 +302,9 @@ export function gapLines(gaps: readonly OpGap[]): GapLine[] {
           + (m.first ? ` — ${m.first}` : ""),
         fixable: true,
       });
+    }
+    for (const h of g.hardware) {
+      push({ label: `${g.label} — ${h.name}`, detail: h.why, fixable: false });
     }
     for (const key of g.unsupported) {
       push({
@@ -292,9 +337,14 @@ export function gapSentence(gaps: readonly OpGap[]): string {
   const list = names.length === 1 ? names[0]
     : names.length === 2 ? `${names[0]} and ${names[1]}`
     : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  const onlyDownloads = gaps.every((g) => !g.nodes.length && !g.unsupported.length);
+  const onlyDownloads = gaps.every(
+    (g) => !g.nodes.length && !g.unsupported.length && !g.hardware.length);
   if (!onlyDownloads) {
-    return `${list} cannot run on this machine yet`;
+    // "YET" PROMISES A FIX, and a GPU that cannot run int8 has none coming —
+    // so a chain held back by the hardware says so without it.
+    return gaps.some((g) => g.hardware.length)
+      ? `${list} cannot run on this machine`
+      : `${list} cannot run on this machine yet`;
   }
   // AGREE IN NUMBER, both times. One pass reads "Upscale needs", several read
   // "Upscale and Refine need"; one download reads "a model", several read

@@ -19,6 +19,8 @@
 import React from "react";
 import {
   GRADE_METHODS, H3_FACE_CANVASES, H3_FACE_DENOISE_MAX, H3_FACE_DENOISE_MIN,
+  H3_FACE_RECIPES,
+  LMS_SIZES, LMS_STRENGTH_MAX, LMS_STRENGTH_MIN,
   REFINE_CFG_MAX, REFINE_CFG_MIN, REFINE_SIGMA_PRESETS, REFINE_SIZES,
   UPSCALE_MODELS, tunableOps,
   type PostChain, type PostOptions,
@@ -52,10 +54,108 @@ export default function PostOptionsPanel({ chain, value, onChange, disabled, sho
   const cfg = value.post_refine_cfg;
   const canvas = H3_FACE_CANVASES.find((c) => c.id === value.post_h3face_canvas);
   const faceD = value.post_h3face_denoise;
+  const recipe = H3_FACE_RECIPES.find((r) => r.id === value.post_h3face_recipe);
   const grade = GRADE_METHODS.find((m) => m.id === value.post_grade_method);
+  const lmsSize = LMS_SIZES.find((z) => z.id === value.post_lms_size);
+  const lmsS = value.post_lms_strength;
 
   return (
     <div className="pox">
+      {/* First, because the pass runs first — before any restore enlarges the
+          take (post_chain.POST_ORDER). */}
+      {tunable.has("lms") && (
+        <>
+          <div className="pox-row">
+            <span className="pox-label">
+              Sharpen strength
+              <b className="mono pox-num">{lmsS.toFixed(2)}</b>
+            </span>
+            <input type="range" min={LMS_STRENGTH_MIN} max={LMS_STRENGTH_MAX}
+                   step={0.05} value={lmsS} disabled={disabled}
+                   onChange={(e) => onChange({ post_lms_strength: Number(e.target.value) })} />
+            {showHints && (
+              <span className="prf-sub">
+                {lmsS === 0
+                  ? "0 runs the same guided re-render WITHOUT the adapter — the "
+                    + "control for judging what LMS adds."
+                  : lmsS <= 1
+                    ? "1.00 is the adapter author's own strength. Lower keeps "
+                      + "more of the take's own texture."
+                    : "Above 1 the author warns it stops sharpening and starts "
+                      + "transforming — check faces and identity."}
+              </span>
+            )}
+          </div>
+          <Row label="Sharpen at" hint={lmsSize?.hint} showHint={showHints}>
+            {LMS_SIZES.map((z) => (
+              <button key={z.id} className="ws-microbtn" type="button"
+                      data-on={z.id === value.post_lms_size ? "1" : undefined}
+                      disabled={disabled} title={z.hint}
+                      onClick={() => onChange({ post_lms_size: z.id })}>
+                {z.label}
+              </button>
+            ))}
+          </Row>
+        </>
+      )}
+
+      {/* The face passes run right after LMS and before any restore
+          (post_chain.POST_ORDER), so their rows sit here too. */}
+      {tunable.has("h3_facefix") && (
+        <>
+          <Row label="Face recipe" hint={recipe?.hint} showHint={showHints}>
+            {H3_FACE_RECIPES.map((r) => (
+              <button key={r.id} className="ws-microbtn" type="button"
+                      data-on={r.id === value.post_h3face_recipe ? "1" : undefined}
+                      disabled={disabled} title={r.hint}
+                      onClick={() => onChange({ post_h3face_recipe: r.id })}>
+                {r.label}
+              </button>
+            ))}
+          </Row>
+          <Row label="Face canvas" hint={canvas?.hint} showHint={showHints}>
+            {H3_FACE_CANVASES.map((c) => (
+              <button key={c.id} className="ws-microbtn" type="button"
+                      data-on={c.id === value.post_h3face_canvas ? "1" : undefined}
+                      disabled={disabled} title={c.hint}
+                      onClick={() => onChange({ post_h3face_canvas: c.id })}>
+                {c.label}
+              </button>
+            ))}
+          </Row>
+
+          {/* NOT the detailer's number of the same name, and the panel says so
+              rather than leaving it to be discovered from a rewritten face.
+              H3 is flow matching with a sigma shift of 12, so the pack's own
+              README puts an ordinary detailer's 0.25 at an effective sigma of
+              0.800 — deep into rewriting territory. 0.4 is its author's base.
+              HIDDEN on the reference recipe: its schedule is its own, so the
+              slider could not reach the render. */}
+          {value.post_h3face_recipe !== "reference" && (
+          <div className="pox-row">
+            <span className="pox-label">
+              Face denoise
+              <b className="mono pox-num">{faceD.toFixed(2)}</b>
+            </span>
+            <input type="range" min={H3_FACE_DENOISE_MIN} max={H3_FACE_DENOISE_MAX}
+                   step={0.05} value={faceD} disabled={disabled}
+                   onChange={(e) => onChange({ post_h3face_denoise: Number(e.target.value) })} />
+            {showHints && (
+              <span className="prf-sub">
+                {faceD <= 0.45
+                  ? "Restores the face that is there. 0.40 is the pack author's own "
+                    + "base — H3's sigma shift makes these numbers travel much "
+                    + "further than the same value on the detailer above."
+                  : "Above ~0.45 H3 stops restoring the face and starts inventing "
+                    + "one. Reach for it only where the face is genuinely broken, "
+                    + "and check identity survived."}
+              </span>
+            )}
+          </div>
+          )}
+        </>
+      )}
+
       {tunable.has("upscale") && (
         <Row label="Restore checkpoint" hint={model?.hint} showHint={showHints}>
           {UPSCALE_MODELS.map((m) => (
@@ -118,47 +218,6 @@ export default function PostOptionsPanel({ chain, value, onChange, disabled, sho
                     + "to the take's faces and wardrobe, and costs roughly twice as "
                     + "much per step. Past about 2.0 it tends to buy contrast rather "
                     + "than detail. Try it on a short clip first."}
-              </span>
-            )}
-          </div>
-        </>
-      )}
-
-      {tunable.has("h3_facefix") && (
-        <>
-          <Row label="Face canvas" hint={canvas?.hint} showHint={showHints}>
-            {H3_FACE_CANVASES.map((c) => (
-              <button key={c.id} className="ws-microbtn" type="button"
-                      data-on={c.id === value.post_h3face_canvas ? "1" : undefined}
-                      disabled={disabled} title={c.hint}
-                      onClick={() => onChange({ post_h3face_canvas: c.id })}>
-                {c.label}
-              </button>
-            ))}
-          </Row>
-
-          {/* NOT the detailer's number of the same name, and the panel says so
-              rather than leaving it to be discovered from a rewritten face.
-              H3 is flow matching with a sigma shift of 12, so the pack's own
-              README puts an ordinary detailer's 0.25 at an effective sigma of
-              0.800 — deep into rewriting territory. 0.4 is its author's base. */}
-          <div className="pox-row">
-            <span className="pox-label">
-              Face denoise
-              <b className="mono pox-num">{faceD.toFixed(2)}</b>
-            </span>
-            <input type="range" min={H3_FACE_DENOISE_MIN} max={H3_FACE_DENOISE_MAX}
-                   step={0.05} value={faceD} disabled={disabled}
-                   onChange={(e) => onChange({ post_h3face_denoise: Number(e.target.value) })} />
-            {showHints && (
-              <span className="prf-sub">
-                {faceD <= 0.45
-                  ? "Restores the face that is there. 0.40 is the pack author's own "
-                    + "base — H3's sigma shift makes these numbers travel much "
-                    + "further than the same value on the detailer above."
-                  : "Above ~0.45 H3 stops restoring the face and starts inventing "
-                    + "one. Reach for it only where the face is genuinely broken, "
-                    + "and check identity survived."}
               </span>
             )}
           </div>

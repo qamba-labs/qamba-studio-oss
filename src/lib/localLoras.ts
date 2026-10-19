@@ -33,6 +33,9 @@
 import type { LoraDef } from "../components/ui/ImageModelPicker.tsx";
 import { pickFromAddon, type LoraPick } from "./localGraphs.ts";
 import { FAMILIES, type FamilyAddon, type ModelFamily } from "./engineCatalog.ts";
+import {
+  describeProbe, familyVerdict, rungVerdict, sanitiseProbe, worst, type LoraProbe,
+} from "./loraProbe.ts";
 
 const LS_KEY = "qamba.local.loras";
 
@@ -55,7 +58,36 @@ export interface LocalLora {
   source?: string;
   /** The author's suggested strength, when they published one. */
   strength?: number;
+  /** EVERY word the selected version was trained on (`trigger` is the first).
+   *  Shown, never placed — see `hintFor`. */
+  words?: string[];
+  /** The weight range the AUTHOR states in their own text, parsed at import
+   *  (`loraGuide.authorWeights`). Draws the slider's band; never an AI guess. */
+  range?: LoraRange;
+  /** Usage guidance, kept apart by who wrote it — see `LoraGuide`. */
+  guide?: LoraGuide;
+  /** What the file's header says it is (`loraProbe.ts`), read once it is on
+   *  disk. Absent until then; a picker treats absent as "not known yet". */
+  probe?: LoraProbe;
+  /** Why this entry could not be probed or unpacked, for the Installed view. */
+  problem?: string;
 }
+
+export interface LoraRange { min: number; max: number; default?: number }
+
+/**
+ * Guidance at import, shown as a HINT and nothing else.
+ *
+ * `author` is the author's own sentences about weight, triggers and usage,
+ * QUOTED rather than paraphrased, and `stray` the trigger-like words that text
+ * names which the selected version was NOT trained on — Combat's page still
+ * tells you to "use prfight1", a V1 token V2 never learned. None of it reaches
+ * a prompt: triggers come only from the version's own `trainedWords`, and the
+ * lesson is the one a sibling studio learned by shipping the opposite — guide
+ * prose in a prompt turns "include the phrase X" into a token pasted
+ * mid-sentence.
+ */
+export interface LoraGuide { author?: string; stray?: string[] }
 
 export type LocalLoraMap = Record<string, LocalLora>;
 
@@ -70,6 +102,9 @@ export type LocalLoraMap = Record<string, LocalLora>;
  * with it: none of them ends in `.safetensors`.
  */
 export const loraKey = (l: LocalLora): string => l.filename;
+
+/** A hub download that is a ZIP of adapters rather than one adapter. */
+export const isPack = (filename: string): boolean => /\.zip$/i.test(filename);
 
 /* ── which family a Civitai tag means ───────────────────────────────────── */
 
@@ -87,32 +122,40 @@ export const loraKey = (l: LocalLora): string => l.filename;
  *   - "Wan Video 14B t2v" / "…i2v 720p" / "…i2v 480p", which are Wan **2.1**
  *     14B — a family this catalogue does not carry at all. Mapping them onto
  *     the 2.2 A14B row would load an adapter trained on different weights.
- * Both fall through to null, and the download screen then ASKS.
+ * Both fall through to null, and the download screen then ASKS. So does
+ * "Pony V7", which is a different architecture from Pony despite the name.
+ *
+ * SPELLED EXACTLY AS THE API DOES, because this table is also the hub's search
+ * filter (`hubBrowse.ts`) and Civitai's `baseModels` filter is CASE-SENSITIVE:
+ * measured 2026-09-25, `baseModels=SD 1.5` returns results and `sd 1.5`
+ * returns none, silently. The guess below lower-cases both sides; the filter
+ * sends these strings verbatim. Every tag here returned results that day
+ * except "SDXL Turbo", which older versions still carry and which Civitai no
+ * longer answers a filter for — harmless in an OR list, kept for the guess.
  */
-const BASE_MODEL_FAMILY: Record<string, string> = {
-  "sd 1.4": "sd15",
-  "sd 1.5": "sd15",
-  "sd 1.5 lcm": "sd15",
-  "sd 1.5 hyper": "sd15",
-  "sdxl 1.0": "sdxl",
-  "sdxl turbo": "sdxl",
-  "sdxl lightning": "sdxl",
-  "sdxl hyper": "sdxl",
+export const HUB_BASE_TAGS: Readonly<Record<string, readonly string[]>> = {
+  sd15: ["SD 1.4", "SD 1.5", "SD 1.5 LCM", "SD 1.5 Hyper"],
   // Pony, Illustrious and NoobAI are SDXL-architecture finetunes: an adapter
   // for one loads on the others, which is why they are one row here.
-  pony: "sdxl",
-  illustrious: "sdxl",
-  noobai: "sdxl",
-  "krea 2": "krea2",
-  "minimax h3": "minimax-h3",
-  "wan video 1.3b t2v": "wan21-1.3b",
-  "wan video 2.2 ti2v-5b": "wan22-5b",
-  "wan video 2.2 i2v-a14b": "wan22-14b",
-  // Same A14B architecture and the same 5120 width, so it loads; it is a
-  // different checkpoint of the pair, which is why `baseModel` is kept and
-  // shown rather than being folded away.
-  "wan video 2.2 t2v-a14b": "wan22-14b",
+  sdxl: ["SDXL 1.0", "SDXL 0.9", "SDXL Turbo", "SDXL Lightning", "SDXL Hyper",
+         "SDXL Distilled", "Pony", "Illustrious", "NoobAI"],
+  krea2: ["Krea 2"],
+  "minimax-h3": ["MiniMax H3"],
+  "wan21-1.3b": ["Wan Video 1.3B t2v"],
+  "wan22-5b": ["Wan Video 2.2 TI2V-5B"],
+  // T2V-A14B: the same A14B architecture and the same 5120 width, so it loads;
+  // it is a different checkpoint of the pair, which is why `baseModel` is kept
+  // and shown rather than being folded away.
+  "wan22-14b": ["Wan Video 2.2 I2V-A14B", "Wan Video 2.2 T2V-A14B"],
+  // One model each, by name: Klein's two sizes are two families (two
+  // licences), and Flux 2 dev is the third.
+  "flux2-klein-4b": ["Flux.2 Klein 4B"],
+  "flux2-klein-9b": ["Flux.2 Klein 9B"],
+  flux2: ["Flux.2 D"],
 };
+
+const BASE_MODEL_FAMILY: Record<string, string> = Object.fromEntries(
+  Object.entries(HUB_BASE_TAGS).flatMap(([fam, tags]) => tags.map((t) => [t.toLowerCase(), fam])));
 
 /** The family a Civitai `baseModel` names, or null when nothing here is a
  *  confident match. Null is an answer: the caller asks the user. */
@@ -152,9 +195,50 @@ export function sanitise(raw: unknown): LocalLoraMap {
       ...(typeof l.baseModel === "string" ? { baseModel: l.baseModel } : {}),
       ...(typeof l.source === "string" ? { source: l.source } : {}),
       ...(Number.isFinite(l.strength) ? { strength: Number(l.strength) } : {}),
+      ...(Array.isArray(l.words)
+        ? { words: l.words.filter((w): w is string => typeof w === "string" && !!w).slice(0, 24) }
+        : {}),
+      ...(sanitiseRange(l.range) ? { range: sanitiseRange(l.range)! } : {}),
+      ...(sanitiseGuide(l.guide) ? { guide: sanitiseGuide(l.guide)! } : {}),
+      ...(sanitiseProbe(l.probe) ? { probe: sanitiseProbe(l.probe)! } : {}),
+      ...(typeof l.problem === "string" && l.problem ? { problem: l.problem.slice(0, 300) } : {}),
     };
   }
   return out;
+}
+
+function sanitiseRange(raw: unknown): LoraRange | undefined {
+  const r = raw as Partial<LoraRange> | null;
+  if (!r || typeof r !== "object") return undefined;
+  const min = Number(r.min), max = Number(r.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max > 4 || min > max) return undefined;
+  const d = Number(r.default);
+  return { min, max, ...(Number.isFinite(d) && d >= min && d <= max ? { default: d } : {}) };
+}
+
+function sanitiseGuide(raw: unknown): LoraGuide | undefined {
+  const g = raw as Partial<LoraGuide> | null;
+  if (!g || typeof g !== "object") return undefined;
+  const author = typeof g.author === "string" && g.author.trim() ? g.author.trim().slice(0, 1200) : undefined;
+  const stray = Array.isArray(g.stray)
+    ? g.stray.filter((w): w is string => typeof w === "string" && !!w).slice(0, 8) : [];
+  return author || stray.length
+    ? { ...(author ? { author } : {}), ...(stray.length ? { stray } : {}) } : undefined;
+}
+
+/** Merge fields into an existing record (the probe landing, a guide being
+ *  written) without the caller re-reading and re-sending the rest. A field
+ *  patched to `undefined` is dropped — `sanitise` keeps only what parses. */
+export function updateLocalLora(filename: string, patch: Partial<LocalLora>): void {
+  try {
+    const all = allLocalLoras();
+    const cur = all[filename];
+    if (!cur) return;
+    const next = sanitise({ x: { ...cur, ...patch } }).x;
+    if (!next) return;
+    all[filename] = next;
+    localStorage.setItem(LS_KEY, JSON.stringify(all));
+  } catch { /* storage disabled */ }
 }
 
 /** Add or replace one record. Keyed by filename, so re-downloading the same
@@ -188,7 +272,9 @@ export function lorasForFamily(
   familyId: string, have: Set<string>, all: LocalLoraMap = allLocalLoras(),
 ): LocalLora[] {
   return Object.values(all)
-    .filter((l) => l.family === familyId && have.has(l.filename))
+    // a `.zip` pack is on disk only until `loraReconcile` unpacks it into the
+    // adapters it holds — the archive itself is nothing a loader can open
+    .filter((l) => l.family === familyId && have.has(l.filename) && !isPack(l.filename))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -210,23 +296,117 @@ export function orphanedLoras(have: Set<string>, all: LocalLoraMap = allLocalLor
  */
 export function hintFor(l: LocalLora): string {
   const bits: string[] = [];
-  if (l.trigger) bits.push(`say "${l.trigger}" in the prompt`);
+  const words = l.words?.length ? l.words : l.trigger ? [l.trigger] : [];
+  if (words.length === 1) bits.push(`say "${words[0]}" in the prompt`);
+  else if (words.length > 1) bits.push(`trained words: ${words.slice(0, 6).map((w) => `"${w}"`).join(", ")}`);
+  if (l.range) bits.push(`the author suggests ${l.range.min}–${l.range.max}`);
+  // The version-bump trap: the page still names a token this version never
+  // learned. Said here because the picker is where the prompt gets written.
+  if (l.guide?.stray?.length) {
+    bits.push(`the page also names ${l.guide.stray.slice(0, 2).map((w) => `"${w}"`).join(", ")}`
+      + " — not trained into this version");
+  }
   if (l.baseModel) bits.push(`tagged ${l.baseModel}`);
   bits.push("from the hub");
   return bits.join(" · ");
 }
 
-/** The `capabilities.styleLoras` entries for one family's downloaded LoRAs. */
-export function loraDefs(loras: LocalLora[]): LoraDef[] {
-  return loras.map((l) => ({
-    key: loraKey(l),
-    label: l.name,
-    hint: hintFor(l),
-    ...(l.trigger ? { trigger: l.trigger } : {}),
-    // The author's own suggested weight, where they published one. `LoraDef`
-    // uses it as the slider's starting point — not every adapter wants 1.0.
-    ...(Number.isFinite(l.strength) ? { strength: Number(l.strength) } : {}),
-  }));
+/** Where a set of hub LoRAs is being offered: which family, and — for H3 —
+ *  which AdaLN layout the rung reads and whether this machine can convert. */
+export interface LoraOffer {
+  familyId?: string;
+  layout?: "table" | "full";
+  canConvert?: boolean;
+  /** the render sends the prompt exactly as written (the composer's `local:`
+   *  rows), so no trigger is placed for you — the picker must say so. An
+   *  episode on this machine DOES place one (the pick carries it into
+   *  `resolve.lora_triggers`), which is why this is the caller's to state. */
+  promptVerbatim?: boolean;
+}
+
+/** The verdict for one adapter on one rung: its own header's (family depth,
+ *  PDD heads, …) and the rung's AdaLN layout, whichever is worse. Unknown
+ *  (not probed yet) is ok — the probe lands on the next engine poll. */
+export function loraVerdict(l: LocalLora, offer: LoraOffer = {}) {
+  if (!l.probe) return { level: "ok" as const };
+  return worst(familyVerdict(l.probe, offer.familyId ?? l.family),
+               rungVerdict(l.probe, offer.layout, !!offer.canConvert));
+}
+
+/** The `capabilities.styleLoras` entries for one family's downloaded LoRAs.
+ *
+ *  A REFUSED adapter is not offered at all (the Installed view says why); a
+ *  partial one carries the amber chip with the sentence; a "warn" — an H3
+ *  adapter converted on first use, a DoRA — rides in the hint. */
+export function loraDefs(loras: LocalLora[], offer: LoraOffer = {}): LoraDef[] {
+  const out: LoraDef[] = [];
+  for (const l of loras) {
+    const v = loraVerdict(l, offer);
+    if (v.level === "refuse") continue;
+    const hint = [hintFor(l), v.level === "warn" ? v.why : null].filter(Boolean).join(" · ");
+    out.push({
+      key: loraKey(l),
+      label: l.name,
+      hint,
+      ...(l.trigger ? { trigger: l.trigger } : {}),
+      // The author's own suggested weight, where they published one. `LoraDef`
+      // uses it as the slider's starting point — not every adapter wants 1.0.
+      ...(Number.isFinite(l.strength) ? { strength: Number(l.strength) } : {}),
+      ...(l.range ? { range: { min: l.range.min, max: l.range.max } } : {}),
+      ...(v.level === "partial" ? { partial: v.why } : {}),
+      ...(offer.promptVerbatim && l.trigger ? { triggerPlaced: false as const } : {}),
+    });
+  }
+  return out;
+}
+
+/** One line for the Installed view: what the header says about the file. */
+export const probeLine = (l: LocalLora): string | null => (l.probe ? describeProbe(l.probe) : null);
+
+/** Where one registered download stands, for the hub's Installed view. */
+export type InstalledState = "ready" | "checking" | "partial" | "refused" | "problem" | "missing";
+
+export interface InstalledRow {
+  lora: LocalLora;
+  familyName: string;
+  state: InstalledState;
+  /** the sentence for the state: a verdict's reason, the problem, or null */
+  note: string | null;
+  /** what the file's header says it is, once read */
+  detail: string | null;
+}
+
+/**
+ * Every registered hub download and where it stands, worst first.
+ *
+ * "missing" is a record whose file is not on disk — still downloading, or a
+ * download that failed — and it is listed rather than hidden, because a row
+ * that quietly never appears in a picker is the failure this registry exists
+ * to end. "checking" is a file the probe has not read yet (it runs on the next
+ * engine poll). The verdict is the FAMILY's: which H3 rung will read it is a
+ * picker's question, so an AdaLN mismatch is said there, not here.
+ */
+export function installedRows(all: LocalLoraMap, have: Set<string>): InstalledRow[] {
+  const rank: Record<InstalledState, number> =
+    { problem: 0, refused: 1, missing: 2, partial: 3, checking: 4, ready: 5 };
+  const rows = Object.values(all).map((l): InstalledRow => {
+    const familyName = FAMILIES.find((f) => f.id === l.family)?.name ?? l.family;
+    const detail = probeLine(l);
+    if (l.problem) return { lora: l, familyName, state: "problem", note: l.problem, detail };
+    if (!have.has(l.filename)) {
+      return { lora: l, familyName, state: "missing",
+               note: "not on disk — still downloading, or the download did not finish", detail };
+    }
+    if (!l.probe) {
+      return { lora: l, familyName, state: "checking",
+               note: isPack(l.filename) ? "a pack — it is unpacked on the next check" : null, detail };
+    }
+    const v = familyVerdict(l.probe, l.family);
+    if (v.level === "refuse") return { lora: l, familyName, state: "refused", note: v.why ?? null, detail };
+    if (v.level === "partial") return { lora: l, familyName, state: "partial", note: v.why ?? null, detail };
+    return { lora: l, familyName, state: "ready", note: v.level === "warn" ? v.why ?? null : null, detail };
+  });
+  return rows.sort((a, b) => rank[a.state] - rank[b.state] || a.lora.name.localeCompare(b.lora.name));
 }
 
 /* ── what a render resolves a pick to ───────────────────────────────────── */
@@ -277,6 +457,13 @@ export function resolveLoraPicks(
     if (onDisk && !onDisk.has(own.filename)) {
       throw new LoraResolveError(
         `"${own.name}" is registered but ${own.filename} is not on disk`);
+    }
+    // A pick made before the probe landed, or carried over from a saved stack:
+    // the picker no longer offers a refused adapter, and the render must not
+    // quietly load one either.
+    const v = own.probe ? familyVerdict(own.probe, fam.id) : null;
+    if (v?.level === "refuse") {
+      throw new LoraResolveError(`"${own.name}" cannot be used here: ${v.why}`);
     }
     return { files: [own.filename], strength };
   });

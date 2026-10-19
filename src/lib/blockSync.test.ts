@@ -72,6 +72,91 @@ test("a clip is never clamped away to nothing", () => {
   assert.equal(patch.duration_ms, MIN_SYNC_MS);
 });
 
+/* ── per-take trim memory ──────────────────────────────────────────────── */
+
+import { takeStates } from "./blockSync.ts";
+
+test("leaving a take remembers the in-point it was cut to", () => {
+  const patch = takeSwapPatch(clip({ in_ms: 1200, take_states: {} }), "t2", 12000);
+  assert.deepEqual(patch.take_states, { old: { in_ms: 1200 } });
+  assert.equal(patch.in_ms, undefined, "a take with no memory keeps today's window");
+});
+
+test("coming back to a take restores ITS in-point, not the one the other take was cut to", () => {
+  // Take 1 opens on the frame where she turns her head (1.2s); take 2 was
+  // cut to open on its own version of it (2.1s).
+  const onTake2 = clip({ asset_id: "t2", in_ms: 2100, duration_ms: 3000,
+                         take_states: { t1: { in_ms: 1200 } } });
+  const patch = takeSwapPatch(onTake2, "t1", 12000);
+  assert.equal(patch.in_ms, 1200);
+  assert.equal(patch.out_ms, 4200, "out_ms follows the restored window");
+  assert.deepEqual(patch.take_states, { t1: { in_ms: 1200 }, t2: { in_ms: 2100 } });
+  assert.ok(!("t_start_ms" in patch) && patch.duration_ms === undefined,
+    "the slot is the cut's: a restored take never moves or resizes the clip");
+});
+
+test("an untrimmed take is remembered as 0, or it would inherit the other take's trim", () => {
+  const patch = takeSwapPatch(clip({ asset_id: "t1", in_ms: 0, take_states: { t2: { in_ms: 900 } } }), "t2", 12000);
+  assert.equal(patch.in_ms, 900);
+  assert.deepEqual(takeStates(patch.take_states).t1, { in_ms: 0 });
+});
+
+test("a restored in-point is still clamped to the take it lands on", () => {
+  // The slot is 5s; the remembered in-point leaves 3s of an 8s take.
+  const patch = takeSwapPatch(
+    clip({ asset_id: "t2", in_ms: 0, duration_ms: 5000, take_states: { t1: { in_ms: 5000 } } }), "t1", 8000);
+  assert.equal(patch.in_ms, 5000);
+  assert.equal(patch.duration_ms, 3000);
+  assert.equal(patch.out_ms, 8000);
+});
+
+test("the window is duration x rate: a 2x clip eats twice its length of the take", () => {
+  const speedy = clip({ in_ms: 0, duration_ms: 5000, ops: [{ op: "speed", rate: 2 }] });
+  const patch = takeSwapPatch(speedy, "new", 8000);
+  assert.equal(patch.duration_ms, 4000, "8s of media fills 4s of slot at 2x");
+  assert.equal(patch.out_ms, 8000);
+});
+
+test("a row read before the column existed writes nothing new", () => {
+  // Writing an unknown column fails the whole update — the repoint with it.
+  const patch = takeSwapPatch(clip({ in_ms: 1200 }), "t2", 12000);
+  assert.ok(!("take_states" in patch));
+  assert.ok("take_states" in takeSwapPatch(clip({ in_ms: 1200 }), "t2", 12000, true),
+    "a caller that knows the column exists (the local plane) can say so");
+});
+
+test("repointing at the same media changes nothing", () => {
+  const patch = takeSwapPatch(clip({ in_ms: 700, duration_ms: 5000, take_states: { old: { in_ms: 10 } } }), "old", 12000);
+  assert.deepEqual(patch, { asset_id: "old" });
+});
+
+test("a take picked in the editor goes through the same rule as the sync", () => {
+  // The takes strip, the popover, the assembly screen and the director all
+  // repoint through the store's patchClip; the sync writes straight to the
+  // database. One rule for both, or a take chosen by hand and one the sync
+  // moved to disagree about where it opens.
+  const store = readFileSync(new URL("../stores/useTimelineStore.ts", import.meta.url), "utf8");
+  assert.match(store, /takeSwapPatch\(clip, patch\.asset_id, media,/);
+  assert.match(store, /!\("in_ms" in patch\)/,
+    "a caller that states the window (a render landing) must still win");
+});
+
+test("the memory is part of undo and of a duplicated cut", () => {
+  const undo = readFileSync(new URL("./undo.ts", import.meta.url), "utf8");
+  const cuts = readFileSync(new URL("./timelineCuts.ts", import.meta.url), "utf8");
+  const listed = (src: string, name: string) =>
+    new RegExp(`export const ${name} = \\[[^\\]]*"take_states"`).test(src);
+  assert.ok(listed(undo, "CLIP_KEYS"), "⌘Z of a take swap would leave the memory behind");
+  assert.ok(listed(cuts, "CLIP_VALUE_COLS"), "a duplicated cut would forget every take's trim");
+});
+
+test("a malformed memory is dropped, not trusted", () => {
+  assert.deepEqual(takeStates({ a: { in_ms: -1 }, b: { in_ms: "5" }, c: null, d: { in_ms: 40 } }),
+    { d: { in_ms: 40 } });
+  assert.deepEqual(takeStates([1, 2]), {});
+  assert.deepEqual(takeStates(null), {});
+});
+
 /* ── the half that reaches Supabase, pinned by parsing its source ────────────
  *
  * `syncBlocksToTimeline` is almost entirely Supabase calls, so there is
@@ -223,7 +308,7 @@ test("the sync asks per CLIP, not per block", () => {
   assert.match(SYNC, /const wantOf = \(c: Placed\) =>/);
   assert.match(SYNC, /pinnedTakeAsset\(c\.take_id, b\.id,/);
   assert.match(SYNC, /placed\.filter\(\(c\) => c\.asset_id !== wantOf\(c\)\)/);
-  assert.match(SYNC, /takeSwapPatch\(clip, want, mediaMs\.get\(want\)\)/);
+  assert.match(SYNC, /takeSwapPatch\(clip, want, mediaMs\.get\(want\)/);
 });
 
 test("the take fetch asks for PINNED takes as well as active ones", () => {
@@ -231,7 +316,10 @@ test("the take fetch asks for PINNED takes as well as active ones", () => {
   // otherwise — so it resolves to nothing, the clip falls back to the block's
   // take, and the pin is undone on the very next sync. The clip read has to
   // come FIRST for the same reason.
-  assert.match(SYNC, /select\("id,block_id,take_id,asset_id/,
+  // `*` since per-take trim memory: it reads `take_id` too, and it is the
+  // form that does not fail on a database the `take_states` column has not
+  // reached yet.
+  assert.match(SYNC, /\.from\("clips"\)\s*(\/\/[^\n]*\n\s*)*\.select\("(\*|id,block_id,take_id,asset_id)/,
                "the sync no longer reads take_id off the clips");
   assert.match(SYNC, /\.\.\.pinnedIds\]/,
                "the take fetch does not include the pinned takes");
@@ -375,4 +463,28 @@ test("THE SYNC ADOPTS BEFORE IT INSERTS", () => {
   assert.match(SYNC, /claimed\.add\(/,
     "nothing marks an adopted clip taken — two blocks landing in one pass "
     + "will both claim it");
+});
+
+test("a pilot rendered first: the head's blocks fill the empty stretch in front of it", () => {
+  // b2 and b3 were rendered first (a pilot) and sit at their plan windows; the
+  // head b0, b1 lands later. It used to go in FRONT of b2 and push the pilot
+  // right, leaving the cut to open on 12 s of nothing.
+  const blocks = [row("b0", 0, 0), row("b1", 1, 5000), row("b2", 2, 12000), row("b3", 3, 18000)];
+  const clips = [lane("c2", "b2", 12000, 6000), lane("c3", "b3", 18000, 6000)];
+  const p0 = placeNewBlockClip(blocks[0], blocks, clips, 5000, "v1");
+  assert.equal(p0.atMs, 0, "its own plan window, not in front of the pilot");
+  assert.deepEqual(p0.shift, [], "the pilot does not move");
+  const after0 = [...clips, lane("c0", "b0", 0, 5000)];
+  const p1 = placeNewBlockClip(blocks[1], blocks, after0, 7000, "v1");
+  assert.equal(p1.atMs, 5000);
+  assert.equal(p1.afterBlockId, "b0");
+  assert.deepEqual(p1.shift, [], "it fits the gap exactly, so nothing is pushed");
+});
+
+test("a gap too small for the new clip is kept: everything after moves by the whole length", () => {
+  const blocks = [row("b1", 0, 0), row("b2", 1, 6000), row("b3", 2, 12000)];
+  const clips = [lane("c1", "b1", 0, 6000), lane("c3", "b3", 8000, 6000)];
+  const p = placeNewBlockClip(blocks[1], blocks, clips, 6000, "v1");
+  assert.equal(p.atMs, 6000);
+  assert.deepEqual(p.shift, [{ id: "c3", t_start_ms: 14000 }], "2 s of black after the new shot, as before");
 });

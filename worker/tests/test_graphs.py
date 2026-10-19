@@ -729,7 +729,14 @@ def test_video_style_loras_resolve_to_files(vmodels):
             # A value is a filename, or — for an adapter that ships as several
             # files that only work together (duotone) — a list of
             # {file, strength}. resolve.lora_stack splices one node per file.
-            parts = [val] if isinstance(val, str) else val
+            # Either may be KEYED BY TRUNK ({fl2va: …, ref2va: …}) when the
+            # adapter needs a different file per checkpoint (an AdaLN-converted
+            # sibling); each trunk's value is then checked the same way.
+            per_trunk = list(val.values()) if isinstance(val, dict) else [val]
+            assert per_trunk, f"{name}/{key} declares no file"
+            if isinstance(val, dict):
+                assert set(val) <= {"fl2va", "ref2va"}, f"{name}/{key}: {sorted(val)}"
+            parts = [p for v in per_trunk for p in ([v] if isinstance(v, str) else v)]
             assert parts, f"{name}/{key} declares no file"
             for p in parts:
                 fn = p["file"] if isinstance(p, dict) else p

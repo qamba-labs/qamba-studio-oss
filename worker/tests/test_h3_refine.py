@@ -183,9 +183,8 @@ def test_every_local_h3_row_declares_a_recipe(mm):
     # The count is the tripwire: it exists so that ADDING an H3 row makes you
     # come and look at this list rather than silently shipping one more model
     # whose refine toggle does nothing. Bump it deliberately, never to make a
-    # red test green. FIVE here — the base, turbo, lightx2v, the hybrid and
-    # pdd. The upstream's three adult-content rows are not part of this build,
-    # so this is 8 minus those, not a row that went missing.
+    # red test green. ELEVEN here — the upstream's fourteen minus its three
+    # adult-content rows, which are not part of this build.
     #
     # `minimax-h3-pdd` is the one DELIBERATE exemption below: refine and
     # split_pass are tuned against the 20-step schedule, and a PDD row's sigmas
@@ -194,9 +193,14 @@ def test_every_local_h3_row_declares_a_recipe(mm):
     # trajectory is an untested combination. The row declares neither, and
     # resolve() then RAISES on a refine request rather than rendering one pass
     # silently — the documented behaviour for a model with no recipe.
-    assert len(h3) == 5
+    # The `experimental` acceleration rows (minimax-h3-lx2v-ref8 and its bf16
+    # arm, minimax-h3-parasyte and its s4 arm) are 6-8 step distills on the
+    # same argument as PDD, and A/B-only — no catalog row reaches them; so is
+    # minimax-h3-pdd-te4, a PDD row. minimax-h3-hybrid-b30 is an ordinary
+    # 20-step row, so it carries both passes.
+    assert len(h3) == 11
     for k in h3:
-        if "pdd" in mods[k]:
+        if "pdd" in mods[k] or mods[k].get("experimental"):
             assert not mods[k].get("refine") and not mods[k].get("split_pass"), k
             continue
         assert R.refine_spec(mods[k], True), k

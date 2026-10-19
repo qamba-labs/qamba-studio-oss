@@ -11,6 +11,7 @@
 import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { mediaUrl } from "../../lib/supabase";
+import { previewKey } from "../../lib/previewProxy";
 import { isStill } from "../../lib/assetKind";
 import { formatTc, type TrimReadout } from "../../lib/clipFrames";
 import type { Asset } from "../../lib/db/types";
@@ -43,7 +44,10 @@ export default function TrimFramePopover({
   const want = useRef(0);
 
   const still = isStill(asset);
-  const url = asset ? mediaUrl(asset.b2_key) : null;
+  // The editor's proxy when the take has one (lib/previewProxy): the same
+  // frame at the same instant, and a 4K or ProRes original is exactly what a
+  // trim drag cannot seek fast enough to follow.
+  const url = asset ? mediaUrl(previewKey(asset)) : null;
 
   const apply = () => {
     const el = vid.current;

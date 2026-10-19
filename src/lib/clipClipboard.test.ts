@@ -315,3 +315,46 @@ test("an automatic insert still refuses a duplicate", () => {
   const ph = readSrc("./blockPlaceholder.ts");
   assert.match(ph, /if \(store\.clips\.some\(\(c\) => c\.block_id === blockId\)\) return "already";/);
 });
+
+/* ── several clips at once ─────────────────────────────────────────────── */
+import { firstFreeGroupAt, groupOf, groupTargets } from "./clipClipboard.ts";
+
+test("a selection becomes one entry per clip, and one per linked PAIR", () => {
+  const v = clip({ id: "v", track_id: "V1", t_start_ms: 2000, linked_clip_id: "a", audio_detached: true });
+  const a = clip({ id: "a", track_id: "A1", t_start_ms: 2000, linked_clip_id: "v" });
+  const m = clip({ id: "m", track_id: "A2", t_start_ms: 500 });
+  const tracks = [track({ id: "V1", kind: "video" }), track({ id: "A1", kind: "audio" }), track({ id: "A2", kind: "audio" })];
+  const g = groupOf([v, a, m], tracks, ["v", "a", "m"])!;
+  assert.equal(g.entries.length, 2, "both halves of a pair are ONE entry, or the pair pastes twice");
+  assert.equal(g.anchorMs, 500);
+  assert.deepEqual(g.entries.map((e) => e.clip.id), ["m", "v"]);
+  assert.equal(g.entries[1].partner?.id, "a");
+  assert.equal(groupOf([v], tracks, ["gone"]), null);
+});
+
+test("several clips go back to their own lanes; from one lane they follow the aim", () => {
+  const tracks = [track({ id: "V1", kind: "video", idx: 0 }), track({ id: "V2", kind: "video", idx: 1 })];
+  const two = groupOf([clip({ id: "p", track_id: "V1", t_start_ms: 0 }), clip({ id: "q", track_id: "V2", t_start_ms: 1000 })],
+                      tracks, ["p", "q"])!;
+  const t = groupTargets(two, tracks, "V2");
+  assert.ok(!("error" in t));
+  assert.deepEqual((t as { main: Track }[]).map((x) => x.main.id), ["V1", "V2"]);
+  const same = groupOf([clip({ id: "p", track_id: "V1", t_start_ms: 0 }), clip({ id: "q", track_id: "V1", t_start_ms: 5000 })],
+                       tracks, ["p", "q"])!;
+  const s = groupTargets(same, tracks, "V2") as { main: Track }[];
+  assert.deepEqual(s.map((x) => x.main.id), ["V2", "V2"]);
+});
+
+test("the whole group is pushed forward until nothing overlaps, keeping its shape", () => {
+  // Two slots: offset 0 (3s) on lane A, offset 4s (2s) on lane B.
+  const laneA = [box(0, 1000)];
+  const laneB = [box(5000, 3000)];
+  const at = firstFreeGroupAt([
+    { offset: 0, dur: 3000, lanes: [laneA] },
+    { offset: 4000, dur: 2000, lanes: [laneB] },
+  ], 0);
+  // Lane A pushes to 1000; then B's slot [5000,7000] hits [5000,8000] -> 4000;
+  // at 4000 A's [4000,7000] is free and B's [8000,10000] is free.
+  assert.equal(at, 4000);
+  assert.equal(firstFreeGroupAt([{ offset: 0, dur: 1000, lanes: [[]] }], 2500), 2500);
+});

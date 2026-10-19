@@ -295,10 +295,14 @@ export const sha256Of = (f: CivitaiFile): string | undefined => {
 };
 
 /** The weights in a version — what a LoRA or checkpoint import downloads. */
-export function weightFile(v: CivitaiVersion): CivitaiFile | null {
+export function weightFile(v: CivitaiVersion, opts: { packs?: boolean } = {}): CivitaiFile | null {
   const files = v.files ?? [];
   return files.find((f) => /\.(safetensors|gguf)$/i.test(f.name))
     ?? files.find((f) => f.type === "Model")
+    // A LoRA PACK — several adapters zipped into one download — is offered
+    // only where something unpacks it: `loraReconcile` does, for models/loras.
+    // Anywhere else a .zip would sit in a directory no loader reads.
+    ?? (opts.packs ? files.find((f) => /\.zip$/i.test(f.name)) : undefined)
     ?? null;
 }
 

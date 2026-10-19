@@ -1,0 +1,375 @@
+{
+  "_about": "Shared fixture for director/enhance_contract.js and worker/enhance_contract.py (A11). Both test files run every case through their own implementation and must produce exactly these values. Expectations were reviewed by hand; do not regenerate them from the code without reading the diff.",
+  "lines": [
+    {
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "lines": [
+        "You put pineapple on the pizza again?",
+        "Sweet and salty is a classic, admit it."
+      ],
+      "silent": false
+    },
+    {
+      "input": "\"Hi,\" Alex says, and waves.",
+      "lines": [
+        "Hi"
+      ],
+      "silent": false
+    },
+    {
+      "input": "\"Stop right there,\" says the guard.",
+      "lines": [
+        "Stop right there"
+      ],
+      "silent": false
+    },
+    {
+      "input": "She hesitates. \"I know.\" He turns away.",
+      "lines": [],
+      "silent": false
+    },
+    {
+      "input": "A neon sign reads \"OPEN LATE\" above the counter.",
+      "lines": [],
+      "silent": false
+    },
+    {
+      "input": "She picks up a book titled \"The Long Night\" from the shelf.",
+      "lines": [],
+      "silent": false
+    },
+    {
+      "input": "Alice opens the door and says \"Come in.\"",
+      "lines": [
+        "Come in."
+      ],
+      "silent": false
+    },
+    {
+      "input": "<Subject 1> (S1) says: <d>[English] Hello there.</d>",
+      "lines": [
+        "Hello there."
+      ],
+      "silent": false
+    },
+    {
+      "input": "summary:\nMara says \"hi\" to Theo.\n\ndetailed_description:\n[Shot 1] Mara (S1) says, \"Hello.\"",
+      "lines": [
+        "Hello."
+      ],
+      "silent": false
+    },
+    {
+      "input": "Mara whispers, \"No one speaks here.\" Theo nods.",
+      "lines": [
+        "No one speaks here."
+      ],
+      "silent": false
+    },
+    {
+      "input": "A lighthouse keeper climbs the stairs. No dialogue.",
+      "lines": [],
+      "silent": true
+    },
+    {
+      "input": "A silent scene: rain on a window.",
+      "lines": [],
+      "silent": true
+    },
+    {
+      "input": "Nobody says a word as the train pulls away.",
+      "lines": [],
+      "silent": true
+    },
+    {
+      "input": "Two old friends talk about the war over tea.",
+      "lines": [],
+      "silent": false
+    },
+    {
+      "input": "The monitor displays \"SIGNAL LOST\" and Rui swears.",
+      "lines": [],
+      "silent": false
+    },
+    {
+      "input": "Rui looks at the monitor and says, \"Signal lost.\"",
+      "lines": [
+        "Signal lost."
+      ],
+      "silent": false
+    }
+  ],
+  "too_long": [
+    {
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "duration_ms": 8000,
+      "warning": "These lines need about 9.9 s; the clip is 8.0 s."
+    },
+    {
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "duration_ms": 10000,
+      "warning": null
+    },
+    {
+      "input": "Mara says, \"Wait.\"",
+      "duration_ms": 1200,
+      "warning": "These lines need about 1.7 s; the clip is 1.2 s."
+    },
+    {
+      "input": "No lines at all.",
+      "duration_ms": 3000,
+      "warning": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "base rewrite that keeps both lines passes",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": []
+    },
+    {
+      "name": "r2v rewrite with all six fields passes",
+      "input": "Mara from Picture 1 and Theo from Picture 2 in a kitchen. Mara says, \"You put pineapple on the pizza again?\" Theo replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "subject_definitions:\n<Subject 1> is Mara, shown in <Picture 1>.\n<Subject 2> is Theo, shown in <Picture 2>.\n\nsummary:\n[reference generation] <Subject 1> and <Subject 2> argue about pineapple pizza in a kitchen at night.\n\nretention_analysis:\n<Picture 1>: fully_preserved - face, hair and grey hoodie. <Picture 2>: fully_preserved - face and apron.\n\ndetailed_description:\n[Shot 1] Live-action, a medium two-shot beside the counter. <Subject 1> (Mara) (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of <Subject 2>. <Subject 2> (Theo) (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "r2v",
+        "duration_ms": 12000
+      },
+      "problems": []
+    },
+    {
+      "name": "a paraphrased line is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is classic, just admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "a line is missing or reworded: \"Sweet and salty is a classic, admit it.\"",
+        "a line nobody wrote was added: <d>[English] Sweet and salty is classic, just admit it.</d>"
+      ]
+    },
+    {
+      "name": "a missing (Sx) is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "no (Sx) speaker label before: <d>[English] Sweet and salty is a classic, admit it.</d>"
+      ]
+    },
+    {
+      "name": "a quote duplicated outside <d> is removed",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara asks \"You put pineapple on the pizza again?\" and (S1) says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "repaired": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara asks the line and (S1) says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "problems": []
+    },
+    {
+      "name": "an unquoted copy of a line outside <d> is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning, as if to say sweet and salty is a classic admit it. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "the line \"Sweet and salty is a classic, admit it.\" also appears outside its <d> tag"
+      ]
+    },
+    {
+      "name": "a six-field answer truncated inside detailed_description is rejected",
+      "input": "Mara from Picture 1 and Theo from Picture 2 in a kitchen. Mara says, \"You put pineapple on the pizza again?\" Theo replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "subject_definitions:\n<Subject 1> is Mara, shown in <Picture 1>.\n<Subject 2> is Theo, shown in <Picture 2>.\n\nsummary:\n[reference generation] <Subject 1> and <Subject 2> argue about pineapple pizza in a kitchen at night.\n\nretention_analysis:\n<Picture 1>: fully_preserved - face, hair and grey hoodie. <Picture 2>: fully_preserved - face and apron.\n\ndetailed_description:\n[Shot 1] Live-action, a medium two-shot beside the counter. <Subject 1> (Mara) (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n",
+      "opts": {
+        "mode": "r2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "field 'overall_soundscape' appears 0 times (expected once)",
+        "field 'non_diegetic_music' appears 0 times (expected once)",
+        "a line is missing or reworded: \"Sweet and salty is a classic, admit it.\""
+      ]
+    },
+    {
+      "name": "a silent brief that grew a <d> is rejected",
+      "input": "A lighthouse keeper climbs the spiral stairs alone. No dialogue.",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a lighthouse keeper climbs the spiral stairs. The keeper (S1) mutters: <d>[English] Almost there.</d>\n\noverall_soundscape:\nWind against the glass.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 6000
+      },
+      "problems": [
+        "the prompt asks for no dialogue, but the rewrite adds 1 line(s)"
+      ]
+    },
+    {
+      "name": "faithful mode rejects an invented line",
+      "input": "Mara slides a pizza box across the counter to Theo.",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, Mara slides a pizza box across the counter. Mara (S1) says: <d>[English] Dinner is served.</d>\n\noverall_soundscape:\nCardboard sliding on laminate.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 6000
+      },
+      "problems": [
+        "the rewrite adds dialogue the prompt did not ask for: <d>[English] Dinner is served.</d>"
+      ]
+    },
+    {
+      "name": "a creative answer over the word budget is rejected",
+      "input": "Mara and Theo argue about pineapple on pizza.",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a kitchen at night. Mara (S1) says: <d>[English] You cannot seriously put fruit on a pizza, Theo.</d> Theo (S2) laughs: <d>[English] Watch me do it twice.</d>\n\noverall_soundscape:\nA fridge hum.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 5000,
+        "writing": "creative"
+      },
+      "problems": [
+        "the rewrite speaks 14 words; no more than 8 fit in 5.0 s"
+      ]
+    },
+    {
+      "name": "a creative answer inside the budget passes",
+      "input": "Mara and Theo argue about pineapple on pizza.",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a kitchen at night. Mara (S1) says: <d>[English] Fruit? On pizza?</d> Theo (S2) laughs: <d>[English] Watch me.</d>\n\noverall_soundscape:\nA fridge hum.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 5000,
+        "writing": "creative"
+      },
+      "problems": []
+    },
+    {
+      "name": "the lines out of order are rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] Sweet and salty is a classic, admit it.</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] You put pineapple on the pizza again?</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "the spoken lines are out of order or repeated"
+      ]
+    },
+    {
+      "name": "a paraphrased alignment line is restored",
+      "input": "Mara walks from the door to the counter and sets down a pizza box. No dialogue.",
+      "output": "Picture 1 is the start and Picture 2 is the end of the video.\n\nintegrated_multimodal_description:\n[Shot 1] Live-action, Mara walks from the door to the counter.\n[Shot 2] At 00:05.000, she sets down a pizza box.\n\noverall_soundscape:\nFootsteps on tile, the box thudding onto the counter.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "flf",
+        "alignment": "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.",
+        "duration_ms": 8000
+      },
+      "repaired": "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 2) aligns with the 8.00-second mark of the target video.\n\nintegrated_multimodal_description:\n[Shot 1] Live-action, Mara walks from the door to the counter.\n[Shot 2] At 00:05.000, she sets down a pizza box.\n\noverall_soundscape:\nFootsteps on tile, the box thudding onto the counter.\n\nnon_diegetic_music:\nN/A",
+      "problems": []
+    },
+    {
+      "name": "text before the first field is rejected",
+      "input": "Mara sets a pizza box on the counter.",
+      "output": "Sure, here is your rewrite.\n\nintegrated_multimodal_description:\n[Shot 1] Live-action, Mara walks from the door to the counter.\n[Shot 2] At 00:05.000, she sets down a pizza box.\n\noverall_soundscape:\nFootsteps on tile, the box thudding onto the counter.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 8000
+      },
+      "problems": [
+        "text before the first field: 'Sure, here is your rewrite.'"
+      ]
+    },
+    {
+      "name": "a shot past the end of the clip is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:13.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "[Shot 2] starts at 13.0 s, past the 12.0 s clip"
+      ]
+    },
+    {
+      "name": "a stamped first shot and a foreign label are rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] At 00:00.000, live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\ncamera_notes:\nHandheld.\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "unexpected field label(s): camera_notes",
+        "[Shot 1] carries a timestamp; the first shot is untimestamped"
+      ]
+    },
+    {
+      "name": "on-screen text is not a line and survives the repair",
+      "input": "A neon sign reads \"OPEN LATE\" above the counter. Mara says, \"Two slices, please.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a neon sign reading \"OPEN LATE\" buzzes above the counter. Mara (S1) says: <d>[English] Two slices, please.</d>\n\noverall_soundscape:\nNeon buzz.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 6000
+      },
+      "problems": []
+    },
+    {
+      "name": "an unclosed tag is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>Sweet and salty is a classic, admit it.\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "<d> tags are unbalanced (2 open, 1 close)",
+        "a line is missing or reworded: \"Sweet and salty is a classic, admit it.\"",
+        "the line \"Sweet and salty is a classic, admit it.\" also appears outside its <d> tag"
+      ]
+    },
+    {
+      "name": "a tag without a language marker is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning and unrepentant. Theo (S2) replies: <d>Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "a <d> tag has no [Language] marker: <d>Sweet and salty is a classic, admit it.</d>"
+      ]
+    },
+    {
+      "name": "a tagged unattributed quotation is not an invented line",
+      "input": "Mara stands at the counter. She hesitates. \"I know.\" Theo shrugs.",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, Mara stands at the counter and hesitates. Mara (S1) says quietly: <d>[English] I know.</d> Theo shrugs.\n\noverall_soundscape:\nA fridge hum.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 6000
+      },
+      "problems": []
+    },
+    {
+      "name": "a repeated line is rejected",
+      "input": "Mara and Theo stand in a small kitchen at night. Mara says, \"You put pineapple on the pizza again?\" Theo grins and replies, \"Sweet and salty is a classic, admit it.\"",
+      "output": "integrated_multimodal_description:\n[Shot 1] Live-action, a warm tungsten kitchen at night. A medium two-shot of Mara, a woman in her thirties in a grey hoodie, and Theo, a lanky man in a flour-dusted apron, beside an open pizza box on the counter. Mara (S1) lifts a slice and says: <d>[English] You put pineapple on the pizza again?</d>\n[Shot 2] At 00:04.000, a close-up of Theo, grinning. Mara (S1) repeats: <d>[English] You put pineapple on the pizza again?</d> Theo (S2) replies: <d>[English] Sweet and salty is a classic, admit it.</d>\n\noverall_soundscape:\nThe hum of a fridge and the crinkle of the cardboard box.\n\nnon_diegetic_music:\nN/A",
+      "opts": {
+        "mode": "t2v",
+        "duration_ms": 12000
+      },
+      "problems": [
+        "the spoken lines are out of order or repeated"
+      ]
+    }
+  ]
+}

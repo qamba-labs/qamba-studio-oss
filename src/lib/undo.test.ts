@@ -240,3 +240,29 @@ test("a trim writes three fields at once and still reads as a trim", () => {
 test("an unrecognised patch degrades to a generic label rather than to nothing", () => {
   assert.equal(labelForPatch({ something_new: 1 }), "Edit clip");
 });
+
+// ── markers ride the same diff ────────────────────────────────────────────
+import { diffSnapshots as diffM, phases as phasesM, touchedMarkerIds } from "./undo.ts";
+import type { TimelineMarker } from "./db/types";
+
+const mk = (id: string, t_ms: number, label = "Marker"): TimelineMarker =>
+  ({ id, timeline_id: "tl", t_ms, label, color: "amber", note: null, created_by: null });
+
+test("adding, renaming and removing a marker are undoable facts", () => {
+  const before = { clips: [], tracks: [], markers: [mk("a", 1000), mk("b", 2000)] };
+  const after = { clips: [], tracks: [], markers: [mk("a", 1000, "Hit"), mk("c", 3000)] };
+  const ops = diffM(before, after);
+  assert.deepEqual(ops.map((o) => o.t).sort(), ["marker.add", "marker.del", "marker.patch"]);
+  const undo = phasesM({ label: "x", ops }, "undo");
+  assert.deepEqual(undo.delMarkers, ["c"]);
+  assert.deepEqual(undo.addMarkers.map((m) => m.id), ["b"]);
+  assert.deepEqual(undo.patchMarkers, [{ id: "a", patch: { label: "Marker" } }]);
+  const redo = phasesM({ label: "x", ops }, "redo");
+  assert.deepEqual(redo.addMarkers.map((m) => m.id), ["c"]);
+  assert.deepEqual(touchedMarkerIds({ label: "x", ops }).sort(), ["a", "b", "c"]);
+});
+
+test("a snapshot without markers diffs none — every older caller is unchanged", () => {
+  const ops = diffM({ clips: [], tracks: [] }, { clips: [], tracks: [], markers: [mk("a", 1)] });
+  assert.deepEqual(ops, []);
+});

@@ -65,6 +65,7 @@ fn allowed_hosts(provider: &str) -> Option<&'static [&'static str]> {
         // allow-list cannot express — a desktop key can only reach the two
         // below, and the pod, whose reads are not bound by this list, is where
         // a workspace host is reachable via WAN_BASE_URL.
+        "atlas" => &["api.atlascloud.ai"],
         "alibaba" => &["dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"],
         _ => return None,
     })

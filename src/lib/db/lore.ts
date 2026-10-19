@@ -286,7 +286,7 @@ export async function entryIndexState(
  *  `backend` and `llm_model` are set TOGETHER and explicitly: `pick_backend`
  *  falls through to claude-oauth whenever the token is set, while `llm_model`
  *  independently defaults to an OpenAI name, so sending one without the other
- *  asks Anthropic for `gpt-5.6-terra` and dies on a 404 that no fallback chain
+ *  asks Anthropic for an OpenAI model id and dies on a 404 that no fallback chain
  *  covers. */
 export async function queueLoreExtract(opts: {
   doc: LoreDoc;
@@ -301,7 +301,7 @@ export async function queueLoreExtract(opts: {
       document_id: opts.doc.id,
       project_id: opts.projectId,
       backend: opts.backend ?? "openai-compat",
-      llm_model: opts.model ?? "gpt-5.6-terra",
+      llm_model: opts.model ?? "gpt-6-luna",
       label: `${opts.doc.title} · extract entries`,
     },
   });

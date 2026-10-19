@@ -84,6 +84,45 @@ CASES = [
     ("four named, cut to three", "openai", spec(cast=[REI, MIKO, ASTRO, GUIDE])),
     ("a blank name is dropped", "openai", spec(cast=[{"name": "  "}, MIKO])),
 
+    # --- one person staged and the cast closed: say them, not "the figures" -
+    ("solo medium, cast complete", "openai", spec(cast_complete=True)),
+    ("solo medium, cast NOT complete keeps the plural", "openai",
+     spec(cast_complete=False)),
+    ("two named, cast complete keeps the plural", "openai",
+     spec(cast=[REI, MIKO], cast_complete=True)),
+    ("solo two-shot", "openai", spec(cast_complete=True, camera="a two-shot, eye level")),
+    ("solo wide with a plate", "openai",
+     spec(cast_complete=True, plate="master", camera="a wide shot at low angle")),
+    ("solo extreme wide", "openai",
+     spec(cast_complete=True, camera="an extreme wide shot at high angle")),
+    ("solo full shot", "openai", spec(cast_complete=True, camera="a full shot from overhead")),
+    ("solo over-the-shoulder behind the person", "openai",
+     spec(cast_complete=True,
+          camera="an over-the-shoulder close-up behind Rei toward the spinning car")),
+    ("solo over-the-shoulder behind someone else", "openai",
+     spec(cast_complete=True, camera="an over-the-shoulder close-up behind Miko toward Rei")),
+    ("solo over-the-shoulder behind a pronoun, no target", "openai",
+     spec(cast_complete=True, camera="an over-the-shoulder shot behind her, holding still")),
+    ("solo over-the-shoulder behind a possessive", "openai",
+     spec(cast_complete=True, camera="over-the-shoulder behind Villian's back, toward the tram")),
+    ("solo close-up is untouched", "openai", spec(cast_complete=True, camera="a close-up on Rei")),
+
+    # --- the framing names the shot's SUBJECT, not a face that is not there -
+    ("nobody staged: close-up on an object", "openai",
+     spec(cast=[], camera="a close-up on the Veil’s hexagonal light pattern")),
+    ("nobody staged: medium shot of an object, with a plate", "openai",
+     spec(cast=[], plate="master", camera="a medium shot of the Veil flexing under the water")),
+    ("nobody staged: wide with no named subject", "openai",
+     spec(cast=[], camera="a wide shot at low angle; the camera shakes slightly")),
+    ("nobody staged: insert with no named subject", "openai", spec(cast=[], camera="an insert")),
+    ("a close-up on a hand is framed on the hand", "openai",
+     spec(cast_complete=True,
+          camera="a close-up on Rei’s gloved hand patting the brass rail at low angle")),
+    ("a close-up on a face keeps the face framing", "openai",
+     spec(cast_complete=True, camera="a close-up on Rei’s face at eye level")),
+    ("an insert between two people frames the object", "openai",
+     spec(cast=[REI, MIKO], camera="an insert close-up of the bun passing between their hands")),
+
     # --- the word caps ------------------------------------------------------
     ("long location identity (cap 22, clause cut)", "openai", spec(plate="master")),
     ("long action (cap 30)", "openai", spec(action=(
@@ -111,6 +150,30 @@ CASES = [
     ("location with no identity", "openai",
      spec(location={"name": "Rooftop"}, plate="master")),
     ("location is not a dict", "openai", spec(location="Rooftop")),
+
+    # --- a still cannot smear: motion-photo effects leave the action ---------
+    # (references-storyboards.md §4.5; `still_action` / `stillAction`)
+    ("an effect tail on a real action", "openai", spec(
+        action="Villian Rei phases through the spinning car, motion blur streaking "
+               "behind her. Speed lines radiate from the impact; the camera shakes.")),
+    ("an effect inside a list of render notes", "openai", spec(
+        action="Dust rushes toward the camera… Strong cinematic motion blur, "
+               "volumetric light rays, shallow depth of field.")),
+    ("an effect opening its sentence", "openai", spec(
+        action="Speed lines, a blur of neon, Villian Rei dashes forward.")),
+    ("an effect woven into the only clause", "openai", spec(
+        action="Villian Rei swings the staff with motion-blurred speed")),
+    ("a long exposure and camera-shake, mixed case", "openai", spec(
+        action="A Long Exposure turns the traffic into ribbons; Camera-shake jolts "
+               "the frame. Villian Rei stumbles.")),
+    ("a blurry figure is depth of field, not an effect", "openai", spec(
+        action="A blurry figure waits behind Villian Rei in the rain.")),
+
+    # --- A21's arm: the same style sentence, first (default "tail") ---------
+    ("style leads the panel", "openai", spec(style_position="lead", plate="master",
+                                             camera="a wide shot at low angle",
+                                             world={"palette": "indigo and rose"})),
+    ("an unknown position is the tail", "openai", spec(style_position="middle")),
 
     # --- the other provider -------------------------------------------------
     ("google composes identically", "google", spec(plate="master",

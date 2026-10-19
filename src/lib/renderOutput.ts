@@ -35,6 +35,10 @@ export interface VideoFormatDef {
   /** NVENC equivalent, where one exists on this pod. Absent = no hardware
    *  path, and the Hardware switch is hidden rather than ignored. */
   hwEncoder?: string;
+  /** Apple VideoToolbox equivalent, for a render on a Mac desktop. Which of
+   *  the two a machine can use is the worker's probe (worker/encoders.py);
+   *  one it cannot use is a software encode, and the render says so. */
+  hwApple?: string;
   /** How quality is expressed. `crf` is a number that gets LOWER as quality
    *  rises; `profile` is ProRes's enum, which does not work that way at all —
    *  conflating them is how a "quality 3" slider ends up meaning 422 LT. */
@@ -51,7 +55,7 @@ export interface VideoFormatDef {
 export const VIDEO_FORMATS: VideoFormatDef[] = [
   {
     id: "h264", label: "H.264", ext: "mp4", contentType: "video/mp4",
-    encoder: "libx264", hwEncoder: "h264_nvenc",
+    encoder: "libx264", hwEncoder: "h264_nvenc", hwApple: "h264_videotoolbox",
     quality: "crf", qualityMin: 14, qualityMax: 32, qualityDefault: 18,
     audio: ["aac", "none"],
     hint: "Plays everywhere. The default, and the right answer unless you have "
@@ -59,7 +63,7 @@ export const VIDEO_FORMATS: VideoFormatDef[] = [
   },
   {
     id: "h265", label: "H.265 / HEVC", ext: "mp4", contentType: "video/mp4",
-    encoder: "libx265", hwEncoder: "hevc_nvenc",
+    encoder: "libx265", hwEncoder: "hevc_nvenc", hwApple: "hevc_videotoolbox",
     quality: "crf", qualityMin: 18, qualityMax: 36, qualityDefault: 22,
     audio: ["aac", "none"],
     hint: "Roughly half the size of H.264 at the same look. Playback support "
@@ -69,7 +73,7 @@ export const VIDEO_FORMATS: VideoFormatDef[] = [
   },
   {
     id: "prores", label: "ProRes 422", ext: "mov", contentType: "video/quicktime",
-    encoder: "prores_ks",
+    encoder: "prores_ks", hwApple: "prores_videotoolbox",
     quality: "profile", qualityMin: 0, qualityMax: 5, qualityDefault: 3,
     audio: ["pcm_s24le", "aac", "none"],
     hint: "Editorial handoff — intra-frame, effectively lossless at HQ, and "
@@ -206,16 +210,28 @@ export function normalizeOutput(v: unknown): RenderOutput {
     ? clamp(Math.round(Number(o.fps)), 1, 120) : null;
   return {
     format: fmt, quality,
-    hardware: def.hwEncoder ? o.hardware === true : false,
+    hardware: def.hwEncoder || def.hwApple ? o.hardware === true : false,
     audio, audioBitrate, sampleRate, resolution, fps,
   };
 }
 
+/** A family of hardware encoders a machine may have: NVENC on the studio's
+ *  GPU, VideoToolbox on a Mac. Null is a machine with neither. Twin of
+ *  worker/encoders.py's families and render_output.FAMILY_FIELD. */
+export type HwFamily = "nvenc" | "videotoolbox";
+
+/** The hardware encoder `family` has for this format, if any. */
+export function hwEncoderFor(def: VideoFormatDef, family: HwFamily | null): string | undefined {
+  return family === "nvenc" ? def.hwEncoder : family === "videotoolbox" ? def.hwApple : undefined;
+}
+
 /** The encoder that will actually run — what the summary line should name, so
- *  "Hardware" is never a switch whose effect you have to infer. */
-export function encoderOf(o: RenderOutput): string {
+ *  "Hardware" is never a switch whose effect you have to infer. On a machine
+ *  whose family has nothing for the format, that is the software encoder:
+ *  the render falls back rather than asking for an encoder it has not got. */
+export function encoderOf(o: RenderOutput, family: HwFamily | null = "nvenc"): string {
   const def = VIDEO_FORMAT[o.format];
-  return o.hardware && def.hwEncoder ? def.hwEncoder : def.encoder;
+  return (o.hardware && hwEncoderFor(def, family)) || def.encoder;
 }
 
 /** "H.264 · CRF 18 · AAC 192k · .mp4" — the closed-state summary. */
@@ -228,7 +244,7 @@ export function describeOutput(o: RenderOutput): string {
     : AUDIO_CODEC[o.audio].bitrates ? `${AUDIO_CODEC[o.audio].label} ${o.audioBitrate}k`
     : AUDIO_CODEC[o.audio].label;
   const parts = [def.label, q, a];
-  if (o.hardware && def.hwEncoder) parts.push("hardware");
+  if (o.hardware && (def.hwEncoder || def.hwApple)) parts.push("hardware");
   if (o.resolution) parts.push(RESOLUTIONS.find((r) => r.value === o.resolution)!.label);
   if (o.fps) parts.push(`${o.fps}fps`);
   return `${parts.join(" · ")} · .${def.ext}`;
@@ -253,16 +269,42 @@ export function isUpscale(o: RenderOutput, width: number, height: number): boole
   return !!o.resolution && o.resolution > Math.min(width, height);
 }
 
+/** The frame the CLIPS are rendered at, given the cut's. Twin of
+ *  worker/render_output.render_canvas: the cut's own frame, except when a
+ *  restore pass runs (postChain.RESTORE_OPS) and the delivery is LARGER — then
+ *  the delivery frame itself, so the restore enlarges to the size that ships
+ *  and the finished master is not resampled up. The restore's work grows with
+ *  the pixels it produces, so this is a real cost as well as the sharper
+ *  master; the render dialog says both. */
+export function renderCanvas(o: RenderOutput, width: number, height: number,
+                             restore: boolean): { w: number; h: number } {
+  if (!restore || !o.resolution) return { w: width, h: height };
+  if (o.resolution <= Math.min(width, height)) return { w: width, h: height };
+  return outputSize(o, width, height);
+}
+
 /** Warnings worth showing BEFORE a render that costs GPU minutes. Measured or
- *  structural only — no taste. */
-export function outputWarnings(o: RenderOutput, width: number, height: number): string[] {
+ *  structural only — no taste. `restore` is whether any clip runs a restore
+ *  pass, which changes what a delivery above the cut's size MEANS. */
+export function outputWarnings(o: RenderOutput, width: number, height: number,
+                               restore = false): string[] {
   const def = VIDEO_FORMAT[o.format];
   const out: string[] = [];
   const { w, h } = outputSize(o, width, height);
   if (isUpscale(o, width, height)) {
-    out.push(`This cut is ${width}x${height}. Delivering ${w}x${h} resamples the `
-           + `finished frame and adds no detail — the Upscale post pass is the `
-           + `one that restores it.`);
+    if (restore) {
+      // Arithmetic, not a measurement: the restore is linear in output pixels
+      // (CLAUDE.md's SeedVR2 scale table), so this is the factor its time grows.
+      const px = (w * h) / (width * height);
+      out.push(`A restore pass is on, so the clips are rendered at ${w}x${h} `
+             + `rather than the cut's ${width}x${height}: the restore does the `
+             + `enlarging and the finished frame is not resampled. It restores `
+             + `about ${px.toFixed(1)}x the pixels, and its time grows with them.`);
+    } else {
+      out.push(`This cut is ${width}x${height}. Delivering ${w}x${h} resamples the `
+             + `finished frame and adds no detail — the Upscale post pass is the `
+             + `one that restores it.`);
+    }
   }
   if (o.format === "prores") {
     const mbPerMin = Math.round((w * h) / (1920 * 1080) * 880);
@@ -272,9 +314,11 @@ export function outputWarnings(o: RenderOutput, width: number, height: number): 
     out.push("VP9 has no hardware path here, so this encode is several times "
            + "slower than H.264.");
   }
-  if (o.hardware && def.hwEncoder) {
-    out.push("NVENC is much faster and gives up some quality per bit. For a "
-           + "master, prefer software; for a review copy, this is the one to use.");
+  if (o.hardware && (def.hwEncoder || def.hwApple)) {
+    out.push("A hardware encoder is much faster and gives up some quality per bit. "
+           + "For a master, prefer software; for a review copy, this is the one to "
+           + "use. If it fails where the render runs, the render finishes in "
+           + "software and says so.");
   }
   return out;
 }

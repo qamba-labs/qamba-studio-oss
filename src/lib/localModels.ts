@@ -29,8 +29,8 @@ import { isByokId } from "./byokCatalog.ts";
 import type { EngineStatus } from "./desktop.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
 import {
-  FAMILIES, variantInstalled, variantFiles, variantMb,
-  type FamilyAddon, type ModelFamily, type ModelVariant,
+  FAMILIES, hostBlocker, variantInstalled, variantFiles, variantMb,
+  type FamilyAddon, type FitHost, type ModelFamily, type ModelVariant,
 } from "./engineCatalog.ts";
 import {
   localRecipe, NO_RECIPE, PARTIAL_RECIPE, RECIPES, samplingFor,
@@ -337,12 +337,35 @@ const GUIDE_FAMILY: Record<string, string> = {
 export const engineTree = (status: EngineStatus | null): boolean =>
   !!status && (status.installed || status.models_linked);
 
+/**
+ * A GGUF family whose files carry no `general.architecture` (stable-diffusion.cpp
+ * conversions) is identified by ComfyUI-GGUF from tensor names, by a template in
+ * its own `tools/convert.py`. Qwen Image 2.1's needs `qwen_image21`, which only
+ * leejet's fork has (COSTU-44) — and a LINKED ComfyUI keeps whatever loader its
+ * owner installed, city96's included, which fails inside ComfyUI with "Unknown
+ * model architecture!". `engine_status.gguf_archs` is the loader's own list; an
+ * empty one means nobody could read it, which is not a refusal.
+ */
+export const GGUF_ARCH_NEEDED: Record<string, string> = { qwen21: "qwen_image21" };
+
+export function ggufArchBlocker(famId: string, famName: string, v: { precision: string },
+                                archs: string[] | undefined): string | null {
+  const need = GGUF_ARCH_NEEDED[famId];
+  if (!need || v.precision !== "gguf" || !archs?.length || archs.includes(need)) return null;
+  return `this ComfyUI's GGUF loader cannot read ${famName}'s files (no ${need} template) `
+    + "— update the engine, or install leejet's ComfyUI-GGUF in your own ComfyUI";
+}
+
 export function localModelRows(
-  status: EngineStatus | null, registry?: LocalLoraMap,
+  status: EngineStatus | null, registry?: LocalLoraMap, host?: FitHost,
 ): ModelCatalogRow[] {
   if (!engineTree(status)) return [];
   const have = new Set(status!.files ?? []);
   const nodes = new Set(status!.nodes ?? []);
+  // An H3 adapter trained on the other AdaLN layout is converted on first use
+  // by `worker/lora_adaln.py` — which needs the full engine's Python (numpy
+  // ships with ComfyUI) and the H3 PDD pack's basis files.
+  const adalnConvertible = !!status!.installed && nodes.has("ComfyUI-MiniMax-H3-PDD-Acc");
   const rows: ModelCatalogRow[] = [];
   let sort = 0;
 
@@ -362,6 +385,15 @@ export function localModelRows(
       // installer adds it, but an engine installed before that step existed
       // has the files and not the node — which reads as "the model is broken".
       const ggufReady = v.precision !== "gguf" || nodes.has("ComfyUI-GGUF");
+      // A RUNG ALREADY ON THIS DISK CAN STILL BE ONE THIS GPU CANNOT RUN — an
+      // fp8 or int8 checkpoint on Apple silicon (`hostBlocker`). The
+      // recommender stopped PICKING those; this is the rung somebody fetched
+      // anyway, or before it did. Listed and disabled with the reason, the
+      // `ggufReady` treatment, because a row that vanishes reads as a failed
+      // download and one that stays pickable fails at its first step.
+      const why = hostBlocker(v, host)
+        ?? (ggufReady ? null : "needs the GGUF loader — reinstall the engine")
+        ?? ggufArchBlocker(fam.id, fam.name, v, status!.gguf_archs);
       // Resolved once: the steps the row advertises and the cfg the negative
       // gate reads have to be the SAME sampling, or the row can promise a
       // control its own step count contradicts.
@@ -429,11 +461,14 @@ export function localModelRows(
               label: a.name,
               hint: a.recipe ? `${a.blurb} (${a.recipe})` : a.blurb,
             })),
-            ...loraDefs(hub),
+            // the rung decides what an H3 adapter's AdaLN part does here — see
+            // `EngineVariant.adaln` and `loraProbe.rungVerdict`
+            ...loraDefs(hub, { familyId: fam.id, layout: v.adaln, canConvert: adalnConvertible,
+                               promptVerbatim: true }),
           ],
-          ...(ggufReady ? {} : { blocked: "needs the GGUF loader — reinstall the engine" }),
+          ...(why ? { blocked: why } : {}),
         },
-        enabled: ggufReady,
+        enabled: !why,
         sort: sort++,
       });
     }
@@ -486,7 +521,9 @@ const OFFER_SORT_BASE = 100;
  * ("No local engine installed yet") is the honest answer — seventeen download
  * offers over a machine with nothing to run them is not.
  */
-export function localOfferRows(status: EngineStatus | null): ModelCatalogRow[] {
+export function localOfferRows(
+  status: EngineStatus | null, host?: FitHost,
+): ModelCatalogRow[] {
   if (!engineTree(status)) return [];
   const have = new Set(status!.files ?? []);
   const rows: ModelCatalogRow[] = [];
@@ -501,7 +538,17 @@ export function localOfferRows(status: EngineStatus | null): ModelCatalogRow[] {
     // first is the full-precision checkpoint, and quoting it is how a model
     // somebody could have run at 4.7GB reads as 13GB and never gets fetched.
     // "from", because which rung you take is the engine window's question.
-    const gb = Math.min(...fam.variants.map((v) => variantMb(fam, v))) / 1024;
+    //
+    // AND THE CHEAPEST RUNG THIS GPU CAN RUN. On Apple silicon an fp8 or int8
+    // rung is not an option at any size (`hostBlocker`), so quoting one would
+    // advertise a download that cannot render here. Every family with a recipe
+    // has at least one rung a Mac can run today; should one ever have none,
+    // the row says why and offers no download — `rowBlocked` renders an offer
+    // with no `desktopFix` as a refusal rather than a button.
+    const runnable = fam.variants.filter((v) => !hostBlocker(v, host));
+    const cantRun = runnable.length ? null : hostBlocker(first, host);
+    const gb = Math.min(...(runnable.length ? runnable : fam.variants)
+      .map((v) => variantMb(fam, v))) / 1024;
     rows.push({
       id: localId(fam.id, first.id),
       family: GUIDE_FAMILY[fam.id] ?? fam.id,
@@ -533,14 +580,14 @@ export function localOfferRows(status: EngineStatus | null): ModelCatalogRow[] {
         // row that cannot be selected has no business claiming them.
         desktop: "offer",
         desktopFamily: fam.id,
-        desktopFix: "models",
+        ...(cantRun ? {} : { desktopFix: "models" }),
         // THE SHORT FORM, unlike `markFor`'s and `imageVerdict`'s. Those
         // appear on one row at a time; this one repeats on every family a
         // machine has not fetched — eight of them in an image menu — and at
         // ~41 characters a line the full sentence wrapped to two, which put
         // the ONE fact that differs between the rows at the end of the second
         // line. "Get" is the engine window's own button label.
-        desktopWhy: `get it in the engine window · from ${gb.toFixed(1)}GB`,
+        desktopWhy: cantRun ?? `get it in the engine window · from ${gb.toFixed(1)}GB`,
       },
       // FALSE IS LOAD-BEARING, not cosmetic: `rowBlocked` reaches its offer
       // branch through `!m.enabled`, and it is what sorts these under the rows

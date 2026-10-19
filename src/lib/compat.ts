@@ -384,7 +384,7 @@ export async function compatEnv(objectInfo?: Record<string, unknown> | null): Pr
 
 export const VERDICT_COLOR: Record<Verdict, string> = {
   ready: "#6fd08c", tight: "#e8a13a", wont_fit: "#e8734a",
-  downloads: "#e8a13a", nodes: "#e8734a", unknown: "#5e6678",
+  downloads: "#e8a13a", nodes: "#e8734a", unknown: "#7d869a",
 };
 
 export const VERDICT_LABEL: Record<Verdict, string> = {

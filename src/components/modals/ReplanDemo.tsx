@@ -41,7 +41,7 @@ export default function ReplanDemo() {
         <div style={{ flex: 1, padding: 24 }}>
           <div style={{ fontSize: 18, fontWeight: 600 }}>Here's the episode. Change anything.</div>
           <div className="mono" data-testid="replan-result"
-               style={{ fontSize: 11, color: "#5e6678", marginTop: 10 }}>
+               style={{ fontSize: 11, color: "#7d869a", marginTop: 10 }}>
             {last || "…"}
           </div>
           {!open && (

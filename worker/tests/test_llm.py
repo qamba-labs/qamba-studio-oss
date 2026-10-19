@@ -4,6 +4,21 @@ import pytest
 import llm
 
 
+def test_director_rules_follow_vendor_examples_and_preserve_bound(monkeypatch):
+    monkeypatch.setattr(llm, "_read_knowledge", lambda name: "Vendor example\n\n" + "x" * 33000)
+    out = llm.director_guide_block({"guide_head": "Current writing budget", "guide_docs": ["wan3_prompt_guide.md"]})
+    assert out.startswith(llm.GUIDE_DOCS_OPEN)
+    assert out.endswith(llm.GUIDE_DOCS_CLOSE + "\n\nCurrent writing budget")
+    assert llm.GUIDE_TRUNCATED in out
+    assert len(out) < llm.GUIDE_CAP + 250
+
+
+def test_director_guide_without_docs_keeps_current_rules(monkeypatch):
+    monkeypatch.setattr(llm, "_read_knowledge", lambda name: "")
+    assert llm.director_guide_block({"guide_head": "Current rules", "guide_docs": ["wan3_prompt_guide.md"]}) == "Current rules"
+    assert llm.director_guide_block({}) == ""
+
+
 # ------------------------------------------------------------- json_repair ---
 def test_repair_clean():
     assert llm.json_repair('{"a": 1}') == {"a": 1}

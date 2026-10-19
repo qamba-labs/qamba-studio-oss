@@ -170,6 +170,58 @@ pub struct DesktopRenderModel {
     /// map does not name is the substitution this codebase treats as a bug
     /// everywhere else. `None` means the declared rung.
     pub rung: Option<String>,
+    /// Why this machine's GPU cannot run the entry AT ALL, whatever is
+    /// downloaded — an fp8 or int8 checkpoint on Apple silicon, with no
+    /// runnable rung to fall to. `None` everywhere else.
+    ///
+    /// A DIFFERENT ANSWER FROM `missing`, and the pickers must not read one as
+    /// the other: "not downloaded" sends someone to fetch 32GB that will then
+    /// fail at the first sampling step. `ready` is false whenever this is set.
+    pub unrunnable: Option<String>,
+}
+
+/// The precisions an Apple silicon GPU cannot run in this engine — the twin of
+/// `engineCatalog.MPS_CANNOT_RUN` and `resolve.MPS_CANNOT_RUN`, pinned together
+/// by `desktopPlanner.test.ts`. The measurement lives beside the TypeScript.
+const MPS_CANNOT_RUN: [&str; 2] = ["fp8", "int8"];
+
+/// Is ComfyUI on this machine running on an Apple silicon GPU?
+///
+/// A COMPILE-TIME FACT, not a probe: an aarch64 macOS build only ever runs on
+/// Apple silicon, where ComfyUI's device is MPS — the same machines the
+/// frontend's `machineHost` calls `mps` (an Apple GPU vendor from
+/// `system_profiler`). Deliberately not `hardware::detect()`, which shells out
+/// to the GPU tooling and this is asked on the main thread every poll. The
+/// pipeline's Python is told the same answer (`QAMBA_HOST_MPS`, `plan_run`),
+/// so what the picker calls ready and what the render loads cannot disagree
+/// about the machine.
+pub fn host_mps() -> bool {
+    cfg!(all(target_os = "macos", target_arch = "aarch64"))
+}
+
+/// The generator's per-file precision table (`_precision`), or an empty map
+/// on a map written before it — which then blocks nothing.
+fn precision_table(v: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    v.pointer("/_precision").and_then(|t| t.as_object()).cloned().unwrap_or_default()
+}
+
+/// The first file this GPU cannot run, as (file, precision).
+fn mps_blocked<'a>(
+    files: impl IntoIterator<Item = &'a str>,
+    precision: &serde_json::Map<String, serde_json::Value>, mps: bool,
+) -> Option<(String, String)> {
+    if !mps { return None }
+    for f in files {
+        if let Some(p) = precision.get(f).and_then(|p| p.as_str()) {
+            if MPS_CANNOT_RUN.contains(&p) { return Some((f.to_string(), p.to_string())) }
+        }
+    }
+    None
+}
+
+/// The sentence the pickers show — `resolve.unrunnable_reason`'s twin.
+fn unrunnable_reason(file: &str, prec: &str) -> String {
+    format!("its weights are {prec} ({file}), which Apple silicon's GPU cannot run in this engine")
 }
 
 /// Point each entry at the precision rung this machine has, and say which.
@@ -182,8 +234,17 @@ pub struct DesktopRenderModel {
 /// changes between the two calls.
 ///
 /// Inert on a map without `_rungs`, which is every map but the generated one.
-fn apply_rungs(v: &mut serde_json::Value, present: &impl Fn(&str) -> bool) -> Vec<(String, String)> {
+///
+/// ON APPLE SILICON (`mps`) AN fp8 OR int8 RUNG IS SKIPPED WHEREVER IT SITS —
+/// a declared one on disk is passed over for the best runnable rung that is,
+/// and with none on disk the entry is pointed at the best runnable one anyway,
+/// so `missing` names a download that would render rather than the fp8 that
+/// never will. Same order, same rule, as `resolve.apply_rungs`.
+fn apply_rungs(
+    v: &mut serde_json::Value, present: &impl Fn(&str) -> bool, mps: bool,
+) -> Vec<(String, String)> {
     let mut chosen = Vec::new();
+    let precision = precision_table(v);
     let Some(tier) = v.pointer_mut("/desktop").and_then(|t| t.as_object_mut()) else {
         return chosen;
     };
@@ -201,7 +262,9 @@ fn apply_rungs(v: &mut serde_json::Value, present: &impl Fn(&str) -> bool) -> Ve
                     }
                 }
             }
-            if declared.iter().all(|f| present(f)) { continue }
+            let declared_bad = mps_blocked(declared.iter().map(|s| s.as_str()), &precision, mps);
+            if declared_bad.is_none() && declared.iter().all(|f| present(f)) { continue }
+            let mut pick: Option<(&str, &serde_json::Map<String, serde_json::Value>, bool)> = None;
             for a in alts {
                 let (Some(id), Some(swap)) = (
                     a.pointer("/id").and_then(|x| x.as_str()),
@@ -209,16 +272,23 @@ fn apply_rungs(v: &mut serde_json::Value, present: &impl Fn(&str) -> bool) -> Ve
                 ) else { continue };
                 // A file this rung does not rename it SHARES with the declared
                 // one — the generator drops identity mappings — so it has to be
-                // on disk too.
-                let ok = swap.values().filter_map(|x| x.as_str()).all(present)
-                    && declared.iter().all(|f| swap.contains_key(f) || present(f));
-                if !ok { continue }
+                // on disk too, and runnable.
+                let want: Vec<&str> = swap.values().filter_map(|x| x.as_str())
+                    .chain(declared.iter().filter(|f| !swap.contains_key(*f)).map(|s| s.as_str()))
+                    .collect();
+                if mps_blocked(want.iter().copied(), &precision, mps).is_some() { continue }
+                if want.iter().all(|f| present(f)) { pick = Some((id, swap, true)); break }
+                if declared_bad.is_some() && pick.is_none() { pick = Some((id, swap, false)) }
+            }
+            if let Some((id, swap, on_disk)) = pick {
                 let table: Vec<(String, String)> = swap.iter()
                     .filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string())))
                     .collect();
                 rename_files(entry, &table);
-                chosen.push((key.clone(), id.to_string()));
-                break;
+                // Only a rung that will actually LOAD is reported as the one
+                // this machine renders on; a redirect to a rung still to be
+                // downloaded is what `missing` is for.
+                if on_disk { chosen.push((key.clone(), id.to_string())) }
             }
         }
     }
@@ -254,9 +324,10 @@ pub fn desktop_render_models(app: AppHandle) -> Vec<DesktopRenderModel> {
     // shelf, so it asks every one this app writes to — the same allowance
     // `present` already makes between `diffusion_models` and `unet`.
     let anywhere = |f: &str| DIRS.iter().any(|d| present(&comfy, d, f));
+    let mps = host_mps();
     let chosen: std::collections::HashMap<String, String> =
-        apply_rungs(&mut v, &anywhere).into_iter().collect();
-    let mut out = render_models_from(&v, |dir, fname| present(&comfy, dir, fname));
+        apply_rungs(&mut v, &anywhere, mps).into_iter().collect();
+    let mut out = render_models_from(&v, |dir, fname| present(&comfy, dir, fname), mps);
     for m in &mut out { m.rung = chosen.get(&m.key).cloned() }
     out
 }
@@ -279,8 +350,9 @@ const DIRS: [&str; 8] = ["diffusion_models", "unet", "text_encoders", "vae",
 /// `AppHandle`, and the part worth pinning is which section a row is filed
 /// under.
 fn render_models_from(
-    v: &serde_json::Value, present: impl Fn(&str, &str) -> bool,
+    v: &serde_json::Value, present: impl Fn(&str, &str) -> bool, mps: bool,
 ) -> Vec<DesktopRenderModel> {
+    let precision = precision_table(v);
     let sections = [("video", "/desktop/models"), ("image", "/desktop/image_models")];
     let mut out = Vec::new();
     for (kind, ptr) in sections {
@@ -300,8 +372,15 @@ fn render_models_from(
                 .filter(|(dir, fname)| !present(dir, fname))
                 .map(|(_, f)| f.clone())
                 .collect();
+            // After `apply_rungs`, so an entry it could move onto a runnable
+            // rung is judged on that rung; and over `want`, which already
+            // includes what `from_model` inherits — `h3-image` loads
+            // `minimax-h3`'s int8 checkpoints however few files it names.
+            let unrunnable = mps_blocked(want.iter().map(|(_, f)| f.as_str()), &precision, mps)
+                .map(|(f, p)| unrunnable_reason(&f, &p));
             out.push(DesktopRenderModel {
                 key: key.clone(), kind: kind.to_string(), modes, rung: None,
+                unrunnable: unrunnable.clone(),
                 // NOTHING FOUND IS NOT NOTHING MISSING. An entry naming no
                 // weight file at all cannot be judged, and calling it ready
                 // is the check passing VACUOUSLY — which is exactly how
@@ -311,7 +390,7 @@ fn render_models_from(
                 // `gen_desktop_model_map.mjs` drops such an entry at the
                 // source now; this is the backstop, because the map ships
                 // with the build and a future entry could reintroduce it.
-                ready: !want.is_empty() && missing.is_empty(),
+                ready: !want.is_empty() && missing.is_empty() && unrunnable.is_none(),
                 missing,
             });
         }
@@ -438,20 +517,12 @@ fn collect_weights(v: &serde_json::Value, key: Option<&str>, out: &mut Vec<(Stri
 /// user picked, not every key on the machine. Reaching for a key nobody chose
 /// is the same silent spend `routeHere` refuses.
 ///
-/// `local_project` is the project this job belongs to WHEN IT LIVES ON THIS
-/// MACHINE. Its rows are a file the webview owns, so `SUPABASE_URL` is
-/// repointed at the loopback proxy and `sb.py` — unchanged — talks to the app
-/// instead of Supabase. Its media folder comes with it — derived here from
-/// `localstore`, so the path shape has one owner — and `QAMBA_MEDIA_ROOT`
-/// turns every `media.b2_put`/`b2_get` into a file operation under it. Absent
-/// is a cloud project, which reaches Supabase and B2 exactly as the pod does.
-///
-/// `api_base` and `cdn_base` are where media goes and comes from. A CLOUD
-/// project rendered here has no B2 app key — there must never be one on a
-/// laptop, it is a write credential for every account's media — so `media.py`
-/// presigns through the studio's own `/api/upload-url` with the session,
-/// exactly as the browser does, and reads through the same CDN `mediaUrl()`
-/// uses. A LOCAL project needs neither: its media is a folder.
+/// `local_project` is the project this job belongs to. Its rows are a file
+/// the webview owns, so `SUPABASE_URL` is repointed at the loopback proxy and
+/// `sb.py` — unchanged — talks to the app. Its media folder comes with it —
+/// derived here from `localstore`, so the path shape has one owner — and
+/// `QAMBA_MEDIA_ROOT` turns every `media.b2_put`/`b2_get` into a file
+/// operation under it.
 ///
 /// THE CHILD IS WAITED ON A BLOCKING THREAD, and that is not a detail. For a
 /// local project this process must keep answering the proxy WHILE the child
@@ -469,6 +540,8 @@ pub async fn plan_run(
     job: String,
     providers: Vec<String>,
     ollama_url: Option<String>,
+    ollama_model: Option<String>,
+    ollama_num_ctx: Option<u32>,
     local_project: String,
 ) -> Result<PlanOutcome, String> {
     // Asked ONCE, here, rather than per env var: it is a 4s-timeout HTTP call
@@ -520,6 +593,12 @@ pub async fn plan_run(
         // into our (possibly empty) tree feeds the render nothing.
         env.insert("COMFY_ROOT".into(),
                    crate::engine::comfy_home(&app).to_string_lossy().into_owned());
+        // WHICH RUNGS THIS GPU CAN RUN. `resolve.apply_rungs` skips fp8 and
+        // int8 on Apple silicon — but only when told, so the answer it acts on
+        // is this one, the same `host_mps()` `desktop_render_models` judged
+        // readiness with. Always written, "0" included: an inherited value
+        // from a developer's shell must not decide what a render loads.
+        env.insert("QAMBA_HOST_MPS".into(), if host_mps() { "1" } else { "0" }.into());
     }
     // THE CHILD'S PATH, and this is a repair rather than an addition. A
     // macOS app launched from Finder inherits the launchd PATH — measured
@@ -554,6 +633,15 @@ pub async fn plan_run(
     env.insert("SUPABASE_SERVICE_KEY".into(), String::new());
     if let Some(u) = ollama_url.filter(|u| !u.is_empty()) {
         env.insert("OLLAMA_URL".into(), u);
+    }
+    // The model this machine actually has, and the window it runs at (LLM-3).
+    // Unset, the Python asks for the POD's 27B — absent on most desktops, a
+    // plan that dies on "model not found" — and a 64K window no laptop holds.
+    if let Some(m) = ollama_model.filter(|m| !m.is_empty()) {
+        env.insert("OLLAMA_MODEL".into(), m);
+    }
+    if let Some(n) = ollama_num_ctx.filter(|n| *n > 0) {
+        env.insert("OLLAMA_NUM_CTX".into(), n.to_string());
     }
     for (provider, var) in PLANNER_KEYS {
         if providers.iter().any(|p| p == provider) {
@@ -655,7 +743,7 @@ mod tests {
         // the alternate would silently downgrade a correctly-provisioned
         // machine to whatever else it happens to have lying about.
         let mut v = rung_map();
-        let got = apply_rungs(&mut v, &on(&["declared-fp8.safetensors", "rung-Q4.gguf"]));
+        let got = apply_rungs(&mut v, &on(&["declared-fp8.safetensors", "rung-Q4.gguf"]), false);
         assert!(got.is_empty(), "declared rung present, so nothing to swap");
         assert_eq!(v.pointer("/desktop/image_models/klein/unet").unwrap(),
                    "declared-fp8.safetensors");
@@ -666,7 +754,7 @@ mod tests {
         // Q5 comes first in the table (quality order), so with only Q4 on disk
         // it must skip Q5 rather than stopping at the first entry.
         let mut v = rung_map();
-        let got = apply_rungs(&mut v, &on(&["rung-Q4.gguf"]));
+        let got = apply_rungs(&mut v, &on(&["rung-Q4.gguf"]), false);
         assert_eq!(got, vec![("klein".to_string(), "q4".to_string())]);
         assert_eq!(v.pointer("/desktop/image_models/klein/unet").unwrap(), "rung-Q4.gguf");
     }
@@ -676,7 +764,7 @@ mod tests {
         // …so `render_models_from` reports the DECLARED file as missing, which
         // is the name the engine window can actually be pointed at.
         let mut v = rung_map();
-        assert!(apply_rungs(&mut v, &on(&[])).is_empty());
+        assert!(apply_rungs(&mut v, &on(&[]), false).is_empty());
         assert_eq!(v.pointer("/desktop/image_models/klein/unet").unwrap(),
                    "declared-fp8.safetensors");
     }
@@ -687,9 +775,9 @@ mod tests {
         // would count every rung of every ladder as a REQUIRED file and no
         // entry would ever be ready again.
         let mut v = rung_map();
-        apply_rungs(&mut v, &on(&["rung-Q4.gguf"]));
+        apply_rungs(&mut v, &on(&["rung-Q4.gguf"]), false);
         assert!(v.pointer("/desktop/image_models/klein/_rungs").is_none());
-        let rows = render_models_from(&v, |_, f| f == "rung-Q4.gguf" || f == "shared-te.safetensors");
+        let rows = render_models_from(&v, |_, f| f == "rung-Q4.gguf" || f == "shared-te.safetensors", false);
         assert!(rows[0].ready, "missing: {:?}", rows[0].missing);
     }
 
@@ -723,16 +811,145 @@ mod tests {
         // The Q4 checkpoint is here and the encoder it SHARES with the declared
         // rung is not — so Q4 is refused rather than half-applied.
         let mut v = map();
-        assert!(apply_rungs(&mut v, &on(&["h3-Q4.gguf"])).is_empty());
+        assert!(apply_rungs(&mut v, &on(&["h3-Q4.gguf"]), false).is_empty());
         assert_eq!(v.pointer("/desktop/models/h3/ckpt").unwrap(), "int8-fl2va.safetensors");
 
         // With the shared encoder present it is taken, and the encoder is left
         // exactly as it was.
         let mut v = map();
-        assert_eq!(apply_rungs(&mut v, &on(&["h3-Q4.gguf", "nvfp4-te.safetensors"])),
+        assert_eq!(apply_rungs(&mut v, &on(&["h3-Q4.gguf", "nvfp4-te.safetensors"]), false),
                    vec![("h3".to_string(), "q4".to_string())]);
         assert_eq!(v.pointer("/desktop/models/h3/ckpt").unwrap(), "h3-Q4.gguf");
         assert_eq!(v.pointer("/desktop/models/h3/te").unwrap(), "nvfp4-te.safetensors");
+    }
+
+    /// `rung_map` with the generator's precision table beside it, plus a
+    /// 16-bit rung, an entry with NO runnable rung, and one that inherits it.
+    fn mps_map() -> serde_json::Value {
+        serde_json::from_str(r#"{
+          "_precision": {
+            "declared-fp8.safetensors": "fp8", "rung-bf16.safetensors": "fp16",
+            "rung-Q4.gguf": "gguf", "only-int8.safetensors": "int8"
+          },
+          "desktop": {
+            "image_models": {
+              "klein": {
+                "unet": "declared-fp8.safetensors",
+                "text_encoder": "shared-te-fp8.safetensors",
+                "_rungs": [
+                  {"id": "bf16", "swap": {"declared-fp8.safetensors": "rung-bf16.safetensors"}},
+                  {"id": "q4", "swap": {"declared-fp8.safetensors": "rung-Q4.gguf"}}
+                ]
+              },
+              "h3-still": {"from_model": "h3", "image_vae": "vae.safetensors"}
+            },
+            "models": {
+              "h3": {"modes": {"t2v": {"checkpoint": "only-int8.safetensors"}}}
+            }
+          }
+        }"#).unwrap()
+    }
+
+    #[test]
+    fn on_apple_silicon_a_declared_fp8_on_disk_is_passed_over_for_a_runnable_rung() {
+        // The Mac downloaded the fp8 before the recommender stopped picking it,
+        // AND a Q4. Declared-wins would render the fp8 and fail at step one.
+        let mut v = mps_map();
+        let got = apply_rungs(&mut v, &on(&["declared-fp8.safetensors", "rung-Q4.gguf"]), true);
+        assert_eq!(got, vec![("klein".to_string(), "q4".to_string())]);
+        assert_eq!(v.pointer("/desktop/image_models/klein/unet").unwrap(), "rung-Q4.gguf");
+        // …and a discrete card with the same disk keeps the declared rung.
+        let mut v = mps_map();
+        assert!(apply_rungs(&mut v, &on(&["declared-fp8.safetensors", "rung-Q4.gguf"]), false)
+            .is_empty());
+    }
+
+    #[test]
+    fn on_apple_silicon_nothing_on_disk_points_missing_at_a_runnable_rung() {
+        // "Download the fp8" is the wrong advice on a Mac; the best runnable
+        // rung is the right one, and it is NOT reported as the rung this
+        // machine renders on, because it is not on disk.
+        let mut v = mps_map();
+        assert!(apply_rungs(&mut v, &on(&[]), true).is_empty());
+        assert_eq!(v.pointer("/desktop/image_models/klein/unet").unwrap(),
+                   "rung-bf16.safetensors");
+        let rows = render_models_from(&v, |_, _| false, true);
+        let klein = rows.iter().find(|r| r.key == "klein").unwrap();
+        assert!(klein.unrunnable.is_none(), "a runnable rung exists");
+        assert!(klein.missing.contains(&"rung-bf16.safetensors".to_string()));
+        assert!(!klein.missing.contains(&"declared-fp8.safetensors".to_string()));
+    }
+
+    #[test]
+    fn a_text_encoder_never_makes_an_entry_unrunnable() {
+        // The fp8 encoder beside a GGUF rung runs on the CPU, where fp8 works;
+        // the table carries main checkpoints only, so it cannot block.
+        let mut v = mps_map();
+        apply_rungs(&mut v, &on(&["rung-Q4.gguf", "shared-te-fp8.safetensors"]), true);
+        let rows = render_models_from(&v, |_, _| true, true);
+        let klein = rows.iter().find(|r| r.key == "klein").unwrap();
+        assert!(klein.ready && klein.unrunnable.is_none());
+    }
+
+    #[test]
+    fn an_entry_with_no_runnable_rung_is_unrunnable_not_missing_and_its_children_too() {
+        // Every file on disk and still not ready: that is the whole difference
+        // between this and `missing`. And `from_model` inherits it — the still
+        // renders on H3's int8 checkpoint however few files it names itself.
+        let mut v = mps_map();
+        apply_rungs(&mut v, &on(&[]), true);
+        let rows = render_models_from(&v, |_, _| true, true);
+        for key in ["h3", "h3-still"] {
+            let r = rows.iter().find(|r| r.key == key).unwrap();
+            assert!(!r.ready, "{key} cannot be ready on an Apple GPU");
+            assert!(r.missing.is_empty(), "{key}: nothing is MISSING");
+            let why = r.unrunnable.as_deref().unwrap_or("");
+            assert!(why.contains("int8") && why.contains("Apple silicon"), "{key}: {why}");
+        }
+        // The same disk on a discrete card: ready, and nothing said.
+        let rows = render_models_from(&mps_map(), |_, _| true, false);
+        assert!(rows.iter().all(|r| r.unrunnable.is_none()));
+    }
+
+    #[test]
+    fn a_map_without_the_precision_table_blocks_nothing() {
+        // A build's map predating the table must not start refusing — it has
+        // no way to know, and "unknown" is not "unrunnable".
+        let mut v = rung_map();
+        let got = apply_rungs(&mut v, &on(&["declared-fp8.safetensors"]), true);
+        assert!(got.is_empty());
+        let rows = render_models_from(&v, |_, _| true, true);
+        assert!(rows[0].ready && rows[0].unrunnable.is_none());
+    }
+
+    #[test]
+    fn host_mps_is_this_build_s_own_target() {
+        assert_eq!(host_mps(), cfg!(all(target_os = "macos", target_arch = "aarch64")));
+    }
+
+    #[test]
+    fn the_shipped_map_carries_a_precision_for_every_declared_main_checkpoint() {
+        // The generated file, not a fixture: an fp8 checkpoint the table does
+        // not name is one this build would call ready on a Mac.
+        let text = std::fs::read_to_string(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../infra/model_map.desktop.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let t = precision_table(&v);
+        assert_eq!(t.get("krea2_turbo_fp8_scaled.safetensors").and_then(|x| x.as_str()), Some("fp8"));
+        assert_eq!(t.get("minimax_h3_fl2va_pruned_int8_convrot.safetensors")
+                     .and_then(|x| x.as_str()), Some("int8"));
+        // On a Mac with EVERY file present, H3's int8 entry and LTX 2.5 are
+        // unrunnable, the GGUF H3 entries are not, and Klein 4B lands on a rung.
+        let mut v2 = v.clone();
+        apply_rungs(&mut v2, &|_: &str| true, true);
+        let rows = render_models_from(&v2, |_, _| true, true);
+        let by = |k: &str| rows.iter().find(|r| r.key == k).unwrap();
+        assert!(by("minimax-h3").unrunnable.is_some());
+        assert!(by("ltx-25").unrunnable.is_some());
+        assert!(by("h3-image").unrunnable.is_some(), "inherits minimax-h3");
+        assert!(by("minimax-h3-q4").unrunnable.is_none() && by("minimax-h3-q4").ready);
+        assert!(by("flux2-klein-4b").ready, "moved off the fp8 onto a runnable rung");
+        assert!(by("krea2").unrunnable.is_some(), "Krea 2's pipeline entry has no GGUF rung");
     }
 
     #[test]
@@ -741,7 +958,7 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(
             r#"{"desktop": {"models": {"h3": {"unet": "a.safetensors"}}}}"#).unwrap();
         let before = v.clone();
-        assert!(apply_rungs(&mut v, &on(&[])).is_empty());
+        assert!(apply_rungs(&mut v, &on(&[]), false).is_empty());
         assert_eq!(v, before);
     }
 
@@ -762,7 +979,7 @@ mod tests {
           }
         }}"#).unwrap();
         let have = ["a.safetensors", "b.safetensors"];
-        let got = render_models_from(&v, |_d, f| have.contains(&f));
+        let got = render_models_from(&v, |_d, f| have.contains(&f), false);
 
         let find = |kind: &str, key: &str| got.iter()
             .find(|m| m.kind == kind && m.key == key)
@@ -792,7 +1009,7 @@ mod tests {
                              "model_path": "/data/models/sensenova/U1.5-8B"}
           }
         }}"#).unwrap();
-        let got = render_models_from(&v, |_d, _f| true);   // everything present
+        let got = render_models_from(&v, |_d, _f| true, false);   // everything present
         assert_eq!(got.len(), 1);
         assert!(!got[0].ready, "an unjudgeable entry must not read as ready");
         assert!(got[0].missing.is_empty(), "there is nothing to name as missing");
@@ -815,14 +1032,14 @@ mod tests {
           }
         }}"#).unwrap();
         let have = ["t1_image_vae.safetensors"];   // the decoder only
-        let got = render_models_from(&v, |_d, f| have.contains(&f));
+        let got = render_models_from(&v, |_d, f| have.contains(&f), false);
         let h3img = got.iter().find(|m| m.key == "h3-image").unwrap();
         assert!(!h3img.ready);
         assert!(h3img.missing.contains(&"ref2va.safetensors".to_string()));
         assert!(h3img.missing.contains(&"h3_vae.safetensors".to_string()));
         // And with the parent's files down too, it is ready.
         let all = ["t1_image_vae.safetensors", "ref2va.safetensors", "h3_vae.safetensors"];
-        let got = render_models_from(&v, |_d, f| all.contains(&f));
+        let got = render_models_from(&v, |_d, f| all.contains(&f), false);
         assert!(got.iter().find(|m| m.key == "h3-image").unwrap().ready);
     }
 
@@ -834,7 +1051,7 @@ mod tests {
             "b": {"from_model": "a", "vae": "b.safetensors"}
           }
         }}"#).unwrap();
-        let got = render_models_from(&v, |_d, _f| false);
+        let got = render_models_from(&v, |_d, _f| false, false);
         assert_eq!(got.len(), 2);
         assert!(got.iter().all(|m| !m.ready));
     }
@@ -846,7 +1063,7 @@ mod tests {
         // all for the OTHER section would take block rendering with it.
         let v: serde_json::Value = serde_json::from_str(
             r#"{"desktop": {"models": {"h3": {}}}}"#).unwrap();
-        let got = render_models_from(&v, |_d, _f| true);
+        let got = render_models_from(&v, |_d, _f| true, false);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].kind, "video");
     }

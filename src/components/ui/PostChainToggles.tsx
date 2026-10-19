@@ -15,10 +15,11 @@
 // it is unavailable, which is the standing rule here (nothing is hidden; a fix
 // the user can perform is a button).
 import React from "react";
-import { Film, Layers, Palette, RefreshCw, ScanFace, Sparkles, Wand2 } from "lucide-react";
+import { Aperture, Film, Layers, Palette, RefreshCw, ScanFace, Sparkles, Wand2 } from "lucide-react";
 import { offeredOps, toggleOp, type PostChain, type PostOpId } from "../../lib/postChain";
 
 export const POST_ICON: Record<PostOpId, React.ReactNode> = {
+  lms: <Aperture size={13} />,
   upscale: <Layers size={13} />,
   ltx_refine: <Wand2 size={13} />,
   interpolate: <RefreshCw size={13} />,
@@ -45,7 +46,7 @@ export default function PostChainToggles({ chain, onChange, readOnly = false, di
         const on = chain[op.id] === true;
         return (
           <div key={op.id} className="ws-toggrow">
-            <span style={{ color: on ? "#8fc2ff" : "#5e6678", display: "grid", placeItems: "center" }}>
+            <span style={{ color: on ? "#8fc2ff" : "#7d869a", display: "grid", placeItems: "center" }}>
               {POST_ICON[op.id]}
             </span>
             <span style={{ flex: 1, minWidth: 0 }}>
@@ -54,7 +55,7 @@ export default function PostChainToggles({ chain, onChange, readOnly = false, di
               </span>
               {(op.retired || (op.unavailable && on)) && (
                 <span className="mono" style={{
-                  display: "block", fontSize: 9.5, color: "#e0a23c", marginTop: 2,
+                  display: "block", fontSize: 10.5, color: "#e0a23c", marginTop: 2,
                 }}>
                   {op.retired ?? op.unavailable}
                 </span>

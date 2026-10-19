@@ -11,7 +11,10 @@
 // engine modal, the queue) and each mounting its own poller would mean three
 // `engine_status` walks a tick.
 import { useEffect, useMemo, useState } from "react";
-import { engineStatus, isDesktop, type EngineStatus } from "../lib/desktop";
+import { engineStatus, invokeStrict, isDesktop, machineHost, type EngineStatus } from "../lib/desktop";
+import type { FitHost } from "../lib/engineCatalog";
+import { hardwareOnce } from "./useHardware";
+import { liveReconcileDeps, reconcileLocalLoras } from "../lib/loraReconcile";
 import { pingComfy, DEFAULT_COMFY, type ComfyStatus } from "../lib/comfyLocal";
 import { engineTree, localBlocked, localModelRows, localOfferRows } from "../lib/localModels";
 import { desktopRenderModels, plannerInstalled,
@@ -34,9 +37,16 @@ interface Shared {
    *  a machine that took "Utilities only", or linked its own ComfyUI, has one
    *  and not the other. */
   planner: boolean;
+  /** What kind of GPU this is, off the SAME profile the recommender reads
+   *  (`machineHost`) — so an fp8 or int8 rung on an Apple silicon Mac is listed
+   *  as unrunnable rather than offered. Asked once per page (`hardwareOnce`);
+   *  null until it lands, which blocks nothing. */
+  host: FitHost | null;
   at: number;
 }
-let shared: Shared = { status: null, comfy: null, render: null, planner: false, at: 0 };
+let shared: Shared = {
+  status: null, comfy: null, render: null, planner: false, host: null, at: 0,
+};
 const subs = new Set<(s: Shared) => void>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let pinged = 0;
@@ -48,8 +58,20 @@ function publish(next: Partial<Shared>) {
 
 async function refresh(force = false) {
   if (!isDesktop()) return;
-  const s = await engineStatus().catch(() => null);
-  publish({ status: s });
+  // TOGETHER, so the first rows the composer sees are already judged against
+  // this machine: an fp8 rung published enabled and disabled a moment later
+  // reads as a flicker, and gets clicked. `hardwareOnce` is instant after the
+  // first call.
+  const [s, hw] = await Promise.all([
+    engineStatus().catch(() => null),
+    shared.host ? Promise.resolve(null) : hardwareOnce(),
+  ]);
+  publish(shared.host || !hw ? { status: s } : { status: s, host: machineHost(hw) });
+  // Hub LoRAs whose bytes have landed since the last poll get their header
+  // read (compatibility) and a `.zip` pack its adapters unpacked — see
+  // `loraReconcile`. Not awaited: a header read must not delay the poll, and a
+  // pass already running makes this one a no-op.
+  if (s) void reconcileLocalLoras(s, liveReconcileDeps(invokeStrict)).catch(() => {});
   // Both are Rust calls over data this poll already went to disk for — the
   // map is one file read and a stat per weight, the planner check two
   // `exists`. Kept on this timer rather than in their own so a picker asking
@@ -122,8 +144,10 @@ export function useLocalEngine(): LocalEngine {
   // it stands, so anything that runs has to be in front of anything that would
   // have to be fetched. The ones that DO sort get the same answer from
   // `enabled` and `sort`.
-  const rows = useMemo(
-    () => [...localModelRows(s.status), ...localOfferRows(s.status)], [s.status]);
+  const rows = useMemo(() => {
+    const host = s.host ?? undefined;
+    return [...localModelRows(s.status, undefined, host), ...localOfferRows(s.status, host)];
+  }, [s.status, s.host]);
   const blocked = useMemo(() => localBlocked(s.status), [s.status]);
   // Memoised for `rows`' reason: a consumer that useMemos on this list would
   // otherwise recompute on every render of every surface that asks.

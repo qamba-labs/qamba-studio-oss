@@ -138,6 +138,16 @@ test("the flip and transform preview is unchanged when there is no crop", () => 
   assert.equal(opsTransform([]), "");
 });
 
+test("a rotation is previewed, clockwise like the render", () => {
+  // It was rendered and never shown, so a turned clip sat upright on the stage
+  // (research/maestro2/editor-llm-lora-perf.md ED-3).
+  const box = { w: 800, h: 450 }, src = { w: 1280, h: 720 };
+  assert.deepEqual(layerStyle(ops({ op: "transform", scale: 0.5, rotate: 12 } as ClipOp), src, box),
+                   { transform: "translate(0px, 0px) scale(0.5) rotate(12deg)" });
+  // no angle, no rotate() — every existing transform keeps its exact string
+  assert.equal(opsTransform(ops({ op: "transform", scale: 1.2 } as ClipOp)), "translate(0px, 0px) scale(1.2)");
+});
+
 test("an unmeasured stage previews uncropped rather than dividing by it", () => {
   // The box arrives from a ResizeObserver, so the first paint has none.
   const s = layerStyle(ops(crop(0, 0, 100, 100)), { w: 1280, h: 704 }, { w: 0, h: 0 });
@@ -158,4 +168,61 @@ test("a malformed crop op is ignored, not rendered as NaN", () => {
   assert.equal(cropOf(ops({ op: "crop", x: 0, y: 0, w: "wide", h: 10 } as unknown as ClipOp)), null);
   assert.equal(cropOf(null as unknown as Clip["ops"]), null);
   assert.deepEqual(cropOf(ops(crop(1, 2, 3, 4))), { x: 1, y: 2, w: 3, h: 4 });
+});
+
+/** Apply a CSS transform list of translate()/scale() to a point given
+ *  relative to the transform-origin — right to left, as CSS does. */
+function applyCss(t: string, p: { x: number; y: number }) {
+  const fns = [...t.matchAll(/(translate|scale|scaleX|scaleY)\(([^)]*)\)/g)].reverse();
+  let { x, y } = p;
+  for (const [, fn, args] of fns) {
+    const [a, b] = args.split(",").map((v) => parseFloat(v));
+    if (fn === "translate") { x += a; y += b; }
+    else if (fn === "scale") { x *= a; y *= b ?? a; }
+    else if (fn === "scaleX") x *= a;
+    else if (fn === "scaleY") y *= a;
+  }
+  return { x, y };
+}
+
+test("a flip is applied to the picture before the move, as the render mirrors first", () => {
+  // Stored flip-then-transform used to preview the flip AFTER the move, which
+  // mirrored the offset (and would have mirrored a rotation) the render does
+  // not. Order in the stored list must not matter: the flip goes last.
+  const a = opsTransform(ops({ op: "flip", dir: "h" }, { op: "transform", tx: 40, rotate: 10 } as ClipOp));
+  const b = opsTransform(ops({ op: "transform", tx: 40, rotate: 10 } as ClipOp, { op: "flip", dir: "h" }));
+  assert.equal(a, b);
+  assert.equal(a, "translate(40px, 0px) scale(1) rotate(10deg) scaleX(-1)");
+  // the layer's centre moves RIGHT by the offset, flipped or not
+  const noRot = opsTransform(ops({ op: "flip", dir: "h" }, { op: "transform", tx: 40 } as ClipOp));
+  assert.deepEqual(applyCss(noRot, { x: 0, y: 0 }), { x: 40, y: 0 });
+});
+
+test("an offset is stored in timeline pixels and drawn in stage pixels", () => {
+  // A 1280x720 cut on a 640x360 stage: 100 timeline px is 50 css px.
+  const s = layerStyle(ops({ op: "transform", tx: 100, ty: -40 } as ClipOp),
+    { w: 1280, h: 720 }, { w: 640, h: 360 }, { w: 1280, h: 720 });
+  assert.equal(s.transform, "translate(50px, -20px) scale(1)");
+  // no frame: raw pixels, as before
+  assert.equal(layerStyle(ops({ op: "transform", tx: 100 } as ClipOp), { w: 1280, h: 720 },
+    { w: 640, h: 360 }).transform, "translate(100px, 0px) scale(1)");
+});
+
+test("a cropped, scaled, moved layer keeps its window centred on the move", () => {
+  // The render crops, fits the window centred, then scales and moves the
+  // fitted window about its own centre. The window centre must therefore
+  // land exactly on the stage centre plus the (converted) offset, whatever
+  // the scale — it used to drift by (s - 1) times the crop's offset.
+  const src = { w: 1280, h: 720 }, box = { w: 640, h: 360 }, frame = { w: 1280, h: 720 };
+  for (const s of [0.5, 1, 1.7]) {
+    const st = layerStyle(ops(crop(0, 0, 400, 300), { op: "transform", scale: s, tx: 60 } as ClipOp),
+      src, box, frame);
+    const ins = /inset\(([-\d.]+)px ([-\d.]+)px ([-\d.]+)px ([-\d.]+)px\)/.exec(st.clipPath!)!;
+    const [top, right, bottom, left] = ins.slice(1, 5).map(Number);
+    const cx = (left + (box.w - right)) / 2 - box.w / 2;
+    const cy = (top + (box.h - bottom)) / 2 - box.h / 2;
+    const at = applyCss(st.transform!, { x: cx, y: cy });
+    near(at.x, 30, `scale ${s}: window centre x`, 0.05);
+    near(at.y, 0, `scale ${s}: window centre y`, 0.05);
+  }
 });

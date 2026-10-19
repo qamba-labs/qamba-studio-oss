@@ -62,6 +62,15 @@ export const PY_KINDS: ReadonlySet<string> = new Set([
   // A block's per-shot panels laid into one numbered board — PIL over
   // pictures already drawn, no engine.
   "sheet_compose",
+  // The storyboard as a timed, voiced, captioned preview — panels, the
+  // dialogue spine and ffmpeg. No ComfyUI, so it runs with the pod stopped,
+  // which is the point: watch the episode before a GPU minute is spent.
+  "animatic_render",
+  // The episode's cue sheet (derive / render / place / check). Here so a
+  // project on this computer can score itself, and the only way a LOCAL-ONLY
+  // backend (YuE2 — CC BY-NC weights the user downloads) is reached: the
+  // worker allows it on the desktop tier and refuses it on the pod.
+  "cue_sheet",
   // The ones that drive ComfyUI. Possible at all because the desktop has a
   // MODEL MAP of its own now (`infra/model_map.desktop.json`, generated from
   // the pod's and pruned to what the engine window can download), so the same
@@ -102,7 +111,7 @@ export const RENDER_KINDS: ReadonlySet<string> = new Set([
 export const FFMPEG_KINDS: ReadonlySet<string> = new Set([
   "asset_ingest", "audio_slice", "assemble_take", "assemble_cut",
   "patch_splice", "clip_render", "tl_render", "frame_extract",
-  "block_from_clip", "tts",
+  "block_from_clip", "tts", "animatic_render", "cue_sheet",
   // A render needs it too: every take is trimmed of its warmup frames and
   // muxed before it is published. `v2a_gen` muxes its new track onto the
   // take with `-c:v copy`, which is the whole reason the picture survives.
@@ -148,6 +157,10 @@ export function speechNeedOf(job: {
   // when the service is answering — so "unset" here means "whatever the child
   // decides", and ensuring is the cautious direction.
   if (job.kind === "llm_task" && p.dialogue_provider !== "elevenlabs") return "ensure";
+  // An ANIMATIC records the storyboard's dialogue spine — every line, in each
+  // character's cast voice — so a local engine a character is cast on has to
+  // be answering, or the preview renders silent.
+  if (job.kind === "animatic_render") return "ensure";
   return null;
 }
 
@@ -473,6 +486,13 @@ export interface DesktopRenderModel {
    *  machine" while loading weights the map does not name is the silent
    *  substitution this codebase treats as a bug everywhere else. */
   rung?: string | null;
+  /** Why this machine's GPU cannot run the entry AT ALL, whatever is
+   *  downloaded — an fp8 or int8 checkpoint on Apple silicon with no runnable
+   *  rung to fall to (`planner.rs::render_models_from`). `ready` is false
+   *  whenever it is set, and it is NOT the same answer as `missing`: "not
+   *  downloaded" would send someone to fetch gigabytes that then fail at the
+   *  first sampling step. Absent on a build older than the field. */
+  unrunnable?: string | null;
 }
 
 /**
@@ -536,6 +556,9 @@ export async function renderableHere(
         : `this build's model map carries no ${kind} models`,
     };
   }
+  if (m.unrunnable) {
+    return { model: null, why: `${modelKey} cannot render on this machine — ${m.unrunnable}` };
+  }
   if (!m.ready) {
     // Nothing to name means the weight scan could see none of its files — a
     // model whose weights live outside ComfyUI's tree. "Not downloaded" would
@@ -568,14 +591,33 @@ export async function renderableHere(
  * on the Rust side, so the SAME handlers write where the browser can already
  * read.
  */
+/** The director model this machine has installed, and the window it runs at,
+ *  for a planning child whose chain may end at the local model — or null.
+ *  Lazily imported like `auth` above, and a daemon that cannot be asked is a
+ *  null rather than a failed job: the child then keeps its own defaults. */
+async function localPlannerModel(): Promise<{ model: string; numCtx: number } | null> {
+  try {
+    const { installedDirectorModel, numCtxFor, ollamaStatus } = await import("./ollamaLocal.ts");
+    const model = installedDirectorModel(await ollamaStatus());
+    return model ? { model, numCtx: numCtxFor(model) } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function runJobHere(
   job: Job, providers: string[], localProject: string,
 ): Promise<PlanOutcome> {
+  // Which local model a planning job may fall to, and its window (LLM-3).
+  // Asked only for an LLM job: it is a round trip to the daemon.
+  const local = job.kind === "llm_task" ? await localPlannerModel() : null;
   return await invokeStrict<PlanOutcome>("plan_run", {
     job: JSON.stringify(job),
     providers,
     // The planner's local backend talks to the same Ollama the director does.
     ollamaUrl: "http://127.0.0.1:11434",
+    ollamaModel: local?.model ?? null,
+    ollamaNumCtx: local?.numCtx ?? null,
     // THE PROJECT IS ALWAYS NAMED. Its rows are served to the child over
     // loopback by `dbproxy` and its media folder is derived on the Rust side,
     // so the SAME handlers the pipeline has always used write where the

@@ -14,6 +14,10 @@
 // the local engine (comfyLocal.ts): a browser tab talking to ComfyUI would
 // break invariant #1, so that module refuses rather than degrades.
 
+// A TYPE, and only a type: erased at build time, so the bridge still imports
+// nothing at runtime and the catalogue still imports nothing from here.
+import type { FitHost } from "./engineCatalog.ts";
+
 interface TauriHttpResponse {
   ok: boolean;
   status: number;
@@ -282,6 +286,18 @@ export interface EngineStatus {
    *  from absent because the fix is "reinstall the engine", not "download it".
    *  Absent on a build older than the field. */
   nodes_broken?: string[];
+  /** Packs of OUR engine at a revision other than the one this build pins
+   *  (infra/comfy_lock.json). Re-running the install refreshes them. Empty on a
+   *  linked ComfyUI, whose packs are the user's. Absent on older builds. */
+  nodes_stale?: string[];
+  /** The architectures the installed ComfyUI-GGUF recognises by tensor keys —
+   *  what a GGUF declaring no `general.architecture` (a stable-diffusion.cpp
+   *  conversion, e.g. Qwen Image 2.1's) needs. Absent on older builds. */
+  gguf_archs?: string[];
+  /** OUR engine's ComfyUI core is not the commit this build pins. */
+  core_stale?: boolean;
+  /** An update kept the previous core, so it can be rolled back. */
+  core_prev?: boolean;
   running: boolean;
   port: number;
   /** The ComfyUI directory every listing above was read from, and where a
@@ -291,6 +307,9 @@ export interface EngineStatus {
   models_dir: string;
   /** true when `models_dir` is the user's own ComfyUI rather than ours */
   models_linked: boolean;
+  /** Free MB on the volume `models_dir` is on — where downloads land. Absent
+   *  on builds that predate it; fall back to `HardwareProfile.free_disk_mb`. */
+  models_free_mb?: number | null;
   /** the engine's own Python is on disk — the PLANNING half of the utilities
    *  install. Not the same question as `installed`, which also wants ComfyUI:
    *  a machine that took "Utilities only", or one that brought its own
@@ -306,6 +325,39 @@ export interface EngineStatus {
 }
 
 export const engineStatus = () => invoke<EngineStatus>("engine_status");
+
+/** ComfyUI's memory flags for this machine (src-tauri/src/launch_flags.rs). */
+export interface LaunchFlags {
+  reserve_vram_gb: number | null;
+  vram_mode: string | null;
+  sage_attention: boolean;
+}
+export interface LaunchView {
+  settings: {
+    auto: boolean;
+    /** The rule revision the automatic values were computed at; 0 = pending. */
+    revision: number;
+    applied: LaunchFlags;
+    /** What the out-of-memory remedy added to the reserve, in GB. */
+    reserve_extra_gb: number;
+    sage_ok: boolean;
+  };
+  /** The flags the next start passes. */
+  args: string[];
+  recommended: LaunchFlags;
+  revision_current: number;
+  /** The running engine was started with different flags. */
+  restart_needed: boolean;
+}
+
+export const engineLaunchSettings = () => invoke<LaunchView>("engine_launch_settings");
+/** Strict: a setting that failed to save must say so, not leave the card
+ *  showing the old flags as if the click had done nothing. */
+export const setEngineLaunch = (o: {
+  auto?: boolean; manual?: LaunchFlags; reserveExtraGb?: number;
+}) => invokeStrict<LaunchView>("set_engine_launch", {
+  auto: o.auto ?? null, manual: o.manual ?? null, reserveExtraGb: o.reserveExtraGb ?? null,
+});
 
 /** Point the weight catalogue at a ComfyUI of the user's own — or, with null,
  *  back at ours. Resolves to the directory now in use.
@@ -352,6 +404,13 @@ export interface ActiveDownload {
  */
 export const activeDownloads = async (): Promise<ActiveDownload[]> =>
   (await invoke<ActiveDownload[]>("active_downloads")) ?? [];
+
+/** Ask an in-flight download (by its FILE id) to stop. The download then
+ *  rejects with a message beginning "canceled" and KEEPS its `.part`, so the
+ *  same Get resumes it. False when nothing by that id was running — including
+ *  on a build that predates the command. */
+export const cancelDownload = async (id: string): Promise<boolean> =>
+  (await invoke<boolean>("cancel_download", { id })) ?? false;
 
 /** The machine's own account of itself, or null in a browser. */
 export const detectHardware = () => invoke<HardwareProfile>("detect_hardware");
@@ -401,6 +460,26 @@ const RAM_HEADROOM_GB = 4;
 export function machineRamGb(p: HardwareProfile | null): number {
   if (!p?.ram_mb) return Infinity;   // unknown is not "none" — do not refuse on it
   return Math.max(0, p.ram_mb / 1024 - RAM_HEADROOM_GB);
+}
+
+/**
+ * What KIND of machine the two budgets above belong to — the third input every
+ * fit check needs (`engineCatalog.FitHost`), because two facts about Apple
+ * silicon change what a rung costs rather than how much room there is:
+ *
+ *  · UNIFIED MEMORY. `machineBudgetGb` gives a 16GB M3 9.6 as "the card" and
+ *    `machineRamGb` gives it 12 as "the RAM", out of the same 16GB. Checking a
+ *    rung against each independently counts that memory twice.
+ *  · THE MPS BACKEND cannot execute this engine's quantised fp8 or int8 layers.
+ *
+ * Keyed on the same `gpus[0]` the budgets are, so the three can never describe
+ * different cards. `unified` and `vendor === "apple"` coincide today (the probe
+ * sets one from the other), and are kept apart because they are different
+ * facts: the first is where memory lives, the second is which backend runs.
+ */
+export function machineHost(p: HardwareProfile | null): FitHost {
+  const gpu = p?.gpus[0];
+  return { unified: !!gpu?.unified, mps: gpu?.vendor === "apple" };
 }
 
 /* ── what to recommend, and why ─────────────────────────────────────────── */

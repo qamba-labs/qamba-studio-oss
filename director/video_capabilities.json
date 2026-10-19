@@ -1,0 +1,251 @@
+{
+  "version": "2026-10-04.1",
+  "about": "One versioned video capability contract (COSTU-20), read by director/video_capabilities.js (browser, Director tools, Vercel functions) and worker/video_capabilities.py (worker). Limits only: an entry here is not generation acceptance. Atlas durations are read from director/atlas_schemas.json at runtime, never copied here.",
+  "atlas_schema_snapshot": {
+    "file": "director/atlas_schemas.json",
+    "verified_at": "2026-10-04T04:01:26Z",
+    "source": "https://static.atlascloud.ai/model/schema/<vendor>-<model>-<mode>.json, components.schemas.Input",
+    "note": "Re-read for all 14 endpoints on 2026-10-04: load-bearing fields match. Live additions not sent by Qamba: Seedance 2.5 `draft`; Omni/Mini reference arrays declare minItems 1 when present."
+  },
+  "grids": {
+    "h3": {
+      "label": "MiniMax H3 (local)",
+      "fps": 24,
+      "frame_base": 17,
+      "frame_rem": 5,
+      "min_frames": 5,
+      "trained_min_frames": 90,
+      "max_frames": 362,
+      "cap_frames": 365,
+      "extended_max_frames": 719,
+      "extended_cap_frames": 719,
+      "warmup_frames": 22,
+      "block_min_ms": 4000,
+      "source": "worker/h3_timing.py (MAX_FRAMES 365 planning cap, EXTENDED_MAX_FRAMES 719, DEFAULT_WARMUP_F 22, MIN_FRAMES 90, MIN_CONTENT_MS 4000, MAX_CONTENT_MS 14292); ComfyUI MiniMaxH3*ToVideo length min 5 step 17 (17n+5); core tooltip trained range ~124-362",
+      "note": "17n+5 at 24 fps. The largest legal count under the pipeline's 365-frame cap is 362 frames (15.083 s), so that is a standalone clip's ceiling; asking for 363-365 frames pads to 379 (15.79 s), which this contract refuses. An episode block's content is capped at 14.292 s (h3_timing.MAX_CONTENT_MS): plan_block sheds warmup frames to fit it inside 362. The 719-frame pass is an experimental opt-in, outside MiniMax's published 15 s envelope."
+    },
+    "ltx": {
+      "label": "LTX 2.5 (local)",
+      "fps": 24,
+      "frame_base": 8,
+      "frame_rem": 1,
+      "min_frames": 1,
+      "max_frames": 241,
+      "cap_frames": 241,
+      "warmup_frames": 22,
+      "block_min_ms": 4000,
+      "source": "model_map ltx-25 (fps 24, frame_base 8, frame_rem 1); catalog ltx-25-local max_seconds 10 = 241 frames; a 241-frame r2v render measured 2026-08-17; ComfyUI EmptyLTXVLatentVideo length min 1 step 8",
+      "note": "8n+1 at 24 fps. A standalone clip may use all 241 frames (10.041 s). An episode block keeps 22 warmup frames, so its content is at most 219 frames (9.125 s)."
+    }
+  },
+  "hosted": {
+    "minimax": {
+      "label": "MiniMax H3 API",
+      "min_seconds": 4,
+      "max_seconds": 15,
+      "whole_seconds": true,
+      "source": "worker/providers/minimax_api.py v2 request duration 4..15 whole seconds",
+      "note": "The hosted API's 15 s is not the local workflow's limit; the local grid above is."
+    }
+  },
+  "atlas_modes": {
+    "t2v": "text-to-video",
+    "i2v": "image-to-video",
+    "flf": "image-to-video",
+    "r2v": "reference-to-video",
+    "edit": "video-edit",
+    "extend": "video-extend"
+  },
+  "atlas_models": {
+    "_note": "Catalog id -> Atlas model. Public vendor ids, kept here because model_catalog_visible withholds local_files from members; pinned against the catalog sync rows by test.",
+    "atlas-seedance2.5": "bytedance/seedance-2.5",
+    "atlas-seedance2-mini": "bytedance/seedance-2.0-mini",
+    "atlas-wan3": "alibaba/wan-3.0",
+    "atlas-omni1.1-flash": "google/gemini-omni-1.1-flash"
+  },
+  "atlas_media": {
+    "google/gemini-omni-1.1-flash/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "google/gemini-omni-1.1-flash/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "google/gemini-omni-1.1-flash/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 3,
+          "max_s": 3
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "reference_videos"
+      ],
+      "source": "reference_images: 1 to 10 images, each <= 20MB; reference_videos: 1 to 3 MP4 clips, each up to 3 seconds"
+    },
+    "google/gemini-omni-1.1-flash/video-edit": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "source_seconds"
+      ],
+      "source": "video: source to edit, publicly accessible MP4, 10 seconds or less; output length follows the source"
+    },
+    "google/gemini-omni-1.1-flash/video-extend": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "source_seconds"
+      ],
+      "source": "video: source to extend, publicly accessible MP4, 10 seconds or less (the model uses up to the last 10 seconds as context)"
+    },
+    "alibaba/wan-3.0/text-to-video": {
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "alibaba/wan-3.0/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "alibaba/wan-3.0/reference-to-video": {
+      "refs": {
+        "combined_max": 20,
+        "images": {},
+        "videos": {},
+        "audio": {}
+      },
+      "billable": [
+        "output_seconds"
+      ],
+      "source": "refers: all-in-one reference materials (image/video/audio, explicit type), maxItems 20; reference mode is mutually exclusive with first/last-frame mode"
+    },
+    "bytedance/seedance-2.5/text-to-video": {
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.5/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.5/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 30
+        },
+        "videos": {
+          "max": 10,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        },
+        "audio": {
+          "max": 10,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        }
+      },
+      "billable": [
+        "output_seconds",
+        "reference_video_seconds"
+      ],
+      "source": "reference_images up to 30 (< 30MB); reference_videos up to 10, each [2,30]s, combined <= 30s, <= 200MB; reference_audios up to 10, each [2,30]s, combined <= 30s; audio-only referencing supported",
+      "billing_note": "Reference-video seconds are quoted on top of output seconds (price_job, seedance family); Atlas receipts do not itemize them yet."
+    },
+    "bytedance/seedance-2.0-mini/text-to-video": {
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.0-mini/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.0-mini/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 9
+        },
+        "videos": {
+          "max": 3,
+          "min_s": 2,
+          "max_s": 15,
+          "total_max_s": 15
+        },
+        "audio": {
+          "max": 3,
+          "min_s": 2,
+          "max_s": 15,
+          "total_max_s": 15,
+          "needs_visual": true
+        }
+      },
+      "billable": [
+        "output_seconds",
+        "reference_video_seconds"
+      ],
+      "source": "reference_images up to 9; reference_videos up to 3, each [2,15]s, total <= 15s; reference_audios up to 3, each [2,15]s, total <= 15s, must include at least 1 reference video or image",
+      "billing_note": "Reference-video seconds are quoted on top of output seconds (price_job, seedance family); Atlas receipts do not itemize them yet."
+    }
+  }
+}

@@ -75,6 +75,18 @@ export const defaultNegative = (m: ModelCatalogRow | null | undefined): string =
 export const takesRefine = (m: ModelCatalogRow | null | undefined) =>
   Boolean((m?.capabilities as { refine?: unknown } | undefined)?.refine);
 
+/** Can this model split ONE schedule and run the low-sigma tail at reduced
+ *  adapter strength (`split_pass`)? Same derivation and the same gating rule
+ *  as `takesRefine` — `resolve()` raises on a model with no recipe. */
+export const takesSplitPass = (m: ModelCatalogRow | null | undefined) =>
+  Boolean((m?.capabilities as { splitPass?: unknown } | undefined)?.splitPass);
+
+/** The factor a split pass's tail applies to an adapter nobody gave a tail
+ *  strength of its own — worker/resolve.py's `SPLIT_PASS_DEFAULTS.lora_scale`
+ *  (pinned by a test that reads it there). Shown so the slider starts where
+ *  the render would have been anyway. */
+export const SPLIT_TAIL_SCALE = 0.65;
+
 export type LoraDef = {
   key: string; label: string; hint?: string; trigger?: string;
   /** where the slider starts for this adapter — not every LoRA wants 1.0.
@@ -86,6 +98,15 @@ export type LoraDef = {
    *  worse, it buries a real one. Saying so on the row is the difference
    *  between "expected" and "something is broken". */
   partial?: string;
+  /** The weight range the AUTHOR states for this adapter (parsed from their
+   *  own text at import — never an AI guess). Drawn as a band on the slider;
+   *  a value outside it is allowed, and says so. */
+  range?: { min: number; max: number };
+  /** `false` when nothing will put the trigger into the prompt for you — a
+   *  hub LoRA rendered on this machine, whose prompt is sent as written.
+   *  Absent: the studio places it (the pod's image path prepends it, and an
+   *  H3 render places `lora_triggers` inside the description). */
+  triggerPlaced?: false;
 };
 
 /** Ceiling of the strength slider. 1.4 was too low to express what some LoRAs
@@ -105,10 +126,12 @@ export const styleLoras = (m: ModelCatalogRow | null | undefined): LoraDef[] => 
   return raw.map((v) => {
     const o = (typeof v === "object" && v ? v : {}) as
       { key?: string; label?: string; hint?: string; trigger?: string;
-        strength?: number; partial?: string };
+        strength?: number; partial?: string; range?: { min?: unknown; max?: unknown };
+        triggerPlaced?: unknown };
     const key = typeof v === "string" ? v : String(o.key ?? "");
     if (!key) return null;
     const copy = LORA_COPY[key];
+    const min = Number(o.range?.min), max = Number(o.range?.max);
     return {
       key,
       label: o.label || copy?.label || key,
@@ -116,6 +139,8 @@ export const styleLoras = (m: ModelCatalogRow | null | undefined): LoraDef[] => 
       trigger: o.trigger,
       strength: typeof o.strength === "number" ? o.strength : undefined,
       partial: o.partial,
+      ...(Number.isFinite(min) && Number.isFinite(max) && min < max ? { range: { min, max } } : {}),
+      ...(o.triggerPlaced === false ? { triggerPlaced: false as const } : {}),
     };
   }).filter(Boolean) as LoraDef[];
 };
@@ -129,13 +154,21 @@ export const validLoras = (m: ModelCatalogRow | null | undefined, picks: LoraPic
 
 /** The LoRA stack editor on its own — settings panels want it without a model
  *  dropdown above it. */
+/** Where a strength sits along the slider's track, 0..100. */
+const trackPct = (v: number) =>
+  Math.max(0, Math.min(100, ((v - 0.1) / (MAX_STRENGTH - 0.1)) * 100));
+
 export function LoraStack({
-  model, value, onChange, compact = false,
+  model, value, onChange, compact = false, tail = false,
 }: {
   model: ModelCatalogRow | null | undefined;
   value: LoraPick[];
   onChange: (v: LoraPick[]) => void;
   compact?: boolean;
+  /** the render will run a split pass: offer each pick its own tail strength.
+   *  Only a caller that sends `split_pass` may set this — a control whose
+   *  value no render reads is worse than none. */
+  tail?: boolean;
 }) {
   const available = styleLoras(model);
   const max = loraCapacity(model);
@@ -167,17 +200,17 @@ export function LoraStack({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 7 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-        <span className="mono" style={{ fontSize: 10, letterSpacing: ".1em",
-                                        textTransform: "uppercase", color: "#5e6678" }}>
+        <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".1em",
+                                        textTransform: "uppercase", color: "#7d869a" }}>
           LoRAs
         </span>
-        <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
+        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
           {picks.length}/{max}
         </span>
         <span style={{ flex: 1 }} />
         {picks.length > 0 && (
           <button type="button" className="ws-microbtn ghost" onClick={() => onChange([])}
-                  style={{ height: 20, fontSize: 10, padding: "0 7px" }}>
+                  style={{ height: 20, fontSize: 10.5, padding: "0 7px" }}>
             clear
           </button>
         )}
@@ -185,18 +218,62 @@ export function LoraStack({
 
       {picks.map((p) => {
         const def = byKey.get(p.key);
+        const range = def?.range;
+        // Outside the author's range is allowed — authors are not always right
+        // about someone else's checkpoint — and it says so rather than
+        // clamping, the way a value past a fader's unity mark would.
+        const out = !!range && (p.strength < range.min || p.strength > range.max);
+        const tailValue = p.stage2 ?? Math.round(p.strength * SPLIT_TAIL_SCALE * 100) / 100;
         return (
-          <div key={p.key} className="ws-lorarow">
-            <span className="k" title={def?.hint}>{def?.label ?? p.key}</span>
-            <input type="range" min={0.1} max={MAX_STRENGTH} step={0.05} value={p.strength}
-                   title={`${def?.label ?? p.key} strength`}
-                   onChange={(e) => set(p.key, { strength: +e.target.value })} />
-            <span className="mono v">{p.strength.toFixed(2)}</span>
-            <button type="button" className="ws-microbtn sq" title="Remove this LoRA"
-                    onClick={() => onChange(picks.filter((x) => x.key !== p.key))}>
-              <X size={10} />
-            </button>
-          </div>
+          <React.Fragment key={p.key}>
+            <div className="ws-lorarow">
+              <span className="k" title={def?.hint}>{def?.label ?? p.key}</span>
+              <span className="lb">
+                <input type="range" min={0.1} max={MAX_STRENGTH} step={0.05} value={p.strength}
+                       title={`${def?.label ?? p.key} strength`
+                         + (range ? ` · the author suggests ${range.min}–${range.max}` : "")}
+                       onChange={(e) => set(p.key, { strength: +e.target.value })} />
+                {range && (
+                  <span className="band-track" title={`the author suggests ${range.min}–${range.max}`}>
+                    <span className="band" style={{
+                      left: `${trackPct(range.min)}%`,
+                      width: `${Math.max(1.5, trackPct(range.max) - trackPct(range.min))}%`,
+                    }} />
+                  </span>
+                )}
+              </span>
+              <span className={"mono v" + (out ? " out" : "")}
+                    title={out ? `outside the author's ${range!.min}–${range!.max}` : undefined}>
+                {p.strength.toFixed(2)}
+              </span>
+              <button type="button" className="ws-microbtn sq" title="Remove this LoRA"
+                      onClick={() => onChange(picks.filter((x) => x.key !== p.key))}>
+                <X size={10} />
+              </button>
+            </div>
+            {/* The split pass's TAIL: this adapter's strength over the low
+                sigmas, where a motion adapter smears detail if left strong.
+                "auto" is the recipe's one factor for every adapter. */}
+            {tail && (
+              <div className="ws-loratail">
+                <span className="k2">tail</span>
+                <input type="range" min={0} max={MAX_STRENGTH} step={0.05} value={tailValue}
+                       title={`${def?.label ?? p.key} strength in the split pass's low-sigma tail`}
+                       onChange={(e) => set(p.key, { stage2: +e.target.value })} />
+                <span className="mono v">{tailValue.toFixed(2)}</span>
+                {p.stage2 != null ? (
+                  <button type="button" className="ws-microbtn ghost"
+                          title={`back to the recipe: ${SPLIT_TAIL_SCALE}× the strength above`}
+                          onClick={() => set(p.key, { stage2: undefined })}
+                          style={{ height: 18, fontSize: 10.5, padding: "0 5px" }}>
+                    auto
+                  </button>
+                ) : (
+                  <span className="mono auto" title={`${SPLIT_TAIL_SCALE}× the strength above`}>auto</span>
+                )}
+              </div>
+            )}
+          </React.Fragment>
         );
       })}
 
@@ -243,14 +320,39 @@ export function LoraStack({
         </Dropdown>
       )}
 
-      {picks.some((p) => byKey.get(p.key)?.trigger) && (
-        <div className="mono" style={{ fontSize: 10, lineHeight: 1.5, color: "#5e6678" }}>
-          Trigger word{picks.filter((p) => byKey.get(p.key)?.trigger).length === 1 ? "" : "s"}{" "}
-          {picks.map((p) => byKey.get(p.key)?.trigger).filter(Boolean).join(", ")}{" "}
-          — the worker prepends {picks.filter((p) => byKey.get(p.key)?.trigger).length === 1 ? "it" : "them"} if your prompt doesn't.
+      <TriggerNote defs={picks.map((p) => byKey.get(p.key)).filter((d): d is LoraDef => !!d?.trigger)} />
+    </div>
+  );
+}
+
+/**
+ * What happens to the picked adapters' trigger words — which depends on where
+ * the render runs, and the note used to say one thing for both. The studio's
+ * own renders PLACE a catalogued trigger (the image path prepends it; an H3
+ * render puts `lora_triggers` inside the description). A hub LoRA on this
+ * machine is sent the prompt exactly as written, so nothing adds its token —
+ * and a note promising otherwise is how an adapter "does nothing".
+ */
+function TriggerNote({ defs }: { defs: LoraDef[] }) {
+  const placed = defs.filter((d) => d.triggerPlaced !== false);
+  const manual = defs.filter((d) => d.triggerPlaced === false);
+  const style: React.CSSProperties = { fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" };
+  const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
+  return (
+    <>
+      {placed.length > 0 && (
+        <div className="mono" style={style}>
+          Trigger word{one(placed.length, "", "s")} {placed.map((d) => d.trigger).join(", ")}
+          {" "}— added to the prompt for you if yours doesn't have {one(placed.length, "it", "them")}.
         </div>
       )}
-    </div>
+      {manual.length > 0 && (
+        <div className="mono" style={{ ...style, color: "#9aa4b6" }}>
+          Say {manual.map((d) => `"${d.trigger}"`).join(", ")} in your prompt — a downloaded
+          LoRA gets the prompt exactly as written, so nothing adds {one(manual.length, "it", "them")} for you.
+        </div>
+      )}
+    </>
   );
 }
 

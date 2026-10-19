@@ -601,3 +601,21 @@ test("every bundled family renders here when the machine is ready", () => {
     assert.equal(v!.mark, "ready", `${fam.id} is ${v!.mark} on a ready machine: ${v!.why}`);
   }
 });
+
+test("a model this machine's GPU cannot run stays the studio's, with nothing to download", () => {
+  // Krea 2's pipeline entry is fp8 with no GGUF rung it can swap to, and an
+  // Apple silicon GPU cannot run fp8 here (`planner.rs` reports it unrunnable).
+  // Not an offer — no download would help — and not a block, since nothing
+  // about the machine will change. The row stays where it CAN render.
+  //
+  // MISSING IS NOT EMPTY here, and that is the case this guards: on a bare
+  // Mac the scan names the fp8 as missing too, and without the unrunnable
+  // check that row became a "download it" offer for a file that cannot run.
+  const rows = [imgRow("qwen-edit-local")];
+  markDesktopImageRows(rows, [{
+    key: "qwen-edit", ready: false, missing: ["x.safetensors"],
+    unrunnable: "its weights are fp8 (x.safetensors), which Apple silicon's GPU cannot run in this engine",
+  }], { planner: true, engineUp: true }, keyOf);
+  assert.equal(tierOf(rows[0]), "cloud");
+  assert.equal((rows[0].capabilities as { desktop?: string }).desktop, undefined);
+});

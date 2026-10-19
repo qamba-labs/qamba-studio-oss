@@ -111,7 +111,7 @@ def handle_sfx_gen(job):
     comfy.fetch_output(outputs, built["outputs"], mp3)
     key = f"library/sfx/{jid}.mp3"
     try:
-        media.b2_put(mp3, key, content_type="audio/mpeg")
+        media.b2_put(mp3, key, content_type="audio/mpeg", ai="generated")
         info = media.probe(mp3)
         asset = sb.register_asset(
             key, "audio", project_id=payload.get("project_id"),
@@ -128,6 +128,9 @@ def handle_sfx_gen(job):
             # and `category` is "sfx" for most rows — a plain list produced
             # ["library","generated","sfx","sfx"].
             tags=list(dict.fromkeys(["library", "generated", "sfx", category])))
+        # A cue sheet render (COSTU-59) lands on the cue it was made for.
+        from . import cues
+        cues.land(payload.get("target") or {}, asset, info, job_id=jid, path=mp3)
         # Waveform peaks + an exact probe, through the same path tts and
         # music_gen use — the timeline draws a real waveform, not a flat bar.
         try:

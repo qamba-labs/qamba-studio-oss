@@ -216,9 +216,10 @@ def test_locked_dialogue_numbers_speakers_by_audio_order():
     """On a locked track the S-ids describe voices that already EXIST in
     <Audio 1>, and a model diarizing a recording indexes them by first
     appearance — cast order handed it a labelling it could not reconcile
-    (b1: Priya speaks first and was S2). Native blocks keep cast order: there
-    the ids tell the model which voices to invent, and any distinct labelling
-    is as good as any other."""
+    (b1: Priya speaks first and was S2). FMT 24 extends the rule to EVERY
+    path: the vendor's (Sx) is the target video's speaker order, and on
+    Undertow the cast-ordered native/reference blocks whose second-listed
+    character spoke first carried ~3x the dialogue issues."""
     import h3_prompt as H
     cast = [{"name": "Dennis", "identity_line": "a man"},
             {"name": "Priya", "identity_line": "a woman"}]
@@ -240,8 +241,8 @@ def test_locked_dialogue_numbers_speakers_by_audio_order():
     assert "Dennis Okonkwo" not in txt  # sanity: fixture names only
     assert "Dennis) (S2) says" in txt
     native = str(H.compile_block(audio_mode="native", locked_kind="music", **kw))
-    assert "Dennis) (S1)" in native or "(S1)" in native.split("Dennis")[1][:30], (
-        "the native path must keep cast order — its ids are invented voices")
+    assert "Priya) (S1) says" in native and "Dennis) (S2) says" in native, (
+        "the native path numbers speakers by first line too (FMT 24)")
 
 
 # ---------------------------------------------------------------------------

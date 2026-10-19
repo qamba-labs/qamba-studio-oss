@@ -40,6 +40,9 @@ import type { Asset, Clip } from "../../lib/db/types";
 import AssetPickerModal from "../modals/AssetPickerModal";
 import { Z_MODAL } from "../modals/ModalShell";
 import RefTiles from "../ui/RefTiles";
+import { WritingSwitch, rememberedWriting, type Writing } from "../shell/WritingSwitch";
+import { useHardware } from "../../hooks/useHardware";
+import { preflightLocal, refuses } from "../../lib/renderPreflight";
 
 export type BlockModalMode = "add_after" | "extend" | "chain";
 
@@ -179,7 +182,10 @@ function SourceFrame({ clip, asset, atMs, alt }: {
   // ops (clipRaster), so the picture on screen would disagree with the render
   // it is previewing. `layerStyle` is PreviewPlayer's own, so the modal and
   // the stage cannot drift.
-  const style = layerStyle(clip.ops, sourceBox(asset), box);
+  const frameW = useTimelineStore((s) => s.timeline?.width ?? 0);
+  const frameH = useTimelineStore((s) => s.timeline?.height ?? 0);
+  const style = layerStyle(clip.ops, sourceBox(asset), box,
+    frameW > 0 && frameH > 0 ? { w: frameW, h: frameH } : null);
 
   useEffect(() => {
     if (!media || still || media.tagName !== "VIDEO") return;
@@ -210,7 +216,13 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
    *  On by default, and offered as a switch because it is the one knob worth
    *  an A/B — see the payload below for what it costs. */
   const [carryMotion, setCarryMotion] = useState(true);
+  /** A CHAIN with motion at both ends instead of two stills: A's last frames
+   *  pinned at the head and B's first at the tail (worker/chain_motion.py).
+   *  OFF by default — it is unmeasured, and this switch is the A/B. */
+  const [chainMotion, setChainMotion] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
+  // Faithful / Creative (A11 Change 3); read only by an H3 video rewrite.
+  const [writing, setWriting] = useState<Writing>(rememberedWriting);
   /** What the box held before the rewrite, so one click puts it back. The
    *  rewrite REPLACES what you typed, so it has to be undoable — the library
    *  composer's own rule. */
@@ -280,11 +292,9 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
    *   cloud  the studio's pod             lane "gpu",   kind "clip_gen"
    *   cloud  a hosted API on the studio's lane "api",   kind "api_generate"
    *
-   * `model_key` is a `model_map` key and belongs to the POD alone — the local
-   * runner resolves an `engineCatalog` recipe and a hosted provider resolves
-   * nothing, so sending one there names a checkpoint that will never be
-   * loaded. `make_block` is the pod's too (`_publish_clip_block`), which is
-   * why the other three land as a clip and can be promoted afterwards.
+   * GPU recipes carry a model_map key; hosted recipes carry the catalog ID.
+   * Both cloud lanes publish blocks and takes through _publish_clip_block.
+   * The desktop runner attaches a clip that can be promoted afterwards.
    */
   const hosted = tier === "cloud" && !!model && model.provider !== "local";
   const plane = tier === "local"
@@ -292,7 +302,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
     : tier === "byok"
     ? { lane: "local" as const, kind: "byok_gen" as const, model_key: undefined }
     : hosted
-    ? { lane: "api" as const, kind: "api_generate" as const, model_key: undefined }
+    ? { lane: "api" as const, kind: "api_generate" as const, model_key: modelId ?? undefined }
     : { lane: "gpu" as const, kind: "clip_gen" as const,
         model_key: modelKeyOf(modelId ?? undefined) };
   /**
@@ -323,7 +333,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
    * only the SOURCE block — it records where the anchor frame came from, and
    * a lane neighbour is not that.
    */
-  const makeBlock = (): Record<string, unknown> => plane.lane !== "gpu" ? {} : {
+  const makeBlock = (): Record<string, unknown> => !["gpu", "api"].includes(plane.lane) ? {} : {
     make_block: {
       after_block_id: clip.block_id ?? nearestLaneBlockId(store.clips, clip),
       chain_from_block_id: clip.block_id ?? null,
@@ -354,6 +364,18 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
    */
   const dims = renderDims(model, curAsset, nextAsset, store.timeline);
   const dimsPayload = dims ? { width: dims.w, height: dims.h } : {};
+  /** Will it fit on THIS machine, at this size and length — asked only for a
+   *  desktop model (renderPreflight.ts). A measured "does not fit" blocks the
+   *  submit until the person says to try anyway; an estimate only warns. */
+  const hw = useHardware();
+  const [memOverride, setMemOverride] = useState(false);
+  const preflight = tier === "local" && model && dims && frames
+    ? preflightLocal(model.id, { width: dims.w, height: dims.h, frames,
+                                 images: mode === "chain" ? 2 : 1 }, hw)
+    : null;
+  const memBlocked = refuses(preflight) && !memOverride;
+  const memWarn = !!preflight
+    && (preflight.check.verdict === "tight" || preflight.check.verdict === "over");
   // The starting length is the one this modal has always used, put on the
   // chosen model's grid rather than sent as-is.
   const wantMs = mode === "chain" ? 2000 : 4000;
@@ -500,7 +522,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
    * is a different product, so the text lands in the box for review and
    * `preEnhance` puts it back. A backend hop is REPORTED, never swallowed.
    */
-  const guide = enhanceGuide({ family: model?.family, kind: "video", mode: jobMode });
+  const guide = enhanceGuide({ family: model?.family, kind: "video", mode: jobMode, model: model?.id });
   const enhance = async () => {
     const text = prompt.trim();
     if (!text || enhancing) return;
@@ -509,7 +531,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
     try {
       const res = await enhancePrompt({
         prompt: text, kind: "video",
-        family: model?.family ?? null, mode: jobMode,
+        family: model?.family ?? null, model: model?.id ?? null, mode: jobMode,
         model_label: model?.display_name ?? null,
         style: styleTextFor(settings, null).text || null,
         // The real count, so the rewrite is told the pictures exist and may
@@ -520,9 +542,13 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
         // Arithmetic, not writing: H3's keyframe modes open on an instruction
         // line carrying the real render duration. Computed here, sent verbatim.
         alignment: enhanceAlignment(jobMode, durMs),
+        writing,
         project_id: curAsset?.project_id ?? null,
         backend: settings?.director_backend || "auto",
       });
+      // The rewrite failed its checks twice, or the lines cannot fit the clip:
+      // the prompt stays exactly as written, and the reason is the note.
+      if (res.warning) { setNote(res.warning); return; }
       setPreEnhance(text);
       setPrompt(res.prompt);
       const how = res.guide.exact
@@ -761,6 +787,21 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
             // start_asset_id / end_asset_id.
             start_asset_id: fromFrame.id,
             end_asset_id: toFrame.id,
+            // MOTION AT BOTH ENDS, when asked for: the worker pins A's tail
+            // and B's head as motion instead of the two stills above, and cuts
+            // both pinned windows back off. The stills still ride along — they
+            // are what every refusal (not H3, no pack, too long) falls back to.
+            // Each clip's own trim and look, for the extend's reason: motion
+            // read from frames nobody saw, or unflipped, is the wrong motion.
+            ...(chainMotion && curAsset && nextAsset && nextClip ? {
+              chain_motion: true,
+              context_asset_id: curAsset.id,
+              context_end_ms: Math.round(fromAtMs + frameMs(curAsset)),
+              ...(asArray(clip.ops).length ? { context_ops: clip.ops } : {}),
+              end_context_asset_id: nextAsset.id,
+              end_context_start_ms: Math.round(toAtMs),
+              ...(asArray(nextClip.ops).length ? { end_context_ops: nextClip.ops } : {}),
+            } : {}),
             duration_ms: durMs,
             // track_id/at_ms dropped: handle_clip_gen ignores them and the
             // transition clip is already inserted above. `target` is how the
@@ -858,7 +899,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                                    alt={`Last frame of ${clip.label ?? "block A"}`} />
                       <FrameStamp clip={clip} asset={curAsset} position="last" />
                     </div>
-                    <ArrowRight size={18} style={{ color: "#5e6678", flexShrink: 0 }} />
+                    <ArrowRight size={18} style={{ color: "#7d869a", flexShrink: 0 }} />
                     <div className="bam-frame-item">
                       <span>Frame B · Start</span>
                       {nextClip && (
@@ -874,7 +915,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
               {/* Prompt */}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <div className="bam-promptbar">
-                  <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "#5e6678" }}>
+                  <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "#7d869a" }}>
                     Prompt
                   </label>
                   <span style={{ flex: 1 }} />
@@ -884,6 +925,9 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                             onClick={() => { setPrompt(preEnhance); setPreEnhance(null); setNote(null); }}>
                       <Undo2 size={12} /> undo
                     </button>
+                  )}
+                  {guide.format === "h3" && (
+                    <WritingSwitch value={writing} onChange={setWriting} disabled={enhancing} />
                   )}
                   <button type="button" className="bam-mini on"
                           disabled={!prompt.trim() || enhancing}
@@ -1019,11 +1063,39 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                     )}
                   </label>
                 )}
+                {mode === "chain" && (
+                  <label className="bam-row bam-check" title={
+                    chainMotion
+                      ? "A's last moments and B's first are pinned as MOTION, so the bridge picks up A's movement and hands B its own — instead of easing into two still frames. Unmeasured: for comparing against the stills."
+                      : "The bridge runs from A's last frame to B's first as two stills — the chain as it has always rendered."}>
+                    <input type="checkbox" checked={chainMotion}
+                           onChange={(e) => setChainMotion(e.target.checked)} />
+                    <span>Motion at both ends, not two stills</span>
+                    {chainMotion && tier === "cloud" && model
+                      && !model.id.startsWith("h3") ? (
+                      <em className="bam-note warn" style={{ marginLeft: "auto" }}>
+                        H3 only — {model.display_name} chains between the stills
+                      </em>
+                    ) : chainMotion ? (
+                      <em className="bam-note" style={{ marginLeft: "auto" }}>unmeasured</em>
+                    ) : null}
+                  </label>
+                )}
 
                 {engineDown && (
                   <span className="bam-note warn">
                     {model?.display_name} runs on this machine and your local engine isn't
                     listening — start it from Setup, or pick a cloud model.
+                  </span>
+                )}
+                {memWarn && preflight?.note && (
+                  <span className="bam-note warn" data-memory={preflight.check.verdict}>
+                    {preflight.note}.
+                    {memBlocked && (
+                      <button type="button" className="gd-hint-act" onClick={() => setMemOverride(true)}>
+                        try anyway
+                      </button>
+                    )}
                   </span>
                 )}
 
@@ -1116,7 +1188,8 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
               <button
                 type="submit"
                 className="ws-primary"
-                disabled={submitting}
+                disabled={submitting || memBlocked}
+                title={memBlocked ? preflight?.note ?? undefined : undefined}
                 style={{ display: "flex", alignItems: "center", gap: 6 }}
               >
                 {submitting ? (
@@ -1162,4 +1235,3 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
     document.body
   );
 }
-

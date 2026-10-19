@@ -1,0 +1,112 @@
+.wz-modal-scrim { padding: 34px; }
+.wz-final-main { padding: 22px 26px; }
+.wz-final-rail { width: 296px; padding: 20px; }
+.wz-model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
+.wz-model-grid[hidden] { display: none; }
+.wz-phase { margin-left: auto; display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--radius-card, 10px);
+  background: var(--surface); border: 1px solid var(--line); }
+.wz-phase button { min-height: 30px; padding: 0 10px; border-radius: var(--radius-ctl, 7px); color: var(--mid);
+  font: 600 11px/1 var(--font-mono); }
+.wz-phase button.on { color: var(--hi); background: var(--blue-dim); }
+.wz-phase button:hover:not(.on) { color: var(--hi); }
+.wz-review { max-width: 720px; margin-top: 22px; padding: 18px; border-radius: var(--radius-card, 10px);
+  background: var(--elev); border: 1px solid var(--line2); }
+.wz-review-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wz-review dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; margin: 16px 0; }
+.wz-review dl div { min-width: 0; }
+.wz-review dt { font: 600 10.5px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mid); }
+.wz-review dd { margin: 5px 0 0; color: var(--hi); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.wz-scope { margin: 0; padding: 13px; border: 1px solid var(--line2); border-radius: var(--radius-card, 10px); }
+.wz-scope legend { padding: 0 4px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mid); }
+.wz-scope label { display: block; margin-top: 8px; color: var(--hi); font-size: 13px; }
+.wz-scope input { margin: 0 7px 0 0; accent-color: var(--blue); }
+.wz-scope p { margin: 10px 0 0; max-width: 62ch; color: var(--mid); font-size: 12px; line-height: 1.5; }
+.wz-review-rail { display: flex; flex-direction: column; gap: 10px; }
+.wz-review-rail p { margin: 0; color: var(--mid); font-size: 12px; line-height: 1.5; }
+.wz-review-error, .wz-review-warning { color: var(--amber); font-size: 12px; line-height: 1.5; }
+.wz-brief-review { flex: 0 0 auto; padding: 16px 28px; border-top: 1px solid var(--line2); background: var(--elev);
+  max-height: 40vh; overflow-y: auto; }
+.wz-brief-review h3 { margin: 0 0 12px; font-size: 16px; color: var(--hi); }
+.wz-brief-review p { margin: 7px 0; max-width: 75ch; font-size: 12px; line-height: 1.5; color: var(--mid); overflow-wrap: anywhere; }
+.wz-brief-review b { color: var(--hi); }
+.wz-review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.wz-progress { flex: 1; min-height: 0; overflow: auto; padding: 26px; }
+.wz-progress-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.wz-progress h2 { margin: 7px 0; font-size: 24px; color: var(--hi); }
+.wz-progress p { color: var(--mid); font-size: 13px; line-height: 1.5; }
+.wz-progress-count { font-variant-numeric: tabular-nums; color: var(--hi) !important; }
+.wz-progress-blocks { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0; }
+.wz-progress-block { padding: 6px 9px; border: 1px solid var(--line2); border-radius: var(--radius-ctl, 7px);
+  color: var(--mid); font: 600 11px/1.2 var(--font-mono); }
+.wz-progress-block.generated { color: var(--st-generated); }
+.wz-progress-block.failed { color: var(--st-failed); }
+.wz-progress-job { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.wz-progress-job > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.wz-progress-job b { color: var(--hi); font-size: 12px; text-transform: capitalize; }
+.wz-progress-job span { color: var(--mid); font-size: 11px; overflow-wrap: anywhere; }
+.wz-progress-notice { color: var(--amber) !important; }
+.wz-progress .ws-primary { display: inline-flex; margin-top: 20px; }
+.wiz-brief-review h2 { margin: 0 0 8px; color: var(--hi); font-size: 19px; }
+.wiz-brief-review p { color: var(--mid); font-size: 12px; line-height: 1.5; }
+.wiz-brief-review dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 18px 0; }
+.wiz-brief-review dt { color: var(--mid); font: 600 11px var(--font-mono); text-transform: uppercase; }
+.wiz-brief-review dd { margin: 4px 0 0; color: var(--hi); font-size: 13px; overflow-wrap: anywhere; }
+.wiz-advanced { margin: 12px 0; color: var(--mid); font-size: 12px; }
+.wiz-advanced summary { cursor: pointer; min-height: 28px; }
+.wiz-advanced:focus-within, .wz-phase button:focus-visible, .wz-scope input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .wz-modal-scrim { padding: 8px; }
+  .wz-modal-frame { border-radius: var(--radius-card, 10px) !important; }
+  .wz-final { flex-direction: column; overflow-y: auto; }
+  .wz-final-main { flex: none !important; overflow: visible !important; padding: 16px; }
+  .wz-final-rail { width: 100%; flex: none !important; overflow: visible !important; padding: 16px; }
+  .wz-model-grid, .wz-review dl { grid-template-columns: 1fr; }
+  .wz-phase { width: 100%; margin-left: 0; }
+  .wz-phase button { flex: 1; }
+  .wz-brief-review { padding: 14px; }
+  .wiz-brief-review dl { grid-template-columns: 1fr; }
+}
+
+/* Step 1's Advanced disclosure reuses the settings rail's .ps-adv; inside the
+   aside it sits flush with the basics above it. */
+.wz-adv { padding-top: 14px; }
+.wz-adv > summary { flex-wrap: wrap; row-gap: 4px; }
+/* Focused programmatically when it opens (so a keyboard user lands in it);
+   the ring shows only for keyboard focus. */
+.wz-brief-review:focus { outline: none; }
+.wz-brief-review:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* The frame takes focus when the wizard opens; keyboard focus shows a ring. */
+.wz-modal-frame:focus { outline: none; }
+.wz-stepbtn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.wz-stepbtn[aria-disabled="true"] { cursor: default; }
+
+/* Narrow windows. Step 1 was a fixed 288px aside beside the conversation,
+   which at phone width left the conversation ~90px wide. It stacks instead:
+   the conversation first (it is the step), the brief settings below it. The
+   inline styles it overrides are the desktop layout. */
+@media (max-width: 760px) {
+  .wz-stepper .wz-stepbtn:not(.on) .wz-steplabel { display: none; }
+  .wz-stepper .wz-stepbtn { padding: 0 6px !important; }
+  .wz-step1 { flex-direction: column; overflow-y: auto; }
+  .wz-step1 > .wz-step1-main { flex: none !important; min-height: min(78vh, 640px); }
+  .wz-step1 > .wz-step1-aside {
+    width: 100% !important; max-height: none !important; overflow: visible !important;
+    border-left: 0 !important; border-top: 1px solid rgba(255, 255, 255, 0.07);
+  }
+}
+@media (max-width: 760px) {
+  .wz-head { gap: 10px !important; padding: 12px 14px !important; }
+  .wz-composer { padding: 12px 14px 14px !important; }
+  .wz-composer-row { flex-wrap: wrap; }
+  .wz-composer-row > .wz-reviewbtn { flex: 1 1 100%; justify-content: center; }
+}
+@media (max-width: 480px) { .wz-headname { display: none; } }
+@media (max-width: 760px) {
+  .wz-composer-hint { flex-wrap: wrap; row-gap: 8px; }
+  .wz-composer-hint > span:first-child { flex: 1 1 100% !important; }
+}
+.wz-phase button:disabled { color: var(--low); cursor: not-allowed; }
+.wz-phase button:disabled:hover { color: var(--low); }
+/* A review-rail warning keeps the amber (it is one) but reads as a note. */
+.wz-review-rail .wz-review-warning { margin: 0; }

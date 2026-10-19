@@ -120,17 +120,16 @@ export function planAutoFlags(on: ReadonlySet<AutoKey>): {
 }
 
 /**
- * Full auto has nothing to review, so it draws everything.
- *
- * Tier 1 launches the render from the plan job itself — it never passes
- * through the steps whose buttons would draw these — so an episode planned
- * with the switches off would render every block with no sheets, no voices
- * and no panels, and each character invented fresh per block. That is the
- * silent downgrade this file exists to prevent, arriving through a setting
- * two screens away, so tier decides rather than the switches.
+ * Full auto prepares every reference while planning. The render now waits for
+ * explicit model and scope review, but its blocks still need those anchors.
  */
 export const autoForTier = (tier: 1 | 2, on: ReadonlySet<AutoKey>): Set<AutoKey> =>
   tier === 1 ? new Set(AUTO_STEPS.map((s) => s.id)) : new Set(on);
+
+/** Worker compatibility: the deployed planner launches on either
+ * `auto_launch` OR `tier == 1`. A review-first wizard must send both fields
+ * in this shape even when the user selected full-auto reference preparation. */
+export const reviewFirstPlanMode = () => ({ tier: 2 as const, auto_launch: false as const });
 
 /** One line for the card's footer: what is still yours to press. */
 export function autoSummary(on: ReadonlySet<AutoKey>): string {

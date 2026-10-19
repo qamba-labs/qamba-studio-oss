@@ -13,6 +13,11 @@ import { jobLabel } from "../jobMeta";
 import { blockRef } from "../../../director/refs.js";
 
 export interface EnqueueJob {
+  /** A job id chosen by the caller. Optional; the database picks one
+   *  otherwise. A multi-output batch chooses it BEFORE the insert, so an
+   *  insert whose response is lost can be looked up, and re-sent under the
+   *  same id without a second row (23505 on both planes). */
+  id?: string;
   kind: string;
   lane: JobLane;
   payload?: Record<string, unknown>;
@@ -384,6 +389,8 @@ export async function queueTimelineRender(opts: {
    *  which is the H.264/CRF 18 mp4 every render produced before the settings
    *  modal existed — so an old caller is bit-for-bit unchanged. */
   output?: RenderOutput;
+  /** Also write D/M/E stem WAVs beside the master (COSTU-59). */
+  stems?: boolean;
   /** The project default the lane should be computed against. Passed in by the
    *  settings modal because it may have just been EDITED and not yet read back
    *  — computing the lane from the stored row would use the previous chain and
@@ -445,8 +452,55 @@ export async function queueTimelineRender(opts: {
       // it would mean the queue row and the file disagree about what was asked
       // for — and the row is what anyone reads afterwards.
       ...(output ? { output } : {}),
+      ...(opts.stems ? { stems: true } : {}),
     },
   });
+}
+
+/**
+ * Queue the storyboard's ANIMATIC — every beat's panel (or still, or the
+ * location plate, or a card) timed to the plan, with the dialogue spine as its
+ * sound and SRT/WebVTT captions beside it. `worker/handlers/animatic.py`.
+ *
+ * IT NEEDS NO GPU, and that is the whole reason it exists: a twenty-minute
+ * episode can be watched — pacing, voices, story — before any H3 time is
+ * spent. So on a desktop build whose bundled Python and ffmpeg are both here
+ * it runs on THIS MACHINE with the pod stopped; anywhere else it is the
+ * studio's cpu lane. A local project is routed here by `enqueueJob` either way.
+ */
+export async function queueAnimaticRender(opts: {
+  storyboardId: string;
+  projectId?: string;
+  episodeId?: string;
+  /** "auto" burns captions in only where this ffmpeg has `subtitles`
+   *  (libass); the sidecars are written whatever it says, except "off". */
+  captions?: "auto" | "sidecar" | "burn" | "off";
+  place?: "cloud" | "local";
+}): Promise<Job> {
+  const place = opts.place ?? await animaticPlace();
+  return enqueueJob({
+    kind: "animatic_render",
+    lane: place === "local" ? "local" : "cpu",
+    priority: USER_PRIORITY,
+    project_id: opts.projectId,
+    episode_id: opts.episodeId,
+    payload: {
+      storyboard_id: opts.storyboardId,
+      captions: opts.captions ?? "auto",
+      label: "Animatic",
+    },
+  });
+}
+
+/** Where an animatic can run: here when the bundled pipeline Python AND an
+ *  ffmpeg are both on this machine — it needs nothing else, no engine and no
+ *  model map — otherwise the studio's cpu lane. */
+export async function animaticPlace(): Promise<"cloud" | "local"> {
+  const { engineStatus, isDesktop } = await import("../desktop.ts");
+  if (!isDesktop()) return "cloud";
+  const { plannerInstalled } = await import("../desktopPlanner.ts");
+  const [planner, st] = await Promise.all([plannerInstalled(), engineStatus()]);
+  return planner && st?.ffmpeg ? "local" : "cloud";
 }
 
 /** Enqueue a dependency chain in order; each job depends on the previous. */

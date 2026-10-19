@@ -22,7 +22,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle, Check, Clipboard, Cloud, Download, ExternalLink, FileJson, Film,
-  Globe, Key, Loader2, Search, Upload, Workflow as WorkflowIcon,
+  Globe, HardDrive, Key, Loader2, RotateCcw, Search, Trash2, Upload, Workflow as WorkflowIcon,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import CivitaiDetailModal, { Chip, num } from "./CivitaiDetailModal";
@@ -41,20 +41,32 @@ import {
   type ObjectInfo, type SlotMap, type ValidationIssue,
 } from "../../lib/workflowAdapter";
 import { analyseGraph, compatEnv, type CompatReport } from "../../lib/compat";
+import {
+  HUB_PERIODS, HUB_SORTS, baseChips, filterSummary, loadHubFilters, saveHubFilters,
+  searchFilterOpts, type BaseChip, type HubFilters, type HubPeriod, type HubSort,
+} from "../../lib/hubBrowse";
+import {
+  allLocalLoras, familyForBaseModel, forgetLocalLora, hintFor, installedRows, updateLocalLora,
+  type InstalledState,
+} from "../../lib/localLoras";
+import { useLocalEngine } from "../../hooks/useLocalEngine";
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 const C_OK = "#6fd08c";
 const C_RISK = "#e8a13a";
 const C_BROKEN = "#e8734a";
 
-type Tab = "workflows" | "loras" | "models" | "paste";
+type Tab = "workflows" | "loras" | "models" | "installed" | "paste";
 
-const TABS: { id: Tab; label: string; types?: CivitaiType[]; icon: React.ReactNode }[] = [
+const TABS: { id: Tab; label: string; types?: CivitaiType[]; icon: React.ReactNode; desktop?: true }[] = [
   // Civitai files workflows under `Workflows`, NOT `Other` — searching Other
   // returns none of them.
   { id: "workflows", label: "Workflows", types: ["Workflows"], icon: <WorkflowIcon size={12} /> },
   { id: "loras", label: "LoRAs", types: ["LORA"], icon: <Cloud size={12} /> },
   { id: "models", label: "Checkpoints & upscalers", types: ["Checkpoint", "Upscaler"], icon: <Download size={12} /> },
+  // What this machine already has from the hub. Desktop only: the registry and
+  // the files it describes are on this disk.
+  { id: "installed", label: "Downloaded LoRAs", icon: <HardDrive size={12} />, desktop: true },
   { id: "paste", label: "Paste or drop JSON", icon: <Clipboard size={12} /> },
 ];
 
@@ -70,9 +82,14 @@ const TABS: { id: Tab; label: string; types?: CivitaiType[]; icon: React.ReactNo
  * several MB each (one measured 161MB), for a decision that is made in the
  * detail screen anyway.
  */
-function ResultCard({ m, onOpen }: { m: CivitaiModel; onOpen: () => void }) {
+function ResultCard({ m, onOpen, chips }: { m: CivitaiModel; onOpen: () => void; chips: BaseChip[] }) {
   const media = firstPreview(m);
   const blur = media ? explicit(media.nsfwLevel, m.nsfw) : false;
+  // Which of this app's models the NEWEST version was made for — green when it
+  // is installed here. Only a confident mapping is shown; an unmapped tag is
+  // left to the detail screen, which asks.
+  const fam = familyForBaseModel(m.modelVersions?.[0]?.baseModel);
+  const fit = fam ? chips.find((c) => c.familyId === fam) ?? null : null;
 
   return (
     <button onClick={onOpen} className="ws-card"
@@ -93,7 +110,7 @@ function ResultCard({ m, onOpen }: { m: CivitaiModel; onOpen: () => void }) {
               <span style={{
                 position: "absolute", right: 5, bottom: 5, padding: "1px 4px", borderRadius: 5,
                 background: "rgba(6,9,14,0.72)", display: "inline-flex", gap: 3,
-                alignItems: "center", fontSize: 9, color: "#c7cddb",
+                alignItems: "center", fontSize: 10.5, color: "#c7cddb",
               }}><Film size={8} /> video</span>
             )}
           </>
@@ -109,12 +126,105 @@ function ResultCard({ m, onOpen }: { m: CivitaiModel; onOpen: () => void }) {
           <Chip>↓ {num(m.stats?.downloadCount)}</Chip>
           <Chip>♥ {num(m.stats?.thumbsUpCount)}</Chip>
           {m.nsfw && <Chip color={C_RISK}>nsfw</Chip>}
+          {fit && (
+            <Chip color={fit.installed ? C_OK : undefined}
+                  title={fit.installed ? "made for a model installed on this machine"
+                                       : "made for a model this app installs, not on this machine"}>
+              for {fit.name}
+            </Chip>
+          )}
         </div>
         <div style={{ fontSize: 10.5, color: INK_MUTE, marginTop: 4 }}>
           {m.creator?.username ?? "unknown"}
         </div>
       </div>
     </button>
+  );
+}
+
+/** A filter chip — the detail screen's family-picker look, so "which model"
+ *  reads the same on both screens. */
+const chipStyle = (on: boolean): React.CSSProperties => ({
+  fontSize: 10.5, padding: "3px 8px",
+  ...(on ? { color: "#cfe0ff", borderColor: "rgba(90,162,255,0.55)", background: "rgba(90,162,255,0.12)" } : {}),
+});
+
+/* ── what this machine already has from the hub ─────────────────────────── */
+
+const STATE_META: Record<InstalledState, { label: string; color: string }> = {
+  problem: { label: "problem", color: C_BROKEN },
+  refused: { label: "won't load here", color: C_BROKEN },
+  missing: { label: "not on disk", color: C_RISK },
+  partial: { label: "partial", color: C_RISK },
+  checking: { label: "checking", color: INK_MUTE },
+  ready: { label: "ready", color: C_OK },
+};
+
+/**
+ * Every LoRA downloaded through the hub, where it stands, and what its author
+ * said about using it. The registry is written by the download (before the
+ * bytes land) and by the probe that reads each file's header once it does —
+ * so a row can be "not on disk" (still downloading, or the download failed)
+ * or "checking" (not read yet), and both are said rather than hidden.
+ */
+function InstalledList({ rows, onChange }: { rows: ReturnType<typeof installedRows>; onChange: () => void }) {
+  if (!rows.length) {
+    return (
+      <div className="ws-empty">
+        Nothing downloaded from the hub yet. A LoRA from the LoRAs tab lands here, with the
+        words it was trained on and what its author says about weight.
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+      {rows.map((r) => {
+        const l = r.lora;
+        const meta = STATE_META[r.state];
+        const modelId = l.source?.startsWith("civitai/") ? l.source.slice(8) : null;
+        return (
+          <div key={l.filename} className="ws-card" style={{ padding: "9px 11px" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, flex: "1 1 180px", minWidth: 0,
+                             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {l.name}
+              </span>
+              <Chip>{r.familyName}</Chip>
+              <Chip color={meta.color}>{meta.label}</Chip>
+              {r.state === "problem" && (
+                <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
+                        title="Clear the problem; the file is checked again on the next engine poll"
+                        onClick={() => { updateLocalLora(l.filename, { problem: undefined }); onChange(); }}>
+                  <RotateCcw size={11} /> Try again
+                </button>
+              )}
+              {modelId && (
+                <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
+                        onClick={() => void openExternal(`https://civitai.com/models/${modelId}`)}>
+                  <ExternalLink size={11} /> Page
+                </button>
+              )}
+              <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
+                      title="Take it out of the pickers. The file itself stays in models/loras."
+                      onClick={() => { forgetLocalLora(l.filename); onChange(); }}>
+                <Trash2 size={11} /> Forget
+              </button>
+            </div>
+            <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginTop: 4,
+                                           overflowWrap: "anywhere" }}>
+              {l.filename}{r.detail ? ` · ${r.detail}` : ""}
+            </div>
+            {r.note && <div style={{ fontSize: 11, color: meta.color, marginTop: 4 }}>{r.note}</div>}
+            <div style={{ fontSize: 11, color: "#aab2c3", marginTop: 4 }}>{hintFor(l)}</div>
+            {l.guide?.author && (
+              <div style={{ fontSize: 11, color: INK_MUTE, marginTop: 4 }}>
+                The author: “{l.guide.author}”
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -275,10 +385,27 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
   // fires from an observer with no argument of its own to tell it. `q` alone
   // is not this: the user can edit the search box without pressing Search,
   // and loading page 2 of what is now a STALE, unsent query is wrong.
-  const activeSearch = useRef<{ tabId: Tab; query: string } | null>(null);
+  const activeSearch = useRef<{ tabId: Tab; query: string; filters: HubFilters } | null>(null);
   const loadingMoreRef = useRef(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  // Sort, period and which models a result is made for. The ref is what
+  // `run` reads, so a chip click can search with the value it just set rather
+  // than the one the last render committed.
+  const [filters, setFiltersState] = useState<HubFilters>(loadHubFilters);
+  const filtersRef = useRef(filters);
+  // What is on THIS disk: which families to put first in the filter, and the
+  // Installed tab's list. Null on the web and before the first engine answer.
+  const eng = useLocalEngine();
+  const have = React.useMemo(
+    () => (eng.status ? new Set(eng.status.files ?? []) : null), [eng.status]);
+  const chips = React.useMemo(() => baseChips(have), [have]);
+  const [regTick, setRegTick] = useState(0);
+  const installed = React.useMemo(
+    // re-read on every engine poll: the reconcile pass writes the registry
+    // (a probe landing, a pack unpacked) and says nothing to this screen
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () => installedRows(allLocalLoras(), have ?? new Set()), [have, regTick]);
 
   // Is a local engine reachable? Its answer changes what an import can check,
   // so it is probed once when the hub opens rather than at import time —
@@ -300,16 +427,22 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
     abort.current?.abort();
     const ctl = new AbortController();
     abort.current = ctl;
-    activeSearch.current = { tabId, query };
+    const f = filtersRef.current;
+    activeSearch.current = { tabId, query, filters: f };
     setBusy(true); setErr(null); setNextCursor(null);
     try {
       const page = await searchCivitai({
-        query, types: def.types, sort: "Most Downloaded", limit: 24,
+        query, types: def.types, ...searchFilterOpts(f), limit: 24,
         token: getToken(), signal: ctl.signal,
       });
       setItems(page.items);
       setNextCursor(page.nextCursor);
-      if (!page.items.length) setErr(`Nothing on Civitai matched "${query}".`);
+      if (!page.items.length) {
+        // A filter is the likeliest reason a search came back empty, so say it.
+        const narrowed = filterSummary(f, baseChips(null));
+        setErr(`Nothing on Civitai${query.trim() ? ` matched "${query.trim()}"` : ""}`
+          + `${narrowed ? ` (${narrowed})` : ""}.`);
+      }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       setErr(String((e as Error).message || e));
@@ -336,8 +469,10 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
+      // Page 2 of the search page 1 came from — its filters too, not whatever
+      // the chips say now (that change runs a fresh search of its own).
       const page = await searchCivitai({
-        query: active.query, types: def.types, sort: "Most Downloaded", limit: 24,
+        query: active.query, types: def.types, ...searchFilterOpts(active.filters), limit: 24,
         cursor: nextCursor, token: getToken(), signal: ctl?.signal,
       });
       if (abort.current !== ctl) return;
@@ -371,6 +506,19 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
   // Open on something rather than an empty grid: the studio's own model is the
   // most likely search and it demonstrates that the hub works.
   useEffect(() => { void run("workflows", "minimax h3"); }, [run]);
+
+  /** Change a filter and search again with it — the box's text, as typed. */
+  const setFilters = (patch: Partial<HubFilters>) => {
+    const next = { ...filtersRef.current, ...patch };
+    filtersRef.current = next;
+    setFiltersState(next);
+    saveHubFilters(next);
+    if (TABS.find((t) => t.id === tab)?.types) void run(tab, q);
+  };
+  const toggleFamily = (id: string) => {
+    const cur = filtersRef.current.families;
+    setFilters({ families: cur.includes(id) ? cur.filter((f) => f !== id) : [...cur, id] });
+  };
 
   const store = async (graph: unknown, name: string, meta: Partial<{
     source: CustomWorkflow["source"]; sourceUrl: string; modelId: number; versionId: number; baseModel: string;
@@ -547,9 +695,13 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
           <>
             {/* tabs */}
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {TABS.map((t) => (
+              {TABS.filter((t) => !t.desktop || isDesktop()).map((t) => (
                 <button key={t.id} className={"ws-pillbtn" + (tab === t.id ? " on" : "")}
-                        onClick={() => { setTab(t.id); setSel(null); if (t.types) void run(t.id, q || "minimax h3"); }}
+                        onClick={() => {
+                          setTab(t.id); setSel(null);
+                          if (t.types) void run(t.id, q || "minimax h3");
+                          if (t.id === "installed") setRegTick((n) => n + 1);
+                        }}
                         style={{
                           display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12,
                           padding: "6px 11px", borderRadius: 9,
@@ -562,7 +714,9 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
               ))}
             </div>
 
-            {tab === "paste" ? (
+            {tab === "installed" ? (
+              <InstalledList rows={installed} onChange={() => setRegTick((n) => n + 1)} />
+            ) : tab === "paste" ? (
               <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                 <span className="ws-mlabel">WORKFLOW JSON</span>
                 <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>
@@ -614,6 +768,43 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
                   </button>
                 </div>
 
+                {/* Sort, the window it is counted over, and which of this app's
+                    models a result is made for. A chip sends every tag Civitai
+                    files that model under; installed ones come first. Nothing
+                    is preselected — a filter nobody set is a search that
+                    quietly hides what was typed. */}
+                <div className="cv-filters" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <select className="ws-input" value={filters.sort} aria-label="Sort"
+                          style={{ width: "auto", fontSize: 11.5, padding: "4px 8px" }}
+                          onChange={(e) => setFilters({ sort: e.target.value as HubSort })}>
+                    {HUB_SORTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                  <select className="ws-input" value={filters.period} aria-label="Counted over"
+                          disabled={filters.sort === "Newest"}
+                          title={filters.sort === "Newest"
+                            ? "Newest ranks by date, so there is no window to narrow"
+                            : "Count downloads or ratings over this window"}
+                          style={{ width: "auto", fontSize: 11.5, padding: "4px 8px" }}
+                          onChange={(e) => setFilters({ period: e.target.value as HubPeriod })}>
+                    {HUB_PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                  <span style={{ width: 1, height: 18, background: "rgba(255,255,255,0.08)", margin: "0 2px" }} />
+                  <button className="ws-actbtn" style={chipStyle(!filters.families.length)}
+                          onClick={() => setFilters({ families: [] })}>
+                    Any model
+                  </button>
+                  {chips.map((c) => (
+                    <button key={c.familyId} className="ws-actbtn"
+                            style={chipStyle(filters.families.includes(c.familyId))}
+                            title={`Civitai tags: ${c.tags.join(", ")}`
+                              + (c.installed ? " · installed on this machine" : "")}
+                            onClick={() => toggleFamily(c.familyId)}>
+                      {c.installed && <span style={{ color: C_OK, marginRight: 4 }}>●</span>}
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+
                 {/* the token gate, stated before it bites */}
                 {gated && (
                   <div className="ws-card" style={{ display: "flex", gap: 9, alignItems: "flex-start" }}>
@@ -663,7 +854,7 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
                               alignContent: "start",
                               gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))" }}>
                   {items.map((m) => (
-                    <ResultCard key={m.id} m={m}
+                    <ResultCard key={m.id} m={m} chips={chips}
                                 onOpen={() => { setErr(null); setCompat(null); setSel(m); }} />
                   ))}
                   {!items.length && !busy && (
@@ -708,7 +899,7 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
           }}>Drop a workflow .json</div>
         )}
 
-        {sel && tab !== "paste" && (
+        {sel && (tab === "workflows" || tab === "loras" || tab === "models") && (
           <CivitaiDetailModal
             model={sel} kind={tab} importing={importing} error={err}
             compat={compat} checking={checking}

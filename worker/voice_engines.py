@@ -122,6 +122,46 @@ def first_available():
     return next(iter(available()), None)
 
 
+def installed(name):
+    """Configured on this box — answering OR PARKED.
+
+    The pod parks every local engine before each gpu-lane job (`park_all`),
+    so on a box that renders, "answering" is false most of the time for an
+    engine that is perfectly usable. Asking `serving` alone is how a plan that
+    ran after any render cast its whole cast on ElevenLabs: measured
+    2026-09-23 on Undertow, ten characters, with Breeze and Qwen3-TTS both
+    installed and parked. Configured is the question for "is there a local
+    engine here"; `bring_up` is how it gets answered."""
+    try:
+        return bool(engine(name).enabled())
+    except Exception:  # noqa: BLE001 — an engine that will not import is not installed
+        return False
+
+
+def installed_engines():
+    """Configured engine names, answering or parked, in preference order."""
+    return [n for n in ENGINES if installed(n)]
+
+
+def bring_up(name, log=print):
+    """Answering already, or started and answering now. True/False, never
+    raises: a caller asks this to decide WHICH engine to cast on, and a start
+    that fails must leave it free to fall back (and say so) rather than dying.
+
+    Waits for the render lane like every other voice job (`ensure_up`), so a
+    plan that lands mid-render takes the next gap between gpu jobs instead of
+    loading ~9 GB beside a render."""
+    if serving(name):
+        return True
+    if not installed(name):
+        return False
+    try:
+        return bool(engine(name).ensure_up(log=log))
+    except Exception as e:  # noqa: BLE001
+        log(f"{name}: could not bring it up — {e}")
+        return False
+
+
 def park_all(log=print):
     """Park every CONFIGURED engine before a gpu-lane job.
 

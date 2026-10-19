@@ -30,11 +30,13 @@ import {
 import {
   AUDIO_CODEC, describeOutput, encoderOf, isUpscale, normalizeOutput,
   outputSize, outputWarnings, PRORES_PROFILES, RESOLUTIONS, SAMPLE_RATES,
-  VIDEO_FORMAT, VIDEO_FORMATS, type RenderOutput, type VideoFormatId,
+  VIDEO_FORMAT, VIDEO_FORMATS, hwEncoderFor, type HwFamily, type RenderOutput,
+  type VideoFormatId,
 } from "../../lib/renderOutput";
+import { isMacUA } from "../../lib/titlebar";
 import {
-  activeOps, chainNeedsGpu, describeChain, normalizePostOptions, resolvePost,
-  tunableOps, type PostChain, type PostOptions,
+  activeOps, chainNeedsGpu, chainsRestore, describeChain, normalizePostOptions,
+  resolvePost, tunableOps, type PostChain, type PostOptions,
 } from "../../lib/postChain";
 
 export interface RenderSettingsProps {
@@ -65,7 +67,7 @@ export interface RenderSettingsProps {
   placeFacts?: RenderFacts;
   onRender: (o: RenderOutput, chain: PostChain, postRef: string | null,
              postRefMode: "source" | "asset", postOptions: PostOptions,
-             postRefStrength: number) => void;
+             postRefStrength: number, stems: boolean) => void;
   onClose: () => void;
 }
 
@@ -158,6 +160,9 @@ export default function RenderSettingsModal({
   const [refStrength, setRefStrength] = useState<number>(
     () => Math.max(0, Math.min(1, Number(postRefStrength ?? 1) || 0)));
   const [opts, setOpts] = useState<PostOptions>(() => normalizePostOptions(postOptions));
+  // D/M/E stems (COSTU-59): three extra WAVs beside the master, off by
+  // default — they cost one extra ffmpeg pass each over the whole cut.
+  const [stems, setStems] = useState(false);
 
   // Every edit goes through normalizeOutput, so an illegal combination can
   // never be held in state and shown back as if it were fine. Changing the
@@ -183,13 +188,17 @@ export default function RenderSettingsModal({
   const def = VIDEO_FORMAT[o.format];
   const size = outputSize(o, timeline.width, timeline.height);
   const up = isUpscale(o, timeline.width, timeline.height);
-  const warnings = outputWarnings(o, timeline.width, timeline.height);
 
   // What the render will actually do, per clip — the same resolution the
   // worker performs, so this cannot disagree with it.
   const resolved = useMemo(
     () => clips.map((c) => resolvePost(c.post, chain)),
     [clips, chain]);
+  // A restore on any clip moves a larger delivery's enlarging INTO the restore
+  // (renderOutput.renderCanvas), so the upscale warning says what happens
+  // instead of the resample it no longer is.
+  const warnings = outputWarnings(o, timeline.width, timeline.height,
+                                  chainsRestore(resolved.map((r) => r.chain)));
   const overridden = resolved.filter((r) => r.mode === "custom").length;
   const withPasses = resolved.filter((r) => activeOps(r.chain).length).length;
   const gpu = resolved.some((r) => chainNeedsGpu(r.chain));
@@ -225,7 +234,15 @@ export default function RenderSettingsModal({
     // `chainSig` stands in for `resolved`; `opts` is a fresh object per render
     // too, so the fields the requirements actually read are named instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeFacts, chainSig, opts.post_upscale_model, opts.post_grade_method]);
+  }, [placeFacts, chainSig, opts.post_upscale_model, opts.post_grade_method,
+      opts.post_h3face_recipe]);
+
+  // WHICH hardware encoders this machine has (ED-12): VideoToolbox on a Mac
+  // and nothing on anything else. The switch is offered only where it names
+  // an encoder that exists here — and a stored "hardware" this machine cannot
+  // honour is a software encode, which the footer then names.
+  const hwFamily: HwFamily | null = isMacUA() ? "videotoolbox" : null;
+  const hwEnc = hwEncoderFor(def, hwFamily);
 
   // A render with nowhere to go is refused HERE rather than queued and failed
   // by the worker minutes later — `needsRef`'s rule, and the same trade: a
@@ -250,7 +267,7 @@ export default function RenderSettingsModal({
       footer={
         <>
           <div className="ws-mono" style={{ flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-            {size.w}x{size.h} · {o.fps ?? timeline.fps}fps · {encoderOf(o)}
+            {size.w}x{size.h} · {o.fps ?? timeline.fps}fps · {encoderOf(o, hwFamily)}
             {" · "}
             <span style={{ color: gpu ? "var(--amber)" : undefined }}>
               {gpu ? "this machine · engine" : "this machine"}
@@ -271,7 +288,8 @@ export default function RenderSettingsModal({
           <button className="ws-render" disabled={busy || needsRef || nowhere}
                   title={nowhere ? blocked?.why
                          : needsRef ? "Color Match needs a grade reference" : undefined}
-                  onClick={() => onRender(o, chain, postRef, refMode, opts, refStrength)}>
+                  onClick={() => onRender(o, chain, postRef, refMode, opts, refStrength,
+                                          stems && o.audio !== "none")}>
             {busy ? <Loader2 size={14} className="ws-spin" /> : <Clapperboard size={14} />}
             <span>Render</span>
           </button>
@@ -311,12 +329,12 @@ export default function RenderSettingsModal({
             <span className="ws-mono rs-val">{qualityLabel}</span>
           </div>
 
-          {def.hwEncoder && (
+          {hwEnc && (
             <label className="rs-check">
               <input type="checkbox" checked={o.hardware}
                      onChange={(e) => set({ hardware: e.target.checked })} />
               <Cpu size={13} />
-              <span>Hardware encode <span className="ws-mono">({def.hwEncoder})</span></span>
+              <span>Hardware encode <span className="ws-mono">({hwEnc})</span></span>
             </label>
           )}
 
@@ -391,6 +409,14 @@ export default function RenderSettingsModal({
           {o.audio === "opus" && (
             <p className="rs-hint">Opus encodes at 48 kHz; anything else would be
               resampled on the way in, so the control is not offered.</p>
+          )}
+          {o.audio !== "none" && (
+            <label className="rs-row" style={{ gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={stems} disabled={busy}
+                     onChange={(e) => setStems(e.target.checked)} />
+              <span>Also deliver stems — dialogue, music and effects as
+                separate 48 kHz WAVs that sum back to the mix</span>
+            </label>
           )}
         </Card>
 

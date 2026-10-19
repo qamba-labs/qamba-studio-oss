@@ -1434,6 +1434,91 @@ def sensenova_graph(sn, prompt, seed, width, height, refs=None, *,
     return g
 
 
+QWEN21_MAX_REFS = 10
+
+
+def qwen21_graph(q, prompt, seed, width, height, refs=None, *, edit=False,
+                 negative="", steps=None, cfg=None, loras=None, node_spec=None,
+                 cache_spec=None):
+    """Qwen Image 2.1 (COSTU-44) — text-to-image, reference COMPOSE and EDIT in
+    one checkpoint, up to ten reference images.
+
+    The API form of Comfy-Org's own templates (`image_qwen_image_2_1_t2i.json`,
+    `…_image_edit.json`, core since ComfyUI v0.37.0, PR #16400):
+
+      UNETLoader → [QwenImage21Cache] → KSampler ← TextEncodeQwenImage21
+      CLIPLoader(type=qwen_image) ─┘      ↑ latent: EmptyLatentImage, or the
+      VAELoader ──────────────────────────┘         encode's own (edit)
+
+    ONE encode node emits positive, negative AND a latent. `images.image_N` is
+    an AUTOGROW slot (namespaced — a bare `image1` is dropped, not rejected, the
+    trap `hidream_o1_graph` documents), handed the VAE so it encodes the
+    references itself; the prompt addresses them as `<image1>`… in this order.
+
+    Three shapes, decided by the caller:
+      * no refs — t2i, EmptyLatentImage at the requested size;
+      * refs, `edit=False` — COMPOSE a new frame (panels, derived sheets): the
+        canvas is still an EmptyLatentImage at the requested size (the
+        template's custom_size switch ON), refs only condition;
+      * refs, `edit=True` — EDIT image_1: the sampler starts from the encode's
+        own latent, so the canvas follows image_1 (the template's default).
+    `QwenImage21Cache` (the causal prefix-KV-cache reuse the edit template
+    patches in) rides every reference path.
+
+    cfg 1 is the official recipe, and at cfg 1 the negative branch is not
+    evaluated — a negative prompt exists only where cfg makes it exist.
+    """
+    steps = int(steps or q.get("steps", 40))
+    cfg = float(cfg if cfg is not None else q.get("cfg", 1.0))
+    stack = _norm_loras(loras, default_strength=q.get("lora_strength", 1.0))
+    refs = [r for r in (refs or []) if r][:int(q.get("max_refs") or QWEN21_MAX_REFS)]
+    edit = bool(edit and refs)
+    g = {
+        "1": _unet_loader(q["unet"]),
+        "2": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": q["text_encoder"], "type": "qwen_image",
+                         "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": q["vae"]}},
+    }
+    model_src = _lora_chain(g, ["1", 0], stack)
+    if refs:
+        g["5"] = {"class_type": "QwenImage21Cache",
+                  "inputs": _fit_node_inputs(
+                      {"model": model_src, "device": "auto", "dtype": "default"},
+                      cache_spec)}
+        model_src = ["5", 0]
+    enc = {"clip": ["2", 0], "prompt": prompt or "", "negative_prompt": negative or "",
+           # a total PIXEL budget the references are resized to (not a side);
+           # 0 = keep the edit target's own size, rounded to /32
+           "resolution": 0 if edit else int(q.get("ref_resolution", 1024))}
+    if refs:
+        enc["vae"] = ["3", 0]
+    enc = _fit_node_inputs(enc, node_spec)
+    # Autogrow keys go on AFTER fitting: the schema declares the group
+    # (`images`), never its numbered slots, so fitting would drop them.
+    for i, name in enumerate(refs):
+        nid = str(20 + i)
+        g[nid] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        enc[_autogrow_key(node_spec, "images", i + 1, "image_")] = [nid, 0]
+    g["7"] = {"class_type": "TextEncodeQwenImage21", "inputs": enc}
+    if edit:
+        latent = ["7", 2]
+    else:
+        g["6"] = {"class_type": "EmptyLatentImage",
+                  "inputs": {"width": int(width), "height": int(height), "batch_size": 1}}
+        latent = ["6", 0]
+    g["9"] = {"class_type": "KSampler",
+              "inputs": {"model": model_src, "seed": int(seed), "steps": steps, "cfg": cfg,
+                         "sampler_name": q.get("sampler", "euler"),
+                         "scheduler": q.get("scheduler", "simple"),
+                         "positive": ["7", 0], "negative": ["7", 1],
+                         "latent_image": latent, "denoise": 1.0}}
+    g["10"] = {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}}
+    g["11"] = {"class_type": "SaveImage",
+               "inputs": {"images": ["10", 0], "filename_prefix": "neon/qwen21"}}
+    return g
+
+
 def qwen_edit_graph(qe, prompt, seed, width, height, refs=None, *, negative="",
                     steps=None, cfg=None, loras=None, node_spec=None,
                     negative_refs=None):
@@ -1851,6 +1936,97 @@ def acestep_graph(mm, *, tags, lyrics="", seconds=120.0, seed=0, steps=None,
                "inputs": {"audio": [dec, 0], "filename_prefix": MUSIC_SAVE_PREFIX,
                           "quality": quality}}
     return {"graph": g, "outputs": ["10"]}
+
+
+def yue2_graph(mm, *, style, lyrics="", abc="", seed=0, mode="full",
+               max_duration=60.0, steps=None, cfg=None, temperature=None,
+               top_p=None, top_k=None, repetition_penalty=None, cfg_scale=None,
+               tiled=False, quality="V0", node_spec=None):
+    """YuE2 (m-a-p/YuE2-3B, through ComfyUI core's own nodes) — a SCORE -> audio.
+
+    The API form of ComfyUI's `audio_yue2_text2music` template, minus its ABC
+    generator: the score arrives as `abc`, already written (yue2_score) or
+    revised by the Director, and `YuE2GenerateMusic` renders it. That is the
+    point of the family — the plan is an input we can read, edit and check, not
+    something the model decides inside the graph. `yue2_plan_graph` is the other
+    half, for a plan the MODEL writes.
+
+    THE LENGTH IS THE MODEL'S, bounded. `YuE2GenerateMusic` emits semantic
+    tokens (25 a second) until the score's music ends or `max_duration` cuts
+    it, and returns the length it actually made as its second output; the
+    latent is sized from THAT, not from a number we chose, exactly as the
+    template wires it. The same float is also routed to a PreviewAny so the
+    worker can read how long the model decided the music was (and tell a
+    natural ending from a hit cap).
+
+    One checkpoint carries all three parts: `CheckpointLoaderSimple` returns
+    the NAR generator (MODEL), the AR half as a CLIP-type encoder (CLIP) and
+    the decoder (VAE). The negative is the conditioning zeroed — the template's
+    own wiring; the AR stage's own guidance is `cfg_scale` on the music node.
+
+    Sampler defaults are the template's (dpm_2 / sgm_uniform, 32 steps, cfg
+    1.0), NOT the reference runtime's 32-step midpoint ODE — a divergence the
+    evaluation measures rather than assumes away.
+    """
+    steps = int(steps if steps is not None else mm.get("steps", 32))
+    cfg = float(cfg if cfg is not None else mm.get("cfg", 1.0))
+    music = {"clip": ["1", 1], "style": style or "", "lyrics": lyrics or "",
+             "abc": abc or "", "seed": int(seed), "mode": mode if mode in ("full", "melody") else "full",
+             "max_duration": round(float(max_duration), 2),
+             "temperature": float(temperature if temperature is not None else mm.get("temperature", 1.0)),
+             "top_p": float(top_p if top_p is not None else mm.get("top_p", 0.95)),
+             "top_k": int(top_k if top_k is not None else mm.get("top_k", 100)),
+             "repetition_penalty": float(repetition_penalty if repetition_penalty is not None
+                                         else mm.get("repetition_penalty", 1.2))}
+    if cfg_scale is not None:
+        music["cfg_scale"] = float(cfg_scale)
+    g = {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": mm["checkpoint"]}},
+        "2": {"class_type": "YuE2GenerateMusic",
+              "inputs": _fit_node_inputs(music, (node_spec or {}).get("YuE2GenerateMusic"))},
+        "3": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["2", 0]}},
+        "4": {"class_type": "EmptyYuE2LatentAudio",
+              "inputs": {"seconds": ["2", 1], "batch_size": 1}},
+        "5": {"class_type": "KSampler",
+              "inputs": {"model": ["1", 0], "seed": int(seed), "steps": steps,
+                         "cfg": cfg, "sampler_name": mm.get("sampler", "dpm_2"),
+                         "scheduler": mm.get("scheduler", "sgm_uniform"),
+                         "positive": ["2", 0], "negative": ["3", 0],
+                         "latent_image": ["4", 0], "denoise": 1.0}},
+        "11": {"class_type": "PreviewAny", "inputs": {"source": ["2", 1]}},
+    }
+    dec = _music_decode(g, "5", "1", tiled=tiled)
+    g[dec]["inputs"]["vae"] = ["1", 2]
+    g["10"] = {"class_type": "SaveAudioMP3",
+               "inputs": {"audio": [dec, 0], "filename_prefix": MUSIC_SAVE_PREFIX,
+                          "quality": quality}}
+    return {"graph": g, "outputs": ["10"], "seconds_node": "11"}
+
+
+def yue2_plan_graph(mm, *, style, lyrics="", seed=0, mode="full", max_abc_tokens=None,
+                    temperature=None, top_p=None, top_k=None, repetition_penalty=None,
+                    node_spec=None):
+    """YuE2's symbolic planning stage alone: style + lyrics -> an ABC score,
+    read back as text through a PreviewAny. Cheap (a few hundred AR tokens) and
+    it is the half a revision loop needs: plan -> edit -> `yue2_graph(abc=…)`."""
+    plan = {"clip": ["1", 1], "style": style or "", "lyrics": lyrics or "",
+            "seed": int(seed), "mode": mode if mode in ("full", "melody") else "full",
+            "max_abc_tokens": int(max_abc_tokens or mm.get("max_abc_tokens", 8192)),
+            "temperature": float(temperature if temperature is not None else 0.7),
+            "top_p": float(top_p if top_p is not None else 0.9),
+            "top_k": int(top_k if top_k is not None else 30),
+            "repetition_penalty": float(repetition_penalty if repetition_penalty is not None
+                                        else 1.005),
+            "penalty_window": 100}
+    g = {
+        "1": {"class_type": "CheckpointLoaderSimple",
+              "inputs": {"ckpt_name": mm["checkpoint"]}},
+        "2": {"class_type": "YuE2GenerateABC",
+              "inputs": _fit_node_inputs(plan, (node_spec or {}).get("YuE2GenerateABC"))},
+        "3": {"class_type": "PreviewAny", "inputs": {"source": ["2", 0]}},
+    }
+    return {"graph": g, "outputs": ["3"], "text_node": "3"}
 
 
 SFX_SAVE_PREFIX = "audio/qamba_sfx"
@@ -2666,20 +2842,107 @@ H3_FACE_CUT_MODES = {"none": "none", "auto": "auto (pyscenedetect)"}
 H3_FACE_STEPS = 20
 H3_FACE_DENOISE = 0.4
 
+#: THE TWO FACE RECIPES. `standard` is the pass as it shipped and stays the
+#: default: it is the one with measurements behind it (the 2026-09-05 A/Bs
+#: above). `reference` is the recipe research/maestro2/finishing.md §3.2
+#: describes, re-implemented here from its numbers and node wiring rather than
+#: from anyone's code, and it is UNMEASURED on this studio's footage — opt-in
+#: until a same-seed A/B says otherwise. What it changes, each for a stated
+#: reason in that note:
+#:   * ref2va with a REFERENCE PICTURE. The standard pass gives H3 only the
+#:     degraded crops; this one stages the character's own face plate as
+#:     `<Picture 1>` (or, with no plate, the sharpest crop of the track), so
+#:     there is identity detail to restore from.
+#:   * a RESTORE PROMPT instead of an empty one.
+#:   * a SHORT schedule that starts at sigma 0.69 instead of 0.89 — about 31%
+#:     of the source signal kept instead of 11%, which is what holds
+#:     expression and lip shapes — over the ref2v 4-step distillation.
+#:   * crop 1.6 instead of 3.0, so the head fills far more of the canvas: the
+#:     face-size-in-the-canvas effect the canvas A/B above measured as
+#:     monotonic (512 < 768 < 1024), bought by cropping tighter instead of by
+#:     sampling a bigger canvas.
+#:   * a UNIFORM per-frame strength, the recipe's own, where the standard pass
+#:     ramps from 1.0 on small faces down to 0.35 on large ones.
+H3_FACE_RECIPES = ("standard", "reference")
+H3_FACE_RECIPE_DEFAULT = "standard"
+#: The reference recipe's schedule. The note's formula, restated: take a
+#: `steps / denoise`-step schedule on the linear flow timestep, keep its last
+#: `steps` intervals, map each through H3's own video shift and scale the whole
+#: thing by `strength`. At the recipe's 4 / 0.45 / 0.75 / 12 that is the note's
+#: [0.6923, 0.6585, 0.6, 0.4737, 0]. The shift is folded into the values, so
+#: the graph needs no MiniMaxH3SigmaShift — core's flow `timestep(sigma)` does
+#: not read the shift, only a scheduler does, and ManualSigmas is no scheduler.
+H3_FACE_REF_STEPS = 4
+H3_FACE_REF_DENOISE = 0.45
+H3_FACE_REF_STRENGTH = 0.75
+H3_FACE_REF_SHIFT = 12.0
+H3_FACE_REF_CROP = 1.6
+#: The ref2v 4-step distillation — the same file LMS loads. At 0.75, which is
+#: the vendor's own strength for this build as model_map's `h3-image-turbo`
+#: records it (`ref_turbo`), and NOT the 1.0 the reference studio runs its
+#: repack at: the note's R3 says the two files may scale differently and to
+#: match the effective scale by reading both headers first, which this studio
+#: cannot do offline. A parameter so the A/B can settle it.
+H3_FACE_REF_TURBO = "minimax_h3_lightx2v_ref2v_turbo_4step_v01.safetensors"
+H3_FACE_REF_TURBO_STRENGTH = 0.75
+#: Faces refined per clip on the reference recipe, one pass each — the
+#: recipe's own ceiling. Cost is linear in it.
+H3_FACE_MAX_FACES = 5
+#: In this studio's own words. It names the reference the H3 way (the
+#: compiler's `<Subject N>` / `<Picture N>` grammar), asks for the detail a
+#: face restore is for, and pins everything a re-sample could move — the
+#: performance above all, since a lip movement that changes is a dialogue take
+#: that no longer matches its own audio.
+H3_FACE_REF_PROMPT = (
+    "<Subject 1> is the person in <Picture 1>, seen in a steady close crop of "
+    "finished footage. Keep this person exactly as filmed: the same face "
+    "shape, age, expression, eyeline, head movement and lip movement, and the "
+    "same hair, wardrobe, light and surroundings. Bring back clear, stable "
+    "detail in the eyes, lashes, lips, teeth and skin from one frame to the "
+    "next. Add no one and nothing that is not already in the shot.")
+
+
+def face_restore_sigmas(steps=H3_FACE_REF_STEPS, denoise=H3_FACE_REF_DENOISE,
+                        strength=H3_FACE_REF_STRENGTH, shift=H3_FACE_REF_SHIFT):
+    """-> the reference recipe's schedule as `ManualSigmas`' string.
+
+    Computed rather than written out so 4 to 8 steps stay available — the
+    recipe's own range. ComfyUI's flow noise scaling is
+    `sigma * noise + (1 - sigma) * latent`, so the first value IS where the
+    sample starts from the source: 0.6923 keeps ~31% of the crop's own signal.
+    """
+    steps = max(1, int(steps))
+    denoise = float(denoise)
+    if not 0 < denoise <= 1:
+        raise ValueError(f"face restore denoise {denoise} is outside (0, 1]")
+    span = max(steps, int(steps / denoise))
+    vals = []
+    for i in range(steps + 1):
+        t = (steps - i) / span
+        vals.append(float(shift) * t / (1 + (float(shift) - 1) * t) * float(strength))
+    return ", ".join(f"{v:.4f}".rstrip("0").rstrip(".") for v in vals)
+
 
 def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
-                     steps=H3_FACE_STEPS, detector="bbox/face_yolov8m.pt",
-                     confidence=0.35, crop_factor=3.0, canvas=None,
+                     steps=None, detector="bbox/face_yolov8m.pt",
+                     confidence=0.35, crop_factor=None, canvas=None,
                      select="largest_face", identity_model="insightface",
                      smooth_window=21, size_smooth_window=51,
                      cut_detection="none", cut_threshold=3.0,
                      paste_region="face_only", mask_dilation=24, feather=24,
                      colour_match=1.0, blend=1.0,
-                     denoise_small=1.0, denoise_large=0.35,
-                     has_audio=True, prompt="", loras=None,
+                     denoise_small=None, denoise_large=None,
+                     has_audio=True, prompt=None, loras=None,
+                     recipe=H3_FACE_RECIPE_DEFAULT, reference_image=None,
+                     reference_frame=None, sigmas=None, turbo=None,
+                     turbo_strength=None,
                      track_spec=None, stitch_spec=None, ref_spec=None,
                      denoise_spec=None, filename_prefix="qamba/h3facefix"):
     """Track a face, refine the crop sequence through H3, composite it back.
+
+    `recipe` picks between the two face recipes (H3_FACE_RECIPES, which says
+    what differs and why). Every argument left as None takes that recipe's own
+    value, so `standard` builds exactly the graph it always did.
 
     Adapted from the pack's own `H3_Face_Refine_Auto_Select` template, with
     four deliberate differences — each of which is a fact about this pod
@@ -2733,14 +2996,37 @@ def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
     `length`, H3 rounds up to its own grid, and `H3InjectVideoLatent` pads the
     difference. Invariant #5 holds without this file asserting it.
     """
+    if recipe not in H3_FACE_RECIPES:
+        raise ValueError(f"unknown H3 face recipe {recipe!r} — have "
+                         f"{', '.join(H3_FACE_RECIPES)}")
+    ref_recipe = recipe == "reference"
     modes = h3.get("modes") or {}
-    ckpt = ((modes.get("i2v") or {}).get("checkpoint")
-            or h3.get("checkpoint"))
-    if not ckpt:
-        raise ValueError("no fl2va checkpoint declared for the H3 face refine")
+    if ref_recipe:
+        # The picture reference is what ref2va's reference blocks exist for —
+        # the reason the standard pass (no picture) runs fl2va instead.
+        ckpt = (modes.get("r2v") or {}).get("checkpoint")
+        if not ckpt:
+            raise ValueError("no ref2va checkpoint declared for the H3 face "
+                             "refine's reference recipe")
+    else:
+        ckpt = ((modes.get("i2v") or {}).get("checkpoint")
+                or h3.get("checkpoint"))
+        if not ckpt:
+            raise ValueError("no fl2va checkpoint declared for the H3 face refine")
     enc = (h3.get("text_encoders") or [h3.get("text_encoder")])[0]
     if not enc:
         raise ValueError("no text encoder declared for the H3 face refine")
+    if crop_factor is None:
+        crop_factor = H3_FACE_REF_CROP if ref_recipe else 3.0
+    if prompt is None:
+        prompt = H3_FACE_REF_PROMPT if ref_recipe else ""
+    if denoise_small is None:
+        denoise_small = 1.0
+    if denoise_large is None:
+        # uniform on the reference recipe, the ramp on the standard one
+        denoise_large = 1.0 if ref_recipe else 0.35
+    if steps is None:
+        steps = H3_FACE_REF_STEPS if ref_recipe else H3_FACE_STEPS
 
     cw = int(canvas or 768)
     g = {
@@ -2774,12 +3060,19 @@ def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
             "cut_threshold": float(cut_threshold),
         }, track_spec)},
         "12": {"class_type": "KSamplerSelect",
-               "inputs": {"sampler_name": h3.get("sampler") or "res_multistep"}},
+               "inputs": {"sampler_name": ("euler" if ref_recipe else
+                                           h3.get("sampler") or "res_multistep")}},
         "14": {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}},
     }
-    model_out = _lora_chain(g, ["1", 0],
-                            _norm_loras(list(loras or []),
-                                        default_strength=h3.get("lora_strength", 1.0)))
+    stack = _norm_loras(list(loras or []),
+                        default_strength=h3.get("lora_strength", 1.0))
+    if ref_recipe:
+        # UNDER any picked adapter, the way LMS stacks the same file: the
+        # distillation is what the 4-step schedule was cut for.
+        stack = [(turbo or H3_FACE_REF_TURBO,
+                  float(H3_FACE_REF_TURBO_STRENGTH if turbo_strength is None
+                        else turbo_strength))] + stack
+    model_out = _lora_chain(g, ["1", 0], stack)
 
     # The AV latent the crops are injected into. The clip's own soundtrack is
     # the one reference staged: it is what the mouth has to match.
@@ -2789,6 +3082,32 @@ def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
            "ref_image_size": "match"}
     if has_audio:
         ref[_autogrow_key(ref_spec, "ref_audios", 0, "ref_audio_")] = ["6", 1]
+    if ref_recipe:
+        # <Picture 1>. The character's own face plate when the worker found
+        # one, and then it is ALSO the tracker's identity reference, so the
+        # pass follows THAT person and restores them toward their own sheet.
+        # With no plate, the crop of this track at the frame the worker scored
+        # sharpest — the tracker's own output, so no identity reference there
+        # (a node cannot take its own output as an input).
+        if reference_image:
+            g["21"] = {"class_type": "LoadImage",
+                       "inputs": {"image": reference_image}}
+            picture = ["21", 0]
+            track = g["7"]["inputs"]
+            track["identity_reference"] = picture
+            # What the tracker does with a shot the identity is absent from.
+            # `by_identity` is read off the node's own enum and NOT verified
+            # on a render; it is set because the failure it guards against is
+            # the worst one this recipe has — the largest face in a shot the
+            # character is not in, restored toward that character's sheet.
+            track["absent_shots"] = "by_identity"
+        else:
+            g["21"] = {"class_type": "ImageFromBatch",
+                       "inputs": {"image": ["7", 0],
+                                  "batch_index": max(0, int(reference_frame or 0)),
+                                  "length": 1}}
+            picture = ["21", 0]
+        ref[_autogrow_key(ref_spec, "ref_images", 0, "ref_image_")] = picture
     g["8"] = {"class_type": "MiniMaxH3ReferenceToVideo", "inputs": ref}
     g["9"] = {"class_type": "H3InjectVideoLatent",
               "inputs": {"av_latent": ["8", 1], "images": ["7", 0],
@@ -2810,10 +3129,16 @@ def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
         "face_px_large": 120.0, "gamma": 1.0, "smooth_frames": 9,
     }, denoise_spec)}
     patched = ["11", 2]
-    g["13"] = {"class_type": "BasicScheduler",
-               "inputs": {"model": patched,
-                          "scheduler": h3.get("scheduler") or "simple",
-                          "steps": int(steps), "denoise": float(denoise)}}
+    if ref_recipe:
+        # A schedule the recipe states outright, so there is no scheduler to
+        # read the patched model — the guider is its only consumer here.
+        g["13"] = {"class_type": "ManualSigmas",
+                   "inputs": {"sigmas": sigmas or face_restore_sigmas(steps)}}
+    else:
+        g["13"] = {"class_type": "BasicScheduler",
+                   "inputs": {"model": patched,
+                              "scheduler": h3.get("scheduler") or "simple",
+                              "steps": int(steps), "denoise": float(denoise)}}
     g["15"] = {"class_type": "BasicGuider",
                "inputs": {"model": patched, "conditioning": ["8", 0]}}
     g["16"] = {"class_type": "SamplerCustomAdvanced",
@@ -2822,19 +3147,160 @@ def h3_facefix_graph(h3, video, *, seed=0, denoise=H3_FACE_DENOISE,
                           "latent_image": ["11", 0]}}
     g["17"] = {"class_type": "VAEDecode",
                "inputs": {"samples": ["16", 0], "vae": ["3", 0]}}
-    g["18"] = {"class_type": "H3FaceStitch", "inputs": _fit_node_inputs({
+    stitch = {
         "base_images": ["6", 0], "refined_crops": ["17", 0],
         "transform": ["7", 1], "paste_region": paste_region,
         "mask_dilation": int(mask_dilation), "feather": int(feather),
         "colour_match": float(colour_match), "blend": float(blend),
         "undetected_frames": "fade_out",
-    }, stitch_spec)}
+    }
+    if ref_recipe:
+        # The feather stays in the canvas's own pixels rather than growing
+        # with the crop — the recipe's setting. At crop 1.6 the crop is much
+        # smaller than at 3.0, so a feather that scaled with it would shrink.
+        stitch["feather_scales_with_crop"] = False
+    g["18"] = {"class_type": "H3FaceStitch",
+               "inputs": _fit_node_inputs(stitch, stitch_spec)}
     g["19"] = {"class_type": "CreateVideo",
                "inputs": {"images": ["18", 0], "fps": ["6", 2], "audio": ["6", 1]}}
     g["20"] = {"class_type": "SaveVideo",
                "inputs": {"video": ["19", 0], "filename_prefix": filename_prefix,
                           "format": "auto", "codec": "auto"}}
     return g
+
+
+#: LMS — A Little More Sharpness (NRDX, civitai 2923395 / version 3308678),
+#: COSTU-24. Read node by node out of the author's bundled `Sharpness H3.json`
+#: rather than out of the model card, because the card and the file disagree
+#: about the one thing that matters: the card says "runs as a v2v pass over
+#: existing footage", and the workflow's `MiniMaxH3ReferenceToVideo` node is
+#: MUTED. What actually conditions the pass is `MiniMaxH3AddGuide` at frame 0
+#: carrying EVERY frame of the source ("Video Guide Latents" in the author's
+#: own comparison label) on an EMPTY AV latent sampled at full denoise — so the
+#: source is pinned as H3 keyframe guides and the adapter re-renders it.
+#:
+#: The recipe, verbatim where it is a number: ref2va int8_convrot, sigma shift
+#: 12 video / 3 audio, lightx2v's ref2v 4-step turbo adapter at 1.0 UNDER the
+#: LMS adapter, `simple` scheduler, 8 steps, euler, cfg 1 (the author wires
+#: the same conditioning to both CFGGuider inputs; at cfg 1 ComfyUI never
+#: evaluates the uncond branch, so a BasicGuider is the same graph), seed 42.
+#: The adapter's trainedWords is a whole instruction sentence, and it is the
+#: prompt — not a trigger to place inside an H3 envelope.
+#:
+#: The ostris `AIToolkitMiniMaxH3RefVideo` node the workflow also loads is
+#: PREPROCESSING ONLY (24 fps real-time resample, frame count onto 17n+5, the
+#: source's own aspect at a target pixel area on the /32 grid) — the worker
+#: does that with ffmpeg before staging, so no pack is needed. Its two bypassed
+#: memory nodes (MiniMaxLowVRAMAttention / MiniMaxChunkFeedForward) are for
+#: small cards and are absent here on purpose.
+LMS_LORA = "minimax_h3_lms_v1.0_r64.safetensors"
+LMS_TURBO_LORA = "minimax_h3_lightx2v_ref2v_turbo_4step_v01.safetensors"
+LMS_PROMPT = ("Enhance this video with sharp, crisp details while preserving a "
+              "natural photorealistic appearance.")
+LMS_STEPS = 8
+LMS_STRENGTH = 1.0
+LMS_SHIFT_VIDEO = 12.0
+LMS_SHIFT_AUDIO = 3.0
+#: ai-toolkit trained this adapter in its res-512 (0.258 MP) and res-768
+#: (0.59 MP) buckets and the author's workflow runs 0.59; a larger area is
+#: supported by H3 itself and is what the A/B decides.
+LMS_TARGET_MP = 0.59
+
+
+def lms_sharpen_graph(h3, video, *, width, height, length, strength=LMS_STRENGTH,
+                      seed=42, steps=LMS_STEPS, lora=LMS_LORA,
+                      turbo=LMS_TURBO_LORA, turbo_strength=1.0,
+                      prompt=LMS_PROMPT, filename_prefix="qamba_lms"):
+    """The LMS second pass over a clip already conformed by the caller.
+
+    `video` is a staged file the worker has ALREADY resampled to 24 fps, sized
+    to `width` x `height` and padded onto H3's 17n+5 grid (`length` frames):
+    `MiniMaxH3AddGuide` places the frames it is given starting at frame 0 and
+    the empty latent must be exactly as long, so a mismatch would guide half a
+    clip. The picture comes from the pass and the sound from the source —
+    `CreateVideo` takes the source's own track, the rule every generative post
+    pass here follows (`apply_ltx_refine`, `apply_h3_facefix`).
+
+    `strength` 0 builds the pass WITHOUT the LMS adapter — the control arm of
+    the A/B: the same guide-latent re-render with only the turbo adapter, so a
+    difference is the adapter and not the re-render.
+    """
+    modes = h3.get("modes") or {}
+    ckpt = (modes.get("r2v") or {}).get("checkpoint")
+    if not ckpt:
+        raise ValueError("no ref2va checkpoint declared for the LMS pass — the "
+                         "adapter is ref2va-trained (ss_base_model_version "
+                         "minimax_h3_ref2va)")
+    enc = (h3.get("text_encoders") or [h3.get("text_encoder")])[0]
+    if not enc:
+        raise ValueError("no text encoder declared for the LMS pass")
+    length = int(length)
+    if length < 5 or (length - 5) % 17:
+        raise ValueError(f"LMS pass length {length} is off H3's 17n+5 grid — "
+                         "conform the clip before building the graph")
+    g = {
+        "1": {"class_type": "UNETLoader",
+              "inputs": {"unet_name": ckpt, "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader",
+              "inputs": {"clip_name": enc, "type": "minimax", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": h3["vae"]}},
+        "4": {"class_type": "LoadVideo", "inputs": {"file": video}},
+        "5": {"class_type": "GetVideoComponents", "inputs": {"video": ["4", 0]}},
+        "6": {"class_type": "MiniMaxH3SigmaShift",
+              "inputs": {"model": ["1", 0], "shift_video": LMS_SHIFT_VIDEO,
+                         "shift_audio": LMS_SHIFT_AUDIO}},
+    }
+    model = ["6", 0]
+    if turbo:
+        g["7"] = {"class_type": "LoraLoaderModelOnly",
+                  "inputs": {"model": model, "lora_name": turbo,
+                             "strength_model": float(turbo_strength)}}
+        model = ["7", 0]
+    if strength and float(strength) > 0:
+        g["8"] = {"class_type": "LoraLoaderModelOnly",
+                  "inputs": {"model": model, "lora_name": lora,
+                             "strength_model": float(strength)}}
+        model = ["8", 0]
+    g["9"] = {"class_type": "CLIPTextEncode",
+              "inputs": {"clip": ["2", 0], "text": prompt}}
+    g["10"] = {"class_type": "EmptyMiniMaxH3LatentAV",
+               "inputs": {"width": int(width), "height": int(height),
+                          "length": length}}
+    g["11"] = {"class_type": "MiniMaxH3AddGuide",
+               "inputs": {"positive": ["9", 0], "latent": ["10", 0],
+                          "frame_idx": 0, "vae": ["3", 0], "image": ["5", 0]}}
+    g["12"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}}
+    g["13"] = {"class_type": "BasicScheduler",
+               "inputs": {"model": model, "scheduler": "simple",
+                          "steps": int(steps), "denoise": 1.0}}
+    g["14"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}}
+    g["15"] = {"class_type": "BasicGuider",
+               "inputs": {"model": model, "conditioning": ["11", 0]}}
+    g["16"] = {"class_type": "SamplerCustomAdvanced",
+               "inputs": {"noise": ["14", 0], "guider": ["15", 0],
+                          "sampler": ["12", 0], "sigmas": ["13", 0],
+                          "latent_image": ["10", 0]}}
+    g["17"] = {"class_type": "LTXVSeparateAVLatent",
+               "inputs": {"av_latent": ["16", 0]}}
+    g["18"] = {"class_type": "VAEDecode",
+               "inputs": {"samples": ["17", 0], "vae": ["3", 0]}}
+    g["19"] = {"class_type": "CreateVideo",
+               "inputs": {"images": ["18", 0], "fps": ["5", 2], "audio": ["5", 1]}}
+    g["20"] = {"class_type": "SaveVideo",
+               "inputs": {"video": ["19", 0], "filename_prefix": filename_prefix,
+                          "format": "auto", "codec": "auto"}}
+    return g
+
+
+def lms_conform_size(src_w, src_h, target_mp=LMS_TARGET_MP, step=32):
+    """The source's own aspect at `target_mp` on the /`step` grid — the
+    ai-toolkit reference sizing (`round(w * scale / 32) * 32`), reproduced so
+    the pass sees its references exactly as the adapter was trained to."""
+    import math
+    scale = math.sqrt(float(target_mp) * 1_000_000.0 / (int(src_w) * int(src_h)))
+    w = max(step, round(int(src_w) * scale / step) * step)
+    h = max(step, round(int(src_h) * scale / step) * step)
+    return int(w), int(h)
 
 
 def krea2_identity_graph(k2, prompt, seed, width, height, *, subject, scene=None,

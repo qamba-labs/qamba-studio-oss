@@ -46,6 +46,7 @@ import json
 import os
 import re
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -57,6 +58,62 @@ from status import log
 
 API = "https://api.elevenlabs.io/v1"
 MODEL_ID = "eleven_v3"
+# The ElevenLabs models a `tts` job may NAME (`payload.el_model`). v3 stays the
+# default for every caller that names none — the episode planner, clones,
+# exchanges — so nothing that worked changes under it. eleven_v4 (launched
+# 2026-09-28) is opted into per job: HELM's creator voices ask for it.
+EL_MODELS = ("eleven_v3", "eleven_v4")
+# Context stitching (previous_text / next_text) is a v4 feature: v3 answers
+# 400 `unsupported_model` ("not yet supported with the 'eleven_v3' model"),
+# measured against the live API on 2026-10-09.
+EL_CONTEXT_MODELS = ("eleven_v4",)
+# voice_settings a job may override, with their documented ranges. v4 reports
+# can_use_style=false and can_use_speaker_boost=false (GET /v1/models), so
+# those two are not accepted from a payload.
+EL_SETTINGS = {"stability": (0.0, 1.0), "similarity_boost": (0.0, 1.0),
+               "speed": (0.7, 1.2)}
+
+
+def el_model(name):
+    """The ElevenLabs model a job asked for, or v3 when it named none. An
+    unknown name is an error, never a silent default: a request for v4 that
+    quietly produced v3 is exactly the substitution this field exists to
+    stop."""
+    m = str(name or "").strip() or MODEL_ID
+    if m not in EL_MODELS:
+        raise ValueError(f"unknown ElevenLabs model {m!r}; one of {', '.join(EL_MODELS)}")
+    return m
+
+
+def el_settings(raw):
+    """A payload's voice_settings, checked: only the documented keys, inside
+    their ranges. None for none."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("voice_settings must be an object")
+    out = {}
+    for k, v in raw.items():
+        if k not in EL_SETTINGS:
+            raise ValueError(f"voice_settings.{k} is not supported here (allowed: {', '.join(EL_SETTINGS)})")
+        lo, hi = EL_SETTINGS[k]
+        x = float(v)
+        if not lo <= x <= hi:
+            raise ValueError(f"voice_settings.{k}={x} is outside {lo}–{hi}")
+        out[k] = x
+    return out
+
+
+_BRACKET = re.compile(r"\[[^\]]*\]")
+
+
+def spoken_words(text):
+    """The words a line SAYS: audio tags and parentheticals removed, case and
+    punctuation folded. Two inputs that differ only in performance direction
+    have the same spoken words."""
+    t = _BRACKET.sub(" ", text or "")
+    t = re.sub(r"\([^)]*\)", " ", t)
+    return re.findall(r"[a-z0-9']+", t.lower().replace("’", "'"))
 # A Breeze-cast character's voice id is `breeze:<asset id of its designed
 # reference clip>` — a STRING, deliberately, so every place that treats a
 # voice id as an opaque key (plan_lines' dedupe, line_key, exchange_key, the
@@ -167,8 +224,67 @@ def local_providers():
 
 
 def enabled():
-    """Can this box record dialogue at all — with EITHER engine."""
-    return el_enabled() or breeze_enabled()
+    """Can this box record dialogue at all — with ANY engine: ElevenLabs by its
+    key, or any local engine `voice_engines` knows that is CONFIGURED here
+    (answering or parked; `speak` brings a parked one up, which is the same
+    answer `resolve_provider` gives).
+
+    It read `el_enabled() or breeze_enabled()` for as long as Qwen3-TTS had
+    been a row in `ENG.ENGINES` — so a Qwen-only machine could cast a whole
+    episode on Qwen at plan time and then have every caller of this (the
+    measured-timing pass, the master pass's recorded lines, the dialogue
+    spine the animatic records) decide it could record nothing. Asked of the
+    table, a third engine needs no edit here."""
+    return el_enabled() or bool(ENG.installed_engines())
+
+
+def recording_blocker(voice_id):
+    """None when a line in this voice can be RECORDED on this box, else one
+    sentence saying why not, in the engine's own words.
+
+    The engine is the one the character is CAST on (`_voice_of_doc` decided
+    that at plan time and nothing here second-guesses it — recasting is
+    `recast_voice`'s job). A local engine counts when it is configured, parked
+    or not, because `speak` starts a parked one exactly as `resolve_provider`
+    does; one that is configured and still will not answer fails inside
+    `ensure_up` with its own reason. A vendor id is ElevenLabs, and that needs
+    its key.
+
+    Asked only on a CACHE MISS: every line clip is content-addressed forever,
+    so a line recorded once — on the pod, at plan time — needs no engine to be
+    staged again on a machine that has none."""
+    name, _ = ENG.split(voice_id)
+    if name is None:
+        return None if el_enabled() else "ELEVENLABS_API_KEY is unset here"
+    if ENG.installed(name):
+        return None
+    try:
+        return ENG.engine(name).not_serving_reason()
+    except Exception as e:  # noqa: BLE001 — an engine that will not import is a reason too
+        return f"the {name} engine will not load here ({e})"
+
+
+def no_engine_reason():
+    """The sentence for a box that can record NOTHING, naming each engine."""
+    parts = ["ELEVENLABS_API_KEY is unset"]
+    for name in ENG.ENGINES:
+        why = recording_blocker(ENG.voice_id(name, "x"))
+        if why:
+            parts.append(why)
+    return "no speech engine on this machine — " + "; ".join(parts)
+
+
+def _require_recordable(items):
+    """Raise, naming the speaker and the engine, before a line that cannot be
+    recorded here is attempted — rather than after, as a KeyError on an env
+    var or an engine's bare `…_URL is unset`. Callers already catch and fall
+    back; what this buys is a reason a person can act on."""
+    for it in items:
+        why = recording_blocker(it["voice_id"])
+        if why:
+            engine = ENG.split(it["voice_id"])[0] or "elevenlabs"
+            raise RuntimeError(f"{it.get('speaker') or 'a speaker'} is cast on "
+                               f"{engine}, which cannot record here — {why}")
 
 
 def is_breeze(voice_id):
@@ -202,43 +318,58 @@ def local_asset_id(voice_id):
 def provider_default():
     """Which engine a plan casts with when its payload does not say.
 
-    `DIALOGUE_PROVIDER` on the box wins; otherwise Breeze whenever it is
-    serving, else ElevenLabs. A provider named but not available is reported
-    by `resolve_provider`, never silently swapped."""
+    `DIALOGUE_PROVIDER` on the box wins; otherwise a LOCAL engine — one that
+    is answering, else one that is installed and merely parked — and
+    ElevenLabs only on a box with no local engine at all. A local engine
+    DESIGNS every character's voice from the writer's own description, where
+    ElevenLabs picks from a table of library voices that runs out (five
+    female voices against a cast of six women is a shared voice). Parked is
+    not absent: the pod parks both engines before every render, and treating
+    that as "no engine" made ElevenLabs the de facto default for any plan
+    that ran after one. A provider named but not available is reported by
+    `resolve_provider`, never silently swapped."""
     want = (os.environ.get("DIALOGUE_PROVIDER") or "").strip().lower()
     if want:
         return want
-    return ENG.first_available() or "elevenlabs"
+    return (ENG.first_available() or next(iter(ENG.installed_engines()), None)
+            or "elevenlabs")
 
 
-def resolve_provider(want=None):
+def resolve_provider(want=None, log=print):
     """(provider actually usable, note) for a requested provider name.
 
-    A request for an engine that is not reachable falls back to the other
-    one, and SAYS so — the fallback is the ElevenLabs-outage posture this
-    module has always had, but a silent swap would leave an episode cast in
-    a voice nobody chose with nothing in the log to explain it."""
+    A local engine that is installed but PARKED is started, not skipped — it
+    is parked because a render needed its VRAM, not because it is broken. Only
+    one that cannot be brought up falls back, to the other local engine first
+    and then ElevenLabs, and SAYS so: a silent swap would leave an episode
+    cast in a voice nobody chose with nothing in the log to explain it."""
     want = (want or provider_default()).strip().lower()
     if want in ENG.ENGINES:
         if ENG.serving(want):
             return want, None
+        if ENG.installed(want) and ENG.bring_up(want, log=log):
+            return want, f"{want} was parked — started it to cast on"
         # A LOCAL ENGINE FALLS BACK TO ANOTHER LOCAL ONE FIRST. Both design a
         # voice from the writer's prose, so the cast still comes out of the
         # description; ElevenLabs falls back to a TABLE of library voices,
         # which is a different kind of answer and the further one from what
         # was asked for.
         other = next((n for n in ENG.available() if n != want), None)
+        if not other:
+            other = next((n for n in ENG.installed_engines()
+                          if n != want and ENG.bring_up(n, log=log)), None)
         if other:
-            return other, (f"{want} was asked for but its server is not "
-                           f"answering — casting on {other} instead")
+            return other, (f"{want} was asked for but could not be brought "
+                           f"up — casting on {other} instead")
         if el_enabled():
-            return "elevenlabs", (f"{want} was asked for but its server is not "
-                                  f"answering — casting on ElevenLabs instead")
+            return "elevenlabs", (f"{want} was asked for but could not be "
+                                  f"brought up — casting on ElevenLabs instead")
         return None, f"{want} was asked for and no engine is available"
     if want == "elevenlabs":
         if el_enabled():
             return "elevenlabs", None
-        local = ENG.first_available()
+        local = ENG.first_available() or next(
+            (n for n in ENG.installed_engines() if ENG.bring_up(n, log=log)), None)
         if local:
             return local, ("elevenlabs was asked for but ELEVENLABS_API_KEY "
                            f"is unset — casting on {local} instead")
@@ -312,7 +443,7 @@ def _instruction(delivery):
     return f"Speak {d}."
 
 
-def line_key(voice_id, speech_text, instruction=None):
+def line_key(voice_id, speech_text, instruction=None, model_id=None):
     """The content hash a line clip is cached under, forever.
 
     THE ENGINE'S `MODEL_ID` IS IN IT and must keep its value: every clip on
@@ -324,24 +455,89 @@ def line_key(voice_id, speech_text, instruction=None):
     if is_local(voice_id):
         return hashlib.sha1(f"{_model_id_of(voice_id)}|{voice_id}|{speech_text}|"
                             f"{instruction or ''}".encode()).hexdigest()[:16]
-    return hashlib.sha1(f"{MODEL_ID}|{voice_id}|{speech_text}".encode()).hexdigest()[:16]
+    # v3's key is byte-identical to the key before models were selectable
+    # (`model_id` defaults to MODEL_ID), so every cached v3 clip still hits;
+    # a v4 clip can never be served for a v3 request or the other way round.
+    return hashlib.sha1(f"{model_id or MODEL_ID}|{voice_id}|{speech_text}".encode()).hexdigest()[:16]
 
 
-def _synth(voice_id, speech_text):
-    body = json.dumps({"text": speech_text, "model_id": MODEL_ID}).encode()
+def synth_call(voice_id, speech_text, model_id=MODEL_ID, voice_settings=None,
+               previous_text=None, next_text=None, seed=None):
+    """One text-to-speech call, with what ElevenLabs says about it: the audio,
+    its request and history ids and the credits it cost (`character-cost`).
+    A 4xx is not retried (it will not change); a network error or 5xx once."""
+    model_id = el_model(model_id)
+    body = {"text": speech_text, "model_id": model_id}
+    if voice_settings:
+        body["voice_settings"] = el_settings(voice_settings)
+    if previous_text or next_text:
+        if model_id not in EL_CONTEXT_MODELS:
+            raise ValueError(f"previous_text / next_text need one of {', '.join(EL_CONTEXT_MODELS)}; {model_id} rejects them")
+        if previous_text:
+            body["previous_text"] = str(previous_text)[:1000]
+        if next_text:
+            body["next_text"] = str(next_text)[:1000]
+    if seed is not None:
+        body["seed"] = int(seed) % 4294967296
+    data = json.dumps(body).encode()
     last = None
     for attempt in (1, 2):
         try:
             req = urllib.request.Request(
                 f"{API}/text-to-speech/{voice_id}?output_format=mp3_44100_128",
-                data=body, method="POST",
+                data=data, method="POST",
                 headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"],
                          "Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=120) as r:
-                return r.read()
+                h = {k.lower(): v for k, v in r.headers.items()}
+                cost = h.get("character-cost")
+                return {"data": r.read(), "model": model_id,
+                        "request_id": h.get("request-id"),
+                        "history_item_id": h.get("history-item-id"),
+                        "credits": int(cost) if str(cost or "").isdigit() else None}
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:300].decode(errors="replace")
+            if 400 <= e.code < 500:
+                raise RuntimeError(f"elevenlabs synth refused ({e.code}): {detail}") from None
+            last = f"{e.code} {detail}"
         except Exception as e:  # noqa: BLE001 — one retry, then the caller falls back
             last = e
     raise RuntimeError(f"elevenlabs synth failed: {last}")
+
+
+def _synth(voice_id, speech_text, model_id=MODEL_ID, **kw):
+    """The audio alone — what every pre-v4 caller (clones, plan lines) uses."""
+    return synth_call(voice_id, speech_text, model_id, **kw)["data"]
+
+
+def verify_model(history_item_id, expected, tries=5, wait=1.5):
+    """What model ElevenLabs's own history says made a clip. Returns
+    (verified, actual, note). A request for v4 that history reports as
+    anything else is a substitution and the caller must refuse it. History
+    answers 400 for a second or two after a clip is made (measured on the pod,
+    2026-10-10), so the lookup is retried briefly before it is called
+    unverifiable."""
+    import time
+    if not history_item_id:
+        return False, None, "no history-item-id header (history may be disabled)"
+    last = None
+    for attempt in range(tries):
+        try:
+            req = urllib.request.Request(f"{API}/history/{history_item_id}",
+                                         headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                actual = (json.loads(r.read()) or {}).get("model_id")
+            break
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code not in (400, 404, 425, 429) or attempt == tries - 1:
+                return False, None, f"history lookup failed: {str(e)[:120]}"
+            time.sleep(wait)
+        except Exception as e:  # noqa: BLE001 — unverifiable is reported, not hidden
+            return False, None, f"history lookup failed: {str(e)[:120]}"
+    else:
+        return False, None, f"history lookup failed: {str(last)[:120]}"
+    return actual == expected, actual, None
 
 
 _REF_CLIPS = {}      # asset id -> local path of a fetched Breeze reference clip
@@ -520,7 +716,7 @@ def design_voice(name, voice, identity_line, project_id, engine="breeze"):
     with open(local, "wb") as f:
         f.write(data)
     try:
-        media.b2_put(local, b2_key, content_type="audio/mpeg")
+        media.b2_put(local, b2_key, content_type="audio/mpeg", ai="generated")
         dur = media.probe(local).get("duration_ms")
         asset = sb.register_asset(
             b2_key, "audio", project_id=project_id, content_type="audio/mpeg",
@@ -562,6 +758,34 @@ def cast_breeze_voice(entry, project_id):
     return cast_local_voice(entry, project_id, engine="breeze")
 
 
+def _cast_index(cast):
+    """(by id, by base name) — the lookup `plan_lines` resolves a speaker
+    through, first entry wins a shared base name. Shared with
+    `unvoiced_speakers` so the refusal names exactly who the plan refused."""
+    by_id = {c["id"]: c for c in cast}
+    by_base = {}
+    for c in cast:
+        by_base.setdefault(c["name"].split(" — ")[0].strip().lower(), c)
+    return by_id, by_base
+
+
+def unvoiced_speakers(beats, cast):
+    """The speakers `plan_lines` gives up on — not in the cast, or cast with no
+    voice — in first-heard order. `plan_lines` answers None and cannot say WHO;
+    a refusal that names the character is the one a person can fix."""
+    by_id, by_base = _cast_index(cast)
+    out = []
+    for b in beats:
+        for d in (b.get("dialogue") or []):
+            speaker = (d.get("speaker") or "").split(" — ")[0].strip()
+            if not (d.get("line") or "").strip() or not speaker or speaker in out:
+                continue
+            entry = by_base.get(speaker.lower())
+            if entry is None or not _entry_voice(entry, by_id):
+                out.append(speaker)
+    return out
+
+
 def plan_lines(beats, cast):
     """The block's dialogue -> staging plan, or None when this block should
     keep the timbre-ref path (no dialogue, an uncast speaker, or a speaker
@@ -570,10 +794,7 @@ def plan_lines(beats, cast):
     Returns [{speaker, voice_id, shot_idx, order, line, speech_text, key}] —
     one item per LINE; merging into per-speaker clips happens at asset time
     when the count exceeds the slot budget."""
-    by_id = {c["id"]: c for c in cast}
-    by_base = {}
-    for c in cast:
-        by_base.setdefault(c["name"].split(" — ")[0].strip().lower(), c)
+    by_id, by_base = _cast_index(cast)
     items, order = [], 0
     for i, b in enumerate(beats):
         for d in (b.get("dialogue") or []):
@@ -629,6 +850,7 @@ def _ensure_line_asset(it, project_id):
     rows = sb.get(f"assets?b2_key=eq.{urllib.parse.quote(b2_key)}&select=id")
     if rows:
         return rows[0]["id"]
+    _require_recordable([it])
     import media
     if is_local(it["voice_id"]):
         data = _local_line(it["voice_id"], it["speech_text"], it.get("instruction"))
@@ -638,7 +860,7 @@ def _ensure_line_asset(it, project_id):
     with open(local, "wb") as f:
         f.write(data)
     try:
-        media.b2_put(local, b2_key, content_type="audio/mpeg")
+        media.b2_put(local, b2_key, content_type="audio/mpeg", ai="generated")
         dur = media.probe(local).get("duration_ms")
         asset = sb.register_asset(
             b2_key, "audio", project_id=project_id, content_type="audio/mpeg",
@@ -778,6 +1000,8 @@ def ensure_exchange_asset(items, project_id):
         r = rows[0]
         return {"asset_id": r["id"], "duration_ms": int(r.get("duration_ms") or 0),
                 "lines": r["meta"]["lines"], "key": key}
+    if not rows:                     # a re-measure records nothing
+        _require_recordable(items)
     import media
     local = f"/tmp/xchg_{key}.mp3"
     try:
@@ -809,7 +1033,7 @@ def ensure_exchange_asset(items, project_id):
                      {"meta": {"lines": lines, "model": model_id, "kind": "exchange"}})
             return {"asset_id": rows[0]["id"], "duration_ms": dur,
                     "lines": lines, "key": key}
-        media.b2_put(local, b2_key, content_type="audio/mpeg")
+        media.b2_put(local, b2_key, content_type="audio/mpeg", ai="generated")
         asset = sb.register_asset(
             b2_key, "audio", project_id=project_id, content_type="audio/mpeg",
             duration_ms=dur, origin="generated",
@@ -842,7 +1066,7 @@ def exchange_portion(asset_row, t0_ms, t1_ms, project_id):
                     "-ss", f"{t0_ms / 1000:.3f}", "-to", f"{t1_ms / 1000:.3f}",
                     "-c:a", "libmp3lame", "-b:a", "128k", out], check=True)
     try:
-        media.b2_put(out, b2_key, content_type="audio/mpeg")
+        media.b2_put(out, b2_key, content_type="audio/mpeg", ai="generated")
         asset = sb.register_asset(
             b2_key, "audio", project_id=project_id, content_type="audio/mpeg",
             duration_ms=int(media.probe(out).get("duration_ms") or 0),
@@ -914,17 +1138,19 @@ LATE_START_MS = 2800     # ref-path allowance for a late-starting line
 
 def shot_floor_from_measured(durs_ms, *, lead_ms=SHOT_LEAD_MS,
                              gap_ms=LINE_GAP_MS, tail_ms=SHOT_TAIL_MS,
-                             late_ms=LATE_START_MS):
+                             late_ms=LATE_START_MS, action_ms=0):
     """Minimum shot duration for measured line lengths, ms. Pure.
 
     `late_ms` is the ref-path allowance for H3 starting the line after it is
     told to — see LATE_START_MS. Pass 0 for a shot whose audio is placed
     exactly (a spine slice), where the model performs no line of its own.
+    `action_ms` is room for an action the shot asks for BEFORE its line
+    (storyplan.action_lead_ms).
     """
     durs = [int(d) for d in durs_ms if d]
     if not durs:
         return 0
-    return lead_ms + sum(durs) + gap_ms * (len(durs) - 1) + tail_ms + late_ms
+    return lead_ms + sum(durs) + gap_ms * (len(durs) - 1) + tail_ms + late_ms + int(action_ms or 0)
 
 
 def line_offsets_ms(durs_ms, *, lead_ms=SHOT_LEAD_MS, gap_ms=LINE_GAP_MS):

@@ -103,7 +103,7 @@ function VoiceCase({ title, why, pending, drawing, done, blocked }: {
                                         textTransform: "uppercase", color: "#5aa2ff" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#5e6678" }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "#7d869a" }}>{why}</span>
         {presses > 0 && (
           <span className="mono" data-vpresses={presses}
                 style={{ fontSize: 11, color: "#6fd08c" }}>
@@ -116,7 +116,7 @@ function VoiceCase({ title, why, pending, drawing, done, blocked }: {
         engine={engine} engineName={picked?.name ?? engine}
         blocked={blocked ?? null}
         offers={VOICE_OFFERS} onPick={setEngine} onFix={() => { /* no engine window here */ }}
-        admin blurbs={VOICE_BLURBS}
+        cloudOpen blurbs={VOICE_BLURBS}
         queuing={queuing}
         onGenerate={() => {
           setPresses((n) => n + 1);
@@ -138,7 +138,7 @@ function AutoCase() {
                                         textTransform: "uppercase", color: "#5aa2ff" }}>
           what the plan draws
         </span>
-        <span style={{ fontSize: 11.5, color: "#5e6678" }}>
+        <span style={{ fontSize: 11.5, color: "#7d869a" }}>
           step 1's aside — panels are refused until sheets are on, and full auto
           overrides all three
         </span>
@@ -173,7 +173,7 @@ function Case({ title, why, pending, drawing }: {
                                         textTransform: "uppercase", color: "#5aa2ff" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#5e6678" }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "#7d869a" }}>{why}</span>
         {presses > 0 && (
           <span className="mono" data-presses={presses}
                 style={{ fontSize: 11, color: "#6fd08c" }}>
@@ -243,7 +243,7 @@ export default function CastWorldRefsDemo() {
       <div className="ws-card" style={{ fontSize: 13, color: "#8b93a7", lineHeight: 1.6 }}>
         The two bars at the top of the wizard's <b>cast &amp; world</b> step, and the
         card on <b>step 1</b> that decides whether either has anything to do.
-        <span className="mono" style={{ color: "#5e6678" }}> ?refs=0…{NAMES.length}</span> sets
+        <span className="mono" style={{ color: "#7d869a" }}> ?refs=0…{NAMES.length}</span> sets
         how many sheets are missing.
       </div>
       <Case title="something missing" pending={pending}

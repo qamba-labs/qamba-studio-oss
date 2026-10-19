@@ -256,6 +256,71 @@ fn find_comfy_installs() -> Vec<String> {
         .collect()
 }
 
+/// Free MB on the volume holding `path` — the most specific mount point that
+/// contains it. Asked per PATH rather than once per machine, because weights
+/// can land on a different drive from the app's own data: a ComfyUI the user
+/// linked from an external disk is exactly that case, and measuring the app's
+/// volume there refuses downloads that fit and allows ones that do not.
+///
+/// None when no mounted volume contains the path. That is UNKNOWN, and it is
+/// reported as unknown rather than guessed from the first disk in the list —
+/// a guess is a gate measuring some other drive, which is the bug this fixes.
+pub fn free_mb_at(path: &std::path::Path) -> Option<u64> {
+    let disks = Disks::new_with_refreshed_list();
+    let mounts: Vec<(std::path::PathBuf, u64)> = disks.iter()
+        .map(|d| (d.mount_point().to_path_buf(), d.available_space() / 1_048_576))
+        .collect();
+    // Resolve symlinks first: a linked ComfyUI is often reached through one,
+    // and the lexical path would match the volume the LINK lives on.
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    free_on(&real, &mounts)
+}
+
+/// The pure half of `free_mb_at`: the most specific mount containing `path`.
+pub fn free_on(path: &std::path::Path, mounts: &[(std::path::PathBuf, u64)]) -> Option<u64> {
+    mounts.iter()
+        .filter(|(m, _)| path.starts_with(m))
+        .max_by_key(|(m, _)| m.as_os_str().len())
+        .map(|(_, free)| *free)
+}
+
+#[cfg(test)]
+mod free_space_tests {
+    use super::free_on;
+    use std::path::PathBuf;
+
+    fn mounts() -> Vec<(PathBuf, u64)> {
+        vec![(PathBuf::from("/"), 100_000),
+             (PathBuf::from("/Volumes/External"), 2_000_000),
+             (PathBuf::from("/Volumes/ExternalOther"), 5)]
+    }
+
+    #[test]
+    fn a_linked_comfyui_on_another_drive_is_measured_on_that_drive() {
+        let p = PathBuf::from("/Volumes/External/ComfyUI");
+        assert_eq!(free_on(&p, &mounts()), Some(2_000_000));
+    }
+
+    #[test]
+    fn the_app_data_dir_is_measured_on_the_system_drive() {
+        let p = PathBuf::from("/Users/you/Library/Application Support/studio.qamba.desktop");
+        assert_eq!(free_on(&p, &mounts()), Some(100_000));
+    }
+
+    #[test]
+    fn a_mount_is_matched_by_path_component_not_by_string_prefix() {
+        // "/Volumes/ExternalOther" must not claim "/Volumes/External/…".
+        let p = PathBuf::from("/Volumes/External/x");
+        assert_eq!(free_on(&p, &mounts()), Some(2_000_000));
+    }
+
+    #[test]
+    fn no_containing_mount_is_unknown_not_a_guess() {
+        let only = vec![(PathBuf::from("/Volumes/External"), 9)];
+        assert_eq!(free_on(&PathBuf::from("/Users/you"), &only), None);
+    }
+}
+
 pub fn detect() -> HardwareProfile {
     let mut sys = System::new();
     sys.refresh_memory();
@@ -265,14 +330,12 @@ pub fn detect() -> HardwareProfile {
 
     // free space where the engine and weights will actually live, not on "/"
     let target = dirs::data_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
-    let disks = Disks::new_with_refreshed_list();
-    let free_disk_mb = disks
-        .iter()
-        .filter(|d| target.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len())   // the most specific mount wins
-        .or_else(|| disks.iter().next())
-        .map(|d| d.available_space() / 1_048_576)
-        .unwrap_or(0);
+    // The machine-level figure keeps its old fallback (first disk) — it is a
+    // summary, not a gate. `free_mb_at` does not guess.
+    let free_disk_mb = free_mb_at(&target).unwrap_or_else(|| {
+        Disks::new_with_refreshed_list().iter().next()
+            .map(|d| d.available_space() / 1_048_576).unwrap_or(0)
+    });
 
     let mut gpus = nvidia_gpus();
     if gpus.is_empty() {

@@ -81,7 +81,7 @@ test("the director's own toolset runs there too, through the plane", () => {
   assert.ok(!/LOCAL_PROJECT_REFUSAL/.test(fn), "the turn runner still refuses a local project");
 });
 
-test("a job is the one thing that still names a queue, so it goes through enqueueJob", () => {
+test("Director job inserts use the enqueue funnel on both local and cloud projects", () => {
   // Fifteen tools write `lane: "gpu"` outright. On a local project those
   // queues belong to a pod that cannot see the rows, so the job is not slow —
   // it is unclaimable, and nothing says so. `enqueueJob` corrects the kinds

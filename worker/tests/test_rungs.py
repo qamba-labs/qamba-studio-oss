@@ -164,6 +164,7 @@ def test_a_gguf_rung_is_only_offered_where_the_builder_picks_its_loader(tmp_path
     for fam, fns in [("flux2", ["flux2_ref_graph"]),
                      ("qwen", ["qwen_edit_graph", "qwen_upscale_graph"]),
                      ("anima", ["anima_graph"]),
+                     ("qwen21", ["qwen21_graph"]),
                      ("hidream_o1", ["hidream_o1_graph"])]:
         bodies = []
         for fn in fns:
@@ -175,7 +176,7 @@ def test_a_gguf_rung_is_only_offered_where_the_builder_picks_its_loader(tmp_path
         # editor renders on happily.
         if all("_unet_loader(" in b for b in bodies):
             branches.add(fam)
-    for fam in ("flux2", "qwen", "anima"):
+    for fam in ("flux2", "qwen", "anima", "qwen21"):
         assert fam in branches, f"{fam}'s builder(s) stopped going through _unet_loader"
 
     # HIDREAM CANNOT BRANCH AND MUST NOT BE CLEARED. It reads one all-in-one

@@ -147,7 +147,7 @@
           "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
         }
       },
-      "prompt": "The object alone, filling the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+      "prompt": "The polaroid alone, filling the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
     },
     {
       "name": "two-shot",
@@ -189,7 +189,7 @@
           "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
         }
       },
-      "prompt": "An extreme close-up of a single detail filling the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+      "prompt": "An extreme close-up of her hand filling the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
     },
     {
       "name": "medium close-up",
@@ -311,7 +311,7 @@
           "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
         }
       },
-      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+      "prompt": "A medium view of the place, filling about half the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
     },
     {
       "name": "two named",
@@ -394,6 +394,409 @@
         }
       },
       "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Miko: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo medium, cast complete",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Villian Rei alone from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo medium, cast NOT complete keeps the plural",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": false
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "two named, cast complete keeps the plural",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          },
+          {
+            "name": "Miko",
+            "identity": "cropped silver hair, grey coat"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei and Miko: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo two-shot",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a two-shot, eye level",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Villian Rei alone in frame from the waist up, the camera is at the subject's eye level. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo wide with a plate",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a wide shot at low angle",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true,
+        "plate": "master"
+      },
+      "prompt": "Reposition the camera inside this location and shoot a new setup: a wide view of the whole place, with Villian Rei small in the frame, the camera is below the subject, looking up. The reference plate establishes what the place is made of, not where this camera stands. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo extreme wide",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an extreme wide shot at high angle",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "A very wide view where the place itself is the subject and Villian Rei is small and distant, the camera is above the subject, looking down. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo full shot",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a full shot from overhead",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "A full-length view showing Villian Rei head to foot with the place around them, seen from directly overhead, looking straight down. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo over-the-shoulder behind the person",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an over-the-shoulder close-up behind Rei toward the spinning car",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Framed from behind Villian Rei, their shoulder and the back of their head soft in the near foreground, looking past them toward the spinning car. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo over-the-shoulder behind someone else",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an over-the-shoulder close-up behind Miko toward Rei",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Framed past a soft, out-of-focus shoulder in the near foreground onto Villian Rei, whose face is the only one visible. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo over-the-shoulder behind a pronoun, no target",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an over-the-shoulder shot behind her, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Framed from behind Villian Rei, their shoulder and the back of their head soft in the near foreground, looking past them into the scene. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo over-the-shoulder behind a possessive",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "over-the-shoulder behind Villian's back, toward the tram",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "Framed from behind Villian Rei, their shoulder and the back of their head soft in the near foreground, looking past them toward the tram. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "solo close-up is untouched",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a close-up on Rei",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "A close-up where the face fills most of the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "nobody staged: close-up on an object",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a close-up on the Veil’s hexagonal light pattern",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "A close-up where the Veil’s hexagonal light pattern fills most of the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "nobody staged: medium shot of an object, with a plate",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot of the Veil flexing under the water",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "plate": "master"
+      },
+      "prompt": "Reposition the camera inside this location and shoot a new setup: a medium view of the Veil flexing under the water, filling about half the frame. The reference plate establishes what the place is made of, not where this camera stands. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "nobody staged: wide with no named subject",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a wide shot at low angle; the camera shakes slightly",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "A wide view of the whole place, the camera is below the subject, looking up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "nobody staged: insert with no named subject",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an insert",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "A single detail of the place alone, filling the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "a close-up on a hand is framed on the hand",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a close-up on Rei’s gloved hand patting the brass rail at low angle",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "A close-up where Rei’s gloved hand patting the brass rail fills most of the frame, the camera is below the subject, looking up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "a close-up on a face keeps the face framing",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a close-up on Rei’s face at eye level",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "cast_complete": true
+      },
+      "prompt": "A close-up where the face fills most of the frame, the camera is at the subject's eye level. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "an insert between two people frames the object",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "an insert close-up of the bun passing between their hands",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          },
+          {
+            "name": "Miko",
+            "identity": "cropped silver hair, grey coat"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "A close-up where the bun passing between their hands fills most of the frame. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei and Miko: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
     },
     {
       "name": "long location identity (cap 22, clause cut)",
@@ -718,6 +1121,180 @@
         "location": "Rooftop"
       },
       "prompt": "The figures from the waist up. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "an effect tail on a real action",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car, motion blur streaking behind her. Speed lines radiate from the impact; the camera shakes.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "an effect inside a list of render notes",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Dust rushes toward the camera… Strong cinematic motion blur, volumetric light rays, shallow depth of field.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Dust rushes toward the camera… Volumetric light rays, shallow depth of field. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "an effect opening its sentence",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Speed lines, a blur of neon, Villian Rei dashes forward.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: A blur of neon, Villian Rei dashes forward. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "an effect woven into the only clause",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei swings the staff with motion-blurred speed",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei swings the staff with speed. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "a long exposure and camera-shake, mixed case",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "A Long Exposure turns the traffic into ribbons; Camera-shake jolts the frame. Villian Rei stumbles.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei stumbles. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "a blurry figure is depth of field, not an effect",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "A blurry figure waits behind Villian Rei in the rain.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        }
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: A blurry figure waits behind Villian Rei in the rain. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "style leads the panel",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a wide shot at low angle",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "style_position": "lead",
+        "plate": "master",
+        "world": {
+          "palette": "indigo and rose"
+        }
+      },
+      "prompt": "In the style of an anime storyboard frame, indigo and rose. Reposition the camera inside this location and shoot a new setup: a wide view of the whole place, with the figures small in the frame, the camera is below the subject, looking up. The reference plate establishes what the place is made of, not where this camera stands. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car."
+    },
+    {
+      "name": "an unknown position is the tail",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "style_position": "middle"
+      },
+      "prompt": "The figures from the waist up. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
     },
     {
       "name": "google composes identically",

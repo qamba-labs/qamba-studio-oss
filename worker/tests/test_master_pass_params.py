@@ -71,7 +71,9 @@ def test_a_directors_note_is_no_longer_gated_on_take_of():
     """It used to apply only to side-by-side retakes, so a content re-render
     that replaces the active take — the path the chat uses most — accepted the
     note and dropped it."""
-    seg = MASTER.split("Retake creative note")[1][:600]
+    # Bounded by the structure (the next write), not a character count: the
+    # comment above the code grows, and a fixed slice then stops reaching it.
+    seg = MASTER.split("Retake creative note")[1].split("sb.patch(")[0]
     assert 'params.get("prompt_extra")' in seg
     assert 'if extra and payload.get("take_of")' not in seg
 

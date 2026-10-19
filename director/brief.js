@@ -205,6 +205,112 @@ export function answeredQuestions(brief) {
 }
 
 /**
+ * A string list folded to what it actually says: `[{ shown, members }]`, in
+ * first-written order. `members` is every stored phrasing the entry stands
+ * for, which is what a drop has to remove or the hidden twin comes back.
+ *
+ * Equal reduced text (`nameKey`) is one entry, and the first phrasing is the
+ * one shown. With `subsume`, an entry every word of which appears in a LONGER
+ * entry folds into it: "photograph" into "the photograph and handwritten
+ * note", "colored glass and marbles" into "colored glass and cloudy marbles as
+ * a control rhythm". Each folds into its LARGEST superset, which can never
+ * itself fold, so no member is lost down a chain.
+ *
+ * Subsuming is right for motifs, references and open questions, where the
+ * longer phrasing says everything the shorter one did. It is WRONG for
+ * constraints — "avoid red" is not "avoid red in the flashback" — which only
+ * ever fold on equal text.
+ */
+const listTokens = (s) => new Set(nameKey(s).split(" ").filter(Boolean));
+export function foldList(list, { subsume = true } = {}) {
+  const groups = [];
+  for (const s of uniq(Array.isArray(list) ? list : [])) {
+    const key = nameKey(s);
+    const same = key ? groups.find((g) => g.key === key) : null;
+    if (same) { same.members.push(s); continue; }
+    groups.push({ shown: s, key, toks: listTokens(s), members: [s] });
+  }
+  const host = new Map();
+  if (subsume) {
+    for (const g of groups) {
+      if (!g.toks.size) continue;
+      let best = null;
+      for (const h of groups) {
+        if (h === g || h.toks.size <= g.toks.size) continue;
+        if (![...g.toks].every((w) => h.toks.has(w))) continue;
+        if (!best || h.toks.size > best.toks.size) best = h;
+      }
+      if (best) host.set(g, best);
+    }
+    for (const [g, h] of host) h.members.push(...g.members);
+  }
+  return groups.filter((g) => !host.has(g)).map((g) => ({ shown: g.shown, members: g.members }));
+}
+
+/** Constraints are rules, and a shorter rule is not covered by a longer one. */
+const SUBSUMES = { motifs: true, references: true, constraints: false, open_questions: true };
+
+/**
+ * One list of the brief as it should be READ — see `tidyBrief`.
+ * Open questions also get the merge's own working-set rule first: the newest
+ * twelve stubs, minus the ones the brief now answers.
+ */
+export function briefListGroups(brief, key) {
+  const b = brief ?? {};
+  let list = Array.isArray(b[key]) ? b[key] : [];
+  if (key === "open_questions" && list.length) {
+    const tidy = tidyQuestions(list);
+    const answered = new Set(answeredQuestions({ ...b, open_questions: tidy }));
+    list = tidy.filter((q) => !answered.has(q));
+  }
+  return foldList(list, { subsume: SUBSUMES[key] ?? false });
+}
+
+/**
+ * The brief as the wizard's "picked up so far" panel shows it AND as
+ * `briefToPlan` hands it over, with the repetition an interview accumulates
+ * folded away. Both read this one function, because the panel says it is
+ * "exactly what gets handed to the planner" and a view the planner does not
+ * share would make that untrue.
+ *
+ * A READ-SIDE view, not a stricter merge: a stored brief can predate every
+ * rule here — a draft from before the open-question cap showed FORTY "still
+ * open" chips, most of them answered or reworded twice — and this cleans it up
+ * the moment it is opened. It adds nothing the merge or its Python twin would
+ * have to learn.
+ */
+export function tidyBrief(brief) {
+  const b = brief ?? {};
+  const out = { ...b };
+  for (const f of LIST_FIELDS) {
+    if (Array.isArray(b[f]) && b[f].length) out[f] = briefListGroups(b, f).map((g) => g.shown);
+  }
+  return out;
+}
+
+/**
+ * A string list with an entry dropped, the way `tidyBrief` grouped it: every
+ * phrasing it stood for goes with it — equal reduced text always, and with
+ * `subsume`, every entry whose words the dropped one already contains, since
+ * those were folded into it and would otherwise reappear as the next in line.
+ */
+export function dropFromList(list, name, { subsume = true } = {}) {
+  const exact = clean(name).toLowerCase();
+  const key = nameKey(name);
+  const toks = listTokens(name);
+  return (Array.isArray(list) ? list : []).filter((x) => {
+    const s = clean(x);
+    if (!s) return false;
+    if (s.toLowerCase() === exact || (key && nameKey(s) === key)) return false;
+    if (!subsume || !toks.size) return true;
+    const t = listTokens(s);
+    return !(t.size && [...t].every((w) => toks.has(w)));
+  });
+}
+export const dropFromBriefList = (brief, key, name) =>
+  dropFromList(brief?.[key], name, { subsume: SUBSUMES[key] ?? false });
+
+/**
  * Entries a `note_brief` patch will DROP, as sentences for the model.
  *
  * `mergeNamed` requires an object with a `name` and silently skips anything
@@ -654,7 +760,9 @@ export const briefIsEmpty = (b) =>
  * @returns {{ logline: string, notes: string }}
  */
 export function briefToPlan(brief, { lengthS, experts = [], medium } = {}) {
-  const b = brief ?? {};
+  // The tidied view, the same one the wizard's panel shows: what the user saw
+  // is what the planner reads, rewordings and answered questions included.
+  const b = tidyBrief(brief);
   const logline = clean(b.logline) || clean(b.premise) || clean(b.title);
   const lines = [];
   const push = (head, body) => body && lines.push(`${head}: ${body}`);
@@ -937,10 +1045,12 @@ Tool use is not optional:
   inventing near-duplicates.
 - When premise, turn, one described cast member, a location and a look are all
   settled, set ready:true, say in one or two lines what you have, and tell the
-  user to hit "Draft cast & world" whenever they like — they can also keep
+  user to hit "Review brief" whenever they like — they can also keep
   going and refine. Do not stall waiting for perfection; note what is still
   open in open_questions and let the planner decide it consistently.
-- The user can hit "Draft cast & world" at any time. Nothing you say blocks it.
+- The user can hit "Review brief" at any time — it shows them the brief as
+  the planner will read it, and nothing is planned or spent until they confirm
+  it there. Nothing you say blocks it.
 
 Never write H3 prompt format here, and never claim you generated anything —
 this step only produces the brief.
@@ -953,6 +1063,9 @@ Still missing: ${r.missing.length ? r.missing.join(", ") : "nothing — you may 
 /** The first thing the director says, before the user types anything. */
 export function openingLine(project = {}) {
   const kind = String(project.medium ?? "film").replace("_", " ");
-  return `Tell me what we're making. I'll ask until I have a cast, a world and a shape — ` +
-    `then you hit "Draft cast & world" and I'll build the ${kind}.`;
+  // The button it names is the one on screen: "Review brief" (which opens the
+  // interpreted brief, then "Confirm and plan"). This said "Draft cast &
+  // world" after that button was renamed, pointing at a control that was gone.
+  return `Tell me what we’re making. I’ll ask until I have a cast, a world and a shape — ` +
+    `then hit “Review brief”, check what I understood, and I’ll build the ${kind}.`;
 }

@@ -166,6 +166,14 @@ CASES = [
      spec(identity="short black bob with a white streak.")),
     ("a note ending in a period", "openai", spec(note="Make it rain.")),
 
+    # --- A21's arm: the SAME style clause, leading (default "tail") ----------
+    ("style leads a face plate", "openai", spec(role="face", style_position="lead")),
+    ("style leads a location, which keeps its terminal empty-place line", "openai",
+     env(style_position="lead")),
+    ("style leads with no style named", "openai",
+     spec(style="", style_position="lead")),
+    ("an unknown position is the tail", "openai", spec(style_position="middle")),
+
     # --- the other provider -------------------------------------------------
     ("google composes identically", "google", spec(role="face")),
     ("google, an alt angle from the master", "google", env(role="alt_angle", from_ref=True)),

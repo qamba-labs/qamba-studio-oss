@@ -33,7 +33,7 @@ export default function PlanAutoCard({
   const forced = tier === 1;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>
+      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>
         When the plan lands
       </span>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -72,7 +72,7 @@ export default function PlanAutoCard({
                   {s.label}
                 </span>
                 <span style={{ display: "block", fontSize: 11, lineHeight: 1.45,
-                               color: "#5e6678", marginTop: 2 }}>
+                               color: "#7d869a", marginTop: 2 }}>
                   {blocked ?? s.blurb}
                 </span>
               </span>
@@ -80,7 +80,7 @@ export default function PlanAutoCard({
           );
         })}
       </div>
-      <div style={{ display: "flex", gap: 7, fontSize: 11, lineHeight: 1.5, color: "#5e6678" }}>
+      <div style={{ display: "flex", gap: 7, fontSize: 11, lineHeight: 1.5, color: "#7d869a" }}>
         <Sparkles size={12} style={{ flexShrink: 0, marginTop: 2, opacity: .7 }} />
         <span>
           {forced

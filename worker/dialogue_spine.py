@@ -251,10 +251,19 @@ def build_for_storyboard(scenes, scene_beats, story, ep, project_id):
     Returns {"asset_id", "spans": [(a_ms, b_ms)...], "lines": [...abs...]}
     or None when the storyboard has no dialogue. Raises on any failure —
     the caller falls back to the native path loudly.
+
+    NO UP-FRONT ENGINE GATE. It used to refuse unless `DS.enabled()`, which
+    named ElevenLabs and Breeze only — so a machine whose sole engine was
+    Qwen3-TTS refused a spine it could record (the animatic rendered SILENT),
+    and a machine with NO engine refused one it did not need to record: every
+    line clip, every exchange and this track itself are content-addressed, so
+    a storyboard whose lines were recorded at plan time on the pod is already
+    a spine's worth of audio. Which engine a line needs is the one its
+    character is cast on, and `DS._require_recordable` asks exactly that on a
+    cache miss — raising with the speaker and the engine's own reason, which
+    is what the caller logs (and the animatic prints as `SILENT (<reason>)`).
     """
     import dialogue_synth as DS
-    if not DS.enabled():
-        raise RuntimeError("ELEVENLABS_API_KEY unset — no recordings to spine")
 
     cast = sb.get(f"bible_entries?project_id=eq.{project_id}"
                   f"&kind=eq.character&select=id,name,identity_line,doc")
@@ -268,9 +277,12 @@ def build_for_storyboard(scenes, scene_beats, story, ep, project_id):
     for run in runs:
         got = _run_recording(run, cast, project_id)
         if got is None:
+            who = DS.unvoiced_speakers([r["beat"] for r in run], cast)
             raise RuntimeError(
-                f"run at {run[0]['abs_ms']}ms has an uncast speaker — spine "
-                f"needs every speaker cast (falling back to native staging)")
+                f"run at {run[0]['abs_ms']}ms has an uncast speaker"
+                + (f" ({', '.join(who)})" if who else
+                   " (or more voices than one recorded conversation carries)")
+                + " — spine needs every speaker cast (falling back to native staging)")
         asset, lines, off = got
         # Which BEAT each line belongs to, by the run's own shot numbering —
         # `plan_lines` numbered shots 1..n over these beats, so the mapping is
@@ -307,7 +319,9 @@ def build_for_storyboard(scenes, scene_beats, story, ep, project_id):
 
     # Content-addressed: a relaunch with unchanged dialogue reuses the file.
     key_src = "|".join(f"{p['asset']['b2_key']}@{p['off_ms']}" for p in placed)
-    h = hashlib.sha1(f"spine|{total_ms}|{key_src}".encode()).hexdigest()[:16]
+    # `levelled` is part of the address: a spine built before its recordings
+    # were levelled must not be reused as if it were one that was.
+    h = hashlib.sha1(f"spine|levelled|{total_ms}|{key_src}".encode()).hexdigest()[:16]
     b2_key = f"blocks/{ep['code']}/spine_{h}.wav"
     import urllib.parse
     rows = sb.get(f"assets?b2_key=eq.{urllib.parse.quote(b2_key)}&select=id,meta")
@@ -321,6 +335,11 @@ def build_for_storyboard(scenes, scene_beats, story, ep, project_id):
     for i, p in enumerate(placed):
         lp = f"/tmp/spine_{h}_{i}{os.path.splitext(p['asset']['b2_key'])[1] or '.mp3'}"
         media.b2_get(p["asset"]["b2_key"], lp)
+        # Every recording is seated at the dialogue reference level first —
+        # the spine is the audio a locked block ships 1:1 and the track the
+        # reference path is timed against, so an unlevelled run is a quiet
+        # (or loud) stretch of the episode (media.level_line_file).
+        media.level_line_file(lp)
         locals_.append(lp)
         d = max(0, p["off_ms"])
         filters.append(f"[{i}:a]aformat=channel_layouts=stereo:sample_rates=44100,"
@@ -475,6 +494,36 @@ def retime_beats(beats, lines, block_ms, *, min_shot_ms=600,
     return [out[i + 1] - out[i] for i in range(n)]
 
 
+def spine_stale(spine_asset_meta, beats, block_t0_ms, block_ms, *, edge_ms=300):
+    """Why a stored spine cannot be this block's locked audio, or None. Pure.
+
+    Stale when a shot of the block that speaks has no line in the spine's
+    window (the spine was built for other timings), or when a line of ANOTHER
+    shot starts well inside it (it would play over this block's picture). A
+    neighbour's tail running over the cut is the spine's graceful case and is
+    not counted; neither is a line starting within `edge_ms` of either end."""
+    speaking = {b.get("id") for b in beats
+                if any(str((d or {}).get("line") or "").strip() for d in (b.get("dialogue") or []))}
+    if not speaking:
+        return None
+    got = {l["beat_id"] for l in block_lines(spine_asset_meta, beats, block_t0_ms, block_ms)}
+    missing = speaking - got
+    if missing:
+        return (f"{len(missing)} of its {len(speaking)} speaking shot(s) have no line in the "
+                f"spine's window — the spine was built for other timings")
+    own = {b.get("id") for b in beats}
+    own_text = {" ".join(str((d or {}).get("line") or "").lower().split())
+                for b in beats for d in (b.get("dialogue") or [])}
+    foreign = [l for l in ((spine_asset_meta or {}).get("lines") or [])
+               if block_t0_ms + edge_ms <= int(l.get("t0_ms") or 0) < block_t0_ms + block_ms - edge_ms
+               and l.get("beat_id") not in own
+               and " ".join(str(l.get("line") or "").lower().split()) not in own_text]
+    if foreign:
+        return (f"the spine plays {len(foreign)} line(s) of other shots inside its window "
+                f"(\"{str(foreign[0].get('line') or '')[:40]}\")")
+    return None
+
+
 def block_lines(spine_asset_meta, beats, block_t0_ms, block_ms):
     """The spine's placements for ONE block, in block-relative time.
 
@@ -510,6 +559,56 @@ def block_lines(spine_asset_meta, beats, block_t0_ms, block_ms):
                     "line": l.get("line"),
                     "t0_ms": t0 - block_t0_ms, "t1_ms": t1 - block_t0_ms})
     return out
+
+# On the REFERENCE path a spine onset may drive the render only while it still
+# describes this block's own shots. The spine is ONE continuous recording per
+# run, placed by the recording's own rhythm (turns ~350ms apart); the launch's
+# measured refit then GROWS every dialogue shot by the late-start allowance
+# (dialogue_synth.LATE_START_MS). Past a couple of lines the two clocks part:
+# measured on Undertow's first scene (2026-09-23), the spine put Rui's line
+# 5.96s into an 8.84s shot — H3 obeyed the onset and filled the five seconds
+# before it with invented babble — and put the next scene's lines BEFORE their
+# own blocks had started. On the locked path that drift is what `retime_beats`
+# absorbs (the audio IS the recording); on the reference path every block
+# generates its own sound, so an onset that no longer fits is just a long
+# silence to fill. The lead-in ladder (SHOT_LEAD_MS, with the late-start room
+# the refit already bought after the line) is the plan's own intent there.
+REF_MAX_LEAD_MS = 1500
+
+
+def ref_onsets_fit(lines, beats, slots, *, max_lead_ms=REF_MAX_LEAD_MS):
+    """Is the spine still a fair clock for THIS block on the reference path?
+
+    -> (ok, why). ok only when every staged line slot has a spine placement
+    inside this block that begins within `max_lead_ms` of its own shot's start.
+    One misfit sends the whole block to the planned stamps and the ladder, so
+    the envelope never mixes two clocks. Pure."""
+    def norm(t):
+        return " ".join(str(t or "").lower().split())
+
+    by_text = {}
+    for l in (lines or []):
+        k = norm(l.get("line"))
+        by_text[k] = None if k in by_text else l
+    starts, cum = {}, 0
+    for b in (beats or []):
+        starts[b.get("id")] = cum
+        cum += int(b.get("duration_ms") or 0)
+    checked = 0
+    for s in (slots or []):
+        if (s or {}).get("kind") != "line":
+            continue
+        who = s.get("name") or "a speaker"
+        m = by_text.get(norm(s.get("text")))
+        if not m or m.get("beat_id") not in starts:
+            return False, f"the spine has no placement inside this block for {who}'s line"
+        lead = int(m.get("t0_ms") or 0) - starts[m["beat_id"]]
+        if lead < 0 or lead > max_lead_ms:
+            return False, (f"the spine starts {who}'s line {lead / 1000:.1f}s into its "
+                           f"shot (fits only within 0-{max_lead_ms / 1000:.1f}s)")
+        checked += 1
+    return (True, None) if checked else (False, "no staged line slots")
+
 
 def ref_slot_offsets(lines, beats, warmup_ms, slots):
     """Measured offsets for REFERENCE-staged line slots, from the spine.

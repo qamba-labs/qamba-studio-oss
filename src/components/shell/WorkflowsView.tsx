@@ -98,7 +98,7 @@ const TIERS: TierChoice[] = [
   },
 ];
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 const C_OK = "#6fd08c";
 const C_RISK = "#e8a13a";
 const C_BROKEN = "#e8734a";
@@ -122,7 +122,7 @@ function Badge({ color, children, title }: {
 }) {
   return (
     <span className="mono" title={title} style={{
-      fontSize: 10, padding: "2px 6px", borderRadius: 6, whiteSpace: "nowrap",
+      fontSize: 10.5, padding: "2px 6px", borderRadius: 6, whiteSpace: "nowrap",
       color, background: `${color}1a`, border: `1px solid ${color}3d`,
     }}>{children}</span>
   );
@@ -173,7 +173,7 @@ function inputSummary(n: WorkflowNode): string {
 
 const SideHead = ({ children }: { children: React.ReactNode }) => (
   <div className="mono" style={{
-    fontSize: 10, color: INK_MUTE, padding: "12px 4px 6px", letterSpacing: "0.04em",
+    fontSize: 10.5, color: INK_MUTE, padding: "12px 4px 6px", letterSpacing: "0.04em",
   }}>{children}</div>
 );
 
@@ -191,7 +191,7 @@ function SideItem({ on, onClick, name, sub }: {
         fontSize: 11.5, display: "block", overflow: "hidden",
         textOverflow: "ellipsis", whiteSpace: "nowrap",
       }}>{name}</span>
-      <span style={{ fontSize: 10, display: "block" }}>{sub}</span>
+      <span style={{ fontSize: 10.5, display: "block" }}>{sub}</span>
     </button>
   );
 }
@@ -353,7 +353,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           {sections.map(([section, items]) => (
             <div key={section}>
-              <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 4 }}>
+              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
                 {section.toUpperCase()} · {items.length}
               </div>
               {items.map((d) => (
@@ -369,7 +369,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
 
           {prov.adaptersDropped.length > 0 && (
             <div>
-              <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 4 }}>
+              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
                 ADAPTERS PRUNED — the file is not fetchable here, so the key is dropped
                 rather than resolved to nothing
               </div>
@@ -388,7 +388,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
 
           {prov.strippedKeys.length > 0 && (
             <div>
-              <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 4 }}>
+              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
                 KEYS STRIPPED FROM EVERY ENTRY
               </div>
               {prov.strippedKeys.map((k) => (
@@ -671,13 +671,13 @@ export function WorkflowsBody() {
             <button onClick={() => setShowDormant((v) => !v)}
               title="Templates nothing on this tier resolves or names"
               style={{ display: "block", width: "100%", textAlign: "left", padding: "12px 4px 6px" }}>
-              <span className="mono" style={{ fontSize: 10, color: INK_MUTE, letterSpacing: "0.04em" }}>
+              <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE, letterSpacing: "0.04em" }}>
                 NOT REACHABLE · {dormant.length} {showDormant ? "▾" : "▸"}
               </span>
               {/* The count alone reads as a studio full of dead files. Most of
                   it is the other tier's, which is not a finding; the orphans
                   are, so they are the half that gets said out loud. */}
-              <span style={{ fontSize: 10, color: INK_MUTE, display: "block", marginTop: 2 }}>
+              <span style={{ fontSize: 10.5, color: INK_MUTE, display: "block", marginTop: 2 }}>
                 {orphans > 0
                   ? <b style={{ color: C_RISK }}>{orphans} referenced by nothing</b>
                   : "all accounted for"}
@@ -820,7 +820,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
         </div>
 
         <div style={{ marginTop: 12 }}>
-          <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 6 }}>SLOTS</div>
+          <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>SLOTS</div>
           {slotRow("Prompt", s.prompt)}
           {s.negative && slotRow("Negative", s.negative)}
           {slotRow("Seed", s.seed)}
@@ -1029,7 +1029,7 @@ function LocalRecipeDetail({ row, onPick, have }: {
 
         {row.portedFrom.length > 0 && (
           <div style={{ marginTop: 12 }}>
-            <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 6 }}>
+            <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>
               PORTED FROM
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -1157,7 +1157,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
 
         {/* Who runs it. This is the whole question the page exists to answer. */}
         <div style={{ marginTop: 12 }}>
-          <div className="mono" style={{ fontSize: 10, color: INK_MUTE, marginBottom: 6 }}>USED BY</div>
+          <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>USED BY</div>
           {row.uses.length === 0 && !row.handler && (
             <span style={{ fontSize: 12, color: INK_MUTE }}>
               nothing on this tier — no model and no handler names this file

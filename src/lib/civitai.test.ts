@@ -302,6 +302,14 @@ test("weightFile still picks the weights out of a mixed version", () => {
   const v = version([{ name: "notes.zip", type: "Archive" }, { name: "lora.safetensors", type: "Model" }]);
   assert.equal(weightFile(v)?.name, "lora.safetensors");
   assert.equal(workflowFile(v)?.name, "notes.zip");
+  // …and a loose weight file still wins over a pack when packs are allowed
+  assert.equal(weightFile(v, { packs: true })?.name, "lora.safetensors");
+});
+
+test("a zipped LoRA pack is offered only where something unpacks it", () => {
+  const v = version([{ name: "pack.zip", type: "Archive" }]);
+  assert.equal(weightFile(v), null);
+  assert.equal(weightFile(v, { packs: true })?.name, "pack.zip");
 });
 
 

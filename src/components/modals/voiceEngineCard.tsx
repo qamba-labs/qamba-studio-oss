@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 export const INK = "#c7cddb";
-export const MUTE = "#5e6678";
+export const MUTE = "#7d869a";
 export const OK = "#6fd08c";
 export const WARN = "#e8a13a";
 export const ACCENT = "#5aa2ff";
@@ -21,7 +21,7 @@ export const ACCENT = "#5aa2ff";
 export function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
       color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
     }}>{children}</span>
   );

@@ -10,7 +10,10 @@ FIVE providers, and which one speaks is now an EXPLICIT choice rather than an
 accident of which field the caller happened to fill:
 
   openai      gpt-4o-mini-tts, six stock voices, `emotion` as `instructions`
-  elevenlabs  v3, the voices `dialogue_synth` casts characters into
+  elevenlabs  v3 by default, or the model `payload.el_model` names
+              (eleven_v3 | eleven_v4): the voices `dialogue_synth` casts
+              characters into. A job that names a model gets that model or
+              fails — history is checked, never assumed (see below).
   fish        Fish Audio hosted, speaking as a registered clone
   fish-local  s2-pro on the pod, zero-shot from the clone's own clip
   voxtral     Voxtral 4B TTS over an OpenAI-shaped /v1/audio/speech, hosted or
@@ -271,6 +274,9 @@ def handle_tts(job):
         raise ValueError(f"the {provider} provider speaks as a cloned voice — "
                          f"pick one, or choose another provider")
 
+    # ElevenLabs model selection (HELM STU-408). Only a job that NAMES a model
+    # takes this path's extra checks; every other caller is unchanged.
+    el_meta = {}
     sample = None
     try:
         if clone:
@@ -363,11 +369,46 @@ def handle_tts(job):
             dur = None          # measured off the written file below
         elif provider == "elevenlabs" and el_voice:
             import dialogue_synth as ds
-            speech = ds._speech_text(text, emotion or "")
+            named = payload.get("el_model")
+            model = ds.el_model(named)
+            # A caller may hand over the engine input it built itself
+            # (`speech_text`: the line with its audio tags placed), as long as
+            # it SAYS THE SAME WORDS as `text`: tags direct the performance,
+            # they never change what is said or what captions show.
+            given = str(payload.get("speech_text") or "").strip()
+            if given:
+                if ds.spoken_words(given) != ds.spoken_words(text):
+                    raise ValueError("speech_text must say the same words as text (only audio tags may differ)")
+                speech = given
+            else:
+                speech = ds._speech_text(text, emotion or "")
+            settings = ds.el_settings(payload.get("voice_settings"))
             sb.job_progress(job["id"], 0.15,
-                            note=f"elevenlabs {el_voice[:8]}"
+                            note=f"elevenlabs {model} {el_voice[:8]}"
                                  + (f" · {emotion}" if emotion else ""))
-            data = ds._synth(el_voice, speech)
+            if named or settings or payload.get("previous_text") or payload.get("next_text"):
+                res = ds.synth_call(el_voice, speech, model, voice_settings=settings,
+                                    previous_text=payload.get("previous_text"),
+                                    next_text=payload.get("next_text"),
+                                    seed=payload.get("seed") if named else None)
+                data = res["data"]
+                el_meta = {"model": model, "el_speech_text": speech,
+                           "el_request_id": res["request_id"],
+                           "el_history_item_id": res["history_item_id"],
+                           "el_credits": res["credits"],
+                           **({"voice_settings": settings} if settings else {}),
+                           **({"context": {"previous_text": bool(payload.get("previous_text")),
+                                           "next_text": bool(payload.get("next_text"))}}
+                              if payload.get("previous_text") or payload.get("next_text") else {})}
+                if named:
+                    ok, actual, note = ds.verify_model(res["history_item_id"], model)
+                    if actual and actual != model:
+                        raise ValueError(f"ElevenLabs reports {actual} made this clip, not the requested {model}")
+                    el_meta.update({"model_verified": ok, "model_reported": actual,
+                                    **({"model_note": note} if note else {})})
+            else:
+                # a caller that names no model: exactly the pre-v4 call (v3)
+                data = ds._synth(el_voice, speech)
             dur = genmedia._mp3_duration(data)
             voice = el_voice
         else:
@@ -400,7 +441,7 @@ def handle_tts(job):
     if dur is None:
         dur = (media.probe(local).get("duration_ms") or 0) / 1000.0
     try:
-        media.b2_put(local, key, content_type=ctype)
+        media.b2_put(local, key, content_type=ctype, ai="generated")
         asset = sb.register_asset(
             key, "audio", project_id=job.get("project_id"),
             content_type=ctype, source_job_id=job["id"],
@@ -417,8 +458,18 @@ def handle_tts(job):
                   **({"speaker": payload["speaker"]}
                      if payload.get("speaker") else {}),
                   **({"bible_entry_id": payload["bible_entry_id"]}
-                     if payload.get("bible_entry_id") else {})},
+                     if payload.get("bible_entry_id") else {}),
+                  **el_meta},
             tags=["voiceover"])
+        # What the clip cost, from ElevenLabs's own `character-cost` header
+        # (credits), priced at the plan rate. Recorded for jobs that named a
+        # model, whose callers settle their budgets from `jobs.cost_usd`.
+        if payload.get("el_model") and el_meta.get("el_credits") is not None:
+            rate = float(os.environ.get("ELEVENLABS_USD_PER_CREDIT") or 0.00003)
+            sb.record_cost(job, el_meta["el_credits"] * rate, "api_generation",
+                           provider=f"elevenlabs:{el_meta['model']}",
+                           quantity=el_meta["el_credits"], unit="credits",
+                           note=f"character-cost header × ${rate}/credit", estimate=True)
         # A character voice reference: pin it on the entry so every Ref2VA
         # block can stage it as that speaker's voice-timbre anchor.
         #

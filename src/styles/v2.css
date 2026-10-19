@@ -119,7 +119,7 @@
 .libaudio { width: 100%; height: 100%; display: grid; place-items: center; color: var(--mid); }
 .libmeta { padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; }
 .libname { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.libsub { font-size: 9.5px; color: var(--low); }
+.libsub { font-size: 10.5px; color: var(--low); }
 .libdel {
   position: absolute; top: 6px; right: 6px; width: 26px; height: 26px;
   border-radius: 8px; display: grid; place-items: center;

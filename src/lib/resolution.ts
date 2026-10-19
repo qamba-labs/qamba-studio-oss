@@ -15,6 +15,14 @@ export const ASPECTS: { id: string; label: string; r: number }[] = [
   { id: "4:3", label: "4:3", r: 4 / 3 },
 ];
 
+/** "16:9" -> 1.777…, for a label that is only a label (the settings switch
+ *  stores the string). Anything unparseable is NaN, which AspectGlyph draws as
+ *  16:9 rather than as nothing. */
+export function ratioOf(label: string): number {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*[:x×/]\s*(\d+(?:\.\d+)?)\s*$/.exec(label);
+  return m ? Number(m[1]) / Number(m[2]) : NaN;
+}
+
 /** Size ladder for models that declare no `sizes` of their own — every image
  *  model today. The number is the SQUARE-EQUIVALENT edge, so a tier holds its
  *  pixel count across aspects: 1024 means ~1MP whether you asked for 1:1 or

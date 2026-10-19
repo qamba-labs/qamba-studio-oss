@@ -229,7 +229,7 @@ export default function StaleBlocksModal({
           </div>
         )}
 
-        <div className="mono" style={{ fontSize: 10.5, color: "#5e6678", lineHeight: 1.6 }}>
+        <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.6 }}>
           <Film size={10} style={{ verticalAlign: -1, marginRight: 5 }} />
           Each one queues a master pass at your own priority, ahead of the episode
           queue, with its references recomputed against the current bible.

@@ -12,10 +12,11 @@
 import { supabase } from "./supabase";
 import {
   normalizeChain, normalizePostOptions,
-  type GradeMethod, type H3FaceCanvas, type PostChain, type RefineSigmas,
-  type RefineSize, type UpscaleModelId,
+  type GradeMethod, type H3FaceCanvas, type H3FaceRecipe, type PostChain,
+  type RefineSigmas, type RefineSize, type UpscaleModelId,
 } from "./postChain";
 import { normalizeOutput, RENDER_OUTPUT_DEFAULT, type RenderOutput } from "./renderOutput";
+import { normalizeDialogueMode, type DialogueMode } from "./dialogueMode";
 import { invalidateTables } from "../hooks/useLiveQuery";
 
 const LS_KEY = "qamba.defaults";
@@ -23,7 +24,14 @@ const LS_KEY = "qamba.defaults";
 /** One entry in a model's LoRA stack. `key` indexes the model's
  *  capabilities.styleLoras; the worker maps it to a filename through
  *  model_map's style_loras, so no .safetensors name ever reaches the browser. */
-export interface LoraPick { key: string; strength: number }
+export interface LoraPick {
+  key: string;
+  strength: number;
+  /** This adapter's strength in the low-sigma TAIL of a split pass
+   *  (`split_pass`), in the same units as `strength`. Absent: the model's
+   *  recipe turns every adapter down by one factor (`lora_scale`, 0.65). */
+  stage2?: number;
+}
 
 export interface GenDefaults {
   /** model_catalog id, e.g. "krea2-local" */
@@ -109,6 +117,16 @@ export interface GenDefaults {
    *  typo in either key. */
   post_h3face_canvas?: H3FaceCanvas;
   post_h3face_denoise?: number;
+  post_h3face_recipe?: H3FaceRecipe;
+  /** LMS sharpening pass (COSTU-24): adapter strength, 0 = control re-render. */
+  post_lms_strength?: number;
+  /** Where the LMS pass renders — "native" or the author's "0.59" MP. */
+  post_lms_size?: string;
+
+  /** How an episode's DIALOGUE reaches the picture — lib/dialogueMode.ts.
+   *  Resolved at launch and stamped onto every block, so it applies to the
+   *  next episode queued, not to takes already rendered. */
+  dialogue_mode?: DialogueMode;
 
   /** How the final render is ENCODED — container, codec, quality, audio.
    *  Per project rather than per render because a studio delivers in one
@@ -220,6 +238,13 @@ export function resolveDefaults(settings: ProjectSettings | null | undefined): R
     // built-in default (H.264/CRF 18) is what every render produced before
     // this setting existed, so an untouched project is bit-for-bit unchanged.
     render_output: normalizeOutput(settings?.render_output ?? RENDER_OUTPUT_DEFAULT),
+    // NO app-level fallback, deliberately: the worker resolves this at launch
+    // from the PROJECT ROW alone (dialogue_mode.launch_params) — the storyboard
+    // page and the director launch with nothing but a storyboard id. A
+    // preference kept in this browser's storage would be a mode the picker
+    // shows and those launches never see. Normalized for the same reason: the
+    // worker maps an unknown id to the default, and the picker must agree.
+    dialogue_mode: normalizeDialogueMode(settings?.dialogue_mode),
     // No app-level fallback, for the reason `post` has none: a grade reference
     // is one cut's look, and inheriting another project's would silently match
     // a new film to an old one's colour.

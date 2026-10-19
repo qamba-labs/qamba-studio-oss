@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { usePlaybackStore } from "../../stores/usePlaybackStore";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import { mediaUrl } from "../../lib/supabase";
-import { clipVolume, isAudible, linearGain, trackGainDbAt } from "../../lib/mix";
+import { keepSrc, previewKey } from "../../lib/previewProxy";
+import { clipVolume, fadeGainAt, isAudible, linearGain, trackGainDbAt } from "../../lib/mix";
 import { normalizeFx, previewFx } from "../../lib/audioFx";
 import { cachedCorsUrl, ensureCorsUrl, needsCorsProxy, retainCorsUrls } from "../../lib/corsMedia";
 import { isLocalMediaUrl } from "../../lib/desktop";
@@ -13,19 +14,25 @@ import {
 import { isStill } from "../../lib/assetKind";
 import { diag } from "../../lib/playbackDiag";
 import { clipRate, clipReversed, clipSourceAt } from "../../lib/clipFrames.ts";
+import { smpte, timelineFps } from "../../lib/timecode";
+import { clipPlays } from "../../lib/linkGroups";
 import { layerStyle, sourceBox } from "../../lib/clipCrop";
+import { HALF_FRAME_MS, heldFor } from "../../lib/dissolve";
+import { layerLookAt } from "../../lib/layerLook";
+import LayerGizmo from "./LayerGizmo";
 import {
   applyBusFx, applyFx, busIds, busOf, disposeAllBuses, disposeFx, fxSupported,
   onCorsChange, probeCors, recheckCors, releaseBus, resumeAudio, setBusGain, setClipGain,
 } from "../../lib/audioGraph";
 import type { Asset, Clip, Track } from "../../lib/db/types";
 
-const fmt = (ms: number) => {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.${String(Math.floor((ms % 1000) / 100))}`;
-};
+/** SMPTE at the open timeline's rate — see lib/timecode.ts. */
+const fmt = (ms: number) => smpte(ms, timelineFps(useTimelineStore.getState().timeline));
 
-const srcOf = (a: Asset | undefined) => (a ? mediaUrl(a.b2_key) ?? undefined : undefined);
+/** What an element here loads: the editor's proxy when ingest wrote one
+ *  (lib/previewProxy — the same frames at the same instants, light enough to
+ *  scrub), else the original. The render never reads the proxy. */
+const srcOf = (a: Asset | undefined) => (a ? mediaUrl(previewKey(a)) ?? undefined : undefined);
 /** Dev-only: how a diag line names an element (see lib/playbackDiag.ts). */
 const tagOf = (el: HTMLMediaElement) => `${el.tagName[0]}:${(el.dataset.clip ?? "").slice(0, 8)}`;
 
@@ -83,6 +90,10 @@ const timelineMsAt = (clip: Clip, srcSec: number): number | null => {
 interface Slot {
   clip: Clip;
   active: boolean;
+  /** The OUTGOING clip of a dissolve, held on its last frame underneath the
+   *  incoming ramp — the render's picture (worker/handlers/render.py
+   *  `_assemble_pairwise`: A holds, B dissolves in from the cut). */
+  held?: boolean;
 }
 
 /** Drift-correction tuning. A playing element is kept on the clock by LEANING
@@ -237,6 +248,13 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
   const onTick = usePlaybackStore((s) => s.onTick);
   const setDuration = usePlaybackStore((s) => s.setDuration);
   const durationMs = useTimelineStore((s) => s.durationMs());
+  // The cut's own frame: a layer's offset is stored in timeline pixels and the
+  // stage converts it (layerStyle). Two primitives, so a store change that
+  // leaves the frame alone does not re-render the player.
+  const frameW = useTimelineStore((s) => s.timeline?.width ?? 0);
+  const frameH = useTimelineStore((s) => s.timeline?.height ?? 0);
+  const frame = useMemo(() => (frameW > 0 && frameH > 0 ? { w: frameW, h: frameH } : null),
+    [frameW, frameH]);
   const timeRef = useRef<HTMLSpanElement>(null);
   const videoEls = useRef(new Map<string, HTMLVideoElement>());
   // Stills are their own map rather than a widened `videoEls`: everything the
@@ -266,6 +284,16 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
    *  what a render reads. An entry lives until that clip's own element
    *  reports a successful load. */
   const failed = useRef(new Map<string, number>());
+  /** The URL each mounted picture element loaded, so a preview proxy landing
+   *  mid-play does not reload it under the transport (lib/previewProxy's
+   *  `keepSrc`). `pendingSwap` says a newer URL is waiting: the pause
+   *  re-renders once to let it in, and nothing else does. Picture elements
+   *  only — a detached audio half of a proxied upload swapping mid-play is
+   *  rare, and pinning one would have to thread the pin through the CORS blob
+   *  retention below, where a URL mismatch evicts a blob under a live
+   *  element. */
+  const srcPin = useRef(new Map<string, { assetId: string; url: string | undefined }>());
+  const pendingSwap = useRef(false);
   const [retry, setRetry] = useState(0);
   const [stalled, setStalled] = useState(false);
   // The stage in CSS px. A crop is the one picture op whose preview needs the
@@ -275,6 +303,21 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
   // transport is imperative), and it changes only when the panel is resized.
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageBox, setStageBox] = useState({ w: 0, h: 0 });
+  // EVERY LAYER IS THE CUT'S FRAME, contained in the stage — not the stage.
+  // The render fits each clip to the timeline's frame (letterboxed in black)
+  // and composites the lanes above the base as frame-sized layers (ED-1 stage
+  // B); a stage-sized layer letterboxed its picture against the STAGE's
+  // aspect instead, so on a wide stage a shrunk upper-lane layer showed a
+  // black box of the wrong shape, and a picture wider than the frame played
+  // bigger than it renders. `.pv-layer`'s `inset: 0; margin: auto` centres the
+  // smaller box. Unmeasured or frameless, the layer fills the stage as before.
+  const layerBox = useMemo(() => {
+    if (!frame || stageBox.w <= 0 || stageBox.h <= 0) return stageBox;
+    const k = Math.min(stageBox.w / frame.w, stageBox.h / frame.h);
+    return { w: frame.w * k, h: frame.h * k };
+  }, [frame, stageBox]);
+  const layerSize = layerBox === stageBox ? null
+    : { width: `${layerBox.w}px`, height: `${layerBox.h}px` };
 
   /** The screen's refresh rate, sampled once. It is what decides whether a
    *  clip can be PLAYED at all (`shouldScrub`): past it the surplus frames
@@ -407,8 +450,9 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
     for (const slots of slotsRef.current.values()) {
       for (const s of slots) {
         if (!s.active || stillEls.current.has(s.clip.id)) continue;
-        // A scrubbed clip is paused on purpose and never "starts".
-        if (clipReversed(s.clip) || shouldScrub(
+        // A scrubbed clip is paused on purpose and never "starts" — and at a
+        // shuttle speed every clip is scrubbed.
+        if (usePlaybackStore.getState().rate !== 1 || clipReversed(s.clip) || shouldScrub(
           IS_WEBKIT, assetsRef.current.get(s.clip.asset_id)?.fps, clipRate(s.clip), displayHz.current)) continue;
         const v = videoEls.current.get(s.clip.id);
         // Not mounted yet, play() in flight, mounted and not yet TOLD to play
@@ -579,25 +623,37 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
     if (Math.abs(el.currentTime - sec) > REVERSE_STEP_S) el.currentTime = sec;
   };
   /** The half of a layer that is the same for a clip and for a still: which
-   *  one is on top, and the crossfade ramp into it. */
-  const paintLayer = (el: HTMLElement, s: Slot, ms: number) => {
+   *  one is on top, the crossfade ramp into it, and its own look — the clip's
+   *  fade and opacity (lib/layerLook), which on the BASE lane are a darkening,
+   *  as the render bakes them, and above it are real alpha. Every write is
+   *  guarded: this runs per tick per layer. */
+  const paintLayer = (el: HTMLElement, s: Slot, ms: number, base: boolean) => {
+    const look = layerLookAt(s.clip, ms, base);
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    const bright = look.brightness < 0.999 ? `brightness(${r3(Math.max(0, look.brightness))})` : "";
+    if (el.style.filter !== bright) el.style.filter = bright;
     if (!s.active) {
       el.classList.remove("active");
+      el.classList.toggle("held", !!s.held);
       // An xfade ramp leaves an INLINE opacity, which beats .pv-layer's own
       // rule — so a clip that finished a crossfade and then left the active
       // slot stayed fully visible over whatever replaced it. Only reachable by
       // scrubbing backwards onto a clip that has already played, and more
-      // reachable now that a lane of short clips pre-rolls several.
-      if (el.style.opacity !== "") el.style.opacity = "";
+      // reachable now that a lane of short clips pre-rolls several. A HELD
+      // layer keeps its own look (its faded last frame, as the render holds).
+      const op = s.held && look.opacity < 0.999 ? String(r3(look.opacity)) : "";
+      if (el.style.opacity !== op) el.style.opacity = op;
       return;
     }
+    let f = look.opacity;
     const tr = s.clip.transition_in;
     if (tr?.type === "xfade" && tr.dur_ms) {
-      const f = Math.min(1, Math.max(0, (ms - s.clip.t_start_ms) / tr.dur_ms));
-      el.style.opacity = String(0.05 + 0.95 * f);
-    } else if (el.style.opacity !== "") {
-      el.style.opacity = "";
+      // linear 0 -> 1, the render's `xfade=fade` over the held frame
+      f *= Math.min(1, Math.max(0, (ms - s.clip.t_start_ms) / tr.dur_ms));
     }
+    const op = f < 0.999 ? String(r3(Math.max(0, f))) : "";
+    if (el.style.opacity !== op) el.style.opacity = op;
+    el.classList.remove("held");
     el.classList.add("active");
   };
   const onMeta = (e: React.SyntheticEvent<HTMLMediaElement>, clipId?: string) => {
@@ -663,12 +719,15 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
   const byTrack = useMemo(() => {
     const m = new Map<string, Clip[]>();
     for (const t of videoTracks) m.set(t.id, []);
-    for (const c of clips) m.get(c.track_id)?.push(c);
+    // A disabled clip stays on the cut and does not play (lib/linkGroups
+    // `clipPlays`): left out here, its slot shows what an empty stretch of
+    // the lane shows — the render makes it a gap too.
+    for (const c of clips) if (clipPlays(c)) m.get(c.track_id)?.push(c);
     for (const arr of m.values()) arr.sort((a, b) => a.t_start_ms - b.t_start_ms);
     return m;
   }, [clips, videoTracks]);
   const aclips = useMemo(
-    () => clips.filter((c) => audioTracks.has(c.track_id)),
+    () => clips.filter((c) => audioTracks.has(c.track_id) && clipPlays(c)),
     [clips, audioTracks]);
 
   useEffect(() => setDuration(durationMs), [durationMs, setDuration]);
@@ -819,6 +878,17 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
       const lane = byTrack.get(t.id) ?? [];
       const active = lane.find((c) => ms >= c.t_start_ms && ms < c.t_start_ms + c.duration_ms);
       const slots: Slot[] = [];
+      // A DISSOLVE KEEPS THE PROGRAMME'S LENGTH (ED-2): the render holds the
+      // outgoing clip's last frame for the transition and brings the incoming
+      // one in from the cut. The preview used to ramp only the incoming layer,
+      // i.e. a fade from BLACK where the file has a dissolve. The held layer
+      // goes FIRST so it stacks underneath, and it is the clip that was active
+      // a frame ago, so the DOM order does not move under a playing element.
+      const tr = active?.transition_in;
+      if (active && tr?.type === "xfade" && tr.dur_ms && ms < active.t_start_ms + tr.dur_ms) {
+        const prev = heldFor(lane, active);
+        if (prev) slots.push({ clip: prev, active: false, held: true });
+      }
       if (active) slots.push({ clip: active, active: true });
       // See VIDEO_LOOKAHEAD_MS. The FIRST upcoming clip is mounted whatever the
       // distance, exactly as before; further ones only while the run is still
@@ -827,7 +897,7 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
       // `taken` is not belt-and-braces: a zero-length clip does not advance
       // `from`, so a bare time test would pick it again and mount a second
       // slot under the same React key.
-      const taken = new Set<string>(active ? [active.id] : []);
+      const taken = new Set<string>(slots.map((x) => x.clip.id));
       for (let n = 0; n < MAX_PREROLL; n++) {
         const up = lane.find((c) => c.t_start_ms >= from && !taken.has(c.id));
         if (!up) break;
@@ -839,7 +909,8 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
       next.set(t.id, slots);
       const prev = slotsRef.current.get(t.id) ?? [];
       if (prev.length !== slots.length ||
-          prev.some((s, i) => s.clip !== slots[i].clip || s.active !== slots[i].active)) {
+          prev.some((s, i) => s.clip !== slots[i].clip || s.active !== slots[i].active
+            || !!s.held !== !!slots[i].held)) {
         changed = true;
       }
     }
@@ -866,6 +937,13 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
     computeSlots(usePlaybackStore.getState().nowMs());
     syncRef.current = (ms: number) => {
       const playing = usePlaybackStore.getState().playing;
+      // THE J/L SHUTTLE (any transport speed but 1) DRIVES EVERY PICTURE FROM
+      // THE CLOCK — the path a reversed or over-rate clip already takes — and
+      // silences the audio. Playing elements at 2x/4x or backwards would mean
+      // teaching every rate write and drift threshold below about a second
+      // speed; scrubbing needs none of that, and a shuttle is for finding a
+      // moment, not for listening.
+      const shuttling = usePlaybackStore.getState().rate !== 1;
       const now = performance.now();
       if (timeRef.current) {
         const s = `${fmt(ms)} / ${fmt(durationMs)}`;
@@ -882,16 +960,31 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
 
       // ---- video layers ----
       let videoStalled = false;
+      const baseLane = videoTracks[0]?.id;
       for (const [trackId, slots] of slotsRef.current) {
         const track = trackById.get(trackId);
+        const base = trackId === baseLane;
         for (const s of slots) {
           // A still has nothing to sync — it is already showing every frame it
           // has. Painted and skipped, so it can never be counted as stalled.
           const still = stillEls.current.get(s.clip.id);
-          if (still) { paintLayer(still, s, ms); continue; }
+          if (still) { paintLayer(still, s, ms, base); continue; }
           const el = videoEls.current.get(s.clip.id);
           if (!el) continue;
-          paintLayer(el, s, ms);   // active layer + xfade-in ramp
+          paintLayer(el, s, ms, base);   // active layer, xfade-in ramp, look
+          if (s.held) {
+            // Stopped ONCE on the frame the cut leaves it on — half a frame
+            // before the slot ends, as the render's `tpad` clones — and then
+            // left alone: a paused element does not move on its own.
+            if (el.dataset.held !== "1") {
+              el.dataset.held = "1";
+              delete el.dataset.parked;
+              stopEl(el);
+              seekTo(el, localSec(s.clip, s.clip.t_start_ms + s.clip.duration_ms - HALF_FRAME_MS), 0.02);
+            }
+            continue;
+          }
+          delete el.dataset.held;
           const rate = clipRate(s.clip);
           if (s.active) {
             delete el.dataset.parked;
@@ -911,7 +1004,7 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
             // frames — so it is driven from the clock instead of played.
             const overRate = shouldScrub(
               IS_WEBKIT, assetsRef.current.get(s.clip.asset_id)?.fps, rate, displayHz.current);
-            if (clipReversed(s.clip) || (playing && overRate)) {
+            if (clipReversed(s.clip) || (playing && (overRate || shuttling))) {
               // Scrubbed, playing or paused alike — see scrubTo. It owns the
               // element outright: converge() would fight it and ensurePlaying()
               // would run the shot forwards.
@@ -958,8 +1051,8 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
             // wrong way), and only with data to start on. Everything else
             // about it — muted, hidden, parked at its opening frame — is
             // already true of a pre-rolled element.
-            const upcoming = slots.find((x) => !x.active);
-            const warmable = playing && s === upcoming && el.dataset.parked === "1"
+            const upcoming = slots.find((x) => !x.active && !x.held);
+            const warmable = playing && !shuttling && s === upcoming && el.dataset.parked === "1"
               && !clipReversed(s.clip)
               && !shouldScrub(IS_WEBKIT, assetsRef.current.get(s.clip.asset_id)?.fps, rate, displayHz.current)
               && ms >= s.clip.t_start_ms - WARM_LEAD_MS && ms < s.clip.t_start_ms;
@@ -1057,12 +1150,12 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
         const bus = busOf(el);
         if (bus) {
           if (el.volume !== 1) el.volume = 1;
-          setClipGain(el, linearGain(Number(c.gain_db) || 0));
+          setClipGain(el, linearGain(Number(c.gain_db) || 0) * fadeGainAt(c, ms));
         } else {
           const vol = clipVolume(c, tracks, ms, track);
           if (Math.abs(el.volume - vol) > 0.001) el.volume = vol;
         }
-        if (inside && playing && audible) {
+        if (inside && playing && audible && !shuttling) {
           if (el.paused || pendingPlay.current.has(el)) {
             ensurePlaying(el, local, 1, () => localSec(c, usePlaybackStore.getState().nowMs()),
               () => timelineMsAt(c, el.currentTime));
@@ -1136,6 +1229,28 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
     return () => cancelAnimationFrame(id);
   });
 
+  // Pinned picture URLs (see srcPin): this render's, for the prune below.
+  pendingSwap.current = false;
+  const pinsSeen = new Set<string>();
+  const pinnedSrc = (clipId: string, assetId: string, a: Asset | undefined) => {
+    const want = srcOf(a);
+    const url = keepSrc(srcPin.current.get(clipId), assetId, want,
+                        usePlaybackStore.getState().playing, failed.current.has(clipId));
+    if (url !== want) pendingSwap.current = true;
+    srcPin.current.set(clipId, { assetId, url });
+    pinsSeen.add(clipId);
+    return url;
+  };
+  // A pin outlives its element only as a wrong answer for the next mount.
+  useEffect(() => {
+    for (const id of [...srcPin.current.keys()]) if (!pinsSeen.has(id)) srcPin.current.delete(id);
+  });
+  // The pause is when a waiting proxy gets in — one re-render, and only when
+  // one is waiting; play/pause otherwise re-renders nothing here.
+  useEffect(() => usePlaybackStore.subscribe((st, prev) => {
+    if (prev.playing && !st.playing && pendingSwap.current) force((n) => n + 1);
+  }), []);
+
   const anyVideo = videoTracks.some((t) => (byTrack.get(t.id) ?? []).length > 0);
 
   return (
@@ -1143,9 +1258,11 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
       {!anyVideo && <span className="tl-prev-empty">No clips on the timeline yet — sync blocks or drop media from the library.</span>}
       {anyVideo && mediaErr && <span className="tl-prev-empty err">{mediaErr}</span>}
       {stalled && <span className="tl-prev-buffering">buffering…</span>}
+      <LayerGizmo stage={stageBox} frameBox={layerBox} frame={frame} />
       {videoTracks.map((t, zi) =>
         (slotsRef.current.get(t.id) ?? []).map((s) => {
           const a = assets.get(s.clip.asset_id);
+          const src = pinnedSrc(s.clip.id, s.clip.asset_id, a);
           // A still is shown as a picture, held for the clip's whole window.
           // In a <video> it is a permanent stall (see isStill) — and holding
           // the frame is also what the lane MEANS here: a generate action's
@@ -1155,13 +1272,13 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
             return (
               <img
                 key={s.clip.id}
-                className={"pv-layer" + (s.active ? " active" : "")}
-                style={{ zIndex: zi + 1, ...layerStyle(s.clip.ops, sourceBox(a), stageBox) }}
+                className={"pv-layer" + (s.active ? " active" : s.held ? " held" : "")}
+                style={{ zIndex: zi + 1, ...layerSize, ...layerStyle(s.clip.ops, sourceBox(a), layerBox, frame) }}
                 ref={(el) => {
                   if (el) stillEls.current.set(s.clip.id, el);
                   else stillEls.current.delete(s.clip.id);
                 }}
-                src={srcOf(a)}
+                src={src}
                 alt=""
                 draggable={false}
                 onLoad={() => { failed.current.delete(s.clip.id); setMediaErr(null); }}
@@ -1173,13 +1290,13 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
             <video
               key={s.clip.id}
               data-clip={s.clip.id}
-              className={"pv-layer" + (s.active ? " active" : "")}
-              style={{ zIndex: zi + 1, ...layerStyle(s.clip.ops, sourceBox(a), stageBox) }}
+              className={"pv-layer" + (s.active ? " active" : s.held ? " held" : "")}
+              style={{ zIndex: zi + 1, ...layerSize, ...layerStyle(s.clip.ops, sourceBox(a), layerBox, frame) }}
               ref={(el) => {
                 if (el) videoEls.current.set(s.clip.id, el);
                 else videoEls.current.delete(s.clip.id);
               }}
-              src={srcOf(a)}
+              src={src}
               // The ACTIVE clip buffers at full rate; the pre-rolled next one
               // starts at metadata and is upgraded by the sync loop as the
               // playhead approaches (see VIDEO_PRELOAD_MS). React re-writes
@@ -1268,7 +1385,7 @@ export default function PreviewPlayer({ bare = false }: { bare?: boolean } = {})
       })}
       {!bare && (
         <span className="tl-prev-overlay mono" ref={timeRef}>
-          0:00.0 / {fmt(durationMs)}
+          {fmt(0)} / {fmt(durationMs)}
         </span>
       )}
     </div>

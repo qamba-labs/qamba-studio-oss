@@ -23,11 +23,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
-  isLocalMediaUrl, machineBudgetGb, machineRamGb, needsWebviewFetch,
+  isLocalMediaUrl, machineBudgetGb, machineHost, machineRamGb, needsWebviewFetch,
   setLocalMediaOrigin, usableVramMb,
   type HardwareProfile,
 } from "./desktop.ts";
-import { FAMILIES, bestFor, fits } from "./engineCatalog.ts";
+import {
+  FAMILIES, bestFor, bestVariant, blockedFiles, familyBlocker, fitNote, fits, hostBlocker,
+  ramNeedGb, studioVideoRamGap,
+  type FitHost, type Media, type ModelFamily, type ModelVariant,
+} from "./engineCatalog.ts";
 
 const base = {
   os: "Darwin 26.5.1", arch: "aarch64", cpu: "Apple M3", cores: 8,
@@ -48,14 +52,27 @@ const RTX_4070TI: HardwareProfile = {
 };
 const HEADLESS: HardwareProfile = { ...base, ram_mb: 8_192, gpus: [] };
 
+/** An Apple-silicon Mac of `gb` GB. The probe reports the GPU's memory AS the
+ *  machine's RAM and flags it unified (`hardware.rs`), so the M3 Air above is
+ *  `mac(16)` under another name. */
+const mac = (gb: number): HardwareProfile => ({
+  ...base, ram_mb: gb * 1024,
+  gpus: [{ name: `Apple M3 · ${gb}GB`, vendor: "apple", vram_mb: gb * 1024, unified: true }],
+});
+
 /** What the wizard computes before it asks anything. */
 const budgets = (p: HardwareProfile | null) =>
   [machineBudgetGb(p), machineRamGb(p)] as const;
 
-const videoFor = (p: HardwareProfile | null) => {
+/** Exactly the wizard's call: both budgets AND the kind of machine. */
+const pickFor = (media: Media, p: HardwareProfile | null) => {
   const [v, r] = budgets(p);
-  return bestFor("video", v, null, r);
+  return bestFor(media, v, null, r, machineHost(p));
 };
+const videoFor = (p: HardwareProfile | null) => pickFor("video", p);
+const idOf = (x: { family: ModelFamily; variant: ModelVariant } | null) =>
+  x ? `${x.family.id}/${x.variant.id}` : null;
+const fam = (id: string) => FAMILIES.find((f) => f.id === id)!;
 
 test("a 24GB card with 64GB of RAM gets the PREFERRED H3 rung, not the biggest", () => {
   // The pod's own unpruned set has the highest VRAM floor of any rung and is
@@ -97,10 +114,246 @@ test("a 16GB machine is offered no H3 at all — and that is the RAM, not the ca
   // Both gates refuse it here, and the RAM one refuses even the 6GB rung. This
   // is the machine the benchmark's cgroup test was standing in for.
   const [v, r] = budgets(M3_AIR);
-  const h3 = FAMILIES.find((f) => f.id === "minimax-h3")!;
+  const h3 = fam("minimax-h3");
   assert.ok(!h3.variants.some((x) => fits(x, v, r)), "no H3 rung may be offered here");
+  assert.ok(!h3.variants.some((x) => fits(x, v, r, machineHost(M3_AIR))),
+    "…read as the Mac it is, least of all");
   assert.ok(h3.variants.every((x) => (x.ram_gb ?? 0) > r),
     "every H3 rung wants more RAM than this machine has");
+});
+
+test("'more RAM would unlock H3' is said only where the card and the RAM are two things", () => {
+  // THE NOTE'S WHOLE CLAIM is that the card is not what refused H3, so the fix
+  // is memory and not a bigger GPU. On a DISCRETE 12GB card with 16GB of RAM
+  // every H3 rung clears the VRAM floor and the leanest still wants 23GB, and
+  // saying so is the point.
+  const lowRam: HardwareProfile = { ...RTX_4070TI, ram_mb: 16_384 };
+  assert.equal(studioVideoRamGap(...budgets(lowRam), false), 23);
+  // With a rung that fits both axes there is nothing to explain.
+  assert.equal(studioVideoRamGap(...budgets(RTX_4070TI), false), null);
+
+  // ON UNIFIED MEMORY THE CARD IS THE RAM. A 16GB M3's "card" clears the 6GB
+  // floor only because the same 16GB is counted twice — 9.6 as the card, 12 as
+  // the RAM — so "this card could run it; a bigger GPU would not" is false on
+  // every clause there. The wizard printed exactly that on the M3 Air.
+  const [v, r] = budgets(M3_AIR);
+  assert.ok(v + r > 16, "the double count this guards against");
+  assert.equal(studioVideoRamGap(v, r, false), 23,
+    "the same numbers on a discrete card DO name the gap — so the flag is what decides");
+  assert.equal(studioVideoRamGap(v, r, true), null);
+
+  // …and the wizard hands the flag in. Parsed rather than rendered: the
+  // component builds a React tree and imports the Tauri bridge.
+  const wizard = fs.readFileSync(
+    path.join(process.cwd(), "src/components/modals/FirstRunSetupModal.tsx"), "utf8");
+  assert.match(wizard, /studioVideoRamGap\(budgetGb, ramGb, !!gpu\?\.unified\)/);
+});
+
+/* ── Apple silicon: one pool of memory, and a GPU that cannot run fp8/int8 ─ */
+//
+// Two gaps, both measured on 2026-09-27 against this M3 Air's own engine
+// (ComfyUI 0.33.0, torch 2.13.0) — see `MPS_CANNOT_RUN` and `ramNeedGb` in
+// engineCatalog.ts for the evidence and for which half is an assumption.
+
+test("machineHost reads the same card the two budgets read", () => {
+  assert.deepEqual(machineHost(M3_AIR), { unified: true, mps: true });
+  assert.deepEqual(machineHost(mac(64)), { unified: true, mps: true });
+  assert.deepEqual(machineHost(RTX_4090), { unified: false, mps: false });
+  // No GPU, no profile: a discrete-card reading, which refuses nothing extra —
+  // the budgets are what say "nothing here" for these, not the host.
+  assert.deepEqual(machineHost(HEADLESS), { unified: false, mps: false });
+  assert.deepEqual(machineHost(null), { unified: false, mps: false });
+});
+
+test("what each size of Mac is recommended", () => {
+  // Hand-checked against the catalogue, card = 60% of the pool, RAM = pool
+  // less 4GB. With no mirror, as every other pin here: gated families (LTX 2.5)
+  // are not candidates.
+  const EXPECT: [gb: number, image: string, video: string][] = [
+    // Krea 2's smallest rung is 11GB. Klein 4B's fp8 cannot run on the GPU, and
+    // 9B's Q3_K_M (8GB) yields to 4B's near-lossless Q5_K_M (7GB). No H3: every
+    // rung wants 23GB+ of RAM, and here the "card" IS that RAM.
+    [16, "flux2-klein-4b/klein4b-q5", "wan22-14b/wan14b-q3"],
+    // Krea 2 fits from Q6_K up, and its fp8 rung is refused for what it is, not
+    // for its size. H3 Q4_K_M cleared each axis ALONE (6 <= 19.2, 27 <= 28) —
+    // that was the double count — and needs 33GB of a 28GB pool. Wan 14B's fp8
+    // pair is refused too, so its Q4_K_M pair is the video pick.
+    [32, "krea2/krea2-q6", "wan22-14b/wan14b-q4"],
+    // 6 + 23 = 29 <= 32: H3's leanest rung fits the pool, Q4_K_M (33) does not.
+    [36, "krea2/krea2-q6", "minimax-h3/h3-q3"],
+    // 6 + 31 = 37 <= 44: the closest quantisation to the int8 weights.
+    [48, "krea2/krea2-q6", "minimax-h3/h3-q5"],
+    // The pruned int8 rung would fit the pool (8 + 48 = 56 <= 60) and is the
+    // family's PREFERRED rung — and the GPU cannot execute int8. Q5_K_M it is.
+    [64, "krea2/krea2-q6", "minimax-h3/h3-q5"],
+  ];
+  for (const [gb, image, video] of EXPECT) {
+    assert.equal(idOf(pickFor("image", mac(gb))), image, `${gb}GB Mac, image`);
+    assert.equal(idOf(pickFor("video", mac(gb))), video, `${gb}GB Mac, video`);
+  }
+  assert.equal(idOf(pickFor("image", M3_AIR)), idOf(pickFor("image", mac(16))),
+    "the M3 Air is a 16GB Mac and nothing else");
+});
+
+test("an fp8 or int8 rung is refused on Apple silicon for what it IS, not its size", () => {
+  // MPS stores fp8 and cannot cast it; ComfyUI's int8 layers call an op MPS
+  // does not implement. So no amount of memory makes these runnable — and a
+  // budget-shaped refusal ("needs ~18GB") would send someone to buy a Mac that
+  // still could not run them.
+  for (const gb of [16, 64, 192]) {
+    const [v, r] = budgets(mac(gb));
+    const host = machineHost(mac(gb));
+    for (const f of FAMILIES) {
+      for (const x of f.variants) {
+        const refused = x.precision === "fp8" || x.precision === "int8";
+        assert.equal(hostBlocker(x, host) !== null, refused, `${x.id}`);
+        if (!refused) continue;
+        assert.ok(!fits(x, v, r, host), `${gb}GB Mac offered ${x.id}`);
+        const note = fitNote(x, v, r, host)!;
+        assert.match(note, new RegExp(`${x.precision}.*Apple silicon`), `${x.id}: ${note}`);
+      }
+      assert.ok(!["fp8", "int8"].includes(bestVariant(f, v, r, host)?.precision ?? ""),
+        `${gb}GB Mac: ${f.id}'s best rung is one its GPU cannot run`);
+    }
+  }
+  // NOT VACUOUS: the same budgets on a card that is not Apple's DO reach for
+  // them — the fp8 Krea 2 rung and the preferred int8 H3 rung.
+  const [v, r] = budgets(mac(64));
+  assert.equal(bestVariant(fam("krea2"), v, r)?.id, "krea2-fp8");
+  assert.equal(bestVariant(fam("minimax-h3"), v, r)?.id, "h3-int8");
+  // …and a discrete card is never refused on precision at all.
+  for (const f of FAMILIES) for (const x of f.variants) {
+    assert.equal(hostBlocker(x, machineHost(RTX_4090)), null);
+    assert.equal(hostBlocker(x), null);
+  }
+});
+
+test("on unified memory a measured RAM figure is summed with the card's share", () => {
+  // THE DOUBLE COUNT. H3's `vram_gb` and `ram_gb` were measured on a DISCRETE
+  // card — a VRAM ceiling BESIDE separate host RAM — while a Mac's card budget
+  // and RAM budget are 60% and all-but-4GB of the SAME memory. Reading them
+  // independently offered a 32GB Mac H3 Q4_K_M: 6GB "on the card" and 27GB
+  // "of RAM" out of one 32GB.
+  //
+  // THE SUM IS AN ASSUMPTION, NOT A MEASUREMENT: H3 has never been rendered on
+  // unified memory. It is the conservative reading of the only numbers there
+  // are, and a Mac measurement should replace it.
+  const q4 = fam("minimax-h3").variants.find((x) => x.id === "h3-q4")!;
+  const [v, r] = budgets(mac(32));
+  const host = machineHost(mac(32));
+  assert.ok(q4.vram_gb <= v && q4.ram_gb! <= r, "each axis alone clears it");
+  assert.ok(fits(q4, v, r), "read as two pools, it fits");
+  assert.equal(ramNeedGb(q4, host), 33);
+  assert.ok(!fits(q4, v, r, host), "read as one pool, 6 + 27 > 28");
+  assert.match(fitNote(q4, v, r, host)!, /33GB of shared memory/);
+  // The family pill names the POOL, and the leanest rung that could run here —
+  // not the 8GB int8 rung this GPU can never use.
+  assert.equal(familyBlocker(fam("minimax-h3"), v, r, host), "needs ~29GB of memory · not this machine");
+
+  // The rule, exactly, for every measured rung on every size of Mac.
+  for (const gb of [16, 24, 32, 36, 48, 64, 96, 128, 192]) {
+    const [cv, rv] = budgets(mac(gb));
+    const h = machineHost(mac(gb));
+    for (const x of FAMILIES.flatMap((f) => f.variants).filter((x) => x.ram_gb != null)) {
+      const expected = !hostBlocker(x, h) && x.vram_gb <= cv && x.vram_gb + x.ram_gb! <= rv;
+      assert.equal(fits(x, cv, rv, h), expected, `${x.id} on a ${gb}GB Mac`);
+    }
+  }
+  // A discrete card keeps the two pools it was measured with.
+  assert.equal(ramNeedGb(q4, machineHost(RTX_4070TI)), 27);
+  assert.equal(ramNeedGb(q4), 27);
+});
+
+test("…and an UNMEASURED row is not summed with anything", () => {
+  // Wan carries no `ram_gb`, so on a Mac it is judged on the card budget alone,
+  // exactly as before — the pool rule only ever applies to a measured figure.
+  const host = machineHost(M3_AIR);
+  for (const x of FAMILIES.flatMap((f) => f.variants).filter((x) => x.ram_gb == null)) {
+    assert.equal(ramNeedGb(x, host), 0, x.id);
+  }
+  const q3 = fam("wan22-14b").variants.find((x) => x.id === "wan14b-q3")!;
+  assert.ok(fits(q3, ...budgets(M3_AIR), host), "9GB on a 9.6GB budget, no RAM figure to add");
+});
+
+test("a 16GB Mac is pointed at Klein 4B's Q5_K_M — not 9B's lossy Q3, not an fp8 it cannot run", () => {
+  const [v, r] = budgets(M3_AIR);
+  const host = machineHost(M3_AIR);
+  const k4 = bestVariant(fam("flux2-klein-4b"), v, r, host)!;
+  const k9 = bestVariant(fam("flux2-klein-9b"), v, r, host)!;
+  assert.equal(k4.id, "klein4b-q5");
+  assert.equal(k9.id, "klein9b-q3");
+  // ON SIZE ALONE THE 9B WOULD WIN — 8GB against 7 — which is what plain
+  // biggest-that-fits did: a rung its own note calls "visibly lossy — take the
+  // 4B instead", under a non-commercial licence, over the 4B's near-lossless
+  // Apache one. The rung's `yieldsTo` is what decides.
+  assert.ok(k9.vram_gb > k4.vram_gb);
+  assert.equal(k9.yieldsTo, "flux2-klein-4b");
+  assert.equal(idOf(pickFor("image", M3_AIR)), "flux2-klein-4b/klein4b-q5");
+  // Yielding is about the RECOMMENDATION. The 9B still fits and is still
+  // offered in the engine window for whoever wants its prompt adherence.
+  assert.ok(fits(k9, v, r, host));
+  assert.equal(bestVariant(fam("flux2-klein-9b"), v, r, host)?.id, "klein9b-q3");
+});
+
+test("on a DISCRETE card nothing moved — at any budget", () => {
+  // The rule before Apple silicon was told apart, rebuilt here from nothing
+  // but the catalogue so this cannot pass by calling the code under test:
+  // studio default when it fits, else the biggest best rung, first in
+  // catalogue order on a tie. The M3 fix, the pool rule and the Klein yield
+  // must not move a single discrete pick, at any budget or RAM.
+  const oldFits = (x: ModelVariant, v: number, r: number) =>
+    x.vram_gb <= v && (x.ram_gb ?? 0) <= r;
+  const oldBest = (f: ModelFamily, v: number, r: number) =>
+    f.variants.find((x) => x.preferred && oldFits(x, v, r))
+      ?? [...f.variants].sort((a, b) => b.vram_gb - a.vram_gb).find((x) => oldFits(x, v, r))
+      ?? null;
+  const oldFor = (media: Media, v: number, r: number) => {
+    let best: { family: ModelFamily; variant: ModelVariant } | null = null;
+    for (const family of FAMILIES.filter((f) => f.media === media)) {
+      const variant = oldBest(family, v, r);
+      if (!variant || blockedFiles(family, variant, null).length) continue;
+      if (family.studioDefaultFor) return { family, variant };
+      if (!best || variant.vram_gb > best.variant.vram_gb) best = { family, variant };
+    }
+    return best;
+  };
+  const discrete: (FitHost | undefined)[] = [undefined, { unified: false, mps: false }];
+  let n = 0;
+  for (const media of ["image", "video", "audio"] as const) {
+    for (let v = 0; v <= 100; v += 0.25) {
+      for (const r of [Infinity, 8, 12, 16, 24, 28, 44, 60, 124]) {
+        const want = idOf(oldFor(media, v, r));
+        for (const host of discrete) {
+          assert.equal(idOf(bestFor(media, v, null, r, host)), want, `${media} @ ${v}GB / ${r}GB RAM`);
+          n++;
+        }
+      }
+    }
+  }
+  assert.ok(n > 20_000, `only ${n} cases`);
+  // …and the named machines, spelled out.
+  assert.equal(idOf(pickFor("image", RTX_4090)), "krea2/krea2-fp8");
+  assert.equal(idOf(pickFor("video", RTX_4090)), "minimax-h3/h3-int8");
+  assert.equal(idOf(pickFor("image", RTX_4070TI)), "krea2/krea2-q3");
+  assert.equal(idOf(pickFor("video", RTX_4070TI)), "minimax-h3/h3-q4");
+});
+
+test("the engine window asks every fit question with the host", () => {
+  // THE FILTER, THE PILLS AND THE ROWS MUST AGREE. The wizard passes the host
+  // (`engineCatalog.test.ts` parses that), and the engine window is the other
+  // reader of the same functions — one call left out and a Mac's "Fits this
+  // machine" list offers an fp8 rung its own row greys out. Parsed rather than
+  // rendered, for the reason the wizard check above is.
+  const src = fs.readFileSync(
+    path.join(process.cwd(), "src/components/modals/EngineModal.tsx"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /const host = machineHost\(hw\);/);
+  const calls = [...src.matchAll(/\b(fits|bestVariant|familyBlocker|fitNote|familyState)\(([^()]*)\)/g)];
+  assert.ok(calls.length >= 7, `the scanner found ${calls.length} calls`);
+  for (const [, fn, args] of calls) {
+    assert.match(args, /\bhost$/, `${fn}(${args}) in EngineModal does not pass the host`);
+  }
+  assert.match(src, /budgetGb=\{budgetGb\} ramGb=\{ramGb\} host=\{host\}/,
+    "the variant rows never see the host");
 });
 
 test("an UNMEASURED ram_gb never refuses anything", () => {
@@ -119,16 +372,25 @@ test("no GPU means nothing local, and a null profile never claims capability", (
 });
 
 test("nothing offered ever exceeds the budgets it was derived from", () => {
-  // The invariant that actually matters, now on both axes.
-  for (const [name, hw] of Object.entries({ M3_AIR, RTX_4090, RTX_4070TI, HEADLESS })) {
+  // The invariant that actually matters — on both axes, and on a Mac on the ONE
+  // pool both axes come out of, with nothing its GPU cannot execute.
+  const machines = {
+    M3_AIR, RTX_4090, RTX_4070TI, HEADLESS,
+    MAC_8: mac(8), MAC_32: mac(32), MAC_36: mac(36), MAC_48: mac(48), MAC_64: mac(64),
+    MAC_128: mac(128),
+  };
+  for (const [name, hw] of Object.entries(machines)) {
     const [v, r] = budgets(hw);
+    const host = machineHost(hw);
     for (const media of ["image", "video", "audio"] as const) {
-      const pick = bestFor(media, v, null, r);
+      const pick = pickFor(media, hw);
       if (!pick) continue;
       assert.ok(pick.variant.vram_gb <= v,
         `${name}/${media}: offered ${pick.variant.label} (${pick.variant.vram_gb}GB) on a ${v.toFixed(1)}GB card`);
-      assert.ok((pick.variant.ram_gb ?? 0) <= r,
-        `${name}/${media}: offered ${pick.variant.label} needing ${pick.variant.ram_gb}GB RAM against ${r.toFixed(0)}GB`);
+      assert.ok(ramNeedGb(pick.variant, host) <= r,
+        `${name}/${media}: offered ${pick.variant.label} needing ${ramNeedGb(pick.variant, host)}GB against ${r.toFixed(0)}GB`);
+      assert.equal(hostBlocker(pick.variant, host), null,
+        `${name}/${media}: offered ${pick.variant.label}, which this GPU cannot run`);
     }
   }
 });

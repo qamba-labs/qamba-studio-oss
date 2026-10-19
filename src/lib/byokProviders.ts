@@ -148,6 +148,12 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
     },
   },
   {
+    id: "atlas", label: "Atlas Cloud",
+    blurb: "Seedance, Wan and Omni video on your own Atlas key.",
+    keysUrl: "https://www.atlascloud.ai/console/api-keys",
+    unlocks: ["generate"], verify: {path: "/public/v1/balance"},
+  },
+  {
     id: "alibaba",
     label: "Alibaba Model Studio",
     blurb: "Wan 3.0 — the one hosted video model that does an extend, a chain AND a reference shot.",
@@ -208,6 +214,7 @@ export function visibleProviders(): ByokProvider[] {
  *  `secrets.rs::allowed_hosts` is the thing it has to agree with, and one
  *  place to compare is the only way that comparison gets made. */
 export const BYOK_BASE: Record<string, string> = {
+  atlas: "https://api.atlascloud.ai",
   openai: "https://api.openai.com",
   anthropic: "https://api.anthropic.com",
   google: "https://generativelanguage.googleapis.com",

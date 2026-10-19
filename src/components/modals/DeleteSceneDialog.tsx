@@ -108,7 +108,7 @@ export default function DeleteSceneDialog({
               </li>
               <li>Panels and stills already drawn stay in the library.</li>
             </ul>
-            <div className="mono" style={{ fontSize: 11, color: "#5e6678" }}>
+            <div className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
               This cannot be undone.
             </div>
           </>

@@ -3068,6 +3068,7 @@ version = "0.2.3"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
+ "flate2",
  "keyring",
  "serde",
  "serde_json",

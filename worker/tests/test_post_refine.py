@@ -246,15 +246,19 @@ def test_settings_are_clamped_to_something_the_worker_can_act_on():
                               "post_refine_sigmas": "crunchy",
                               "post_upscale_model": "70b",
                               "post_grade_method": "vibes",
-                              "post_h3face_canvas": "4k"}) == render.POST_OPTS
+                              "post_h3face_canvas": "4k",
+                              "post_h3face_recipe": "magic"}) == render.POST_OPTS
     got = render._post_opts({"post_refine_size": "fit", "post_refine_sigmas": "faithful",
                              "post_refine_cfg": 9, "post_upscale_model": "7b",
                              "post_grade_method": "reinhard_lab_gpu",
-                             "post_h3face_canvas": "512", "post_h3face_denoise": 4})
+                             "post_h3face_canvas": "512", "post_h3face_denoise": 4,
+                             "post_h3face_recipe": "reference"})
     assert got == {"refine_size": "fit", "refine_sigmas": "faithful",
                    "refine_cfg": 3.0, "upscale_model": "7b",
                    "grade_method": "reinhard_lab_gpu",
-                   "h3face_canvas": "512", "h3face_denoise": 0.9}
+                   "h3face_canvas": "512", "h3face_denoise": 0.9,
+                   "h3face_recipe": "reference",
+                   "lms_strength": 1.0, "lms_size": "native"}
 
 
 def test_the_defaults_are_the_shipped_behaviour():
@@ -263,7 +267,9 @@ def test_the_defaults_are_the_shipped_behaviour():
     assert render.POST_OPTS == {"refine_size": "native", "refine_sigmas": "",
                                 "refine_cfg": 1.0, "upscale_model": "3b",
                                 "grade_method": "mkl",
-                                "h3face_canvas": "768", "h3face_denoise": 0.4}
+                                "h3face_canvas": "768", "h3face_denoise": 0.4,
+                                "h3face_recipe": "standard",
+                                "lms_strength": 1.0, "lms_size": "native"}
 
 
 # ------------------------------------------------------- the cache key ----

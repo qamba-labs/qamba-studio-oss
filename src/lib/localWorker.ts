@@ -24,6 +24,7 @@ import { PY_KINDS, RENDER_KINDS, runJobHere, speechEngineOf, speechNeedOf }
   from "./desktopPlanner.ts";
 import { breezeEnsureUp, breezePark, breezeStatus } from "./breezeLocal.ts";
 import { qwenEnsureUp, qwenPark, qwenStatus } from "./qwenLocal.ts";
+import { ollamaEvict } from "./ollamaLocal.ts";
 import { startLocalDbBridge } from "./localDbBridge.ts";
 import { invalidateTables } from "../hooks/useLiveQuery";
 import type { JobIO } from "./jobIO.ts";
@@ -178,7 +179,7 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
       // 2026-09-07, where a 9GB service crash-looped 36 times against a
       // resident ComfyUI.
       const need = speechNeedOf(job);
-      if (need === "park") await parkSpeech();
+      if (need === "park") await parkForRender();
       else if (need === "ensure") await ensureSpeech(speechEngineOf(job));
       const out = await runJobHere(job, providers, local);
       if (!out.ok) throw new LocalRenderError(out.error ?? "it failed on this machine");
@@ -191,6 +192,8 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
     // `comfy_prompt_id` and cannot be reattached to. It shares the lane, the
     // hooks and the tail, and nothing else.
     const byok = job.kind === "byok_gen";
+    // A ComfyUI render here wants the card the same way a Python one does.
+    if (!byok) await parkForRender();
     const res = byok
       ? await runByokJob(job, hooks, io)
       : attachTo
@@ -289,13 +292,18 @@ async function nextJob(): Promise<{ io: JobIO; job: Job } | null> {
   return null;
 }
 
-/** Every local speech engine off the card. Failures are swallowed per engine:
- *  a service that was not running cannot be in the way, and a render must not
- *  fail because the thing it was clearing room from was already clear. */
-async function parkSpeech(): Promise<void> {
+/** Everything that is not the render off the card before one starts: every
+ *  local speech engine, and every model the local LLM daemon holds (LLM-2).
+ *  The daemon keeps a model resident for minutes after a director turn, and a
+ *  20GB model beside a ComfyUI load is the swap-to-death this avoids.
+ *  Failures are swallowed per service: one that was not running cannot be in
+ *  the way, and a render must not fail because the thing it was clearing room
+ *  from was already clear. */
+async function parkForRender(): Promise<void> {
   await Promise.all([
     breezePark().catch(() => false),
     qwenPark().catch(() => false),
+    ollamaEvict(),
   ]);
 }
 

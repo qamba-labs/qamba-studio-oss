@@ -33,6 +33,8 @@
 // originally did) just guaranteed a prompt H3 was never trained to read.
 
 /** family -> guide. `kind` disambiguates families that span both (openai). */
+import { contractBlock } from "./enhance_contract.js";
+
 export const PROMPT_GUIDES = {
   "minimax-h3": {
     label: "MiniMax H3",
@@ -45,9 +47,9 @@ export const PROMPT_GUIDES = {
       r2v: ["h3_official_ref_mode.md", "h3_official_base_modes.md"],
     },
     rules: `Follow the guide above exactly, including its output structure. The
-target is a SINGLE generation pass of at most 15 seconds at 24fps with native
-synchronized audio — so write the shots that fit inside one pass, not a scene
-list. Prefer one shot; add a second only when the prompt genuinely cuts.`,
+target is a SINGLE generation pass at 24fps with native synchronized audio — at
+most 15.08 seconds (362 frames) on the studio's own engine, 15 whole seconds on
+MiniMax's API — so write the shots that fit inside one pass, not a scene list. Prefer one shot; add a second only when the prompt genuinely cuts.`,
     modes: {
       t2v: "T2VA. Nothing is supplied — build the timeline from the text alone, and open [Shot 1] by naming the visual style and the initial composition.",
       i2v: "I2VA. <Picture 1> IS the frame at 0.00s and belongs to [Shot 1]. Anchor on it — style, subjects, composition, scene — then develop forward: action onset, continuous development, result. Keep identity, clothing, colours and spatial relationships consistent with it.",
@@ -135,14 +137,173 @@ spoken verbatim and lands lip-synced.`,
     },
   },
 
-  seedance: {
-    label: "Seedance",
+  // THE HOSTED VIDEO VENDORS SHIP THEIR OWN PROMPT GUIDES, and each is loaded
+  // verbatim from director/knowledge/ (source URL + retrieval date in each
+  // file's header). `format: "vendor"` is the middle ground between "prose" and
+  // "h3": these guides TEACH a structure — shot numbering, timestamps, @-tags
+  // for references, a dialogue convention — without defining a fixed envelope,
+  // so the rewrite follows the guide instead of being forced into one paragraph
+  // (PROSE_RULES forbids exactly the shot lists these vendors recommend).
+  // `refLabel` is how each vendor names attached references in the text;
+  // `words` is the rewrite's budget, since a 30-second multi-shot pass is not a
+  // 130-word paragraph. Only what the studio needs BEYOND the vendor's text goes
+  // in `rules` — the guide is the authority.
+  "seedance-2": {
+    label: "Seedance 2.0",
     kind: "video",
-    rules: `Seedance renders short 1080p clips without audio. It responds well to
-cinematic shorthand: shot size, subject, action, lighting, then one camera move.
-Keep it tight — one paragraph, one action, one move. No audio or dialogue cues.`,
+    format: "vendor",
+    refLabel: "@Image {n}",
+    words: 170,
+    docs: {
+      "*": ["seedance_2_0_prompt_guide.md"],
+      r2v: ["seedance_2_0_prompt_guide.md", "seedance_2_0_faq_examples.md"],
+    },
+    rules: `Seedance 2.0 renders one pass with its own synchronized sound — speech,
+effects and ambience come out of the same generation. Build the shot in the order
+the guide's advanced formula gives: subject, action, scene, light and colour,
+camera movement, style, quality, constraints.
+- Several shots in one pass are written **Shot 1**, **Shot 2** … in order. Do not
+  time them in seconds: the vendor states this model does not respond to
+  timestamps and that forcing timing can break the render.
+- Spoken lines go inside {braces} after the speaker, as the guide's special
+  character table shows; keep one language per line.
+- Define a subject once and reuse exactly the same label every time it returns.`,
     modes: {
-      i2v: "The opening frame is supplied — describe what changes from it.",
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      r2v: "References are cited in the order attached with the guide's @Image 1 / @Video 1 / @Audio 1 tags, bound to the subject they define the first time it appears.",
+    },
+  },
+  "seedance-2.5": {
+    label: "Seedance 2.5",
+    kind: "video",
+    format: "vendor",
+    refLabel: "@Image{n}",
+    words: 230,
+    docs: {
+      "*": ["seedance_2_5_prompt_guide.md"],
+      r2v: ["seedance_2_5_prompt_guide.md", "seedance_2_5_examples.md"],
+    },
+    rules: `Seedance 2.5 renders one pass of up to 30 seconds with synchronized sound
+and follows instructions closely. Write it the way its guide does:
+- Segment a pass as **Shot N** or with whole-second timestamps (0-3 seconds,
+  3-7 seconds …) — this model supports both. Timestamps stay whole seconds and
+  inside the pass; do not use them for rapid repeated actions.
+- Cite attached references in submission order with the guide's @-tags
+  (@Image1, @Video1, @Audio1) at the point each one applies.
+- For an edit or an extension, name the change and say what stays unchanged,
+  as the guide's editing examples do.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      flf: "The first and last frames are supplied — write the motion path between them and land on the last frame's composition.",
+      r2v: "References are cited with @Image1, @Video1, @Audio1 in the order attached. They carry identity and look; the text directs what happens and where the camera is.",
+    },
+  },
+  wan3: {
+    label: "Wan 3.0",
+    kind: "video",
+    format: "vendor",
+    refLabel: "Image {n}",
+    words: 220,
+    docs: {
+      "*": ["wan3_prompt_guide.md"],
+      i2v: ["wan3_prompt_guide.md", "wan3_examples_first_last_frame.md"],
+      flf: ["wan3_prompt_guide.md", "wan3_examples_first_last_frame.md"],
+      r2v: ["wan3_prompt_guide.md", "wan3_examples_reference.md"],
+      v2v: ["wan3_prompt_guide.md", "wan3_examples_edit_extend.md"],
+    },
+    rules: `Wan 3.0 renders one pass of up to 30 seconds and can generate its own
+audio. Follow the guide's complete prompt formula and its element conventions:
+- References are numbered per type in the order attached — Image 1, Image 2,
+  Video 1, Audio 1 — and cited by those names where they apply.
+- Mark shots and their timing with the guide's shot/timestamp syntax; end a
+  segment with \`hard cut\` or \`dissolve\` when the angle changes.
+- Prefer the guide's 2–5 second shot segments. For a longer pass use motivated
+  coverage and coherent actions, rather than stretching a segment or padding
+  the story with unrelated events.
+- Dialogue is the speaker, a speaking verb, a colon and the quoted line, one
+  speaker per line. When nobody speaks, write \`No dialogue.\` — otherwise the
+  model decides for itself whether someone talks.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The first frame is supplied — follow the guide's first-frame examples: write what moves and changes from it.",
+      flf: "The first and last frames are supplied — follow the guide's first-and-last-frame examples: write the path between them and land on the last frame.",
+      r2v: "References are cited as Image N / Video N / Audio N (numbered per type, in the order attached) where each applies, as the guide's reference examples show.",
+      v2v: "A source video is supplied as Video 1 — follow the guide's editing and extension examples: name the change and keep everything else.",
+    },
+  },
+  "gemini-omni": {
+    label: "Gemini Omni Flash",
+    kind: "video",
+    format: "vendor",
+    refLabel: "@Image{n}",
+    words: 160,
+    docs: {
+      "*": ["gemini_omni_prompt_guide.md", "gemini_omni_1_1_flash_blog.md"],
+      r2v: ["gemini_omni_prompt_guide.md", "gemini_omni_api_guide.md"],
+      v2v: ["gemini_omni_prompt_guide.md", "gemini_omni_api_guide.md"],
+    },
+    rules: `Gemini Omni Flash renders one pass of up to 10 seconds with native audio,
+and edits and extends video as well as generating it. Write the prompt the way
+its guide does:
+- Cite attached images and clips with the guide's simple tags (@Image1,
+  @Video1) where each one applies.
+- When an event has to land at a moment, use the guide's timing phrasing, and
+  describe the sound you want rather than leaving it to the model.
+- If a single scene or continuous shot is requested, put \`Single continuous
+  shot. No scene cuts.\` inside the generation prompt itself, not only a note.
+- For an edit, name the change and say that everything else stays as it is.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      r2v: "References are tagged @Image1, @Image2 … and @Video1 … in the order attached; say what role each plays, as the guide's tag section shows.",
+      v2v: "A source video is supplied — follow the guide's editing or extension prompts: name the change and keep everything else.",
+    },
+  },
+  "veo-3.1": {
+    label: "Veo 3.1",
+    kind: "video",
+    format: "vendor",
+    refLabel: "reference image {n}",
+    words: 150,
+    docs: {
+      "*": ["veo_3_1_prompt_guide.md"],
+      r2v: ["veo_3_1_prompt_guide.md", "veo_3_1_api_guide.md"],
+      flf: ["veo_3_1_prompt_guide.md", "veo_3_1_api_guide.md"],
+    },
+    rules: `Veo 3.1 renders a clip of 4, 6 or 8 seconds with native audio. Build it
+from the guide's elements — subject, action, style, camera motion and
+composition, ambiance — and write the audio the way its audio section does:
+speech in quotes with the speaker named, sound effects and ambient noise in
+their own plain sentences.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      flf: "The first and last frames are supplied — write the motion path between them and land on the last frame.",
+      r2v: "Up to three reference images of one person, character or product are attached; describe the subject as the guide's reference-image prompts do and direct what it does.",
+    },
+  },
+  flux3: {
+    label: "FLUX 3 Video",
+    kind: "video",
+    format: "vendor",
+    words: 170,
+    docs: {
+      "*": ["flux3_video_prompting_overview.md", "flux3_video_text_to_video.md"],
+      i2v: ["flux3_video_prompting_overview.md", "flux3_video_image_to_video.md"],
+      v2v: ["flux3_video_prompting_overview.md", "flux3_video_editing.md"],
+    },
+    rules: `FLUX 3 renders up to 20 seconds with synchronized audio. Treat the prompt
+as directing a scene, not listing objects: what happens, how the subjects move,
+how the camera behaves, how it sounds. Pick the guide's format by how much
+control the shot needs — a natural-language one-liner by default, labelled
+fields to tune specific levers, timesteps (and a HARD CUT where the angle
+changes) when action has to land on time.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      v2v: "A source video is supplied — follow the guide's editing prompts: name the change and keep everything else.",
     },
   },
 
@@ -395,30 +556,54 @@ adjectives. End with the length in seconds. One event per generation.`,
  *  is the historical behaviour and right for an unknown still model. */
 const GUIDE_KINDS = new Set(["video", "image", "music", "sfx", "v2a"]);
 
+/** Family strings that name ANOTHER guide. `seedance` was one family for two
+ *  models with different prompt grammar (2.0 does not respond to timestamps,
+ *  2.5 does), so the catalog split it into `seedance-2` / `seedance-2.5`; a
+ *  row still carrying the old string is resolved by its model id. Without an
+ *  id it takes the 2.0 guide, whose Shot-N grammar both models follow. */
+export const FAMILY_ALIASES = {
+  seedance: (model) => (/2[.-]5/.test(String(model ?? "")) ? "seedance-2.5" : "seedance-2"),
+};
+
+/** The family a guide lookup should use: aliases resolved, everything else as is. */
+export function resolveFamily(family, model) {
+  const alias = family ? FAMILY_ALIASES[family] : null;
+  return alias ? alias(model) : family;
+}
+
 /**
  * The guide that applies to a generation.
- * @param {{family?: string, kind?: string, mode?: string}} sel
+ * @param {{family?: string, kind?: string, mode?: string, model?: string}} sel
+ *   `model` (a catalog id) only matters for an aliased family.
  * @returns {{id: string, label: string, rules: string, note: string,
- *            format: string, docs: string[], exact: boolean}}
+ *            format: string, docs: string[], exact: boolean,
+ *            refLabel: string, words: number}}
  */
 export function guideFor(sel = {}) {
   const kind = GUIDE_KINDS.has(sel.kind) ? sel.kind : "image";
-  const fam = sel.family ? PROMPT_GUIDES[sel.family] : null;
+  const family = resolveFamily(sel.family, sel.model);
+  const fam = family ? PROMPT_GUIDES[family] : null;
   const hit = fam && fam.kind === kind ? fam : null;
   const g = hit ?? FALLBACK_GUIDES[kind];
   const docs = g.docs ? (g.docs[sel.mode] ?? g.docs["*"] ?? []) : [];
   return {
-    id: hit ? sel.family : `_${kind}`,
+    id: hit ? family : `_${kind}`,
     label: g.label,
     rules: g.rules,
     note: (sel.mode && g.modes && g.modes[sel.mode]) || "",
-    /** "h3" = the vendor envelope; "prose" = one paragraph of description */
+    /** "h3" = the vendor envelope; "vendor" = the structure the vendor's own
+     *  guide teaches; "tags" = a keyword list; "prose" = one paragraph */
     format: g.format || "prose",
     /** filenames in director/knowledge/ the caller should load and append */
     docs,
     // false means "we are applying general craft, not this model's own guide" —
     // the UI says so rather than implying a guide exists that doesn't.
     exact: !!hit,
+    /** how the vendor names attached references, `{n}` = 1-based; "" = the
+     *  studio's own "Picture N" */
+    refLabel: g.refLabel || "",
+    /** rewrite budget in words; 0 = the kind's default */
+    words: g.words || 0,
   };
 }
 
@@ -447,10 +632,47 @@ export function h3AlignmentLine(mode, durationMs, lastShot = 1) {
 }
 
 /** Does this family ship a guide of its own? (UI copy, not a gate.) */
-export const hasGuide = (family, kind) => {
-  const g = family ? PROMPT_GUIDES[family] : null;
+export const hasGuide = (family, kind, model) => {
+  const f = resolveFamily(family, model);
+  const g = f ? PROMPT_GUIDES[f] : null;
   return !!g && g.kind === (GUIDE_KINDS.has(kind) ? kind : "image");
 };
+
+// A REWRITE MAY NOT INVENT A SCORE. The H3 envelope has a `non_diegetic_music`
+// field, and a rewrite asked to write the vendor format fills it — reading
+// "cinematic" or "tense" as a request for an orchestral bed. H3 then performs
+// that score inside the take, where nothing downstream can separate it from
+// the dialogue ("some blocks had minimax music instead of just dialogue").
+// Maestro enforces this in code after its own enhance (llm_service.py
+// `_enforce_h3_music_request`); so does this. Only the words the USER wrote
+// decide, never the model's output. "theme" is deliberately absent from the
+// list: "theme park" would let a score through (research/maestro2/
+// audio-voice.md §5.4b). No Python twin: the pod's `enhance_prompt` answer
+// reaches the user through the browser's `enhancePrompt`, which applies this.
+const MUSIC_REQUEST = /\b(?:music|musical|song|songs|score|soundtrack|orchestra|orchestral|instrumental|melody|melodies)\b/i;
+// The field runs to the next envelope label at a line start, or to the end.
+// Both of the studio's own layouts end on it, but a model's output may not.
+// The whitespace before the next label is left where it was.
+const MUSIC_FIELD = /(^|\n)[ \t]*non_diegetic_music[ \t]*:[\s\S]*?(?=\s*\n[ \t]*(?:subject_definitions|summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape)[ \t]*:|\s*$)/i;
+
+/** Did the user's own words ask for music? */
+export const requestsMusic = (text) => MUSIC_REQUEST.test(String(text ?? ""));
+
+/**
+ * `result` with its music field set to the vendor's "N/A" unless the user asked
+ * for music (`source`, the text BEFORE the rewrite) or a reference was mapped to
+ * the score (`mapped`). A result with no music field is returned unchanged —
+ * the clip path adds one (worker/h3_prompt.with_audio_defaults).
+ * @param {string} result
+ * @param {string} source
+ * @param {{mapped?: boolean}} [o]
+ */
+export function enforceMusicRequest(result, source, o = {}) {
+  const text = String(result ?? "");
+  if (o.mapped || requestsMusic(source)) return text;
+  if (!/non_diegetic_music[ \t]*:/i.test(text)) return text;
+  return text.replace(MUSIC_FIELD, (_m, lead) => `${lead}non_diegetic_music: N/A`);
+}
 
 /** True for every guide: what a rewrite is and is not allowed to do. */
 const SHARED_RULES = `You rewrite one generation prompt. Rules:
@@ -465,6 +687,14 @@ const SHARED_RULES = `You rewrite one generation prompt. Rules:
 - Never write dialogue that was not asked for. Reproduce dialogue that WAS
   asked for verbatim, punctuation included.`;
 
+/** SHARED_RULES for a CREATIVE H3 rewrite (A11 Change 3): the text is a brief,
+ *  so supporting dialogue is allowed, within the budget the contract states.
+ *  Quoted lines stay verbatim and a silent request stays silent either way. */
+const SHARED_RULES_CREATIVE = SHARED_RULES.replace(
+  /- Never write dialogue that was not asked for\. Reproduce dialogue that WAS\n  asked for verbatim, punctuation included\./,
+  "- Reproduce dialogue that WAS asked for verbatim, punctuation included. You may\n"
+  + "  write supporting dialogue around it, as the OUTPUT CONTRACT below allows.");
+
 /** Models whose prompt is a paragraph of description, not a vendor envelope. */
 const PROSE_RULES = `- Output one continuous paragraph. No shot lists, no scene
   headings, no timestamps: this model reads a description, not a script.`;
@@ -475,6 +705,16 @@ const PROSE_RULES = `- Output one continuous paragraph. No shot lists, no scene
  *  worst. */
 const TAG_RULES = `- Output ONE line: comma-separated tags, strongest first. No
   sentences, no paragraph, no bullet list, no trailing full stop.`;
+
+/** Models whose vendor guide TEACHES a structure without fixing an envelope
+ *  (Seedance, Wan 3, Gemini Omni, Veo, FLUX 3). PROSE_RULES would forbid the
+ *  shot numbering and timestamps these guides recommend; FORMAT_RULES would
+ *  demand an envelope none of them defines. */
+const VENDOR_RULES = `- Write the prompt the way this model's own guide teaches: its element
+  order, its shot and timing syntax where the shot needs them, its dialogue
+  convention and its way of naming attached references. Where the guide offers
+  several formats, use the simplest one that carries this shot.
+- Plain text only. No JSON, no YAML, no markdown headings or fences.`;
 
 /** Models whose vendor guide defines the output structure (H3). */
 const FORMAT_RULES = `- The guide above defines the OUTPUT FORMAT, not just the
@@ -496,16 +736,32 @@ const FORMAT_RULES = `- The guide above defines the OUTPUT FORMAT, not just the
  *
  * @param {{guide: object, kind: string, mode?: string, modeLabel?: string,
  *          docText?: string, alignment?: string, durationMs?: number,
- *          style?: string, refs?: number, hasStart?: boolean, words?: number}} o
+ *          style?: string, refs?: number, hasStart?: boolean, words?: number,
+ *          source?: string, writing?: "faithful"|"creative"}} o
  */
+// EXAMPLES ARE FORMAT ONLY (A20). This prompt can carry the vendor's own
+// documentation whole, and every worked example in it has subjects, props,
+// sounds and settings of its own; one field of that exposure was already met
+// (the `non_diegetic_music` cue five of MiniMax's six examples carry, handled
+// below). A rewrite takes its content from the prompt it was given.
+export const EXAMPLES_FORMAT_ONLY = "The examples in the guide show format only. Take every "
+  + "subject, object, name, sound and setting from the prompt you are given, never from an example.";
+
 export function enhanceSystem(o = {}) {
   const g = o.guide ?? guideFor(o);
   const strict = g.format === "h3";
+  // The contract, the checks and the creative mode are about the H3 video
+  // envelope; any other rewrite keeps the rules it always had.
+  const h3Video = strict && o.kind === "video";
+  const creative = h3Video && o.writing === "creative";
   const lines = [
     `You are a prompt engineer for ${g.label}.`,
+    EXAMPLES_FORMAT_ONLY,
     "",
-    SHARED_RULES,
-    strict ? FORMAT_RULES : g.format === "tags" ? TAG_RULES : PROSE_RULES,
+    creative ? SHARED_RULES_CREATIVE : SHARED_RULES,
+    strict ? FORMAT_RULES
+      : g.format === "tags" ? TAG_RULES
+        : g.format === "vendor" ? VENDOR_RULES : PROSE_RULES,
   ];
   if (o.docText) {
     lines.push("", `--- ${g.label} prompt writing guide (vendor documentation) ---`,
@@ -521,7 +777,15 @@ export function enhanceSystem(o = {}) {
     lines.push("", "Begin the output with this line verbatim, then one blank line, "
       + `then the fields:\n${o.alignment}`);
   }
-  if (o.refs) {
+  if (o.refs && g.refLabel) {
+    // The vendor's own spelling, because that is what its model was trained to
+    // bind: "@Image1" on Seedance 2.5 and Omni, "Image 1" on Wan 3.
+    const lab = (n) => g.refLabel.replace("{n}", String(n));
+    lines.push("", `${o.refs} reference image${o.refs === 1 ? " is" : "s are"} attached, `
+      + `in this order: ${lab(1)}${o.refs > 1 ? ` to ${lab(o.refs)}` : ""}. Name each one `
+      + "that way, at the point in the prompt it applies. They carry identity and look; "
+      + "the text still has to say who is in frame and how the shot is framed.");
+  } else if (o.refs) {
     lines.push("", `${o.refs} reference image${o.refs === 1 ? " is" : "s are"} attached, `
       + `numbered Picture 1${o.refs > 1 ? `..${o.refs}` : ""} in that order. `
       + "They carry identity and look; the text still has to say who is in frame "
@@ -574,7 +838,7 @@ export function enhanceSystem(o = {}) {
     // ACE-Step's tags are the short case by a wide margin — a 130-word tag
     // stack is a paragraph wearing commas, and the guide above says so. Music 3
     // wants the fullest of the three: three described passes over one record.
-    const words = o.words
+    const words = o.words || g.words
       || (o.kind === "music" ? (g.id === "acestep" ? 35 : 110)
         // An SFX caption is the shortest thing here by design: one source, one
         // action, one space, and the length. Give it a paragraph's budget and
@@ -583,6 +847,17 @@ export function enhanceSystem(o = {}) {
         : o.kind === "sfx" ? 30
           : o.kind === "video" ? 130 : 80);
     lines.push("", `Target length: about ${words} words. Shorter is better than padded.`);
+  }
+  // THE OUTPUT CONTRACT (A11) goes LAST, after the vendor guide, because it is
+  // what the answer is checked against in code (enhance_contract.js): the
+  // labels in order, the dialogue grammar, the user's own lines listed word for
+  // word, and the music field. `source` is the prompt being rewritten; without
+  // it the block still states the labels and the grammar.
+  if (h3Video) {
+    lines.push("", contractBlock(o.source ?? "", {
+      mode: o.mode, alignment: o.alignment, writing: o.writing,
+      durationMs: o.durationMs, musicAsked: requestsMusic(o.source ?? ""),
+    }));
   }
   return lines.join("\n");
 }
@@ -614,6 +889,8 @@ export function editSystem(o = {}) {
   const refs = Math.max(0, Number(o.refs) || 0);
   return [
     "You sharpen one VIDEO EDIT INSTRUCTION.",
+    "The examples below show format only. Take every subject, object, name, sound "
+    + "and setting from the instruction you are given, never from an example.",
     "",
     "The studio is holding a finished shot and will re-render it with the one "
     + "change the writer asks for. Your output is the words that NAME that "

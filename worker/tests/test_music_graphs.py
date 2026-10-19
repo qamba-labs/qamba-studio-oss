@@ -192,7 +192,15 @@ def test_a_node_that_dropped_a_widget_is_fitted_not_failed(mus, fam, cls):
 
 def test_every_music_entry_declares_what_the_builders_read(mus):
     for key, m in mus.items():
-        assert m.get("family") in ("music3", "acestep"), key
+        assert m.get("family") in ("music3", "acestep", "yue2"), key
+        for num in ("steps", "cfg", "max_seconds"):
+            assert isinstance(m.get(num), (int, float)), f"{key}.{num}"
+        if m["family"] == "yue2":
+            # ONE ComfyUI checkpoint carries the AR planner, the NAR generator
+            # and the decoder — a stray unet/vae key would be read by nothing.
+            assert m.get("checkpoint", "").endswith(".safetensors"), key
+            assert not m.get("unet") and not m.get("vae"), key
+            continue
         assert m.get("unet", "").endswith(".safetensors"), key
         assert m.get("vae", "").endswith(".safetensors"), key
         tes = list(m.get("text_encoders") or ([m["text_encoder"]] if m.get("text_encoder") else []))
@@ -207,6 +215,7 @@ def test_every_music_entry_builds_a_graph(mus):
     """A typo in an entry is otherwise a ComfyUI enum error at render time."""
     for key, m in mus.items():
         build = (graphs.music3_graph(m, caption="x") if m["family"] == "music3"
+                 else graphs.yue2_graph(m, style="x") if m["family"] == "yue2"
                  else graphs.acestep_graph(m, tags="x"))
         assert build["outputs"] and build["graph"]
 

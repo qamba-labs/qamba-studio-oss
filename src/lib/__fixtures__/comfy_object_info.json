@@ -878,6 +878,25 @@
    "shift": "FLOAT"
   }
  },
+ "QwenImage21Cache": {
+  "output": [
+   "MODEL"
+  ],
+  "required": {
+   "device": [
+    "auto",
+    "gpu",
+    "cpu",
+    "off"
+   ],
+   "dtype": [
+    "default",
+    "int8",
+    "int4"
+   ],
+   "model": "MODEL"
+  }
+ },
  "RandomNoise": {
   "output": [
    "NOISE"
@@ -1108,6 +1127,23 @@
    ],
    "top_k": "INT",
    "top_p": "FLOAT"
+  }
+ },
+ "TextEncodeQwenImage21": {
+  "optional": {
+   "images": "COMFY_AUTOGROW_V3",
+   "vae": "VAE"
+  },
+  "output": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "clip": "CLIP",
+   "negative_prompt": "STRING",
+   "prompt": "STRING",
+   "resolution": "INT"
   }
  },
  "TextEncodeQwenImageEditPlus": {

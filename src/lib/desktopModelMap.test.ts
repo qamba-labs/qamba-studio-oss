@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildDesktopMap } from "../../scripts/gen_desktop_model_map.mjs";
+import { buildDesktopMap, loraEntryFiles } from "../../scripts/gen_desktop_model_map.mjs";
 
 const CHECKED_IN = JSON.parse(readFileSync("infra/model_map.desktop.json", "utf8"));
 const { map, report } = buildDesktopMap();
@@ -155,6 +155,8 @@ test("the two adapters the pipeline applies BY ITSELF are downloadable", () => {
   // line in `master_pass`'s log.
   for (const key of ["minimax-h3", "minimax-h3-pdd", "minimax-h3-lightx2v"]) {
     const m = map.desktop.models[key];
+    // The closed build also offers a realism pick here; the open build does
+    // not carry it (STU-491 decision 6, director/openModelMap.test.mjs).
     assert.deepEqual(Object.keys(m.style_loras ?? {}).sort(), ["camera", "combat"], key);
   }
   // The trigger travels with the adapter. `camera` is INERT without its token
@@ -347,4 +349,17 @@ test("the wizard's quantised rows translate, and exist only in the desktop map",
         `${lang}'s MODEL_KEY_EXCEPTIONS is missing ${id} -> ${key}`);
     }
   }
+});
+
+// A `style_loras` value may be keyed by checkpoint trunk once an H3 adapter is
+// converted per trunk for the AdaLN layout. The prune must read every file in
+// every shape — and a shape it cannot read must name NO file and be dropped,
+// not kept on the strength of `[].every()`, which is true.
+test("the LoRA prune reads every value shape, trunk-keyed included", () => {
+  assert.deepEqual(loraEntryFiles("a.safetensors"), ["a.safetensors"]);
+  assert.deepEqual(loraEntryFiles([{ file: "a", strength: 1 }, "b"]), ["a", "b"]);
+  assert.deepEqual(
+    loraEntryFiles({ fl2va: "gx.adaln-full-fl2va.safetensors", ref2va: [{ file: "r" }] }).sort(),
+    ["gx.adaln-full-fl2va.safetensors", "r"]);
+  assert.deepEqual(loraEntryFiles({ unknown: "x" }), []);
 });

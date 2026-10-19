@@ -122,6 +122,8 @@ const BELOW_COLLAR = [
   "gloves", "gauntlet", "greaves", "armour", "armor", "shield", "sword",
   "cloak", "cape", "robe", "mail", "chestplate", "breastplate",
   "build", "frame", "figure", "physique", "shoulders", "torso", "waist",
+  "wrist", "forearm", "arm", "elbow", "hand", "palm", "finger", "knuckle",
+  "hip", "leg", "thigh", "knee", "ankle", "foot", "feet",
 ];
 
 const CHARACTER_LIGHT = "even neutral studio key light from the front";
@@ -311,7 +313,18 @@ export function sheetProse(spec: SheetSpec): string {
   // Python's `str.replace` replaces EVERY occurrence — `String.prototype
   // .replace` with a string replaces the first only, and the difference is a
   // stray ".." in exactly the specs whose subject already ends in a period.
-  const out = `${head}. ${body}. ${parts[parts.length - 1]}`.replace(/\.\./g, ".");
+  let out: string;
+  if (s.style_position === "lead") {
+    // Twin of A21's arm (`STYLE_POSITIONS` in image_prompt.py): the SAME style
+    // clause as the opening sentence, the subject opening the second. Off
+    // unless a spec asks for it, which nothing in the browser does today.
+    const first = parts[parts.length - 1].replace(/\.+$/, "");
+    out = `${first.slice(0, 1).toUpperCase() + first.slice(1)}. `
+      + `${head.slice(0, 1).toUpperCase() + head.slice(1)}. ${body}.`;
+    out = out.replace(/\.\./g, ".");
+  } else {
+    out = `${head}. ${body}. ${parts[parts.length - 1]}`.replace(/\.\./g, ".");
+  }
   if (kind === "environment") {
     return `${out.replace(/\.+$/, "")}. ${ENVIRONMENT_EMPTY}.`;
   }

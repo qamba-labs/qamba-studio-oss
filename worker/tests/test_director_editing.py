@@ -10,6 +10,9 @@ without being confirmed.
 
 Twin of the same tools in api/director/chat.js.
 """
+import json
+import os
+
 import pytest
 
 import director_tools as dt
@@ -575,8 +578,12 @@ def placed(db, monkeypatch):
             names = {"ch-rei": "Astronaut Rei", "ch-miko": "Miko"}
             return [{"name": names.get(i, i)} for i in ids]
         if path.startswith("assets?id=in."):
+            # "as-" ids are pictures, "au-"/"vi-" an audio clip and a video,
+            # anything else names nothing — the registry always has a kind.
             ids = path.split("id=in.(")[1].split(")")[0].split(",")
-            return [{"id": i, "kind": "image"} for i in ids if i.startswith("as-")]
+            kinds = {"as-": "image", "au-": "audio", "vi-": "video"}
+            return [{"id": i, "kind": kinds[i[:3]], "b2_key": f"library/{i}"}
+                    for i in ids if i[:3] in kinds]
         if path.startswith("projects?"):
             return [{"settings": {}}]
         return orig_get(path)
@@ -666,6 +673,52 @@ def test_a_new_shot_stages_the_pictures_it_is_handed(placed):
     assert [(e["purpose"], e["asset_id"], e["pinned"]) for e in blk["ref_plan"]] == [
         ("start_frame", "as-open", True), ("look", "as-eye", True), ("look", "as-face", True)]
     assert out["refs_not_found"] == ["rei-sheet.png"]
+
+
+def test_the_picture_rule_answers_every_case_its_js_twin_answers():
+    # One fixture, read by both languages (director/asset_kind.test.mjs), so
+    # the twins cannot pass on different tables.
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "director", "__fixtures__",
+                        "picture_cases.json")
+    with open(path) as f:
+        cases = json.load(f)
+    assert len(cases) >= 10
+    for c in cases:
+        assert dt._is_picture(c["asset"]) is c["picture"], c["why"]
+
+
+def test_a_new_shot_stages_pictures_only(placed):
+    # The worker stages every pinned entry as an IMAGE, so a voice clip pinned
+    # here would be a render that dies in ComfyUI's image loader once claimed.
+    out = dt.execute("add_block", {
+        "action": "x", "render": False,
+        "ref_asset_ids": ["au-voice", "as-eye", "vi-take"],
+        "start_frame_asset_id": "vi-open"}, CTX)
+    beat = [b for t, b in placed["inserts"] if t == "beats"][0]
+    assert beat["meta"]["still_asset_id"] == "as-eye"
+    assert "start_frame_asset_id" not in beat["meta"]
+    blk = [b for t, b in placed["inserts"] if t == "generation_blocks"][0]
+    assert [e["asset_id"] for e in blk["ref_plan"]] == ["as-eye"]
+    assert out["refs_not_pictures"] == [
+        {"asset_id": "au-voice", "kind": "audio"}, {"asset_id": "vi-take", "kind": "video"},
+        {"asset_id": "vi-open", "kind": "video"}]
+    assert "refs_not_found" not in out
+
+
+def test_a_rerender_leaves_a_non_picture_unstaged(placed, monkeypatch):
+    orig = dt.sb.get
+    monkeypatch.setattr(dt.sb, "get", lambda p: (
+        [{"id": "bt0", "meta": {}}] if p.startswith("beats?id=eq.bt0")
+        else [{"id": "au-voice", "kind": "audio", "b2_key": "library/u/voice.wav"}]
+        if p.startswith("assets?id=in.") else orig(p)))
+    out = dt.execute("rerender_block", {"block": "b1", "ref_asset_ids": ["au-voice"],
+                                        "recompute_refs": False}, CTX)
+    assert not [b for p, b in placed["patches"] if p == "beats?id=eq.bt0"]
+    assert not [b for p, b in placed["patches"]
+                if p == f"generation_blocks?id=eq.{BLK0}" and "ref_plan" in b]
+    assert _jobs(placed, "master_pass")[0]["payload"]["recompute_refs"] is False
+    assert out["refs_not_pictures"] == [{"asset_id": "au-voice", "kind": "audio"}]
+    assert out["references"] == []
 
 
 # ------------------------------------------------------ new shots, spoken --
@@ -898,3 +951,146 @@ def test_a_new_shot_follows_the_picker_not_the_neighbour(placed, monkeypatch):
     assert blk["params"]["model_key"] == "minimax-h3-pdd"
     assert blk["params"]["loras"] == [{"key": "combat"}], \
         "the adapters still come from the neighbour — only the checkpoint is picked"
+
+
+# ------------------------------------- COSTU-20: the capability contract ----
+# Twin of director/capabilityDirector.test.mjs. The Python Director reads the
+# model map, so these point it at this build's real map (tier `full`).
+
+@pytest.fixture
+def aws_map(monkeypatch):
+    import resolve as R
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    monkeypatch.setattr(R, "MODEL_MAP_PATH", os.path.join(root, "infra", "model_map.full.json"))
+    monkeypatch.setattr(R, "TIER", "full")
+
+
+def test_rerendering_an_h3_block_on_ltx_is_refused_before_any_job(db, aws_map):
+    db["blocks"][0]["t_end_ms"] = 14292
+    db["blocks"][0]["params"] = {"model_key": "minimax-h3"}
+    out = dt.execute("rerender_block", {"block": "b1", "model_key": "ltx-25"}, CTX)
+    assert out.get("needs_replan") is True, out
+    assert out["max_ms"] == 9125 and out["block_ms"] == 14292
+    assert _jobs(db) == []
+
+
+def test_a_block_that_fits_ltx_still_rerenders_on_it(db, aws_map):
+    db["blocks"][0]["params"] = {"model_key": "minimax-h3"}      # 8000 ms
+    out = dt.execute("rerender_block", {"block": "b1", "model_key": "ltx-25"}, CTX)
+    assert "error" not in out, out
+    assert _jobs(db, "master_pass")[0]["payload"]["model_key"] == "ltx-25"
+
+
+def test_rerender_stale_refuses_the_whole_fan_out_when_one_block_no_longer_fits(db, aws_map):
+    db["blocks"][1]["t_end_ms"] = 8000 + 14000                    # stale, 14 s
+    out = dt.execute("rerender_stale", {"model_key": "ltx-25", "confirm": True}, CTX)
+    assert out.get("needs_replan") is True, out
+    assert _jobs(db) == []
+
+
+def test_a_shot_added_to_an_ltx_episode_is_sized_and_gridded_for_ltx(db, aws_map):
+    db["blocks"][-1]["params"] = {"model_key": "ltx-25"}
+    dt.execute("add_block", {"action": "she runs", "duration_ms": 14000, "render": False}, CTX)
+    row = [b for t, b in db["inserts"] if t == "generation_blocks"][0]
+    assert row["t_end_ms"] - row["t_start_ms"] == 9125
+    assert row["frames"] == 241 and (row["frames"] - 1) % 8 == 0
+
+
+def test_an_h3_episodes_added_shot_keeps_its_ceiling_and_grid(db, aws_map):
+    dt.execute("add_block", {"action": "she runs", "duration_ms": 20000, "render": False}, CTX)
+    row = [b for t, b in db["inserts"] if t == "generation_blocks"][0]
+    assert row["t_end_ms"] - row["t_start_ms"] == 14292
+    assert (row["frames"] - 5) % 17 == 0
+
+
+def test_a_standalone_h3_clip_one_frame_past_the_pass_is_refused(monkeypatch):
+    model = {"id": "h3-local", "kind": "video", "provider": "local", "display_name": "MiniMax H3",
+             "modes": ["t2v"], "max_seconds": 15, "fps": 24, "frame_base": 17, "frame_rem": 5}
+    over = dt._clip_duration_refusal(model, "t2v", 15084)
+    assert over["needs_replan"] is True and over["max_ms"] == 15083
+    assert dt._clip_duration_refusal(model, "t2v", 15083) is None
+    atlas = {"id": "atlas-seedance2.5", "kind": "video", "provider": "atlas", "modes": ["t2v"]}
+    assert dt._clip_duration_refusal(atlas, "t2v", 3000)["min_ms"] == 4000
+    assert dt._clip_duration_refusal(atlas, "t2v", 30001)["needs_replan"] is True
+
+
+def test_a_prompt_naming_an_unattached_video_is_refused(db, monkeypatch):
+    monkeypatch.setattr(dt.sb, "model_catalog", lambda: {
+        "h3-local": {"kind": "video", "provider": "local", "enabled": True, "modes": ["t2v", "r2v"],
+                     "fps": 24, "frame_base": 17, "frame_rem": 5, "max_seconds": 15}})
+    out = dt.execute("generate_clip", {"prompt": "Continue from <Video_1> as she turns.",
+                                        "model_key": "minimax-h3", "duration_ms": 5000}, CTX)
+    assert "not attached" in out.get("error", ""), out
+    assert _jobs(db) == []
+
+
+# ------------------------------------------ paid work waits for approval ----
+# The pod inserts with the service key, so the jobs gate charges a member only
+# up to their own auto-approve threshold and refuses above it. These pin that
+# the refusal becomes a PROPOSAL the person approves (COSTU-28/58), not an
+# opaque "HTTPError: 400" — and that nothing is queued or marked queued.
+
+class _GateRefusal(Exception):
+    """requests.HTTPError-shaped: a `response` whose json() is PostgREST's."""
+
+    def __init__(self, message, hint=""):
+        super().__init__("400 Client Error: Bad Request")
+        body = {"code": "P0001", "message": message, "details": None, "hint": hint}
+        self.response = type("Resp", (), {"status_code": 400, "json": staticmethod(lambda: body)})()
+
+
+def _gate_refuses(monkeypatch, message, hint=""):
+    real = dt.sb.insert
+
+    def insert(table, body):
+        if table == "jobs":
+            raise _GateRefusal(message, hint)
+        return real(table, body)
+    monkeypatch.setattr(dt.sb, "insert", insert)
+
+
+def test_a_paid_render_the_wallet_wants_approved_comes_back_as_a_proposal(db, monkeypatch):
+    import uuid
+    db["blocks"].append(_block("gggggggg-7777-4777-8777-777777777777", 2,
+                               status="stale", chain=BLK1))
+    _gate_refuses(monkeypatch, "approval_required", "queue this through a quote so it can be approved")
+    out = dt.execute("rerender_stale", {"scope": "all", "confirm": True}, CTX)
+    assert out["needs_approval"] is True and out["refusal"] == "approval_required", out
+    rows = out["proposal"]["jobs"]
+    # ONE proposal for the whole fan-out, in order, chain intact.
+    assert [r["kind"] for r in rows] == ["master_pass", "master_pass"]
+    assert rows[1]["depends_on"] == [rows[0]["id"]]
+    for r in rows:
+        uuid.UUID(r["id"])
+        assert set(r) <= set(dt.PROPOSAL_FIELDS) and "status" not in r
+        assert r["project_id"] == PID and r["episode_id"] == "ep1"
+    assert _jobs(db) == [], "nothing may be queued before the person approves"
+    assert not [b for p, b in db["patches"]
+                if p.startswith("generation_blocks") and b.get("status") == "queued"], \
+        "no block may claim to be queued"
+    assert "do not call the tool again" in out["note"]
+
+
+def test_a_refusal_approving_cannot_fix_is_an_error_that_names_it(db, monkeypatch):
+    _gate_refuses(monkeypatch, "insufficient_credits", "add credits on the Credits page")
+    out = dt.execute("rerender_block", {"block": "b1"}, CTX)
+    assert "needs_approval" not in out
+    assert "insufficient_credits" in out["error"] and "Credits page" in out["error"], out
+
+
+def test_every_director_job_goes_through_the_one_funnel():
+    """A tool that inserts a job directly would turn the wallet's refusal back
+    into an opaque HTTP error — the funnel is the whole fix."""
+    import inspect
+    src = inspect.getsource(dt)
+    assert src.count('sb.insert("jobs"') == 1, "only _insert_job may insert a job"
+    assert "def _insert_job" in src
+
+
+def test_a_single_render_needing_approval_is_proposed_not_failed(db, monkeypatch):
+    _gate_refuses(monkeypatch, "paid_job_requires_quote")
+    out = dt.execute("rerender_block", {"block": "b1"}, CTX)
+    assert out.get("needs_approval") is True, out
+    (row,) = out["proposal"]["jobs"]
+    assert row["kind"] == "master_pass" and row["lane"] == "gpu"
+    assert _jobs(db) == []

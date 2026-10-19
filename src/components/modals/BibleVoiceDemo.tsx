@@ -88,7 +88,7 @@ function Case({ title, why, entry: e }: { title: string; why: string; entry: Bib
         <span style={{ fontSize: 11.5, color: "#7a8398", flex: 1, minWidth: 220 }}>
           {why}
         </span>
-        <span className="mono" style={{ fontSize: 10, color: "#4d5566" }}>
+        <span className="mono" style={{ fontSize: 10.5, color: "#4d5566" }}>
           voice_provider={String(doc.voice_provider ?? "—")}
         </span>
       </div>

@@ -156,6 +156,10 @@ export const BLOCK_OVERRIDES = [
   // spine slice ships 1:1, exact words, silent room). Music-video blocks
   // ignore it — reproducing the master track is that product's contract.
   "dialogue_audio",
+  // The effects bed laid under a LOCKED dialogue take ("mmaudio": a room and
+  // effects generated from the picture, its invented voices stripped) — the
+  // "+ effects" half of the default dialogue mode (lib/dialogueMode.ts).
+  "dialogue_bed",
   // What <Audio 1> IS on a locked block — a music-video master track, or this
   // storyboard's own recorded dialogue (the spine). Stamped at plan time, and
   // worth surfacing: it decides whether the compiled envelope says the cast
@@ -176,6 +180,69 @@ export const BLOCK_OVERRIDES = [
   // about the place in every shot, and it is the flag an A/B of the two arms
   // is run on.
   "env_coverage",
+  // Block-sparse attention (COSTU-43): an ACCELERATOR, but an approximation
+  // of attention rather than an exact kernel swap — worth seeing beside the
+  // prompt when a take looks different from its neighbours.
+  "sparse_attention",
+  // `false` renders this job WITHOUT the staged entries' reference modules
+  // (COSTU-25) — a per-render switch that leaves the bible untouched.
+  "refmods",
+  // EXPERIMENTAL single H3 passes up to 719 frames / 29.96 s (Maestro v2.3.0's
+  // opt-in): outside MiniMax's published 15 s envelope, so worth seeing
+  // beside the prompt of any take that used it.
+  "extended_duration",
+  // How big a PDD r2v block's reference pictures are staged: "match" (the
+  // default), "max_identity" or "max_all" at a 2048 px short edge — the
+  // official Ref2VA preparation, and the fix under test for a reference sheet
+  // turning up AS a shot.
+  "ref_detail",
+  // Whether a chained block OPENS ON its predecessor's last frame ("frame") or
+  // CUTS from it, keeping the frame as continuity only ("cut"); "auto", the
+  // default, opens on it only when the same shot continues across the join.
+  "chain_open",
+  // WHICH predecessor frame that is: the last one (unset, the default), or
+  // "sharp" — the best-scored of the take's last 1.75 s, so a final frame
+  // blurred mid-motion is not the next block's opening frame. Opt-in for an
+  // A/B: the opening then steps back in time by up to that much.
+  "chain_anchor",
+  // The PDD warmup split: the undistilled model samples the first steps of
+  // PDD's schedule, where motion is decided, and PDD finishes the latent.
+  "pdd_warmup",
+  // The camera-motion adapter's strength for this render (0.9 by default) —
+  // the lever of the distilled-H3 LoRA A/B, since the adapter was trained on
+  // the undistilled fl2va checkpoint.
+  "camera_strength",
+  // numeric line onsets on the native dialogue path (h3_prompt.native_line_onsets)
+  "native_onsets",
+  // an episode's blocks each take their own seed (blocks.block_seed), at launch
+  "vary_seed",
+  // The compiler's A/B levers (h3_prompt PROMPT ARMS): the speech guard
+  // variant, whether a recording's definition quotes its words, and the
+  // affirmative identity wording. Off unless a block or one render asks.
+  "prompt_arms",
+  // Arm C of the storyboard A/B: how many per-shot storyboard panels one
+  // block stages (2 by default; up to 4, one per shot). Worth seeing beside
+  // the prompt because it changes which shots carry a composition picture.
+  "max_panels",
+  // `false` stages a block's references as they were, outside the vendor's
+  // envelope (a short line clip unpadded, more than 12 files) — the other arm
+  // of an A/B of the pad. On by default.
+  "ref_envelope",
+  // `true` holds the compiler's own text to the structural contract checks
+  // (h3_contract.GATED) and fails the job before resolve when one breaks —
+  // off by default, where the findings are only reported on the block panel.
+  "contract_gate",
+  // "lead" / "drop" for a block of wide shots that names nobody: its location
+  // plate first, or no cast sheets at all (worker ref_plan_for). Off by
+  // default — on b48 "lead" changed nothing and "drop" only half-fixed it.
+  "wide_env_lead",
+  // Which voice-timbre references a render stages: the stored plan's (unset),
+  // none ("off" — H3 voices each speaker from the written descriptor alone),
+  // or "cast" — derived from the block's own speakers for this render. And a
+  // cap on each timbre clip in ms (a community recipe keeps it to ~4 s).
+  // A/B levers of the dialogue test; both are worth seeing beside a take whose
+  // voice sounds unlike its neighbours'.
+  "voice_timbre", "voice_timbre_max_ms",
 ] as const;
 
 /** Payload keys worth printing beside the prompt, in this order. Deliberately

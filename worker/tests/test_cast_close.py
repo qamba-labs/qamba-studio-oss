@@ -71,4 +71,9 @@ def test_the_clause_is_TERMINAL():
     terminal negation and buries one written mid-paragraph."""
     out = block([beat("Mara sets the satchel down. Osei does not look up.",
                       ["Mara Vale", "Osei Kofi"])])
-    assert out["description"].rstrip().endswith("in any shot.")
+    lines = out["description"].rstrip().splitlines()
+    # terminal but for the SPEECH close, which follows it on every block that
+    # is not audio-locked (FMT 24: a silent block says so, as a speaking one
+    # always did with _ONLY_THE_LINES) — both are the closing negations
+    assert lines[-2].endswith("in any shot.")
+    assert lines[-1] == H._NO_SPEECH

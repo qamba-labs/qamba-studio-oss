@@ -16,6 +16,7 @@ import { uploadMedia } from "../lib/upload";
 import { getWizardPageDraft, setWizardPageDraft, clearWizardPageDraft } from "../lib/draftStore";
 import type { Job } from "../lib/db/types";
 import "../styles/director.css";
+import "../styles/wizard-render.css";
 
 /** `[mm:ss.xx] line` (or `mm:ss line`) -> timed lyrics; t1 = next t0. */
 export function parseLyrics(text: string, fallbackGap = 4000) {
@@ -50,6 +51,19 @@ export default function WizardPage() {
   const [logline, setLogline] = useState(initialDraft.logline ?? "");
   const [notes, setNotes] = useState(initialDraft.notes ?? "");
   const [lyricsText, setLyricsText] = useState(initialDraft.lyricsText ?? "");
+  const loglineRef = useRef<HTMLTextAreaElement>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [validation, setValidation] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const [durationS, setDurationS] = useState(initialDraft.durationS ?? 60);
+  const [tier, setTier] = useState<1 | 2>(initialDraft.tier ?? 2);
+  const [backend, setBackend] = useState(initialDraft.backend ?? "openai-compat");
+  const [audio, setAudio] = useState<{ assetId: string; name: string; durationMs?: number } | null>(initialDraft.audio ?? null);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [bpm, setBpm] = useState<string>(initialDraft.bpm ?? "");
+  const [offsetMs, setOffsetMs] = useState<string>(initialDraft.offsetMs ?? "0");
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [launchErr, setLaunchErr] = useState<string | null>(null);
 
   const activePidRef = useRef(pid);
   useEffect(() => {
@@ -58,22 +72,21 @@ export default function WizardPage() {
     setLogline(d.logline ?? "");
     setNotes(d.notes ?? "");
     setLyricsText(d.lyricsText ?? "");
+    setDurationS(d.durationS ?? 60);
+    setTier(d.tier ?? 2);
+    setBackend(d.backend ?? "openai-compat");
+    setAudio(d.audio ?? null);
+    setBpm(d.bpm ?? "");
+    setOffsetMs(d.offsetMs ?? "0");
+    setReviewing(false);
+    setValidation(null);
   }, [pid]);
 
   useEffect(() => {
     if (activePidRef.current !== pid) return;
-    setWizardPageDraft(pid, { logline, notes, lyricsText });
-  }, [logline, notes, lyricsText, pid]);
-
-  const [durationS, setDurationS] = useState(60);
-  const [tier, setTier] = useState<1 | 2>(2);
-  const [backend, setBackend] = useState("openai-compat");
-  const [audio, setAudio] = useState<{ assetId: string; name: string; durationMs?: number } | null>(null);
-  const [uploadPct, setUploadPct] = useState<number | null>(null);
-  const [bpm, setBpm] = useState<string>("");
-  const [offsetMs, setOffsetMs] = useState<string>("0");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [launchErr, setLaunchErr] = useState<string | null>(null);
+    setWizardPageDraft(pid, { logline, notes, lyricsText, durationS, tier, backend,
+      audio, bpm, offsetMs });
+  }, [logline, notes, lyricsText, durationS, tier, backend, audio, bpm, offsetMs, pid]);
 
   const isMV = project?.medium === "music_video";
   const effectiveBackend = backend;
@@ -87,6 +100,9 @@ export default function WizardPage() {
     },
     ["jobs"], [jobId]
   );
+  useEffect(() => {
+    if (job?.status === "done") clearWizardPageDraft(pid);
+  }, [job?.status, pid]);
   const onAudioFile = async (file: File) => {
     setUploadPct(0);
     try {
@@ -107,7 +123,8 @@ export default function WizardPage() {
   };
 
   const launch = async () => {
-    if (!pid || !project || !logline.trim()) return;
+    if (!pid || !project || !logline.trim() || launching) return;
+    setLaunching(true);
     setLaunchErr(null);
     try {
       const ep = await mainEpisode(pid);
@@ -131,7 +148,7 @@ export default function WizardPage() {
             ...(audioMeta ? { audio_meta: audioMeta } : {}),
           },
           tier, auto_launch: tier === 1, backend: effectiveBackend,
-          llm_model: "gpt-5.6-terra",
+          llm_model: "gpt-6-luna",
           image_model: "krea2",
           persona: buildPersona({
             medium: project.medium, genre: project.genre, style: project.style,
@@ -139,10 +156,34 @@ export default function WizardPage() {
         },
       });
       setJobId(j.id);
-      clearWizardPageDraft(pid);
     } catch (e) {
       setLaunchErr(String((e as Error).message || e));
+    } finally {
+      setLaunching(false);
     }
+  };
+
+  const reviewBrief = () => {
+    if (!logline.trim()) {
+      setValidation("Describe the story before planning.");
+      loglineRef.current?.focus();
+      return;
+    }
+    if (bpm && (+bpm < 30 || +bpm > 300)) {
+      setValidation("Set a tempo between 30 and 300 BPM, or leave it blank.");
+      return;
+    }
+    if (offsetMs && (+offsetMs < 0 || +offsetMs >= durationS * 1000)) {
+      setValidation("The first beat must fall within the planned duration.");
+      return;
+    }
+    const suppliedLines = lyricsText.split("\n").filter((line) => line.trim()).length;
+    if (isMV && suppliedLines && lyrics.length !== suppliedLines) {
+      setValidation("Each lyrics line needs a timestamp such as [00:12.5] words.");
+      return;
+    }
+    setValidation(null);
+    setReviewing(true);
   };
 
   if (jobId) {
@@ -210,17 +251,39 @@ export default function WizardPage() {
   return (
     <V2Shell title="One-shot wizard" eyebrow={project?.title ?? ""} backTo={`/project/${pid}`}>
       <div className="dir-card wizform">
-        <label className="dir-label">What are we making?</label>
+        {reviewing ? (
+          <section className="wiz-brief-review" aria-labelledby="wiz-brief-review-title">
+            <h2 id="wiz-brief-review-title">Review your brief</h2>
+            <p>Planning starts after you confirm these details.</p>
+            <dl>
+              <div><dt>Story</dt><dd>{logline.trim()}</dd></div>
+              <div><dt>Length</dt><dd>{durationS} seconds</dd></div>
+              <div><dt>Style</dt><dd>{notes.trim() || project?.style || "No style notes supplied"}</dd></div>
+              <div><dt>Source</dt><dd>{audio?.name || "No master track attached"}</dd></div>
+              <div><dt>Planning</dt><dd>{tier === 1 ? "Full auto after planning" : "Stop for storyboard review"}</dd></div>
+            </dl>
+            {launchErr && <p className="wiz-status err" role="alert">{launchErr}</p>}
+            <div className="dir-row">
+              <button type="button" className="dir-ghost" onClick={() => setReviewing(false)}>Edit brief</button>
+              <button type="button" className="dir-cta big" disabled={launching || uploadPct != null}
+                      onClick={() => void launch()}>
+                {launching ? <Loader2 className="spin" size={15} /> : <Sparkles size={15} />}
+                {tier === 1 ? "Confirm and start full auto" : "Confirm and plan storyboard"}
+              </button>
+            </div>
+          </section>
+        ) : <>
+        <label className="dir-label" htmlFor="wiz-story">Story or script <span aria-hidden="true">*</span></label>
         <textarea
-          className="dir-input" rows={3} value={logline} autoFocus
+          id="wiz-story" ref={loglineRef} className="dir-input" rows={3} value={logline} autoFocus
           placeholder={isMV
             ? "A neon-soaked anime music video: a runner races dawn across rooftops while the city wakes…"
             : "Logline — who wants what, against what, where…"}
           onChange={(e) => setLogline(e.target.value)}
         />
-        <label className="dir-label">Directing notes (optional)</label>
+        <label className="dir-label" htmlFor="wiz-style">Style and constraints (optional)</label>
         <textarea
-          className="dir-input" rows={2} value={notes}
+          id="wiz-style" className="dir-input" rows={2} value={notes}
           placeholder="Palette, references, must-have shots, pacing…"
           onChange={(e) => setNotes(e.target.value)}
         />
@@ -249,7 +312,7 @@ export default function WizardPage() {
                 />
               </label>
             )}
-            <div className="dir-row">
+            <details className="wiz-advanced"><summary>Advanced music timing</summary><div className="dir-row">
               <input className="dir-input sm" placeholder="BPM" value={bpm}
                      onChange={(e) => setBpm(e.target.value.replace(/\D/g, ""))} />
               <input className="dir-input sm" placeholder="First beat offset (ms)" value={offsetMs}
@@ -262,6 +325,7 @@ export default function WizardPage() {
               onChange={(e) => setLyricsText(e.target.value)}
             />
             {lyricsText && <div className="wiz-note">{lyrics.length} timed lines parsed</div>}
+            </details>
           </div>
         )}
 
@@ -273,23 +337,24 @@ export default function WizardPage() {
             <Sparkles size={12} /> Full auto (one-shot)
           </button>
         </div>
-        <div className="dir-row">
+        <details className="wiz-advanced"><summary>Advanced planning model</summary><div className="dir-row">
           <select className="dir-select" value={effectiveBackend}
                   onChange={(e) => setBackend(e.target.value)}>
             {availableBackends(byokKeys, { admin: isAdmin })
               .map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
           </select>
-        </div>
+        </div></details>
         {tier === 1 && (
           <div className="wiz-note">
             Full auto plans the storyboard, generates ref sheets for new characters and
             environments, then renders every block.
           </div>
         )}
-        {launchErr && <div className="wiz-status err">{launchErr}</div>}
-        <button className="dir-cta big" disabled={!logline.trim() || uploadPct != null} onClick={launch}>
-          <Sparkles size={15} /> {tier === 1 ? "Make the whole thing" : "Plan the storyboard"}
+        {validation && <div className="wiz-status err" role="alert">{validation}</div>}
+        <button className="dir-cta big" disabled={uploadPct != null} onClick={reviewBrief}>
+          <Sparkles size={15} /> Review brief
         </button>
+        </>}
       </div>
     </V2Shell>
   );

@@ -13,6 +13,31 @@ export interface ToolDef {
   input_schema: unknown;
 }
 
+/** A cloud follow-up must fit the same approved context ceiling as its first
+ * call. Preserve a valid JSON summary and exact counts rather than cutting a
+ * large project snapshot in the middle of a row. Other transports keep their
+ * existing result limit. Truncation is explicit and never invents a row ID. */
+export function boundedToolResult(name: string, result: unknown, maxBytes: number): string {
+  const raw=JSON.stringify(result)??'null';
+  const bytes=(s:string)=>new TextEncoder().encode(s).length;
+  if(bytes(raw)<=maxBytes)return raw;
+  if(name==='get_project_state'&&result&&typeof result==='object'){
+    const r=result as Record<string,unknown>;
+    const episodes=Array.isArray(r.episodes)?r.episodes:[];
+    const p=r.project&&typeof r.project==='object'?r.project as Record<string,unknown>:{};
+    const summary={project:{id:p.id,title:p.title,medium:p.medium,status:p.status},episode_count:episodes.length,
+      episodes:episodes.slice(0,3),bible_count:Array.isArray(r.bible)?r.bible.length:0,
+      lore_document_count:Array.isArray(r.lore_documents)?r.lore_documents.length:0,
+      pod:r.pod,truncated:true,note:'Project summary. Read individual boards, lore or jobs for details.'};
+    const text=JSON.stringify(summary);
+    if(bytes(text)<=maxBytes)return text;
+  }
+  const note='Result truncated to the cloud context budget. Query a smaller scope for complete rows.';
+  let excerpt=raw;
+  while(excerpt&&bytes(JSON.stringify({truncated:true,note,excerpt}))>maxBytes)excerpt=excerpt.slice(0,Math.floor(excerpt.length*.8));
+  return JSON.stringify({truncated:true,note,excerpt});
+}
+
 /**
  * Anthropic's tool shape to Ollama's.
  *

@@ -103,3 +103,34 @@ test("every slider position is legal", () => {
     assert.equal(snapFrames(g, f, "round"), f);
   }
 });
+
+test('Atlas native seconds honor minimums and the 30-second model ceiling', () => {
+  const g = frameGrid(row({ frame_base: 24, frame_rem: 0, max_seconds: 30, capabilities: { min_seconds: 4 } }));
+  assert.equal(framesToMs(g, msToFrames(g, 4000)), 4000);
+  assert.equal(framesToMs(g, msToFrames(g, 1000)), 4000);
+  assert.equal(framesToMs(g, msToFrames(g, 30000)), 30000);
+  assert.equal(framesToMs(g, msToFrames(g, 31000)), 30000);
+});
+
+// ---- COSTU-20: the capability contract outranks the catalog's rounded seconds
+test("a LOCAL H3 row reaches its real 362-frame ceiling, not 15 s snapped down to 345", () => {
+  const g = frameGrid(row({ provider: "local", kind: "video", max_seconds: 15 }));
+  assert.equal(g.maxFrames, 362);
+  assert.equal(framesToMs(g, g.maxFrames), 15083);
+  // the old reading of max_seconds: floor(15*24)=360, snapped down to 345 (14.375 s)
+  assert.equal(frameGrid(row({ max_seconds: 15 })).maxFrames, 345);
+});
+
+test("a LOCAL LTX 2.5 row reaches its measured 241 frames", () => {
+  const g = frameGrid(row({ provider: "local", kind: "video", frame_base: 8, frame_rem: 1, max_seconds: 10 }));
+  assert.equal(g.maxFrames, 241);
+  assert.equal(framesToMs(g, g.maxFrames), 10041);
+});
+
+test("an Atlas row takes its endpoint's schema range even when the catalog row is stale", () => {
+  const stale = row({ id: "atlas-seedance2.5", provider: "atlas", kind: "video", modes: ["t2v"],
+    fps: 24, frame_base: 24, frame_rem: 0, max_seconds: 60, capabilities: {} });
+  const g = frameGrid(stale);
+  assert.equal(framesToMs(g, g.minFrames), 4000);
+  assert.equal(framesToMs(g, g.maxFrames), 30000);
+});

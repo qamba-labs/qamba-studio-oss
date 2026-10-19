@@ -1,0 +1,582 @@
+{
+ "compat": [
+  {
+   "mode": "r2v",
+   "model": "minimax-h3-pdd",
+   "out": [],
+   "refine": null
+  },
+  {
+   "mode": "i2v",
+   "model": "minimax-h3",
+   "out": [],
+   "refine": null
+  },
+  {
+   "mode": "r2v",
+   "model": "ltx-25",
+   "out": [
+    "reference modules are H3-only \u2014 this model is not an H3 row"
+   ],
+   "refine": null
+  },
+  {
+   "mode": "t2v",
+   "model": "minimax-h3",
+   "out": [
+    "'t2v' is not a measured reference-module mode \u2014 use r2v (or i2v)"
+   ],
+   "refine": null
+  },
+  {
+   "mode": "r2v",
+   "model": "minimax-h3-turbo",
+   "out": [
+    "the refine pass has not been measured with reference modules \u2014 turn one off"
+   ],
+   "refine": {
+    "scale": 1.25
+   }
+  },
+  {
+   "mode": "flf",
+   "model": null,
+   "out": [
+    "reference modules are H3-only \u2014 this model is not an H3 row",
+    "'flf' is not a measured reference-module mode \u2014 use r2v (or i2v)"
+   ],
+   "refine": null
+  }
+ ],
+ "defaults": [
+  {
+   "kind": "character",
+   "out": [
+    "f",
+    "b"
+   ],
+   "rows": [
+    {
+     "asset_id": "t",
+     "role": "turnaround",
+     "slot": 0
+    },
+    {
+     "asset_id": "b",
+     "role": "full_body",
+     "slot": 0
+    },
+    {
+     "asset_id": "f_old",
+     "role": "face",
+     "slot": 91
+    },
+    {
+     "asset_id": "f",
+     "role": "face",
+     "slot": 0
+    },
+    {
+     "asset_id": "b",
+     "role": "side",
+     "slot": 0
+    }
+   ]
+  },
+  {
+   "kind": "environment",
+   "out": [
+    "m",
+    "d"
+   ],
+   "rows": [
+    {
+     "asset_id": "c",
+     "role": "coverage",
+     "slot": 0
+    },
+    {
+     "asset_id": "d",
+     "role": "detail",
+     "slot": 1
+    },
+    {
+     "asset_id": "m",
+     "role": "master",
+     "slot": 0
+    }
+   ]
+  }
+ ],
+ "slug": [
+  {
+   "in": "Mira Vale",
+   "out": "mira-vale"
+  },
+  {
+   "in": "  ",
+   "out": "refmod"
+  },
+  {
+   "in": "Kai \u2014 rooftop coat!",
+   "out": "kai-rooftop-coat"
+  },
+  {
+   "in": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "in": "../x",
+   "out": "x"
+  }
+ ],
+ "tokens": [
+  {
+   "h": 1024,
+   "mode": "full",
+   "out": 1024,
+   "pool": 16,
+   "res": 1024,
+   "w": 1024
+  },
+  {
+   "h": 512,
+   "mode": "full",
+   "out": 256,
+   "pool": 16,
+   "res": 1024,
+   "w": 512
+  },
+  {
+   "h": 1344,
+   "mode": "full",
+   "out": 1008,
+   "pool": 16,
+   "res": 1024,
+   "w": 768
+  },
+  {
+   "h": 1500,
+   "mode": "full",
+   "out": 2048,
+   "pool": 16,
+   "res": 1024,
+   "w": 3000
+  },
+  {
+   "h": 2048,
+   "mode": "full",
+   "out": 4096,
+   "pool": 16,
+   "res": 2048,
+   "w": 2048
+  },
+  {
+   "h": 1024,
+   "mode": "compressed",
+   "out": 64,
+   "pool": 16,
+   "res": 1024,
+   "w": 1024
+  },
+  {
+   "h": 768,
+   "mode": "compressed",
+   "out": 144,
+   "pool": 32,
+   "res": 1024,
+   "w": 1344
+  },
+  {
+   "h": 750,
+   "mode": "compressed",
+   "out": 48,
+   "pool": 16,
+   "res": 1024,
+   "w": 1000
+  },
+  {
+   "h": null,
+   "mode": "compressed",
+   "out": 64,
+   "pool": 16,
+   "res": 1024,
+   "w": null
+  },
+  {
+   "h": 800,
+   "mode": "full",
+   "out": 0,
+   "pool": 16,
+   "res": 1024,
+   "w": null
+  }
+ ],
+ "validate": [
+  {
+   "assets": [
+    {
+     "b2_key": "refs/a.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "a",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/b.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "b",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    }
+   ],
+   "name": "two squares",
+   "opts": {},
+   "out": {
+    "ok": true,
+    "per_source": [
+     {
+      "id": "a",
+      "tokens": 1024
+     },
+     {
+      "id": "b",
+      "tokens": 1024
+     }
+    ],
+    "problems": [],
+    "tokens": 2048,
+    "warnings": []
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/a.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "a",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/a.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "a",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/v.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "v",
+     "kind": "video",
+     "project_id": "p1",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/d.png",
+     "deleted_at": "x",
+     "height": 1024,
+     "id": "d",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/o.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "o",
+     "kind": "image",
+     "project_id": "p2",
+     "width": 1024
+    },
+    {
+     "b2_key": "refs/s.png",
+     "deleted_at": null,
+     "height": 900,
+     "id": "s",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 200
+    },
+    {
+     "b2_key": "refs/t.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "t",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    }
+   ],
+   "name": "every refusal at once",
+   "opts": {
+    "roles": {
+     "t": "turnaround"
+    }
+   },
+   "out": {
+    "ok": false,
+    "per_source": [
+     {
+      "id": "a",
+      "tokens": 1024
+     }
+    ],
+    "problems": [
+     "refs/a.png: listed twice",
+     "refs/v.png: not a picture (video)",
+     "refs/d.png: is in the bin",
+     "refs/o.png: belongs to another project",
+     "refs/s.png: 200x900 is under 256px on its short edge",
+     "refs/t.png: a turnaround sheet is a grid of views \u2014 encoded as one reference H3 is shown a grid; pick its single views instead"
+    ],
+    "tokens": 1024,
+    "warnings": []
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/t.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "t",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    }
+   ],
+   "name": "a sheet on request",
+   "opts": {
+    "allow_sheets": true,
+    "roles": {
+     "t": "coverage"
+    }
+   },
+   "out": {
+    "ok": true,
+    "per_source": [
+     {
+      "id": "t",
+      "tokens": 1024
+     }
+    ],
+    "problems": [],
+    "tokens": 1024,
+    "warnings": []
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/x0.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x0",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    },
+    {
+     "b2_key": "refs/x1.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x1",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    },
+    {
+     "b2_key": "refs/x2.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x2",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    },
+    {
+     "b2_key": "refs/x3.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x3",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    },
+    {
+     "b2_key": "refs/x4.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x4",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    },
+    {
+     "b2_key": "refs/x5.png",
+     "deleted_at": null,
+     "height": 2048,
+     "id": "x5",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 2048
+    }
+   ],
+   "name": "over budget",
+   "opts": {
+    "ref_resolution": 2048
+   },
+   "out": {
+    "ok": false,
+    "per_source": [
+     {
+      "id": "x0",
+      "tokens": 4096
+     },
+     {
+      "id": "x1",
+      "tokens": 4096
+     },
+     {
+      "id": "x2",
+      "tokens": 4096
+     },
+     {
+      "id": "x3",
+      "tokens": 4096
+     },
+     {
+      "id": "x4",
+      "tokens": 4096
+     },
+     {
+      "id": "x5",
+      "tokens": 4096
+     }
+    ],
+    "problems": [
+     "24576 reference tokens is over the 5120 budget \u2014 drop a picture or lower the resolution"
+    ],
+    "tokens": 24576,
+    "warnings": []
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/a.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "a",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    }
+   ],
+   "name": "compressed warns",
+   "opts": {
+    "mode": "compressed"
+   },
+   "out": {
+    "ok": true,
+    "per_source": [
+     {
+      "id": "a",
+      "tokens": 64
+     }
+    ],
+    "problems": [],
+    "tokens": 64,
+    "warnings": [
+     "compressed modules keep colour and large structure and lose faces \u2014 use Full for a character's identity"
+    ]
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/u.png",
+     "deleted_at": null,
+     "height": null,
+     "id": "u",
+     "kind": "image",
+     "project_id": "p1",
+     "width": null
+    }
+   ],
+   "name": "unknown size",
+   "opts": {},
+   "out": {
+    "ok": true,
+    "per_source": [
+     {
+      "id": "u",
+      "tokens": 0
+     }
+    ],
+    "problems": [],
+    "tokens": 0,
+    "warnings": [
+     "refs/u.png: size unknown \u2014 token cost estimated"
+    ]
+   }
+  },
+  {
+   "assets": [],
+   "name": "nothing",
+   "opts": {},
+   "out": {
+    "ok": false,
+    "per_source": [],
+    "problems": [
+     "pick at least one picture"
+    ],
+    "tokens": 0,
+    "warnings": []
+   }
+  },
+  {
+   "assets": [
+    {
+     "b2_key": "refs/a.png",
+     "deleted_at": null,
+     "height": 1024,
+     "id": "a",
+     "kind": "image",
+     "project_id": "p1",
+     "width": 1024
+    }
+   ],
+   "name": "bad mode",
+   "opts": {
+    "mode": "turbo"
+   },
+   "out": {
+    "ok": false,
+    "per_source": [
+     {
+      "id": "a",
+      "tokens": 1024
+     }
+    ],
+    "problems": [
+     "mode must be one of full, compressed"
+    ],
+    "tokens": 1024,
+    "warnings": []
+   }
+  }
+ ]
+}

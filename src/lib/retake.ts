@@ -34,6 +34,8 @@ export interface RetakeCaps {
   refVideos?: number;
   refAudios?: number;
   audio?: boolean;
+  hosted?: boolean;
+  videoEdit?: boolean;
 }
 
 export interface TakeRef {
@@ -64,6 +66,10 @@ export function editBlocker(
   if (!takes.some(isUsableAnchor)) {
     return "Nothing rendered yet — the first take has to exist before you can edit it.";
   }
+  if (caps.hosted && !caps.videoEdit) {
+    return `${modelName} has no supported video-edit endpoint here. Regenerate a new take instead.`;
+  }
+  if (caps.hosted && caps.videoEdit && modes.includes("edit")) return "";
   if (!caps.refVideos || !modes.includes("r2v")) {
     return `${modelName} doesn't render r2v with a video reference, so it can't hold a take `
       + `as the anchor — pick a model that does (MiniMax H3), or regenerate.`;

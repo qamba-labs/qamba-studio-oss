@@ -6,9 +6,10 @@ import { useJobCancel } from "../hooks/useJobCancel";
 import { loadRecentJobs } from "../lib/db/jobs";
 import { supabase } from "../lib/supabase";
 import type { GenerationBlock, Job } from "../lib/db/types";
+import { fmtRemaining } from "../lib/etaModel";
 
 const BLOCK_COLORS: Record<string, string> = {
-  planned: "#5b6478", queued: "#8b93a7", generating: "#e8c268",
+  planned: "#7d869a", queued: "#8b93a7", generating: "#e8c268",
   generated: "#6fd08c", failed: "#e46e6e", stale: "#c98fe8",
 };
 
@@ -76,6 +77,7 @@ const KIND_LABEL: Record<string, string> = {
   transition_gen: "Transition",
   clip_render: "Clip render",
   tl_render: "Timeline render",
+  animatic_render: "Animatic",
   audio_slice: "Audio slice",
   llm_task: "Director task",
   api_generate: "API generation",
@@ -125,7 +127,7 @@ function JobRow({ job, onCancel, cancelling }: {
           {cancelling ? "cancelling" : job.status === "running" && job.progress > 0 ? `${pct}%` : job.status}
         </span>
         {job.eta_seconds != null && live && !cancelling &&
-          <span className="jobrow-eta mono">~{Math.round(job.eta_seconds / 60)}m</span>}
+          <span className="jobrow-eta mono">{fmtRemaining(job.eta_seconds)}</span>}
         {live && (
           <button
             className="jobrow-cancel"

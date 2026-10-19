@@ -24,6 +24,7 @@ import {
   type CustomWorkflow, type ImportResult,
 } from "./db/customWorkflows.ts";
 import { formatComfyLog } from "./comfyLog.ts";
+import { executionErrorText } from "./oomClassify.ts";
 import { apiToUi } from "./workflowAdapter.ts";
 import type { ApiGraph, ObjectInfo, UiGraph } from "./workflowAdapter.ts";
 
@@ -264,10 +265,15 @@ export async function getOutputHistory(
       }
     }
   }
+  // ComfyUI's own `execution_error` names the node and the exception; the
+  // fixed sentence this used to return threw that away, and a memory failure
+  // then had nothing to be classified from (oomClassify.ts).
   return {
     done: entry.status?.completed ?? outputs.length > 0,
     outputs,
-    error: entry.status?.status_str === "error" ? "the graph errored — see the ComfyUI log" : undefined,
+    error: entry.status?.status_str === "error"
+      ? (executionErrorText(entry.status?.messages) ?? "the graph errored — see the ComfyUI log")
+      : undefined,
   };
 }
 
@@ -321,6 +327,19 @@ export async function comfyLog(base = DEFAULT_COMFY, lines = 60): Promise<string
 export async function interrupt(base = DEFAULT_COMFY): Promise<void> {
   requireDesktop();
   await httpFetch(`${base}/interrupt`, { method: "POST", headers: comfyHeaders(base) });
+}
+
+/** Ask the engine to drop every cached model and free what it holds — the
+ *  out-of-memory remedy for a card another model is still sitting on. The
+ *  pod's `comfy.free_memory`, over the same route. */
+export async function freeEngineMemory(base = DEFAULT_COMFY): Promise<void> {
+  requireDesktop();
+  const r = await httpFetch(`${base}/free`, {
+    method: "POST",
+    headers: { ...comfyHeaders(base), "Content-Type": "application/json" },
+    body: JSON.stringify({ unload_models: true, free_memory: true }),
+  });
+  if (!r.ok) throw new Error(`the engine would not free its memory (${r.status})`);
 }
 
 /**

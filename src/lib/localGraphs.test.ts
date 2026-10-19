@@ -313,8 +313,12 @@ test("a recipe declares a negative only where the graph can sample one", () => {
   // uncond branch is never evaluated. (Klein *base* would NOT belong here — it
   // wants real guidance — which is one of the reasons this catalogue offers
   // the distilled checkpoints only.)
+  // Qwen Image 2.1 is the fifth shape: ONE encode emits positive AND
+  // negative, and the official recipe samples at cfg 1, so the negative it
+  // wires is never evaluated. The graph check below accepts it only on those
+  // two facts — the negative from the same encode's second output, at cfg 1.
   const NO_UNCOND = new Set(["krea2", "minimax-h3", "music3", "flux2", "acestep", "ltx25",
-    "flux2-klein-4b", "flux2-klein-9b"]);
+    "flux2-klein-4b", "flux2-klein-9b", "qwen21"]);
   for (const [id, r] of Object.entries(RECIPES)) {
     if (NO_UNCOND.has(id)) assert.equal(r.negative, undefined, `${id} should declare none`);
     else assert.ok(r.negative, `${id} should still declare a default negative`);
@@ -327,8 +331,12 @@ test("a recipe declares a negative only where the graph can sample one", () => {
     const encodes = Object.values(g)
       .filter((n) => String(n.class_type).includes("TextEncode")).length;
     assert.ok(encodes <= 1, `${id} wires ${encodes} text encodes but claims no uncond`);
+    const ks = Object.values(g).find((n) => n.class_type === "KSampler");
+    const neg = ks?.inputs.negative as [string, number] | undefined;
+    const oneEncodeBoth = !!ks && !!neg && neg[1] === 1 && ks.inputs.cfg === 1
+      && String(g[neg[0]]?.class_type).includes("TextEncode");
     assert.ok(Object.values(g).some((n) => n.class_type === "ConditioningZeroOut")
-      || !Object.values(g).some((n) => n.class_type === "KSampler"),
+      || !ks || oneEncodeBoth,
       `${id} has one encode and no ConditioningZeroOut — what feeds the negative?`);
   }
 });
@@ -973,4 +981,36 @@ test("the adapters ride below the transformer and above the MSR patch", () => {
   const [lora] = byClass(g, "LoraLoaderModelOnly")[0]!;
   const [, msr] = byClass(g, "ComfyUILTX25MSRICLoRALoader")[0]!;
   assert.deepEqual(msr.inputs.model, [lora, 0]);
+});
+
+
+/* ── Qwen Image 2.1 (COSTU-44) ─────────────────────────────────────────── */
+
+test("Qwen Image 2.1 composes on an empty latent and EDITS from its own", () => {
+  const f = fam("qwen21");
+  for (const v of f.variants) {
+    const t2i = build("qwen21", v.id);
+    assert.deepEqual(validate(t2i), [], `qwen21/${v.id}`);
+    const loader = t2i["1"].class_type;
+    assert.equal(loader, v.files[0].filename.endsWith(".gguf") ? "UnetLoaderGGUF" : "UNETLoader");
+  }
+  const t2i = build("qwen21", "qwen21-q4");
+  assert.equal(t2i["9"].inputs.latent_image[0], "6", "t2i samples an empty latent");
+  assert.equal(t2i["5"], undefined, "no reference, no prefix cache");
+
+  const withRefs = (edit: boolean) =>
+    build("qwen21", "qwen21-q4", { refImages: ["a.png", "b.png"], edit, prompt: "<image1> in red" });
+  const compose = withRefs(false);
+  assert.deepEqual(validate(compose), []);
+  assert.equal(compose["9"].inputs.latent_image[0], "6", "compose keeps the requested canvas");
+  assert.equal(compose["7"].inputs.resolution, 1024);
+  assert.ok(compose["7"].inputs["images.image_1"] && compose["7"].inputs["images.image_2"],
+    "references go on the NAMESPACED autogrow keys, from 1");
+  assert.equal(compose["9"].inputs.model[0], "5", "the prefix cache rides every reference path");
+
+  const edit = withRefs(true);
+  assert.deepEqual(validate(edit), []);
+  assert.deepEqual(edit["9"].inputs.latent_image, ["7", 2], "edit starts from the encode's latent");
+  assert.equal(edit["7"].inputs.resolution, 0, "an edit keeps image 1's own size");
+  assert.equal(edit["6"], undefined);
 });

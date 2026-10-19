@@ -37,6 +37,7 @@ import type { Asset } from "../../lib/db/types";
 import PromptRefsModal from "./PromptRefsModal";
 import ModalShell, { Z_MODAL } from "./ModalShell";
 import type { GenerationBlock } from "../../lib/db/types";
+import { WritingSwitch, rememberedWriting, type Writing } from "../shell/WritingSwitch";
 
 const KIND_BLURB: Record<BlockKind, string> = {
   chain: "A chain — the bridge between two shots. It renders from this prompt "
@@ -65,6 +66,9 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
   const [activate, setActivate] = useState<"review" | "replace">("review");
   const [busy, setBusy] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
+  // Faithful / Creative (A11 Change 3): the regenerate tab's prompt only. An
+  // edit brief is one clause the studio wraps, so it stays single-mode.
+  const [writing, setWriting] = useState<Writing>(rememberedWriting);
   /** What the box held before the rewrite, so one click puts it back. An
    *  enhance REPLACES what is in there — on the regenerate tab routinely a
    *  compiled envelope somebody already edited — so it has to be undoable.
@@ -161,8 +165,10 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
         // `<Video 1>`, a separate count from the pictures) and `modes` is what
         // the worker will let it render — `handle_video_edit` is hardcoded to
         // r2v, so a row with the budget and no r2v queues clean and dies.
-        caps: (row?.capabilities ?? {}) as RetakeCaps,
+        caps: { ...row?.capabilities, hosted: !!row && row.provider !== "local" } as RetakeCaps,
         modes: row?.modes ?? [],
+        modelId: row?.id ?? null,
+        hosted: !!row && row.provider !== "local",
         episodeId: ep?.episode_id ?? null,
         projectId,
         modelName: row?.display_name ?? recipe.model_key ?? "the project default",
@@ -299,8 +305,12 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
           // Computed here from the recipe's own length and sent verbatim, so a
           // rewritten chain still aligns Picture 2 with the end of the pass.
           ...(durMs ? { duration_ms: durMs, alignment: enhanceAlignment(recipe.mode, durMs) } : {}),
+          writing,
         }),
       });
+      // The rewrite failed its checks twice, or the lines cannot fit the clip:
+      // the prompt stays exactly as written, and the reason is the note.
+      if (res.warning) { setNote(res.warning); return; }
       setPreEnhance({ mode, text });
       if (editing) setBrief(res.prompt); else setPrompt(res.prompt);
       const how = editing
@@ -350,12 +360,12 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             + `edit stages ${editRefs.length}. Add the picture below, or drop the label.`);
         }
         await queueBlockRender(block.id, {
-          kind: "video_edit", lane: "gpu",
+          kind: data?.hosted ? "api_generate" : "video_edit", lane: data?.hosted ? "api" : "gpu",
           blockIdx: block.idx,
-          model_id: "h3-local",
+          model_id: data?.modelId ?? "h3-local",
           project_id: data?.projectId ?? undefined,
           episode_id: data?.episodeId ?? undefined,
-          payload: editPayload({
+          payload: { ...editPayload({
             anchor: anchor.take, anchorNo: anchor.index, blockIdx: block.idx,
             brief,
             refAssetIds: editRefs.map((r) => r.id),
@@ -368,7 +378,9 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             ...(recipe.width && recipe.height
               ? { width: Number(recipe.width), height: Number(recipe.height) } : {}),
             activate,
-          }),
+          }), ...(data?.hosted ? { mode: "edit", model_key: data.modelId,
+              duration_ms: durMs, ref_video_asset_ids: [anchor.take.asset_id],
+              target: { block_id: block.id } } : {}) },
         });
         setNote(activate === "review"
           ? `Queued — the edit of take ${anchor.index} will land beside the others.`
@@ -471,13 +483,13 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                       {m === "edit" ? <Layers size={13} /> : <RefreshCw size={13} />}
                       {COPY[m].tab}
                     </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#6f7889", fontWeight: 500 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", fontWeight: 500 }}>
                       {m === "edit"
                         // "nothing to hold yet" is a claim about the BLOCK, and
                         // it is only true once the takes have been read. With
                         // no answer yet — or none coming — say which.
                         ? (!data ? (loadErr ? "couldn't load" : "loading…")
-                           : editWhy ? "nothing to hold yet"
+                           : editWhy ? (takes.some(t => !!t.asset_id && t.state !== "rejected") ? "edit unavailable" : "nothing to hold yet")
                            : COPY.edit.tabSub(anchor.index, on))
                         : COPY.regenerate.tabSub(0, on)}
                     </span>
@@ -486,7 +498,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
               })}
             </div>
             <div className="mono" style={{ fontSize: 12, color: "#8b93a5" }}>
-              {data ? `${data.modelName} · ${editing ? "r2v · edit" : recipe.mode ?? "t2v"}${secs} · `
+              {data ? `${data.modelName} · ${editing ? (data.hosted ? "edit" : "r2v · edit") : recipe.mode ?? "t2v"}${secs} · `
                       + `${data.takeCount} take${data.takeCount === 1 ? "" : "s"} so far · `
                       // The seed FOLLOWS the intent, so the line has to say which
                       // one is in force: an edit that rolled would re-decide
@@ -497,7 +509,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#5e6678" }}>
+                                                textTransform: "uppercase", color: "#7d869a" }}>
                   {editing ? copy.briefLabel : "Prompt"}
                 </span>
                 <span style={{ flex: 1 }} />
@@ -522,6 +534,9 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                           }}>
                     <Undo2 size={12} /> undo
                   </button>
+                )}
+                {!editing && guide.format === "h3" && (
+                  <WritingSwitch value={writing} onChange={setWriting} disabled={enhancing} />
                 )}
                 <button type="button" className="ws-ghost" style={MINI}
                         disabled={!data || !(editing ? brief : prompt).trim() || enhancing}
@@ -584,13 +599,13 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             {editing && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#5e6678" }}>
+                                                textTransform: "uppercase", color: "#7d869a" }}>
                   {copy.refsLabel}
                 </span>
                 <RefTiles refs={editRefs} cap={EDIT_REF_CAP} addLabel="add"
                           onAdd={() => setPicker(true)}
                           onRemove={(a) => setEditRefs((c) => c.filter((x) => x.id !== a.id))} />
-                <span className="mono" style={{ fontSize: 11, color: "#5e6678", lineHeight: 1.5 }}>
+                <span className="mono" style={{ fontSize: 11, color: "#7d869a", lineHeight: 1.5 }}>
                   {editRefs.length
                     ? `${editRefs.length}/${EDIT_REF_CAP} · name them in the brief — “put the coat `
                       + `from Picture 1 on her” — or they are staged and never referred to.`
@@ -602,7 +617,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                     to choose between and a picker there is furniture. */}
                 {takes.filter(isUsableAnchor).length > 1 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                    <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>anchor</span>
+                    <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>anchor</span>
                     {takes.map((t, i) => isUsableAnchor(t) && (
                       <button key={t.id} type="button" className="ws-ghost" style={{
                         ...MINI,

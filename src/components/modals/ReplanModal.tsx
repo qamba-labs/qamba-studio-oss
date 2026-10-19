@@ -112,7 +112,7 @@ export default function ReplanModal({
       </div>
 
       <div className="ws-modal-foot">
-        <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", flex: 1,
+        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: 1,
                                         minWidth: 0, overflow: "hidden",
                                         textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {blocker ?? (has ? "" : "say what should change")}

@@ -164,6 +164,25 @@ test("at most one PREFERRED rung per family, and it is one the family has", () =
   }
 });
 
+test("a rung that yields names a real family of its medium — and nothing yields back", () => {
+  // `yieldsTo` REMOVES a candidate from the first-run recommendation whenever
+  // the family it names is also a candidate. A typo'd id silently does
+  // nothing; a cycle would remove both candidates (`bestFor` falls back rather
+  // than returning null, but the preference would then be decided by nothing).
+  const yielding = ALL.flatMap((f) => f.variants.map((v) => ({ f, v }))).filter((x) => x.v.yieldsTo);
+  assert.ok(yielding.length, "Klein 9B's Q3_K_M yields to the 4B; if that changes, say so here");
+  for (const { f, v } of yielding) {
+    const to = ALL.find((g) => g.id === v.yieldsTo);
+    assert.ok(to, `${v.id} yields to "${v.yieldsTo}", which is not a family`);
+    assert.notEqual(to!.id, f.id, `${v.id} yields to its own family`);
+    assert.equal(to!.media, f.media, `${v.id} yields across media`);
+    assert.ok(!to!.variants.some((x) => x.yieldsTo === f.id), `${f.id} and ${to!.id} yield to each other`);
+    // The prose is where the advice was written first — the flag must not
+    // outlive it or drift from it.
+    assert.match(v.quality, /instead/, `${v.id} yields without saying so`);
+  }
+});
+
 test("the preferred rung is not simply the biggest — which is why it exists", () => {
   // If it were, `bestVariant`'s existing heuristic would already land on it and
   // the flag would be decoration. H3 is the case: the pod's own unpruned set
@@ -307,9 +326,14 @@ test("the first-run wizard asks the MIRROR, not just the machine", () => {
     "utf8").replace(/\r\n/g, "\n");
   assert.match(src, /await mirrorIndex\(\)/,
     "the wizard must load the mirror before it recommends anything");
+  // …and the HOST, for the same reason from the other side: without it a Mac is
+  // judged as a discrete card and recommended an fp8 rung its GPU cannot run
+  // (`desktop.test.ts`, "what each size of Mac is recommended").
+  assert.match(src, /const host = machineHost\(p\);/,
+    "the wizard must read what kind of machine it is on");
   for (const media of ["image", "video"]) {
-    assert.match(src, new RegExp(`bestFor\\("${media}", budget, mirror, ram\\)`),
-      `bestFor("${media}") is not being handed the mirror`);
+    assert.match(src, new RegExp(`bestFor\\("${media}", budget, mirror, ram, host\\)`),
+      `bestFor("${media}") is not being handed the mirror and the host`);
   }
   assert.doesNotMatch(src, /bestFor\([^)]*,\s*null\s*,/,
     "a null mirror here silently withholds every gated family");

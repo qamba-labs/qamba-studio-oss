@@ -170,7 +170,10 @@ export interface WizardFacts {
   /** the ones whose dependencies were refused, which `nodes` excludes — a
    *  different fix from never having installed them (`markFor`'s rule). */
   nodesBroken?: readonly string[] | null;
-  admin: boolean;
+  /** the studio's own cloud is OFFERED to this account — `useStudioCloudOpen()`:
+   *  true for an admin, else `studio_cloud_open()` (COSTU-28 D6). Whether a
+   *  given episode may run is still the wallet's answer. */
+  cloudOpen: boolean;
   /** this project's rows are a file on this disk, so the pod cannot see them */
   localProject: boolean;
   /** the local speech services, one field each. `undefined` = this build has
@@ -243,6 +246,10 @@ export function localReason(
     return { why: c.whyNoLocal
       ?? `this build cannot render ${c.name} on your own machine` };
   }
+  // BEFORE `ready`: an entry this GPU cannot run has nothing a download would
+  // fix, and "not downloaded yet" there sends someone to fetch gigabytes that
+  // then fail at the first sampling step. No fix, because there is none here.
+  if (m.unrunnable) return { why: m.unrunnable };
   if (!m.ready) {
     // NOTHING TO NAME is not "nothing missing" — it is an entry whose weights
     // the file scan cannot see at all (one that lives outside ComfyUI's tree).
@@ -390,7 +397,7 @@ export function offerFor(
   // A fact about the PROJECT rather than a permission, so it refuses an admin
   // too: the pod polls Supabase and these rows are a file on this disk.
   if (f.localProject) return { ...card, blocked: NO_POD_HERE };
-  return { ...card, blocked: f.admin ? null : COMING_SOON };
+  return { ...card, blocked: f.cloudOpen ? null : COMING_SOON };
 }
 
 /**

@@ -114,7 +114,7 @@ function Section({ title, note, tiles, value, onPick }: {
       <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
         <span className="ws-mlabel">{title}</span>
         <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-        {note && <span className="mono" style={{ fontSize: 11.5, color: "#5e6678" }}>{note}</span>}
+        {note && <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>{note}</span>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 11 }}>
         {tiles.map((t) => {
@@ -128,7 +128,7 @@ function Section({ title, note, tiles, value, onPick }: {
               </span>
               <span style={{ display: "flex", flexDirection: "column", gap: 3 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: on ? "#8fc2ff" : "#eaeef6" }}>{t.label}</span>
-                <span style={{ fontSize: 11, lineHeight: 1.4, color: "#5e6678" }}>{t.note}</span>
+                <span style={{ fontSize: 11, lineHeight: 1.4, color: "#7d869a" }}>{t.note}</span>
               </span>
             </button>
           );

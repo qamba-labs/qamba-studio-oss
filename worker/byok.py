@@ -16,11 +16,12 @@ import os
 #: The providers this build knows how to call. The same list
 #: `src-tauri/src/secrets.rs::allowed_hosts` enforces on the way out — a
 #: provider absent from either is one nothing can reach.
-PROVIDERS = {"openai", "anthropic", "google", "fal", "minimax",
+PROVIDERS = {"atlas", "openai", "anthropic", "google", "fal", "minimax",
              "alibaba", "elevenlabs", "fish"}
 
 #: provider -> the variable its key arrives in.
 ENV_FOR = {
+    "atlas": "ATLAS_CLOUD_API_KEY",
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "google": "GEMINI_API_KEY",

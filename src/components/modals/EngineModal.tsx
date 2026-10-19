@@ -22,7 +22,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Boxes, Check, ChevronDown, Cpu, Download, ExternalLink, Film, FolderOpen, HardDrive, Loader2,
-  Mic, Play, Plug, KeyRound, Square, Terminal, Trash2, TriangleAlert, Zap,
+  Mic, Play, Plug, KeyRound, RotateCcw, Square, Terminal, Trash2, TriangleAlert, X, Zap,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import OllamaSection from "./OllamaSection";
@@ -31,27 +31,39 @@ import QwenSection from "./QwenSection";
 import ApiKeysSection from "./ApiKeysSection";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import {
-  activeDownloads, detectHardware, invoke, isDesktop, listen, machineBudgetGb,
-  machineRamGb, openExternal, pickComfyDir, setLinkedComfy,
+  activeDownloads, cancelDownload, detectHardware, invoke, invokeStrict, isDesktop, listen, machineBudgetGb,
+  machineHost, machineRamGb, openExternal, pickComfyDir, setLinkedComfy,
   type ActiveDownload, type EngineStatus, type HardwareProfile,
 } from "../../lib/desktop";
 import { comfyLog, openComfy, pingComfy, type ComfyStatus } from "../../lib/comfyLocal";
 import { clearSetup } from "./FirstRunSetupModal";
 import {
   POST_PROCESS, audioFamilies, bestVariant, blockedFiles, fitNote, fits, fmtSize,
-  familyBlocker, imageFamilies, mirrorIndex, resolveSource, type MirrorIndex,
+  precisionBlocker,
+  familyBlocker, imageFamilies, mirrorIndex, ramNeedGb, resolveSource, type MirrorIndex,
   variantFiles, variantInstalled, variantMb, variantRemainingMb, videoFamilies,
-  type EngineFile, type FamilyAddon, type ModelVariant, type PostTool,
+  type EngineFile, type FamilyAddon, type FitHost, type ModelVariant, type PostTool,
 } from "../../lib/engineCatalog";
 import { NO_RECIPE, localRecipe } from "../../lib/localGraphs";
 import { markFor } from "../../lib/desktopRows";
+import EngineMemoryCard from "./EngineMemoryCard";
+import EngineUpdateCard from "./EngineUpdateCard";
+import {
+  FILTERS, diskVerdict, downloadFreeMb, explainFailure, familyState, filterCounts, isCanceled, passesFilter,
+  type FamilyState, type ModelFilter,
+} from "../../lib/engineSetup";
 
-const INK = "#c7cddb";
-const MUTE = "#5e6678";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const BAD = "#e8734a";
-const ACCENT = "#5aa2ff";
+// Shared tokens (src/styles/tokens.css), not local hex values — the design
+// contract's rule. `tint` makes the translucent fills and borders from the
+// same token rather than appending a hex alpha, which a `var()` cannot take.
+const INK = "var(--body-dim)";
+const MUTE = "var(--low)";
+const OK = "var(--st-generated)";
+const WARN = "var(--amber)";
+const BAD = "var(--red)";
+const ACCENT = "var(--blue)";
+const HI = "var(--hi)";
+const tint = (tone: string, pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
 
 interface Progress { step: number; label: string; pct: number; detail: string }
 interface DlProgress { id: string; received: number; total: number; done: boolean }
@@ -88,19 +100,40 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = 
  *  component, and it must NOT survive a reload — see the note at `tab`. */
 let lastTab: Tab = "engine";
 
+/** Arrow-key movement for a row of radio-like buttons (tabs, the model
+ *  filter). One button in the row is in the tab order; the arrows move both
+ *  the choice and the focus, which is the WAI-ARIA tablist/radiogroup pattern
+ *  and what a keyboard user expects of either. */
+function rovingKeys<T>(ids: T[], cur: T, pick: (t: T) => void) {
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    const i = ids.indexOf(cur);
+    const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % ids.length
+      : e.key === "ArrowLeft" || e.key === "ArrowUp" ? (i - 1 + ids.length) % ids.length
+      : e.key === "Home" ? 0 : e.key === "End" ? ids.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    pick(ids[next]);
+    const btns = e.currentTarget.querySelectorAll<HTMLElement>("[data-rove]");
+    btns[next]?.focus();
+  };
+}
+
 function Tabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
   return (
-    <div role="tablist" aria-label="Local engine"
-         style={{ display: "flex", gap: 4, borderBottom: "1px solid rgba(255,255,255,0.07)",
+    <div role="tablist" aria-label="Local engine" className="en-tabs"
+         onKeyDown={rovingKeys(TABS.map((t) => t.id), tab, onPick)}
+         style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--line)",
                   margin: "-2px 0 2px" }}>
       {TABS.map((t) => {
         const on = t.id === tab;
         return (
           <button key={t.id} role="tab" aria-selected={on} title={t.note}
+                  data-rove tabIndex={on ? 0 : -1}
                   className="ws-link"
                   onClick={() => onPick(t.id)}
                   style={{
-                    display: "inline-flex", alignItems: "center", gap: 6,
+                    display: "inline-flex", alignItems: "center", gap: 6, flex: "none",
+                    whiteSpace: "nowrap",
                     padding: "7px 11px 8px", fontSize: 12,
                     fontWeight: on ? 600 : 500,
                     color: on ? INK : MUTE,
@@ -127,7 +160,7 @@ function Bar({ pct, tone = ACCENT }: { pct: number; tone?: string }) {
   const indeterminate = pct < 0;
   return (
     <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "rgba(255,255,255,0.07)",
+      height: 4, borderRadius: 3, background: "var(--line)",
       overflow: "hidden", position: "relative",
     }}>
       <div style={{
@@ -144,21 +177,21 @@ function Bar({ pct, tone = ACCENT }: { pct: number; tone?: string }) {
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      color: tone, background: tint(tone, 10), border: `1px solid ${tint(tone, 24)}`,
     }}>{children}</span>
   );
 }
 
 const PRECISION_TONE: Record<string, string> = {
-  fp16: ACCENT, fp8: ACCENT, int8: ACCENT, gguf: "#aa5bde",
+  fp16: ACCENT, fp8: ACCENT, int8: ACCENT, gguf: "var(--purple)",
 };
 
 /** One variant: the row you actually choose. Deliberately dense — the whole
  *  point of listing five of them is that they are compared at a glance, and a
  *  card each would put the comparison on separate screens. */
 function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
-                     budgetGb, ramGb = Infinity, disabled, onGet }: {
+                     budgetGb, ramGb = Infinity, host, disabled, asking, onGet, onCancel }: {
   v: ModelVariant;
   size: number;
   remaining: number;
@@ -172,34 +205,48 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
    *  `ModelVariant.ram_gb`: the rungs that fit the smallest cards are the ones
    *  that want the most of it, so VRAM alone clears rows that cannot run. */
   ramGb?: number;
+  /** what kind of machine — `machineHost`. On Apple silicon an fp8/int8 rung
+   *  cannot run at all, and a measured RAM figure shares the GPU's pool. */
+  host?: FitHost;
   disabled?: boolean;
+  /** the confirm panel for this row is open */
+  asking?: boolean;
   onGet: () => void;
+  onCancel?: () => void;
 }) {
-  const ok = fits(v, budgetGb, ramGb);
-  const note = fitNote(v, budgetGb, ramGb);
-  // A row refused on RAM must not show a green VRAM figure beside the refusal —
-  // that reads as "it fits" next to a sentence saying it does not.
-  const vramOk = fits(v, budgetGb);
+  const ok = fits(v, budgetGb, ramGb, host);
+  const note = fitNote(v, budgetGb, ramGb, host);
+  // EACH FIGURE IS COLOURED BY ITS OWN AXIS, and the note says which refused:
+  // a row refused on RAM shows its RAM figure amber, not a green VRAM figure
+  // standing in for the whole verdict.
+  const vramOk = v.vram_gb <= budgetGb;
+  // On unified memory the RAM figure is judged together with the GPU's share,
+  // because both come out of one pool (`ramNeedGb`) — 27GB of RAM "fits" a
+  // 32GB Mac only if the 6GB beside it is counted somewhere else.
+  const ramOk = ramNeedGb(v, host) <= ramGb;
   return (
+    // WRAPS below ~560px. The columns have fixed minimums (they are compared
+    // down the list), and without wrapping a phone-width window squeezed the
+    // note column to zero and the row grew hundreds of pixels tall.
     <div style={{
-      display: "flex", gap: 10, alignItems: "center", padding: "8px 10px",
-      borderRadius: 9, opacity: ok ? 1 : 0.55,
-      background: state === "installed" ? "rgba(111,208,140,0.07)" : "rgba(255,255,255,0.02)",
-      border: `1px solid ${state === "installed" ? "rgba(111,208,140,0.22)" : "rgba(255,255,255,0.05)"}`,
+      display: "flex", gap: "6px 10px", alignItems: "center", padding: "8px 10px",
+      flexWrap: "wrap", borderRadius: 9, opacity: ok ? 1 : 0.55,
+      background: state === "installed" ? tint(OK, 7) : tint(HI, 2),
+      border: `1px solid ${state === "installed" ? tint(OK, 22) : tint(HI, 5)}`,
     }}>
       <div style={{ minWidth: 132, flex: "0 0 auto", display: "flex", gap: 6, alignItems: "center" }}>
         <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>{v.label}</span>
         {v.precision === "gguf" && (
           <span className="mono" title="Quantised — the installer adds the loader it needs"
                 style={{
-                  fontSize: 9, padding: "1px 5px", borderRadius: 4,
-                  color: PRECISION_TONE.gguf, background: `${PRECISION_TONE.gguf}1a`,
-                  border: `1px solid ${PRECISION_TONE.gguf}3d`,
+                  fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
+                  color: PRECISION_TONE.gguf, background: tint(PRECISION_TONE.gguf, 10),
+                  border: `1px solid ${tint(PRECISION_TONE.gguf, 24)}`,
                 }}>GGUF</span>
         )}
       </div>
       <span className="mono" style={{ fontSize: 11, color: MUTE, minWidth: 96, flex: "0 0 auto" }}>
-        {remaining < size
+        {remaining < size && state !== "installed"
           ? <>{fmtSize(remaining)}<span style={{ opacity: 0.55 }}> of {fmtSize(size)}</span></>
           : fmtSize(size)}
       </span>
@@ -209,13 +256,17 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
         ? `${v.vram_gb}GB VRAM · ${v.ram_gb}GB system RAM, both measured`
         : `${v.vram_gb}GB VRAM`}>~{v.vram_gb}GB</span>
       {v.ram_gb != null && (
-        <span className="mono" title="system RAM this rung was measured needing"
+        <span className="mono"
+              title={host?.unified
+                ? `system RAM this rung was measured needing beside a separate card — here it `
+                  + `shares one pool with the GPU, so it wants ~${ramNeedGb(v, host)}GB of it`
+                : "system RAM this rung was measured needing"}
               style={{
                 fontSize: 11, minWidth: 62, flex: "0 0 auto",
-                color: (v.ram_gb ?? 0) <= ramGb ? MUTE : WARN,
+                color: ramOk ? MUTE : WARN,
               }}>{v.ram_gb}GB RAM</span>
       )}
-      <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: ok ? MUTE : WARN }}>
+      <span style={{ flex: "1 1 200px", minWidth: 0, fontSize: 11, color: ok ? MUTE : WARN }}>
         {state === "downloading"
           ? <span className="mono">{detail ?? "starting…"}</span>
           : partialMb > 0
@@ -228,8 +279,8 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
             : note ?? v.quality}
         {v.tag && ok && state !== "downloading" && (
           <span className="mono" style={{
-            marginLeft: 6, fontSize: 9, padding: "1px 5px", borderRadius: 4,
-            color: OK, background: `${OK}1a`, border: `1px solid ${OK}3d`,
+            marginLeft: 6, fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
+            color: OK, background: tint(OK, 10), border: `1px solid ${tint(OK, 24)}`,
           }}>{v.tag}</span>
         )}
         {state === "downloading" && <div style={{ marginTop: 4 }}><Bar pct={pct} /></div>}
@@ -239,14 +290,20 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
           <span style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, color: OK }}>
             <Check size={12} /> installed
           </span>
+        ) : state === "downloading" ? (
+          <button className="ws-actbtn" style={{ fontSize: 11, padding: "4px 9px" }}
+                  disabled={!onCancel} onClick={onCancel}
+                  aria-label={`Stop downloading ${v.label}`}
+                  title="Stop — what has arrived is kept, and Resume continues from it">
+            <Square size={10} /> Stop
+          </button>
         ) : (
           <button className="ws-actbtn" style={{ fontSize: 11, padding: "4px 9px" }}
-                  disabled={disabled || !ok || state === "downloading"}
-                  title={ok ? "" : note ?? ""}
+                  disabled={disabled || !ok}
+                  aria-expanded={asking}
+                  title={!ok ? note ?? "" : ""}
                   onClick={onGet}>
-            {state === "downloading"
-              ? <Loader2 size={11} className="ns-spin" />
-              : <Download size={11} />} {partialMb > 0 && state === "absent" ? "Resume" : "Get"}
+            <Download size={11} /> {partialMb > 0 ? "Resume" : "Get"}
           </button>
         )}
       </div>
@@ -255,13 +312,13 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
 }
 
 const KIND_TONE: Record<string, string> = {
-  speed: "#e8a13a", quality: ACCENT, capability: "#6fd08c",
+  speed: WARN, quality: ACCENT, capability: OK,
 };
 
 /** An adapter or tool. Deliberately lighter than a variant row: these are
  *  additive and optional, and giving them the same weight as the model would
  *  make a 300MB LoRA look like a decision on the scale of a 9GB checkpoint. */
-function AddonRow({ a, state, pct, detail, disabled, note, onGet }: {
+function AddonRow({ a, state, pct, detail, disabled, note, partialMb = 0, onGet, onCancel }: {
   a: { id: string; name: string; blurb: string; tag?: string; recipe?: string;
        kind?: string; files: { filename: string; size_mb: number }[] };
   state: "absent" | "downloading" | "installed";
@@ -269,33 +326,36 @@ function AddonRow({ a, state, pct, detail, disabled, note, onGet }: {
   detail?: string;
   disabled?: boolean;
   note?: string;
+  /** already fetched as a `.part` — Get resumes it */
+  partialMb?: number;
   onGet: () => void;
+  onCancel?: () => void;
 }) {
   const mb = a.files.reduce((n, f) => n + f.size_mb, 0);
   return (
     <div style={{
       display: "flex", gap: 9, alignItems: "flex-start", padding: "7px 9px",
       borderRadius: 8,
-      background: state === "installed" ? "rgba(111,208,140,0.06)" : "rgba(255,255,255,0.015)",
+      background: state === "installed" ? tint(OK, 6) : tint(HI, 2),
       border: `1px solid ${state === "installed"
-        ? "rgba(111,208,140,0.2)" : "rgba(255,255,255,0.05)"}`,
+        ? tint(OK, 20) : tint(HI, 5)}`,
     }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           {a.kind && (
             <span className="mono" style={{
-              fontSize: 9, padding: "1px 5px", borderRadius: 4,
-              color: KIND_TONE[a.kind] ?? MUTE, background: `${KIND_TONE[a.kind] ?? MUTE}1a`,
-              border: `1px solid ${KIND_TONE[a.kind] ?? MUTE}3d`,
+              fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
+              color: KIND_TONE[a.kind] ?? MUTE, background: tint(KIND_TONE[a.kind] ?? MUTE, 10),
+              border: `1px solid ${tint(KIND_TONE[a.kind] ?? MUTE, 24)}`,
             }}>{a.kind}</span>
           )}
           <span style={{ fontSize: 11.5, fontWeight: 600 }}>{a.name}</span>
-          <span className="mono" style={{ fontSize: 10, color: MUTE }}>{fmtSize(mb)}</span>
+          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{fmtSize(mb)}</span>
           {a.tag && <Pill tone={OK}>{a.tag}</Pill>}
         </div>
         <p style={{ fontSize: 11, color: MUTE, margin: "3px 0 0", lineHeight: 1.45 }}>{a.blurb}</p>
         {a.recipe && (
-          <span className="mono" style={{ fontSize: 9.5, color: MUTE, display: "block", marginTop: 2 }}>
+          <span className="mono" style={{ fontSize: 10.5, color: MUTE, display: "block", marginTop: 2 }}>
             {a.recipe}
           </span>
         )}
@@ -303,7 +363,7 @@ function AddonRow({ a, state, pct, detail, disabled, note, onGet }: {
         {state === "downloading" && (
           <div style={{ marginTop: 5 }}>
             <Bar pct={pct} />
-            <span className="mono" style={{ fontSize: 9.5, color: MUTE }}>{detail ?? "starting…"}</span>
+            <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{detail ?? "starting…"}</span>
           </div>
         )}
       </div>
@@ -312,16 +372,129 @@ function AddonRow({ a, state, pct, detail, disabled, note, onGet }: {
           <span style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 10.5, color: OK }}>
             <Check size={11} /> installed
           </span>
+        ) : state === "downloading" ? (
+          <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
+                  disabled={!onCancel} onClick={onCancel} aria-label={`Stop downloading ${a.name}`}
+                  title="Stop — what has arrived is kept, and Get resumes from it">
+            <Square size={9} /> Stop
+          </button>
         ) : (
           <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
-                  disabled={disabled || state === "downloading"} onClick={onGet}>
-            {state === "downloading" ? <Loader2 size={10} className="ns-spin" /> : <Download size={10} />} Get
+                  disabled={disabled} onClick={onGet}
+                  title={partialMb > 0 ? `${fmtSize(partialMb)} already fetched` : ""}>
+            <Download size={10} /> {partialMb > 0 ? "Resume" : "Get"}
           </button>
         )}
       </div>
     </div>
   );
 }
+
+/** What a download will cost, stated BEFORE it starts: the bytes still to
+ *  fetch (not the headline size — shared files and a half-finished `.part`
+ *  are not charged twice), the disk before and after, and the licence the
+ *  weights arrive under. A second click rather than a dialog: it stays beside
+ *  the row it is about, and Escape or "Not now" leaves nothing behind. */
+function ConfirmFetch({ what, needMb, freeMb, afterMb, diskWhy, license, licenseUrl,
+                        fileCount, resuming, onGo, onCancel }: {
+  what: string; needMb: number; freeMb: number | null; afterMb: number | null;
+  diskWhy: string | null; license?: string; licenseUrl?: string;
+  fileCount: number; resuming: boolean; onGo: () => void; onCancel: () => void;
+}) {
+  const go = useRef<HTMLButtonElement>(null);
+  // Focus lands on the action the panel exists for, so Enter confirms and a
+  // keyboard user is not left on a button that has just changed meaning.
+  useEffect(() => { go.current?.focus(); }, []);
+  return (
+    <div role="group" aria-label={`Download ${what}`}
+         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }}
+         style={{
+           margin: "2px 0 4px", padding: "10px 12px", borderRadius: 9,
+           background: tint(ACCENT, 6), border: `1px solid ${tint(ACCENT, 25)}`,
+           display: "flex", flexDirection: "column", gap: 7,
+         }}>
+      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 11.5 }}>
+        <span><span style={{ color: MUTE }}>{resuming ? "To finish " : "To download "}</span>
+          <span className="mono">{fmtSize(needMb)}</span>
+          <span style={{ color: MUTE }}> · {fileCount} {fileCount === 1 ? "file" : "files"}</span></span>
+        <span><span style={{ color: MUTE }}>Disk </span>
+          {freeMb == null
+            ? <span style={{ color: MUTE }}>free space unknown</span>
+            : <span className="mono" style={{ color: diskWhy ? WARN : INK }}>
+                {fmtSize(freeMb)} free → {fmtSize(Math.max(0, afterMb ?? 0))} after
+              </span>}</span>
+        {license && (
+          <span><span style={{ color: MUTE }}>Licence </span>
+            {licenseUrl
+              ? <button type="button" className="ws-link mono"
+                        onClick={() => { void openExternal(licenseUrl); }}
+                        style={{ fontSize: 11, textDecoration: "underline dotted" }}>{license}</button>
+              : <span className="mono" style={{ fontSize: 11 }}>{license}</span>}</span>
+        )}
+      </div>
+      {diskWhy && (
+        <span style={{ fontSize: 11, color: WARN, display: "flex", gap: 6, alignItems: "flex-start" }}>
+          <TriangleAlert size={12} style={{ flex: "none", marginTop: 1 }} /> Not enough room — {diskWhy}.
+        </span>
+      )}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ fontSize: 10.5, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
+          You can stop at any time — what has arrived is kept and Resume continues from it.
+        </span>
+        <button className="ws-ghost" style={{ fontSize: 11, whiteSpace: "nowrap" }}
+                onClick={onCancel}>Not now</button>
+        {/* ws-actbtn, not ws-primary: the design contract allows one primary
+            per surface, and this panel sits on a surface whose primary is the
+            engine's own (Install / Start). Focus lands here on open, so Enter
+            confirms without it needing the loudest colour. */}
+        <button ref={go} className="ws-actbtn" style={{ fontSize: 11, whiteSpace: "nowrap" }}
+                disabled={!!diskWhy}
+                onClick={onGo}>
+          <Download size={11} /> {resuming ? "Resume" : "Download"} {fmtSize(needMb)}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A download that ended badly, said as what happened and what to do — the
+ *  raw sentence from the downloader kept underneath for whoever needs it. A
+ *  stop the user asked for is NOT one of these; it is a quiet note instead. */
+function FetchFailure({ raw, onRetry, onDismiss }: {
+  raw: string; onRetry?: () => void; onDismiss: () => void;
+}) {
+  const f = explainFailure(raw);
+  return (
+    <div role="alert" style={{
+      margin: "2px 0 4px", padding: "9px 11px", borderRadius: 9,
+      background: tint(BAD, 7), border: `1px solid ${tint(BAD, 30)}`,
+      display: "flex", gap: 9, alignItems: "flex-start",
+    }}>
+      <TriangleAlert size={13} style={{ color: BAD, flex: "none", marginTop: 1 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 600, color: BAD }}>{f.headline}</div>
+        <div style={{ fontSize: 11, color: INK, marginTop: 2 }}>{f.action}</div>
+        <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 3, wordBreak: "break-word" }}>
+          {raw}
+        </div>
+      </div>
+      {f.retry && onRetry && (
+        <button className="ws-actbtn" style={{ fontSize: 11 }} onClick={onRetry}>
+          <RotateCcw size={11} /> Retry
+        </button>
+      )}
+      <button className="ws-link" aria-label="Dismiss" onClick={onDismiss}
+              style={{ color: MUTE, padding: 2 }}><X size={13} /></button>
+    </div>
+  );
+}
+
+const STATE_LABEL: Record<FamilyState, { text: string; tone: string }> = {
+  installed: { text: "installed", tone: OK },
+  available: { text: "fits this machine", tone: ACCENT },
+  incompatible: { text: "won't run here", tone: WARN },
+  checking: { text: "checking…", tone: MUTE },
+};
 
 export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   const ws = useWorkspaceStore();
@@ -339,6 +512,25 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   const [log, setLog] = useState<string>("");
   const [showLog, setShowLog] = useState(false);
   const [starting, setStarting] = useState(false);
+  /** Which install last failed, so the error can offer to run it again. The
+   *  installer skips every step whose output is already on disk, so a retry
+   *  continues from where it stopped rather than starting over. */
+  const [failedInstall, setFailedInstall] = useState<"engine" | "utilities" | null>(null);
+  /** The row whose "what this will cost" panel is open. One at a time: two
+   *  open confirms would be two different disk-after figures, each wrong. */
+  const [asking, setAsking] = useState<string | null>(null);
+  /** A download's failure, per row — beside the Get it belongs to, not in a
+   *  banner above a list forty rows long. */
+  const [rowErr, setRowErr] = useState<Record<string, string>>({});
+  /** "stopped" — a stop the user asked for, which is not a failure. */
+  const [rowNote, setRowNote] = useState<Record<string, string>>({});
+  const [filter, setFilter] = useState<ModelFilter>("fits");
+  /** families whose won't-run variants are expanded */
+  const [showAllOf, setShowAllOf] = useState<Record<string, boolean>>({});
+  /** the FILE each of this mount's downloads is on, for Stop */
+  const curFile = useRef<Record<string, string>>({});
+  /** keys the user stopped — the loop must not move on to the next file */
+  const stopped = useRef<Set<string>>(new Set());
   // Which tab is open survives a close and reopen for the session, so
   // "install a key, close, come back" does not land on the engine tab again.
   // Not persisted past a reload: the engine is the right place to open on a
@@ -477,13 +669,14 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
    *  Python they already have is not the answer, and why ffmpeg is the
    *  opposite case. */
   const install = async (which: "engine" | "utilities" = "engine") => {
-    setInstalling(true); setErr(null); setProg(null);
+    setInstalling(true); setErr(null); setProg(null); setFailedInstall(null);
     try {
       const s = await invoke<EngineStatus>(which === "utilities" ? "install_utilities" : "install_engine");
       if (!s) throw new Error("the installer returned nothing — see the log");
       setStatus(s);
     } catch (e) {
       setErr(String((e as Error)?.message ?? e));
+      setFailedInstall(which);
     } finally {
       setInstalling(false);
       void refresh();
@@ -501,15 +694,27 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   // have dropped it silently — the download would then start against a URL
   // that answers 401.
   const get = async (key: string, files: EngineFile[]) => {
-    setErr(null);
+    setAsking(null);
+    setRowErr((m) => { const n = { ...m }; delete n[key]; return n; });
+    setRowNote((m) => { const n = { ...m }; delete n[key]; return n; });
+    stopped.current.delete(key);
     const have = new Set(status?.files ?? []);
     const todo = files.filter((f) => !have.has(f.filename));
     owned.current.add(key);
     setDl((d) => ({ ...d, [key]: -1 }));
     try {
       for (const [i, f] of todo.entries()) {
+        // A stop between two files of a set lands HERE: the file that was
+        // running rejected, and moving on to the next one would read as the
+        // Stop button being ignored.
+        if (stopped.current.has(key)) break;
+        curFile.current[key] = f.filename;
         setDlNote((n) => ({ ...n, [key]: `file ${i + 1} of ${todo.length} · ${f.filename}` }));
-        const dest = await invoke<string>("engine_model_path",
+        // STRICT, both of these. Plain `invoke` swallows the error and returns
+        // null, which is how a download that failed — gated, dropped, disk
+        // full — used to fall through to "done" with nothing on screen: the
+        // row simply went back to Get. The error IS the answer here.
+        const dest = await invokeStrict<string>("engine_model_path",
           { kind: f.dir, filename: f.filename });
         if (!dest) throw new Error(`could not resolve where to put ${f.filename}`);
         // The download id is the FILE, not the model — two models sharing a
@@ -526,16 +731,40 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         // 401 once the progress bar is already on screen.
         const src = resolveSource(f, mirror);
         if (!src.url) throw new Error(`${f.filename}: ${src.why ?? "no source"}`);
-        await invoke<string>("download_model_file",
+        await invokeStrict<string>("download_model_file",
           { id: f.filename, url: src.url, dest, owner: key });
       }
-      await refresh();
     } catch (e) {
-      setErr(`${key}: ${String((e as Error)?.message ?? e)}`);
+      const msg = String((e as Error)?.message ?? e);
+      if (stopped.current.has(key) || isCanceled(msg)) {
+        setRowNote((m) => ({ ...m, [key]: "Stopped — what arrived is kept. Resume continues from it." }));
+      } else {
+        setRowErr((m) => ({ ...m, [key]: msg }));
+      }
     } finally {
+      delete curFile.current[key];
+      stopped.current.delete(key);
+      // Always: a stopped or failed download leaves a `.part` whose size the
+      // row should now show, and a finished one moves to "installed".
+      void refresh();
       owned.current.delete(key);
       setDl((d) => { const n = { ...d }; delete n[key]; return n; });
       setDlNote((n) => { const x = { ...n }; delete x[key]; return x; });
+    }
+  };
+
+  /** Stop a row's download. This mount's own loop knows the file it is on;
+   *  a download adopted from a previous mount is found by OWNER in the Rust
+   *  registry, which is the only place that knows it. */
+  const cancel = async (key: string) => {
+    stopped.current.add(key);
+    const ids = curFile.current[key]
+      ? [curFile.current[key]]
+      : (await activeDownloads()).filter((a) => a.owner === key).map((a) => a.id);
+    await Promise.all(ids.map((id) => cancelDownload(id)));
+    if (!owned.current.has(key)) {
+      setRowNote((m) => ({ ...m, [key]: "Stopped — what arrived is kept. Resume continues from it." }));
+      setTimeout(() => { stopped.current.delete(key); void syncActive(); void refresh(); }, 800);
     }
   };
 
@@ -581,6 +810,12 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   // smallest cards want 23-48GB of system RAM, so a machine can clear every
   // VRAM figure on this screen and still be unable to run a single one.
   const ramGb = machineRamGb(hw);
+  // …and what KIND of machine both budgets belong to. On Apple silicon the two
+  // are one pool (a measured RAM figure is judged with the GPU's share), and
+  // the GPU cannot execute an fp8 or int8 rung at all — see `machineHost`.
+  // Every fit question on this screen takes it, or the rows, the family pills
+  // and the "fits this machine" filter would give three different answers.
+  const host = machineHost(hw);
   // A GGUF is a model and it lands in `diffusion_models`, not `checkpoints` —
   // asking only the latter told a machine holding two fully-installed Wan
   // GGUFs it had "no models yet" and left Start engine disabled. The other
@@ -665,6 +900,53 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
     await link(picked);
   };
 
+  const hwKnown = !!hw;
+  // Where the bytes LAND, not where the app lives: a ComfyUI linked on another
+  // drive has its own free space, and gating on the app's volume there both
+  // refuses downloads that fit and allows ones that do not.
+  const freeMb = downloadFreeMb(status, hw);
+  const allFams = [...imageFamilies(), ...videoFamilies(), ...audioFamilies()];
+  const famState = (f: (typeof allFams)[number]) =>
+    familyState(f, installed, budgetGb, ramGb, hwKnown, host);
+  const counts = filterCounts(allFams.map(famState));
+  /** Post-process tools under the same filter as the families. */
+  const toolsShown = POST_PROCESS.filter((t: PostTool) => {
+    const has = t.files.every((f) => installed.has(f.filename));
+    const runs = !hwKnown || (t.vram_gb <= budgetGb && !precisionBlocker(t.precision, host));
+    return filter === "all" || (filter === "installed" ? has
+      : filter === "incompatible" ? !runs && !has : runs || has);
+  });
+
+  /** What sits under a row: the cost panel while it is being asked about, a
+   *  failure while there is one, a quiet note after a stop. The same three for
+   *  a variant, an add-on and a post-process tool, so they are one function. */
+  const underRow = (key: string, files: EngineFile[], what: string,
+                    license?: string, licenseUrl?: string) => {
+    const left = files.filter((f) => !installed.has(f.filename));
+    const d = diskVerdict(files, installed, partial, freeMb);
+    return (
+      <>
+        {asking === key && (
+          <ConfirmFetch what={what} needMb={d.needMb} freeMb={d.freeMb} afterMb={d.afterMb}
+            diskWhy={d.why} license={license} licenseUrl={licenseUrl}
+            fileCount={left.length}
+            resuming={left.some((f) => (partial[f.filename] ?? 0) > 0)}
+            onGo={() => void get(key, files)} onCancel={() => setAsking(null)} />
+        )}
+        {rowErr[key] && !(key in dl) && (
+          <FetchFailure raw={rowErr[key]} onRetry={() => void get(key, files)}
+            onDismiss={() => setRowErr((m) => { const n = { ...m }; delete n[key]; return n; })} />
+        )}
+        {rowNote[key] && !(key in dl) && !rowErr[key] && (
+          <span role="status" style={{ fontSize: 10.5, color: MUTE, margin: "0 0 2px 10px" }}>
+            {rowNote[key]}
+          </span>
+        )}
+      </>
+    );
+  };
+  const ask = (key: string) => setAsking((cur) => (cur === key ? null : key));
+
   const pctOf = (key: string, files: { filename: string }[]) => {
     const current = files.find((f) => f.filename in dlFile && dlFile[f.filename] < 1);
     return current ? dlFile[current.filename] : dl[key] ?? -1;
@@ -687,8 +969,16 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
       tall
       onClose={ws.closeModal}
       footer={
-        <>
-          <span className="mono" style={{ fontSize: 11, color: MUTE }}>
+        // WRAPS, scoped to this modal: the shared `.ws-modal-foot` is a single
+        // non-wrapping row (ModalShell / workspace.css are not this lane's to
+        // change), and at ~390px Run setup / Open ComfyUI / Log / Stop ran off
+        // its right edge. The path truncates first; the actions wrap onto a
+        // second line rather than off the screen.
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8,
+                      flex: 1, minWidth: 0 }}>
+          <span className="mono" title={status?.root ?? ""}
+                style={{ fontSize: 11, color: MUTE, minWidth: 0, flex: "0 1 auto",
+                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {status?.root ?? ""}
           </span>
           {/* The welcome wizard runs once and then never again, which leaves no
@@ -734,18 +1024,31 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   {starting ? <Loader2 size={13} className="ns-spin" /> : <Play size={13} />} Start engine
                 </button>
           )}
-        </>
+        </div>
       }
     >
       <div className="ws-modal-body ns-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
         {err && (
           <div className="ws-card" style={{
-            border: "1px solid rgba(232,115,74,0.3)", color: "#f0b9a4", fontSize: 12,
+            border: `1px solid ${tint(BAD, 30)}`, color: BAD, fontSize: 12,
             display: "flex", gap: 8, alignItems: "flex-start",
           }}>
             <TriangleAlert size={14} style={{ flex: "none", marginTop: 1 }} />
-            <span style={{ whiteSpace: "pre-wrap" }}>{err}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {failedInstall && (
+                <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                  The install stopped. Retry continues from the last finished step.
+                </div>
+              )}
+              <span style={{ whiteSpace: "pre-wrap" }}>{err}</span>
+            </div>
+            {failedInstall && !installing && (
+              <button className="ws-actbtn" style={{ fontSize: 11, flex: "none" }}
+                      onClick={() => void install(failedInstall)}>
+                <RotateCcw size={11} /> Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -770,10 +1073,30 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           {live && <Pill tone={OK}>engine live on :{status?.port}</Pill>}
         </div>
 
+        {/* ── the memory flags the engine starts with (launch_flags.rs) ─── */}
+        {status?.installed && (
+          <EngineMemoryCard running={!!status?.running}
+                            // One refresh, after the start: two power() calls
+                            // raced their refreshes and could land "stopped".
+                            onRestart={async () => { await invoke("stop_engine"); await power(true); }} />
+        )}
+
+        {/* ── update: OUR engine is not at this build's pinned revisions ── */}
+        {status?.installed && (status.core_stale || (status.nodes_stale?.length ?? 0) > 0
+                               || status.core_prev) && (
+          <EngineUpdateCard status={status} installing={installing}
+                            onUpdate={() => void install("engine")}
+                            onRollback={async () => {
+                              setErr(null);
+                              try { setStatus(await invokeStrict<EngineStatus>("rollback_engine_core")); }
+                              catch (e) { setErr(String((e as Error)?.message ?? e)); }
+                            }} />
+        )}
+
         {/* ── install ──────────────────────────────────────────────────── */}
         {!status?.installed ? (
           <div className="ws-card">
-            <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 10 }}>
+            <div className="en-install" style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 10 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>
                   Install a private render engine
@@ -783,6 +1106,16 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   Nothing on your system is modified and no terminal is involved. About 2GB
                   before you add any weights.
                 </p>
+                {/* Said before the button is pressed, not discovered at step 3:
+                    PyTorch alone is most of the 2GB, and a disk that runs out
+                    there leaves a half-built environment to retry into. */}
+                {hw && hw.free_disk_mb > 0 && (
+                  <p className="mono" style={{ fontSize: 10.5, margin: "5px 0 0",
+                    color: hw.free_disk_mb < 4096 ? WARN : MUTE }}>
+                    {fmtSize(hw.free_disk_mb)} free on this disk
+                    {hw.free_disk_mb < 4096 ? " — tight for a 2GB install; free some space first" : ""}
+                  </p>
+                )}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch" }}>
                 <button className="ws-primary" disabled={installing} onClick={() => void install()}>
@@ -818,15 +1151,15 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   <div key={s.n} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                     <span style={{
                       width: 18, height: 18, borderRadius: 999, flex: "none", marginTop: 1,
-                      display: "grid", placeItems: "center", fontSize: 10,
+                      display: "grid", placeItems: "center", fontSize: 10.5,
                       color: done ? OK : active ? ACCENT : MUTE,
-                      background: done ? "rgba(111,208,140,0.12)" : active ? "rgba(90,162,255,0.12)" : "rgba(255,255,255,0.05)",
-                      border: `1px solid ${done ? "rgba(111,208,140,0.35)" : active ? "rgba(90,162,255,0.35)" : "rgba(255,255,255,0.09)"}`,
+                      background: done ? tint(OK, 12) : active ? tint(ACCENT, 12) : tint(HI, 5),
+                      border: `1px solid ${done ? tint(OK, 35) : active ? tint(ACCENT, 35) : tint(HI, 9)}`,
                     }}>
                       {done ? <Check size={11} /> : s.n}
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12.5, color: active ? "#eaeef6" : done ? INK : MUTE }}>
+                      <div style={{ fontSize: 12.5, color: active ? HI : done ? INK : MUTE }}>
                         {active && prog ? prog.label : s.label}
                         {active && prog?.detail && (
                           <span className="mono" style={{ fontSize: 10.5, color: MUTE }}> · {prog.detail}</span>
@@ -915,7 +1248,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               </button>
             )}
           </div>
-          <div className="mono" style={{ fontSize: 10, color: MUTE, marginTop: 6, wordBreak: "break-all" }}>
+          <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 6, wordBreak: "break-all" }}>
             {status?.models_dir ?? ""}/models
           </div>
           {/* NOT INSTALLED, STILL USABLE — said here because the header's
@@ -960,34 +1293,113 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           )}
         </div>
 
+        {/* ── the machine, and what to show ───────────────────────────────
+            THE LIST IS SORTED INTO WHAT YOU HAVE, WHAT YOU COULD GET AND WHAT
+            WILL NOT RUN. It used to be one list with the refusals inline,
+            which on a 16GB laptop opened on a studio-default family whose
+            every version was greyed out. The default is "fits this machine";
+            the refusals are one click away, not gone. The figures the
+            verdicts are made from sit beside the filter, so a "won't run"
+            is checkable rather than taken on trust. */}
+        <div className="ws-card" style={{ padding: "10px 12px", display: "flex", gap: 10,
+                                          alignItems: "center", flexWrap: "wrap" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
+            {hw
+              ? [gpu ? `~${budgetGb.toFixed(0)}GB for models${gpu.unified ? " (unified)" : ""}`
+                     : "no GPU found",
+                 Number.isFinite(ramGb) ? `${Math.round(ramGb)}GB RAM free for rendering` : null,
+                 freeMb && freeMb > 0
+                   ? `${fmtSize(freeMb)} free ${linkedDir ? "on your ComfyUI's drive" : "on disk"}`
+                   : null,
+                ].filter(Boolean).join(" · ")
+              : "reading this machine…"}
+          </span>
+          <div role="radiogroup" aria-label="Show models"
+               onKeyDown={rovingKeys(FILTERS.map((f) => f.id), filter, setFilter)}
+               style={{ display: "inline-flex", gap: 2, padding: 2, borderRadius: 8,
+                        background: tint(HI, 4),
+                        border: `1px solid ${tint(HI, 6)}`, flexWrap: "wrap" }}>
+            {FILTERS.map((f) => {
+              const on = f.id === filter;
+              return (
+                <button key={f.id} role="radio" aria-checked={on} data-rove
+                        tabIndex={on ? 0 : -1} onClick={() => setFilter(f.id)}
+                        className="ws-link"
+                        style={{
+                          fontSize: 11, padding: "0 10px", minHeight: 26, borderRadius: 6,
+                          color: on ? INK : MUTE, fontWeight: on ? 600 : 500,
+                          background: on ? tint(HI, 8) : "transparent",
+                        }}>
+                  {f.label} <span className="mono" style={{ fontSize: 10.5, opacity: 0.7 }}>
+                    {counts[f.id]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {!status && (
+          <div className="ws-card" role="status" style={{ display: "flex", gap: 8, alignItems: "center",
+                                                          fontSize: 12, color: MUTE }}>
+            <Loader2 size={13} className="ns-spin" /> Reading what is on disk…
+          </div>
+        )}
+
+        {status && !counts[filter] && (
+          <div className="ws-card" style={{ fontSize: 12, color: INK, lineHeight: 1.55 }}>
+            {filter === "installed"
+              ? <>Nothing is installed yet. {counts.fits > counts.installed
+                  ? <>There {counts.fits === 1 ? "is" : "are"} {counts.fits} that fit this machine —{" "}
+                      <button className="ws-link" style={{ color: ACCENT }}
+                              onClick={() => setFilter("fits")}>see them</button>.</>
+                  : null}</>
+              : filter === "incompatible"
+              ? <>Every model in the catalogue fits this machine.</>
+              : <>Nothing in the catalogue fits this machine as it is.{" "}
+                  <button className="ws-link" style={{ color: ACCENT }}
+                          onClick={() => setFilter("incompatible")}>See why for each</button>
+                  , or render in the studio cloud instead.</>}
+          </div>
+        )}
+
         {/* ── models: family, then the variants it ships in ───────────── */}
         {([
           ["image", "Image models", "storyboard panels, character sheets, stills"],
           ["video", "Video models", "shots and clips — these are the big downloads"],
           ["audio", "Audio models", "songs, beds and sound effects — the smallest downloads here"],
         ] as const).map(([media, title, sub]) => {
-          const fams = media === "image" ? imageFamilies()
+          const every = media === "image" ? imageFamilies()
             : media === "video" ? videoFamilies() : audioFamilies();
-          const runnable = fams.filter((f) => bestVariant(f, budgetGb, ramGb)).length;
+          const runnable = every.filter((f) => bestVariant(f, budgetGb, ramGb, host)).length;
+          const fams = every.filter((f) => passesFilter(famState(f), filter));
+          if (!fams.length) return null;
           return (
             <div key={media}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
                 <span style={{ fontSize: 13, fontWeight: 600 }}>{title}</span>
                 <span style={{ fontSize: 11.5, color: MUTE }}>{sub}</span>
                 <div style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10, color: runnable ? MUTE : WARN }}>
-                  {runnable} of {fams.length} run on this machine
+                <span className="mono" style={{ fontSize: 10.5, color: runnable ? MUTE : WARN }}>
+                  {hwKnown ? `${runnable} of ${every.length} run on this machine` : "reading this machine…"}
                 </span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {fams.map((fam) => {
-                  const best = bestVariant(fam, budgetGb, ramGb);
+                  const best = bestVariant(fam, budgetGb, ramGb, host);
                   const sharedLeft = fam.shared.filter((f) => !installed.has(f.filename));
                   return (
                     <div key={fam.id} className="ws-card" style={{ padding: "11px 12px" }}>
                       <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
                         <span style={{ fontSize: 12.5, fontWeight: 600 }}>{fam.name}</span>
+                        {/* The family's standing, in words as well as colour —
+                            the filter above sorts by exactly this. */}
+                        <Pill tone={STATE_LABEL[famState(fam)].tone}>
+                          <span aria-hidden style={{ display: "inline-block", width: 6, height: 6,
+                            borderRadius: 3, marginRight: 5, verticalAlign: 1,
+                            background: STATE_LABEL[famState(fam)].tone }} />
+                          {STATE_LABEL[famState(fam)].text}
+                        </Pill>
                         {/* Rendered from the FLAG, not from `tag` — the flag is
                             what sorts this family to the top of the list, so a
                             hand-written pill saying the same thing could
@@ -996,8 +1408,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                           <Pill tone={best ? OK : MUTE}>studio default</Pill>
                         )}
                         {fam.tag && <Pill tone={best ? OK : MUTE}>{fam.tag}</Pill>}
-                        {!best && (
-                          <Pill tone={WARN}>{familyBlocker(fam, budgetGb, ramGb)}</Pill>
+                        {!best && hwKnown && (
+                          <Pill tone={WARN}>{familyBlocker(fam, budgetGb, ramGb, host)}</Pill>
                         )}
                         <div style={{ flex: 1 }} />
                         {/* A LICENCE THAT LETS US MIRROR USUALLY ASKS SOMETHING BACK.
@@ -1010,20 +1422,20 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                           <button
                             type="button" className="mono"
                             onClick={() => { void openExternal(fam.licenseUrl!); }}
-                            style={{ fontSize: 10, color: MUTE, background: "none",
+                            style={{ fontSize: 10.5, color: MUTE, background: "none",
                               border: 0, padding: 0, cursor: "pointer",
                               textDecoration: "underline dotted" }}
                             title="Read the licence these weights are distributed under"
                           >{fam.license}</button>
                         ) : (
-                          <span className="mono" style={{ fontSize: 10, color: MUTE }}>{fam.license}</span>
+                          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{fam.license}</span>
                         )}
                       </div>
                       <p style={{ fontSize: 11.5, color: MUTE, margin: "5px 0 0", lineHeight: 1.5 }}>
                         {fam.blurb}
                       </p>
                       {fam.recipe && (
-                        <span className="mono" style={{ fontSize: 10, color: MUTE, display: "block", marginTop: 3 }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: MUTE, display: "block", marginTop: 3 }}>
                           {fam.recipe}
                         </span>
                       )}
@@ -1088,7 +1500,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                           they are charged once — repeating them on every variant
                           row would imply five copies of a 6.4GB text encoder. */}
                       {fam.shared.length > 0 && (
-                        <div className="mono" style={{ fontSize: 10, color: MUTE, marginTop: 7 }}>
+                        <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 7 }}>
                           {/* Each row's size ALREADY includes these — saying
                               "+6.5 GB shared" next to a 9.7 GB row read as if
                               you paid both. */}
@@ -1112,7 +1524,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         return (
                           <div key={f.filename} style={{ marginTop: 7 }}>
                             <div className="mono" style={{
-                              fontSize: 10, color: ACCENT, display: "flex", gap: 6,
+                              fontSize: 10.5, color: ACCENT, display: "flex", gap: 6,
                               alignItems: "center", marginBottom: 3,
                             }}>
                               <Loader2 size={10} className="ns-spin" />
@@ -1125,11 +1537,31 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                       })}
 
                       <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 8 }}>
-                        {fam.variants.map((v) => {
+                        {(() => {
+                        // A RUNG THAT CANNOT RUN HERE IS COLLAPSED, not deleted.
+                        // Five greyed rows above the one that fits is what made
+                        // this list read as a wall of refusals; the fitting ones
+                        // lead, and the rest are one click away with their
+                        // reasons intact. Anything installed, part-fetched or
+                        // in flight is never hidden — that is the user's own
+                        // state. The "won't run here" filter shows them all.
+                        const visible = (v: ModelVariant) => {
+                          const key = `${fam.id}/${v.id}`;
+                          const files = variantFiles(fam, v);
+                          return filter === "incompatible" || filter === "all"
+                            || showAllOf[fam.id] || !hwKnown
+                            || fits(v, budgetGb, ramGb, host) || variantInstalled(fam, v, installed)
+                            || key in dl || asking === key || !!rowErr[key]
+                            || files.some((f) => (partial[f.filename] ?? 0) > 0);
+                        };
+                        const hidden = fam.variants.filter((v) => !visible(v)).length;
+                        return <>
+                        {fam.variants.filter(visible).map((v) => {
                           const files = variantFiles(fam, v);
                           const key = `${fam.id}/${v.id}`;
                           return (
-                            <VariantRow key={v.id} v={v}
+                            <React.Fragment key={v.id}>
+                            <VariantRow v={v} asking={asking === key}
                               size={variantMb(fam, v)}
                               // Remaining counts EVERY partial, shared ones
                               // included — those bytes really are already
@@ -1147,10 +1579,27 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                               state={variantInstalled(fam, v, installed) ? "installed"
                                 : stateOf(key, files)}
                               pct={pctOf(key, files)} detail={dlNote[key]}
-                              budgetGb={budgetGb} ramGb={ramGb} disabled={!canFetch}
-                              onGet={() => void get(key, files)} />
+                              budgetGb={budgetGb} ramGb={ramGb} host={host} disabled={!canFetch}
+                              onGet={() => ask(key)} onCancel={() => void cancel(key)} />
+                            {underRow(key, files, `${fam.name} ${v.label}`, fam.license, fam.licenseUrl)}
+                            </React.Fragment>
                           );
                         })}
+                        {(hidden > 0 || showAllOf[fam.id]) && hwKnown
+                          && (filter === "fits" || filter === "installed") && (
+                          <button className="ws-link" aria-expanded={!!showAllOf[fam.id]}
+                                  style={{ fontSize: 10.5, color: MUTE, alignSelf: "flex-start",
+                                           padding: "2px 4px" }}
+                                  onClick={() => setShowAllOf((m) => ({ ...m, [fam.id]: !m[fam.id] }))}>
+                            <ChevronDown size={11} style={{
+                              transform: showAllOf[fam.id] ? "rotate(180deg)" : undefined,
+                              verticalAlign: -2 }} />{" "}
+                            {showAllOf[fam.id] ? "Hide the versions that won't run here"
+                              : `${hidden} more ${hidden === 1 ? "version" : "versions"} won't run here`}
+                          </button>
+                        )}
+                        </>;
+                        })()}
                       </div>
 
                       {/* Adapters belong to the model they adapt. Turbo is the
@@ -1174,12 +1623,14 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         if (!shown.length) return null;
                         return (
                           <div style={{ marginTop: 9 }}>
-                            <div className="mono" style={{ fontSize: 9.5, color: MUTE, marginBottom: 5 }}>
+                            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginBottom: 5 }}>
                               ADD-ONS FOR {fam.name.toUpperCase()}
                             </div>
                             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                               {shown.map((a: FamilyAddon) => (
-                                <AddonRow key={a.id} a={a} state={stateOf(a.id, a.files)}
+                                <React.Fragment key={a.id}>
+                                <AddonRow a={a} state={stateOf(a.id, a.files)}
+                                  partialMb={a.files.reduce((n, f) => n + (partial[f.filename] ?? 0), 0)}
                                   pct={pctOf(a.id, a.files)} detail={dlNote[a.id]}
                                   disabled={!canFetch}
                                   // A PACK IS A SECOND WAY AN ADD-ON CAN BE
@@ -1197,7 +1648,9 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                                     ? `needs ${a.needsPack}, which this engine has not got `
                                       + "— reinstall the engine to add it"
                                     : undefined}
-                                  onGet={() => void get(a.id, a.files)} />
+                                  onGet={() => ask(a.id)} onCancel={() => void cancel(a.id)} />
+                                {underRow(a.id, a.files, a.name, fam.license, fam.licenseUrl)}
+                                </React.Fragment>
                               ))}
                             </div>
                           </div>
@@ -1211,7 +1664,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           );
         })}
 
-        <div>
+        {toolsShown.length > 0 && <div>
           <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
             <Zap size={12} style={{ color: MUTE }} />
             <span style={{ fontSize: 13, fontWeight: 600 }}>Post-process</span>
@@ -1220,23 +1673,36 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             </span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {POST_PROCESS.map((t: PostTool) => (
-              <AddonRow key={t.id}
+            {toolsShown.map((t: PostTool) => (
+              <React.Fragment key={t.id}>
+              <AddonRow partialMb={t.files.reduce((n, f) => n + (partial[f.filename] ?? 0), 0)}
                 a={{ id: t.id, name: t.name, blurb: t.blurb, files: t.files,
                      recipe: `~${t.vram_gb}GB to run · ${t.license}` }}
                 state={stateOf(t.id, t.files)} pct={pctOf(t.id, t.files)}
-                detail={dlNote[t.id]} disabled={!canFetch}
-                note={[t.note, t.vram_gb > budgetGb
-                  ? `Needs ~${t.vram_gb}GB — more than this machine has.` : null]
+                // A GPU that cannot run the checkpoint at all refuses the Get,
+                // the same rule a model rung follows (`VariantRow`'s `!ok`);
+                // being short of memory only warns, as it always did here.
+                detail={dlNote[t.id]}
+                disabled={!canFetch || (hwKnown && !!precisionBlocker(t.precision, host))}
+                note={[t.note,
+                  // The GPU KIND first: a SeedVR2 checkpoint is int8, which an
+                  // Apple silicon GPU cannot run at any memory size, so the
+                  // size sentence would be beside the point.
+                  hwKnown && precisionBlocker(t.precision, host)
+                    ? `${precisionBlocker(t.precision, host)}.` : null,
+                  t.vram_gb > budgetGb
+                    ? `Needs ~${t.vram_gb}GB — more than this machine has.` : null]
                   .filter(Boolean).join(" ")}
-                onGet={() => void get(t.id, t.files)} />
+                onGet={() => ask(t.id)} onCancel={() => void cancel(t.id)} />
+              {underRow(t.id, t.files, t.name, t.license)}
+              </React.Fragment>
             ))}
           </div>
           <p style={{ fontSize: 10.5, color: MUTE, margin: "7px 2px 0", lineHeight: 1.5 }}>
             Frame interpolation and the face detailer fetch their own weights on first
             use, so there is nothing to install for them here.
           </p>
-        </div>
+        </div>}
 
         </>}
 
@@ -1258,12 +1724,12 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
               <span className="ws-mlabel">ENGINE LOG</span>
               <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10, color: MUTE }}>
+              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
                 {status?.running ? "a cold start takes a minute or two" : "from your own ComfyUI"}
               </span>
             </div>
             <pre className="mono ns-scroll" style={{
-              fontSize: 10, lineHeight: 1.5, color: INK, margin: 0,
+              fontSize: 10.5, lineHeight: 1.5, color: INK, margin: 0,
               maxHeight: 200, overflow: "auto", whiteSpace: "pre-wrap",
             }}>{log || "…"}</pre>
           </div>

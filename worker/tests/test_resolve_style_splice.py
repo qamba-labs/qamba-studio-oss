@@ -17,6 +17,7 @@ that only work together, and one whose trigger token has to reach the prompt.
 """
 import copy
 import json
+import re
 import os
 
 import pytest

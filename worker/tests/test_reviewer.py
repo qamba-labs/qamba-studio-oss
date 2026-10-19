@@ -281,6 +281,118 @@ def test_split_number_tokens_merge_before_expansion():
     assert not issues
 
 
+
+def test_a_split_percent_sign_merges_before_expansion():
+    # faster-whisper words "22%" as ' 22' + '%' (measured on Undertow b107,
+    # 2026-09-24). Unmerged, the '%' never became "percent": with one misheard
+    # word beside it the line fell to 0.8 and read DIALOGUE_PARTIAL on a take
+    # that said every word.
+    ctr = _contract([{"shot": 1, "speaker": "Sato",
+                      "line": "Veil at twenty-two percent. Surge contact in four minutes.",
+                      "window_ms": [0, 9000], "min_ms": 4000}])
+    raw = [" Veil", " at", " 22", "%", " search", " contact", " in", " four", " minutes"]
+    words = [{"word": w, "start": round(4.9 + i * 0.3, 2), "end": round(5.1 + i * 0.3, 2)}
+             for i, w in enumerate(raw)]
+    matches, issues = C.compare_dialogue(ctr, words)
+    assert matches[0]["coverage"] == 0.9                     # only "surge" was misheard
+    assert not [i for i in issues if i["code"].startswith("DIALOGUE_")]
+    assert [t["w"] for t in C._asr_stream(words)][2:5] == ["twenty", "two", "percent"]
+    # a bare '%' with no number before it is not glued onto a word
+    assert [t["w"] for t in C._asr_stream([{"word": " yes", "start": 0, "end": 0.2},
+                                           {"word": "%", "start": 0.2, "end": 0.3}])] == ["yes", "%"]
+
+
+def _heard(text, t=0.7, step=0.3):
+    out = []
+    for w in text.split():
+        out.append({"word": " " + w, "start": round(t, 2), "end": round(t + step * 0.9, 2)})
+        t += step
+    return out
+
+
+def _one(line, heard, content_ms=5000, **kw):
+    ctr = {"content_ms": content_ms, "dialogue": [{"speaker": "Jonah", "line": line}]}
+    m, issues = C.compare_dialogue(ctr, _heard(heard), **kw)
+    return m[0], [i["code"] for i in issues]
+
+
+def test_a_line_heard_as_words_that_sound_the_same_was_spoken():
+    # Undertow b109 (2026-09-24): "Course it is." heard as "Corset is" at its
+    # planned moment scored 1 of 3 words — DIALOGUE_MISSING and a correction
+    # that could never win (its recording transcribes as "CORE CITIES").
+    m, codes = _one("Course it is.", "Corset is")
+    assert codes == [] and m["coverage"] == 1.0 and m["soundalike"] == "corset"
+    assert m["t0"] == 0.7                       # the rescued word opens the line
+    m, codes = _one("Course it is.", "Corset is", soundalike=False)
+    assert codes == ["DIALOGUE_MISSING"]        # the old answer
+    # the eval's clean "Jonah Okafor…" take, one name misheard mid-line
+    m, codes = _one("Jonah Okafor, and the engineer who shut my lane.",
+                    "Jonah Orkafor and the engineer who shut my lane", content_ms=9000)
+    assert codes == [] and m["coverage"] == 1.0 and m["soundalike"] == "orkafor"
+
+
+def test_a_soundalike_never_rescues_what_was_not_said():
+    # a clipped head: nothing was heard where "surge" belongs
+    assert _one("Surge contact in four minutes.", "contact in four minutes")[1] == ["DIALOGUE_PARTIAL"]
+    # a skipped word, and a different word in its place
+    assert _one("I need your brother now.", "I need brother now")[1] == ["DIALOGUE_PARTIAL"]
+    assert _one("I need your brother now.", "I need the brother now")[1] == ["DIALOGUE_PARTIAL"]
+    # a tail that ran past the cut is never rescued, however it sounds
+    assert _one("We have four minutes before the wall goes.",
+                "We have four minutes before the wall", content_ms=3000)[1] == ["DIALOGUE_CUTOFF"]
+    assert _one("Hold the gate.", "Hold the gay", content_ms=1600)[1] == ["DIALOGUE_CUTOFF"]
+    # babble before the line's one heard word does not cover it
+    assert "DIALOGUE_MISSING" in _one("Course it is.", "the rain keeps falling on the wall is")[1]
+    # an earlier line's words are not borrowed for the next line's head
+    ctr = {"content_ms": 6000, "dialogue": [{"speaker": "Sato", "line": "Four minutes."},
+                                            {"speaker": "Jonah", "line": "Course it is."}]}
+    m, _ = C.compare_dialogue(ctr, _heard("four minutes is"))
+    assert m[1]["coverage"] < 0.5 and "soundalike" not in m[1]
+
+
+def test_the_echo_check_matches_a_previous_line_on_its_own_words_only():
+    ctr = {"content_ms": 6000, "dialogue": [{"speaker": "Mira", "line": "Get to the skiff."}]}
+    prev = [{"speaker": "Jonah", "line": "Course it is, every single time."}]
+    words = _heard("Corset is every single time get to the skiff")
+    assert C.echo_issues(ctr, prev, words) == []
+    # ...where the rescue would have called it a full re-performance
+    fake = {"content_ms": 6000, "dialogue": [{"speaker": "Jonah", "line": prev[0]["line"]}]}
+    assert C.compare_dialogue(fake, words)[0][0]["coverage"] == 1.0
+
+
+def _repeat(lines, heard, content_ms=9000, **kw):
+    ctr = {"content_ms": content_ms, "dialogue": [{"speaker": sp, "line": ln} for sp, ln in lines]}
+    words = _heard(heard, t=0.3)
+    m, _ = C.compare_dialogue(ctr, words)
+    return C.repeat_issues(ctr, words, m, **kw)
+
+
+def test_a_line_spoken_twice_in_its_own_take_is_a_repeat():
+    # Undertow b108 (2026-09-24): "We're almost at Seven." at 0.3 s and again at 3.6 s —
+    # 4 stray words, under EXTRA_SPEECH's floor, and not the previous block's line
+    iss = _repeat([("Mira", "We're almost at Seven."),
+                   ("Sato", "Seven's lift is dead. You'll have to climb.")],
+                  "We're almost at Seven. We're almost at seven Seven's lift is dead. You'll have to climb.")
+    assert [(i["code"], i["severity"]) for i in iss] == [("DIALOGUE_REPEAT", "medium")]
+    assert "We're almost at Seven." in iss[0]["detail"] and iss[0]["evidence_ms"][0] > 1000
+    assert "DIALOGUE_REPEAT" in C.CATEGORY and "DIALOGUE_REPEAT" not in C.HARD_CODES
+
+
+def test_a_repeat_needs_the_whole_line_again_not_a_shared_word():
+    # a clean take
+    assert _repeat([("Mira", "We're almost at Seven.")], "We're almost at Seven.") == []
+    # one word doubled ("Copy, copy") is not the line again
+    assert _repeat([("Jonah", "Copy. I'm finding him.")], "Copy, copy, I'm finding him.") == []
+    # two lines sharing words are each heard once
+    assert _repeat([("Jonah", "We're taking the Drowned Line."),
+                    ("Mira", "The Drowned Line caved in two storms ago.")],
+                   "We're taking the drowned line the drowned line caved in two storms ago") == []
+    # a two-word line is too short to call
+    assert _repeat([("Pim", "Hold on.")], "Hold on. Hold on.") == []
+    # the spine's locked path carries neighbours' lines on purpose
+    assert _repeat([("Mira", "We're almost at Seven.")],
+                   "We're almost at Seven. We're almost at Seven.", spine_frac={}) == []
+
 def test_contractions_and_tens_pairs_normalize():
     # "I'm buying" vs ASR "I am buying"; "sixty-forty" vs ASR "4060" —
     # both measured live as false DIALOGUE_MISSING.
@@ -342,3 +454,124 @@ def test_one_unheard_word_does_not_poison_later_lines():
     assert m[1]["coverage"] == 1.0
     assert m[2]["coverage"] == 1.0
     assert not any(i["code"] == "DIALOGUE_MISSING" for i in issues)
+
+
+# ---- labelled eval findings (scripts/review_eval.py, Undertow 2026-09-23) ----
+def test_an_echo_is_found_in_the_speech_no_own_line_accounts_for():
+    # b15: the take opened on b14's closing line, heard "Pym" for "Pim" (2 of
+    # 3 words), while its OWN line ends on the same two words as a callback
+    ctr = {"content_ms": 9000,
+           "dialogue": [{"speaker": "Jonah",
+                         "line": "Mira Okafor. Seven years, and it's 'where's Jonah'"}]}
+    prev = [{"speaker": "Mira", "line": "Pim. Where's Jonah?"}]
+    echoed = _stream("Pym where's Jonah?", t0=0.6) + _stream(
+        "Mira Okafor. Seven years, and it's where's Jonah?", t0=3.2)
+    matches, _ = C.compare_dialogue(ctr, echoed)
+    issues = C.echo_issues(ctr, prev, echoed, own_matches=matches)
+    assert [i["code"] for i in issues] == ["DIALOGUE_ECHO"]
+    assert issues[0]["evidence_ms"][0] < 1500               # the head, not the callback
+    clean = _stream("Mira Okafor. Seven years, and it's where's Jonah?", t0=3.2)
+    matches, _ = C.compare_dialogue(ctr, clean)
+    assert C.echo_issues(ctr, prev, clean, own_matches=matches) == []
+    # the whole-stream rule alone (the old call) misses it
+    assert C.echo_issues(ctr, prev, echoed) == []
+
+
+def test_one_stray_shared_word_in_the_residual_is_not_an_echo():
+    ctr = {"content_ms": 8000, "dialogue": [{"speaker": "A", "line": "Hold the wall now."}]}
+    prev = [{"speaker": "B", "line": "Where is Jonah tonight?"}]
+    words = _stream("Hold the wall now.", t0=0.5) + _stream("tonight", t0=5.0)
+    matches, _ = C.compare_dialogue(ctr, words)
+    assert C.echo_issues(ctr, prev, words, own_matches=matches) == []
+
+
+def test_a_line_that_ran_out_of_the_take_is_a_cutoff_not_missing():
+    ctr = {"content_ms": 8600,
+           "dialogue": [{"speaker": "Pim", "line": "Lower moorings. Same rotten barge."}]}
+    words = _stream("Lower moorings", t0=7.3)      # two words, into the cut
+    _m, issues = C.compare_dialogue(ctr, words)
+    assert [i["code"] for i in issues] == ["DIALOGUE_CUTOFF"]
+    assert issues[0]["severity"] == "high" and issues[0]["evidence_ms"][1] == 8600
+    assert "ran past the cut" in issues[0]["detail"]
+
+
+def test_a_line_mostly_unheard_far_from_the_cut_is_still_missing():
+    ctr = {"content_ms": 12000,
+           "dialogue": [{"speaker": "Pim", "line": "Lower moorings. Same rotten barge."}]}
+    _m, issues = C.compare_dialogue(ctr, _stream("Lower moorings", t0=2.0))
+    assert [i["code"] for i in issues] == ["DIALOGUE_MISSING"]
+    # one common word matched near the end is not a line running out
+    _m, issues = C.compare_dialogue(ctr, _stream("same", t0=11.5))
+    assert [i["code"] for i in issues] == ["DIALOGUE_MISSING"]
+
+
+def test_quoted_speech_in_a_line_matches_what_was_spoken():
+    # b15: "…and it's 'where's Jonah'" spoken word for word scored 0.78
+    ctr = {"content_ms": 9000,
+           "dialogue": [{"speaker": "Jonah",
+                         "line": "Mira Okafor. Seven years, and it's 'where's Jonah'"}]}
+    m, issues = C.compare_dialogue(ctr, _stream("Mira Okafor. Seven years, and it's where's Jonah?"))
+    assert m[0]["coverage"] == 1.0 and issues == []
+    assert C._norm("‘Hold’ it’s") == ["hold", "it", "is"]
+    assert C._norm("rock 'n' roll, goin' home") == ["rock", "n", "roll", "goin", "home"]
+
+
+def test_a_truncated_line_whose_tail_the_asr_dropped_is_still_a_cutoff():
+    # b15 late: "Mira Okafor" heard, then faster-whisper stopped ~1.35 s before
+    # the end — the other eight words could not have fit in that time
+    ctr = {"content_ms": 8997,
+           "dialogue": [{"speaker": "Pim",
+                         "line": "Mira Okafor. Seven years, and it's 'where's Jonah'."}]}
+    words = [{"word": " Mira", "start": 6.13, "end": 6.83},
+             {"word": " Okafor", "start": 6.83, "end": 7.65}]
+    _m, issues = C.compare_dialogue(ctr, words)
+    assert [i["code"] for i in issues] == ["DIALOGUE_CUTOFF"]
+
+
+def test_a_line_whose_last_word_was_heard_did_not_run_out():
+    ctr = {"content_ms": 9000,
+           "dialogue": [{"speaker": "Pim", "line": "Same rotten barge down by the lower moorings."}]}
+    # first and last words heard near the end, the middle lost: not a cutoff
+    words = [{"word": " Same", "start": 7.9, "end": 8.1},
+             {"word": " moorings", "start": 8.2, "end": 8.6}]
+    _m, issues = C.compare_dialogue(ctr, words)
+    assert [i["code"] for i in issues] == ["DIALOGUE_MISSING"]
+
+
+def test_a_name_misheard_mid_line_near_the_cut_is_partial_not_a_cutoff():
+    # The reviewer's labelled eval (24 bases, 2026-09-24): a CLEAN take heard as "Jonah
+    # Orkafor, and the engineer who shut my line." ends near the cut and missed one word —
+    # "Okafor", mid-line. It scored DIALOGUE_CUTOFF (high), whose correction cannot win.
+    ctr = {"content_ms": 8997,
+           "dialogue": [{"speaker": "Bram Tollan",
+                         "line": "Jonah Okafor. And the engineer who shut my line.",
+                         "window_ms": [0, 8997]}]}
+    words = _stream("Jonah Orkafor, and the engineer who shut my line.", t0=5.5)
+    assert ctr["content_ms"] / 1000 - words[-1]["end"] < 1.0      # it DOES end near the cut
+    m, issues = C.compare_dialogue(ctr, words, soundalike=False)
+    assert 0.8 <= m[0]["coverage"] < 0.9
+    assert [(i["code"], i["severity"]) for i in issues] == [("DIALOGUE_PARTIAL", "medium")]
+    assert '"okafor" unheard in the line' in issues[0]["detail"]
+    # ...and "Orkafor" carries the name's letters, so the take is clean (it is: the eval's label)
+    m, issues = C.compare_dialogue(ctr, words)
+    assert issues == [] and m[0]["coverage"] == 1.0 and m[0]["soundalike"] == "orkafor"
+    # the same line with its LAST word unheard at the cut is still a cutoff
+    _m, issues = C.compare_dialogue(ctr, _stream("Jonah Okafor, and the engineer who shut my",
+                                                 t0=6.5))
+    assert [i["code"] for i in issues] == ["DIALOGUE_CUTOFF"]
+
+
+def test_a_misheard_name_does_not_hide_a_tight_tail():
+    # the eval's b041_tight: "Jonah Orcafor and the engineer who shut my line" ending 0.12 s
+    # before the cut — PARTIAL for the name, and the tail is still reported
+    ctr = {"content_ms": 9000,
+           "dialogue": [{"speaker": "Bram Tollan",
+                         "line": "Jonah Okafor. And the engineer who shut my line.",
+                         "window_ms": [0, 9000]}]}
+    words = _stream("Jonah Orcafor and the engineer who shut my line", t0=5.73)
+    assert 0.1 <= 9.0 - words[-1]["end"] < 0.25
+    _m, issues = C.compare_dialogue(ctr, words, soundalike=False)
+    assert [i["code"] for i in issues] == ["DIALOGUE_PARTIAL", "DIALOGUE_TIGHT_TAIL"]
+    # the name is rescued as a sound-alike; the tail is reported either way
+    _m, issues = C.compare_dialogue(ctr, words)
+    assert [i["code"] for i in issues] == ["DIALOGUE_TIGHT_TAIL"]

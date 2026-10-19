@@ -67,6 +67,14 @@ const SUBSTITUTE = {
   "qwen3vl_32b_minimax_h3_int8_convrot.safetensors":
     "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
 
+  // Qwen Image 2.1 (COSTU-44): the pod pairs its bf16 checkpoint with the
+  // 17.5GB bf16 encoder; the engine window offers the int8 build (9.4GB).
+  // Measured on the pod, one prompt and seed: Q4_K_M with the int8 encoder
+  // peaked at 13.0GiB against 20.0GiB with bf16, and its picture sat CLOSER to
+  // the bf16 render than the bf16-encoder Q4 did. A text encoder runs on the
+  // CPU on a Mac, where int8 works.
+  "qwen3vl_8b_bf16.safetensors": "qwen3vl_8b_int8_convrot.safetensors",
+
   // THE SAME FILE UNDER TWO NAMES, not a swap. the engine window's model list's
   // `h3_lightx2v` downloads Kijai's `..._fl2v_lightx2v_turbo_4step_v0.1_comfy`
   // and saves it as `..._lightx2v_turbo_4step_v01`; the catalog keeps the
@@ -142,7 +150,11 @@ const STRIP_KEYS = {
  * land in the same commit.
  */
 const TURBO_KEYS = new Set(["turbo_lora", "turbo_apply", "turbo_steps"]);
-const keepAnyway = (m, k) => TURBO_KEYS.has(k) && m.turbo_apply === "plain";
+// The distill shapes resolve() applies with a CORE node: `plain` is
+// LoraLoaderModelOnly, `lora_bypass` is LoraLoaderBypassModelOnly. Neither
+// needs a pack; only the default (larryvrh's bypass + sampler) does.
+const CORE_TURBO = new Set(["plain", "lora_bypass"]);
+const keepAnyway = (m, k) => TURBO_KEYS.has(k) && CORE_TURBO.has(m.turbo_apply);
 
 /**
  * The custom node packs `install_engine` puts on a desktop, by DIRECTORY —
@@ -185,7 +197,7 @@ const PDD_PACK = "ComfyUI-MiniMax-H3-PDD-Acc";
  * `LoraLoaderModelOnly`, so it needs no pack; everything else here does.
  */
 function needsAPack(m) {
-  if (m.turbo_lora && m.turbo_apply !== "plain") {
+  if (m.turbo_lora && !CORE_TURBO.has(m.turbo_apply)) {
     return "its step distillation is applied through larryvrh's node pack, "
       + "which the desktop installer does not add";
   }
@@ -407,14 +419,35 @@ function rename(m, have) {
  * not declare combat" and the block renders without it, which is the correct
  * degradation and is visible in `master_pass`'s adapter log line.
  */
+/**
+ * Every file one `style_loras` value names, in any of its shapes: a filename,
+ * a list of filenames or `{file, strength}` parts, or a value KEYED BY
+ * CHECKPOINT TRUNK (`{fl2va: …, ref2va: …}` — an adapter converted once per
+ * trunk for H3's AdaLN layout, `scripts/convert_h3_adaln_lora.py`). Mirrors
+ * `resolve.lora_entry_files`; an adapter is kept only when EVERY file it can
+ * load is downloadable, so a shape this cannot read names no file and is
+ * dropped rather than kept on the strength of `[].every()`.
+ */
+export function loraEntryFiles(val) {
+  if (typeof val === "string") return [val];
+  if (Array.isArray(val)) return val.flatMap(loraEntryFiles);
+  if (val && typeof val === "object") {
+    if (typeof val.file === "string") return [val.file];
+    const keys = Object.keys(val);
+    if (keys.length && keys.every((k) => k === "fl2va" || k === "ref2va")) {
+      return keys.flatMap((k) => loraEntryFiles(val[k]));
+    }
+  }
+  return [];
+}
+
 function pruneLoras(m, have, dropped) {
   const table = m.style_loras;
   if (!table) return m;
   const kept = {};
   for (const [key, val] of Object.entries(table)) {
-    const files = (Array.isArray(val) ? val : [val])
-      .map((v) => (typeof v === "string" ? v : v.file));
-    if (files.every((f) => have.has(f))) kept[key] = val;
+    const files = loraEntryFiles(val);
+    if (files.length && files.every((f) => have.has(f))) kept[key] = val;
     else dropped.push(key);
   }
   if (Object.keys(kept).length) {
@@ -497,6 +530,9 @@ function fileOwners() {
  *    checkpoint loader (only Unet/CLIP/DualCLIP/TripleCLIP/QuadrupleCLIP), so
  *    there is no node to branch to. Both its rungs are safetensors anyway, so
  *    it ladders on extension alone.
+ *  · `qwen21` (Qwen Image 2.1, COSTU-44) goes through `_unet_loader` like
+ *    the others — its GGUFs are measured rendering through `UnetLoaderGGUF`
+ *    on the pod, given leejet's fork of the pack.
  *  · `krea2` branches nowhere yet and does not need to — the generator drops
  *    every Krea 2 entry for an encoder the engine window cannot fetch, so no
  *    rung table is emitted for it to cross.
@@ -510,7 +546,7 @@ function fileOwners() {
  * `graphs.py` and fails if a family named here stops branching, or if one
  * that does branch is missing.
  */
-const GGUF_SAFE = new Set(["flux2", "qwen", "anima"]);
+const GGUF_SAFE = new Set(["flux2", "qwen", "anima", "qwen21"]);
 
 const ext = (f) => f.slice(f.lastIndexOf(".")).toLowerCase();
 
@@ -570,6 +606,59 @@ function rungsFor(entry, owners, warn) {
   return out.length ? { declared: v.id, alts: out } : null;
 }
 
+/* ── precision ──────────────────────────────────────────────────────────── */
+
+/** The shelves a MAIN checkpoint sits on. A text encoder or a VAE is excluded
+ *  on purpose: ComfyUI moves a text encoder whose dtypes MPS cannot cast onto
+ *  the CPU, where fp8 and int8 both run — so an fp8 umt5 beside a GGUF video
+ *  model is not a reason to refuse it. */
+const MAIN_DIRS = new Set(["checkpoints", "diffusion_models", "unet"]);
+
+/**
+ * The PRECISION of every main weight file the emitted map names — the
+ * declared ones and every rung's.
+ *
+ * WHY THE MAP CARRIES IT. On Apple silicon an fp8 or int8 checkpoint does not
+ * run at all in this engine (`engineCatalog.MPS_CANNOT_RUN` says why, and how
+ * it was measured), and the two readers of this file — `resolve.apply_rungs`,
+ * which picks what a render loads, and `planner.rs::desktop_render_models`,
+ * which tells the pickers what is ready — both need to know it. Neither can
+ * read `engineCatalog`, so the fact travels here, keyed by FILE rather than by
+ * entry: a rung swap changes which file an entry names, `from_model` borrows
+ * another entry's files, and a per-file answer is right after both without
+ * either reader having to re-derive which variant it is looking at.
+ *
+ * NEUTRAL, deliberately. It records what each file IS; the rule about which
+ * precisions a GPU can run lives with the readers, twinned there.
+ *
+ * A FILE WITH TWO PRECISIONS is a catalogue error — the same object cannot be
+ * both — and it throws, because guessing either answer would refuse a runnable
+ * rung or offer an unrunnable one.
+ */
+export function precisionTable(out) {
+  const named = new Set();
+  for (const section of Object.values(out)) {
+    if (!section || typeof section !== "object") continue;
+    for (const e of Object.values(section)) for (const f of requiredFiles(e)) named.add(f);
+  }
+  const table = {};
+  for (const fam of FAMILIES) {
+    for (const v of fam.variants) {
+      for (const f of rungFiles(v)) {
+        if (!MAIN_DIRS.has(f.dir) || !named.has(f.filename)) continue;
+        if (table[f.filename] && table[f.filename] !== v.precision) {
+          throw new Error(`${f.filename} is listed as both ${table[f.filename]} `
+            + `and ${v.precision} (${fam.id}/${v.id})`);
+        }
+        table[f.filename] = v.precision;
+      }
+    }
+  }
+  // Code-unit order, not `localeCompare`: the map is checked byte for byte
+  // (`--check`) on machines whose collation need not agree with this one's.
+  return Object.fromEntries(Object.entries(table).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 /* ── build ──────────────────────────────────────────────────────────────── */
 
 export function buildDesktopMap() {
@@ -588,6 +677,15 @@ export function buildDesktopMap() {
       // The pack test reads the ENTRY as written — its distillation keys are
       // among the ones stripped below, and stripping first would let a turbo
       // row through as plain H3 wearing a faster name.
+      // `pod_only` is the entry saying so itself, with the reason. Qwen Image
+      // 2.1's GGUF measurement rungs are the case: each is a separate pod key
+      // so a job can name one, while the desktop reaches the same files as
+      // RUNGS of the one `qwen-image-2.1` entry — keeping both would list one
+      // model several times over in every desktop picker.
+      if (entry && typeof entry === "object" && typeof entry.pod_only === "string") {
+        report.dropped.push({ section, key, why: entry.pod_only });
+        continue;
+      }
       const packWhy = needsAPack(entry);
       if (packWhy) {
         report.dropped.push({ section, key, why: packWhy });
@@ -693,6 +791,7 @@ export function buildDesktopMap() {
       _dropped: report.dropped,
       _adapters_dropped: report.loras,
       _stripped_keys: STRIP_KEYS,
+      _precision: precisionTable(out),
       desktop: out,
     },
     report,

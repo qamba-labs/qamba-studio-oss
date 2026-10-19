@@ -3,7 +3,7 @@
 // components so neither imports the other (they used to, and a shared const
 // is not worth a circular import).
 export const ST: Record<string, string> = {
-  planned: "#5b6478", queued: "#8b93a7", generating: "#e8c268",
+  planned: "#7d869a", queued: "#8b93a7", generating: "#e8c268",
   generated: "#6fd08c", failed: "#e46e6e", stale: "#c98fe8",
 };
 
@@ -11,6 +11,7 @@ export const KIND: Record<string, string> = {
   master_pass: "Master pass", audio_slice: "Audio slice", image_gen: "Image",
   clip_gen: "Clip", music_gen: "Music", sfx_gen: "Sound effect",
   llm_task: "Director task", launch_render: "Launch render", tl_render: "Timeline render",
+  animatic_render: "Animatic",
   clip_render: "Clip render", patch_flf: "Patch (FLF)", patch_splice: "Patch splice",
   transition_gen: "Transition", video_edit: "AI edit", asset_ingest: "Media ingest",
   block_from_clip: "Save as new block",

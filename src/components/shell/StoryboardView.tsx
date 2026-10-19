@@ -8,9 +8,14 @@
 // Lifted out of Workspace.tsx (same shape as CostsView) once it outgrew an
 // inline view function.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { groupBeatsByBlock, stageCounts, type StageCounts } from "../../lib/storyboardStages";
+import QuoteSlot from "../ui/QuoteSlot";
+import { planeIsLocal } from "../../lib/planeRouter";
+import "../../styles/redesign.css";
+import { createPortal } from "react-dom";
 import {
-  AlertTriangle, Camera, ChevronDown, Clapperboard, Film, GripVertical,
-  Loader2, MoreHorizontal, RefreshCw, Sparkles, Trash2, Volume2, Wand2, X,
+  AlertTriangle, AudioLines, Camera, ChevronDown, CircleCheck, Clapperboard, Film, GripVertical,
+  Image as ImageIcon, Loader2, MoreHorizontal, RefreshCw, Sparkles, Trash2, Volume2, Wand2, X,
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import Lightbox, { stepIndex } from "../ui/Lightbox";
@@ -26,7 +31,8 @@ import {
   loadBible, loadBibleAssets, loadStoryboardFull, markSceneBlocksStale,
   reorderScenes, saveBeat, saveScene, storyboardsForEpisode,
 } from "../../lib/db/director";
-import { blocksWithLiveRender, enqueueJob, queueBlockRender } from "../../lib/db/jobs";
+import { blocksWithLiveRender, enqueueJob, queueAnimaticRender, queueBlockRender }
+  from "../../lib/db/jobs";
 import { beatImageId, panelDefaults, queueScenePanels, queueSceneStill } from "../../lib/panels";
 import { catalogIdOf, modelKeyOf, resolveDefaults, type ProjectSettings } from "../../lib/projectSettings";
 import { modelNameByKey, sceneModelState, type ModelBlock } from "../../lib/blockModel";
@@ -36,6 +42,7 @@ import { assetUrl, loadGenerationSource } from "../../lib/db/assets";
 import { supabase } from "../../lib/supabase";
 import { asArray, asStringList } from "../../lib/jsonb";
 import type { Asset, Beat, Episode, GenerationBlock, Scene } from "../../lib/db/types";
+import CueSheetModal from "../modals/CueSheetModal";
 
 /** H3 renders 15s at most (invariant #5) — the bracket draws it as a bar. */
 const CAP_MS = 15000;
@@ -211,6 +218,28 @@ export default function StoryboardView({ episode, projectId }: {
   // cleared by the next press, so a receipt never outlives its own action.
   const [launching, setLaunching] = useState(false);
   const [launchErr, setLaunchErr] = useState<string | null>(null);
+  // Re-launching REPLACES the block plan and every take hanging off it, so it
+  // asks first whenever there is a plan to lose (a first launch does not).
+  const [armLaunch, setArmLaunch] = useState(false);
+  // Scenes picked for a staged action — draw their panels, or retake their
+  // video — without touching the rest of the episode (COSTU-55's selective
+  // generation). Ids, so a re-order or a refetch keeps the selection.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [armBatchRetake, setArmBatchRetake] = useState(false);
+  // Drawing panels for a SELECTION is one image job per shot across every
+  // scene picked — so it asks first and says how many, like the retake beside
+  // it. (One scene's own "Draw panels" stays a single press.)
+  const [armBatchPanels, setArmBatchPanels] = useState(false);
+  // An emptied selection takes its bar away; an arm left set would greet the
+  // next selection with the question already asked.
+  useEffect(() => {
+    if (picked.size) return;
+    setArmBatchRetake(false);
+    setArmBatchPanels(false);
+  }, [picked]);
+  const [batchBusy, setBatchBusy] = useState<null | "panels" | "retake">(null);
+  const [animating, setAnimating] = useState(false);
+  const [cueSheet, setCueSheet] = useState(false);
   const [stillsInFlight, setStillsInFlight] = useState(false);
   const [queuingSceneId, setQueuingSceneId] = useState<string | null>(null);
   const [scoreInFlight, setScoreInFlight] = useState(false);
@@ -225,7 +254,7 @@ export default function StoryboardView({ episode, projectId }: {
     useState<{ asset: Asset; prompt: string; refs: Asset[]; label: string | null; beatId: string } | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
 
-  const { data, loading, reload } = useLiveQuery(
+  const { data, loading, error, reload } = useLiveQuery(
     async () => {
       // The whole list, always — not just when nothing is selected. It is one
       // small query and it is what the version picker renders; fetching it only
@@ -371,6 +400,20 @@ export default function StoryboardView({ episode, projectId }: {
         </div>
       );
     }
+    // Nor is a FAILED load an empty storyboard. Read as one, the page told
+    // you to run the one-shot wizard — a paid re-plan — over a plan that was
+    // still there and simply had not loaded.
+    if (error) {
+      return (
+        <div className="ws-empty" role="alert"
+             style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+          <span>Couldn't load the storyboard — {String(error.message).slice(0, 140)}</span>
+          <button type="button" className="ws-ghost" onClick={reload}>
+            <RefreshCw size={12} aria-hidden="true" /> Try again
+          </button>
+        </div>
+      );
+    }
     return <div className="ws-empty">No storyboard yet — run the one-shot wizard or ask the director.</div>;
   }
 
@@ -468,7 +511,7 @@ export default function StoryboardView({ episode, projectId }: {
    *  deliberately does not send this flag, so its own regenerate still renders
    *  exactly what it shows.
    */
-  const retakeBlocks = async (scene: Scene) => {
+  const retakeBlocks = async (scene: Scene, opts: { quiet?: boolean } = {}): Promise<string> => {
     setArmed(null);
     // WHICH BLOCKS ARE ACTUALLY BUSY — asked of the JOBS table, not of the
     // block's status. `queued`/`generating` is a status the worker writes on
@@ -510,7 +553,7 @@ export default function StoryboardView({ episode, projectId }: {
         },
       });
     }
-    setNote(
+    const msg =
       (mine.length
         ? `Queued ${mine.length} retake${mine.length === 1 ? "" : "s"} for `
           + `${scene.slug ?? "the scene"} — references restaged, so redrawn `
@@ -521,8 +564,10 @@ export default function StoryboardView({ episode, projectId }: {
       + (busy.length
         ? ` ${busy.map((b) => blockRef(b.idx)).join(", ")} `
           + `${busy.length === 1 ? "is" : "are"} already rendering — left alone.`
-        : ""));
+        : "");
+    if (!opts.quiet) setNote(msg);
     reload();
+    return msg;
   };
 
   /** Approve the storyboard and hand it to the pod.
@@ -578,6 +623,29 @@ export default function StoryboardView({ episode, projectId }: {
     }
   };
 
+  /** The whole storyboard as a timed, voiced, captioned preview — panels (or
+   *  the location plate, or a card), the dialogue spine, ffmpeg. No GPU, so it
+   *  is how a long episode gets WATCHED before the render is launched. Leaves a
+   *  receipt for the same reason `launchRender` does: the press is one write
+   *  and then minutes of work somewhere else. */
+  const renderAnimatic = async () => {
+    setNote(null);
+    setLaunchErr(null);
+    setAnimating(true);
+    try {
+      const job = await queueAnimaticRender({
+        storyboardId: storyboard.id, projectId, episodeId: episode.id,
+      });
+      setNote(`Animatic queued — ${job.lane === "local" ? "on this machine" : "on the studio cloud"}, `
+        + `no GPU. It lands in the library tagged "animatic", with SRT and WebVTT `
+        + "captions beside it; a shot with no panel shows the location plate or its own words.");
+    } catch (e) {
+      setLaunchErr((e as { message?: string })?.message || String(e));
+    } finally {
+      setAnimating(false);
+    }
+  };
+
   /** What follows a delete on THIS screen. The delete itself, and every
    *  consequence of it, belongs to DeleteSceneDialog — see db/director.ts
    *  `deleteScene` for the three writes and why only the first one throws.
@@ -628,7 +696,7 @@ export default function StoryboardView({ episode, projectId }: {
 
   return (
     <>
-      <div className="ws-viewhead">
+      <div className="ws-viewhead sb-viewhead">
         <span className="ws-h2">Storyboard</span>
         {/* Re-planning inserts a board rather than replacing one, and every read
             takes the newest — so before this the previous plan kept its scenes,
@@ -663,14 +731,14 @@ export default function StoryboardView({ episode, projectId }: {
                   <button key={b.id} className="ws-menu-row"
                           onClick={() => { setSbId(b.id); setOpen(new Set()); close(); }}>
                     <span className="mono" style={{ width: 26, flexShrink: 0,
-                                                    color: b.id === storyboard.id ? "#c97aff" : "#5e6678" }}>
+                                                    color: b.id === storyboard.id ? "#c97aff" : "#7d869a" }}>
                       v{b.version}
                     </span>
                     <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {String((b.brief as { title?: string })?.title ?? "").trim() || b.status}
                     </span>
-                    <span className="mono" style={{ fontSize: 10, color: "#5e6678", flexShrink: 0 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flexShrink: 0 }}>
                       {new Date(b.created_at).toLocaleDateString()}
                     </span>
                   </button>
@@ -679,25 +747,136 @@ export default function StoryboardView({ episode, projectId }: {
             )}
           </Dropdown>
         )}
+        {/* The word follows the colour: blocks on the GPU make it "rendering"
+            whatever the board row says, or an amber, pulsing "draft" reads as
+            a warning about the draft. */}
         <StatusChip tone={running ? "#ffb454" : storyboard.status === "complete" ? "#6fd08c" : "#8b93a7"}
-                    label={storyboard.status} pulse={running} />
-        <span className="mono" style={{ fontSize: 10.5, letterSpacing: "0.1em", color: "#5e6678" }}>
-          {scenes.length} SCENES · {blocks.length} BLOCKS · {fmtClock(total)}
+                    label={running ? "rendering" : storyboard.status} pulse={running} />
+        <span className="mono sb-headmeta">
+          {scenes.length} scenes · {blocks.length} blocks · {fmtClock(total)}
         </span>
         <span style={{ flex: 1 }} />
+        {/* Secondary tools grouped; the one primary action is the render. */}
+        <span className="sb-tools" role="group" aria-label="Storyboard tools">
         <button className="ws-ghost" onClick={() => setOpen(new Set(openSet.size ? [] : sceneIds))}>
           {openSet.size ? "Collapse all" : "Expand all"}
         </button>
+        <button className="ws-ghost" onClick={() => setCueSheet(true)}
+                title="The episode's music, ambience, effects and silences — edit, render and place them on the cut.">
+          <AudioLines size={13} />
+          Cue sheet
+        </button>
+        {cueSheet && createPortal(
+          <CueSheetModal storyboardId={storyboard.id} episodeId={episode.id}
+                         projectId={projectId} onClose={() => setCueSheet(false)} />,
+          document.body)}
+        <button className="ws-ghost" onClick={renderAnimatic} disabled={animating}
+                title="Watch the whole storyboard before rendering it: every shot's panel, timed to the plan, with the recorded dialogue and captions. CPU only — no GPU time.">
+          {animating ? <Loader2 size={13} className="ns-spin" /> : <Film size={13} />}
+          {animating ? "Queuing…" : "Render animatic"}
+        </button>
+        </span>
         {/* Disabled while the two writes are in flight, because a second press
             queues a second `launch_render` — and each one replaces the whole
             block plan, taking its takes with it. */}
-        <button className="ws-render" onClick={launchRender} disabled={launching}>
-          {launching
-            ? <Loader2 size={14} className="ns-spin" />
-            : <Clapperboard size={14} />}
-          {launching ? "Launching…" : blocks.length ? "Re-launch render" : "Launch render"}
-        </button>
+        {armLaunch && blocks.length > 0 ? (
+          <span className="ws-confirm sb-launchconfirm" role="group" aria-label="Confirm re-launch">
+            <span>Replace {blocks.length} block{blocks.length === 1 ? "" : "s"} and their takes?</span>
+            <button className="yes" autoFocus
+                    onClick={() => { setArmLaunch(false); void launchRender(); }}>Re-launch</button>
+            <button onClick={() => setArmLaunch(false)}>Cancel</button>
+          </span>
+        ) : (
+          <button className="ws-render" disabled={launching}
+                  title={blocks.length
+                    ? "Re-plan and render the whole episode. Replaces the current blocks and their takes; blocks you made on the timeline are kept."
+                    : "Plan the blocks and render the whole episode on the studio cloud."}
+                  onClick={() => (blocks.length ? setArmLaunch(true) : void launchRender())}>
+            {launching
+              ? <Loader2 size={14} className="ns-spin" />
+              : <Clapperboard size={14} />}
+            {launching ? "Launching…" : blocks.length ? "Re-launch render" : "Launch render"}
+          </button>
+        )}
       </div>
+
+      {/* Scenes picked for a staged action. Present only while something is
+          picked, so the page carries no idle chrome for it. */}
+      {picked.size > 0 && (() => {
+        const sel = scenes.filter((x) => picked.has(x.id));
+        const selBlocks = sel.flatMap((x) => blocksFor(x.id));
+        // What "Draw panels" would queue: one per shot, breath holds excepted
+        // (the same rule lib/panels applies when it queues them).
+        const selPanels = sel.reduce((n, x) =>
+          n + ((beats.get(x.id) ?? []) as Beat[]).filter((b) => !b.meta?.breath).length, 0);
+        return (
+          <div className="sb-selbar" role="region" aria-label="Selected scenes">
+            <span className="sb-selcount"><b>{sel.length}</b> scene{sel.length === 1 ? "" : "s"} selected</span>
+            <span className="sb-selmeta mono">
+              {fmtClock(sel.reduce((n, x) => n + x.duration_ms, 0))} · {selBlocks.length} block{selBlocks.length === 1 ? "" : "s"}
+            </span>
+            <span style={{ flex: 1 }} />
+            {armBatchPanels ? (
+              <span className="ws-confirm">
+                <span>draw {selPanels} panel{selPanels === 1 ? "" : "s"}?</span>
+                <button className="yes" autoFocus onClick={async () => {
+                  setArmBatchPanels(false); setBatchBusy("panels");
+                  try { for (const x of sel) await generatePanels(x); }
+                  finally {
+                    setBatchBusy(null);
+                    setNote(`Panels queued for ${sel.length} scene${sel.length === 1 ? "" : "s"}: `
+                      + sel.map((x) => x.slug ?? `S${x.idx + 1}`).join(", ") + ".");
+                  }
+                }}>draw</button>
+                <button onClick={() => setArmBatchPanels(false)}>no</button>
+              </span>
+            ) : (
+              <button className="ws-ghost" disabled={!!batchBusy || !selPanels}
+                      title={selPanels
+                        ? "Queue one storyboard panel per shot in each selected scene (asks first)"
+                        : "None of the selected scenes has a shot to draw yet"}
+                      onClick={() => setArmBatchPanels(true)}>
+                {batchBusy === "panels" ? <Loader2 size={13} className="ns-spin" /> : <Sparkles size={13} />}
+                Draw panels
+              </button>
+            )}
+            {armBatchRetake ? (
+              <span className="ws-confirm">
+                <span>retake {selBlocks.length} block{selBlocks.length === 1 ? "" : "s"}?</span>
+                <button className="yes" autoFocus onClick={async () => {
+                  setArmBatchRetake(false); setBatchBusy("retake");
+                  const notes: string[] = [];
+                  try { for (const x of sel) notes.push(await retakeBlocks(x, { quiet: true })); }
+                  finally { setBatchBusy(null); setNote(notes.join(" ")); }
+                }}>retake</button>
+                <button onClick={() => setArmBatchRetake(false)}>no</button>
+              </span>
+            ) : (
+              <button className="ws-ghost" disabled={!!batchBusy || !selBlocks.length}
+                      title={selBlocks.length
+                        ? "Render a new take of every block in the selected scenes; the rest of the episode is untouched"
+                        : "None of the selected scenes has a planned block yet — launch the render to plan them"}
+                      onClick={() => setArmBatchRetake(true)}>
+                {batchBusy === "retake" ? <Loader2 size={13} className="ns-spin" /> : <RefreshCw size={13} />}
+                Retake video
+              </button>
+            )}
+            <button className="ws-ghost sb-selclear"
+                    onClick={() => { setPicked(new Set()); setArmBatchRetake(false); setArmBatchPanels(false); }}>
+              Clear
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Where the whole episode stands, stage by stage (COSTU-55). The quote
+          slot is empty until a billing service can price it — never a guess. */}
+      <div className="sb-stagebar">
+        <StageLine c={stageCounts([...beats.values()].flat(), blocks)} />
+        <QuoteSlot projectId={projectId} scope="episode" id={storyboard.id} stage="video" />
+      </div>
+      {/* What this episode has spent, holds and would still cost, against its
+          budget (COSTU-31). A project on this machine is not billed. */}
 
       {/* Where the episode is, in one line: width is time, colour is render
           state, hatch is "no key still". */}
@@ -713,19 +892,18 @@ export default function StoryboardView({ episode, projectId }: {
               ? (["generating", "queued", "failed", "stale", "planned"] as const)
                   .find((k) => mineSt.includes(k)) ?? "generated"
               : "planned";
-            const tone = ST[st] ?? "#5b6478";
+            const tone = ST[st] ?? "#7d869a";
             return (
               <button key={s.id} type="button"
-                      className={"sb-rulerseg" + (openSet.has(s.id) ? " on" : "") + (s.still_asset_id ? "" : " nostill")}
+                      className={"sb-rulerseg" + (openSet.has(s.id) ? " on" : "")}
                       style={{ flex: Math.max(s.duration_ms, 1), color: tone }}
-                      title={`${s.slug ?? `S${s.idx + 1}`} · ${fmtS(s.duration_ms)} · ${st}${s.still_asset_id ? "" : " · no key still"}`}
+                      title={`${s.slug ?? `S${s.idx + 1}`} · ${fmtS(s.duration_ms)} · ${st}`}
                       onClick={() => focusScene(s.id)}>
                 <i style={{ background: tone }} />
                 <span>{s.slug ?? `S${s.idx + 1}`}</span>
               </button>
             );
           })}
-          <span className="sb-rulerlegend">▨ no key still</span>
         </div>
       )}
 
@@ -796,45 +974,68 @@ export default function StoryboardView({ episode, projectId }: {
             + (drag.dragId && drag.gap === i ? " dropbefore" : "")
             + (drag.dragId && last && drag.gap === drag.ids.length ? " dropafter" : "");
 
+          const isPicked = picked.has(s.id);
+          const pick = (
+            // A real checkbox, outside the row's own click target: picking a
+            // scene must never open its editor or start anything.
+            <label className="sb-pick" title={isPicked ? "Deselect" : "Select for a staged action"}
+                   onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <input type="checkbox" checked={isPicked}
+                     aria-label={`Select ${s.slug ?? `scene ${s.idx + 1}`}`}
+                     onChange={() => setPicked((cur) => {
+                       const next = new Set(cur);
+                       if (next.has(s.id)) next.delete(s.id); else next.add(s.id);
+                       return next;
+                     })} />
+            </label>
+          );
           if (!openSet.has(s.id)) {
-            const rowSt = sceneBlocks.map((b) => planBlockStatus(b.status, !!b.active_take_id));
-            const tone = ST[rowSt.length
-              ? (["generating", "queued", "failed", "stale", "planned"] as const)
-                  .find((k) => rowSt.includes(k)) ?? "generated"
-              : "planned"] ?? "#5b6478";
+            // The chip says the SCENE's own state in its own colour. It used
+            // to print the scene status ("draft") tinted by its BLOCKS' render
+            // state — amber "draft", red "draft" — so the word and the colour
+            // disagreed. Render progress is the stage line beside it.
+            const tone = ST[s.status] ?? "#8b93a7";
+            // The key still is display-only and most scenes never get one; the
+            // scene's first drawn panel is the better picture of it.
+            const thumb = still ?? scenePanels[0]?.asset ?? null;
             return (
-              // Clicking a scene opens the scene EDITOR — the row is the
-              // scene, and expanding it in place only ever showed a read-only
-              // strip of what the editor holds properly. Space still expands,
-              // for anyone using the row as a disclosure.
-              <div key={s.id} {...rp} ref={setRow} className={"sb-collapsed " + dragCls}
-                   role="button" tabIndex={0} title="Open the scene editor — space to expand in place"
+              // Clicking a collapsed scene EXPANDS it (user request): the row
+              // is a disclosure, and the editor is one click further on, from
+              // the expanded header's "Edit scene". It used to open the editor
+              // straight away, which made the list a menu of modals — reading
+              // a scene's shots meant finding the chevron at the far end.
+              <div key={s.id} {...rp} ref={setRow} className={"sb-collapsed " + dragCls + (isPicked ? " picked" : "")}
+                   role="button" tabIndex={0} aria-expanded={false}
+                   title="Expand scene"
                    onClick={(e) => {
-                     if ((e.target as HTMLElement).closest("button.ws-grip")) return;
-                     ws.openModal({ kind: "scene", sceneId: s.id });
+                     if ((e.target as HTMLElement).closest("button.ws-grip, .sb-pick")) return;
+                     toggle(s.id);
                    }}
                    onKeyDown={(e) => {
-                     if (e.key === "Enter") { e.preventDefault(); ws.openModal({ kind: "scene", sceneId: s.id }); }
-                     if (e.key === " ") { e.preventDefault(); toggle(s.id); }
+                     if (e.target !== e.currentTarget) return;
+                     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(s.id); }
                    }}>
                 <button className="ws-grip" {...drag.handleProps(s.id)}
                         title="Drag to re-order — or focus and press ↑ / ↓">
                   <GripVertical size={13} />
                 </button>
+                {pick}
                 <span className="th">
-                  {still ? <img src={assetUrl(still) ?? undefined} alt="" /> : null}
+                  {thumb ? <img src={assetUrl(thumb) ?? undefined} alt="" /> : null}
                 </span>
                 <span className="sb-sceneno">S{s.idx + 1}</span>
                 <span className="sb-scenename" style={{ fontSize: 14 }}
                       title={s.slug ?? `SCENE ${s.idx + 1}`}>{s.slug ?? `SCENE ${s.idx + 1}`}</span>
                 <StatusChip tone={tone} label={s.status} />
+                <StageLine c={stageCounts(mine, sceneBlocks)} compact />
                 <span className="cast">
-                  {asStringList(s.cast_ids).map((c) => bibleById.get(c)?.name ?? "?").join(" · ") || "no cast"}
+                  <span>{asStringList(s.cast_ids).map((c) => bibleById.get(c)?.name ?? "?").join(" · ") || "no cast"}</span>
                 </span>
                 <span style={{ flex: 1 }} />
-                <span className="blocks">
+                <span className="blocks" aria-hidden="true"
+                      style={{ ["--n" as string]: sceneBlocks.length }}>
                   {sceneBlocks.map((b) => (
-                    <i key={b.id} style={{ background: ST[planBlockStatus(b.status, !!b.active_take_id)] ?? "#5b6478" }} />
+                    <i key={b.id} style={{ background: ST[planBlockStatus(b.status, !!b.active_take_id)] ?? "#7d869a" }} />
                   ))}
                 </span>
                 {/* The time range is what places the scene in the episode and
@@ -852,67 +1053,31 @@ export default function StoryboardView({ episode, projectId }: {
                     {" · "}{sceneBlocks.length} block{sceneBlocks.length === 1 ? "" : "s"}
                   </span>
                 </span>
-                {/* The row opens the editor, so the chevron is what still
-                    expands in place — otherwise a mouse-only user lost the
-                    disclosure entirely. */}
-                <button className="ws-grip" title="Expand in place"
-                        onClick={(e) => { e.stopPropagation(); toggle(s.id); }}>
-                  <ChevronDown size={14} />
-                </button>
+                {/* The row itself is the control; this only says so. The
+                    expanded header puts its collapse chevron in the same
+                    far-right spot, so one place toggles in both states. */}
+                <span className="sb-chev" aria-hidden="true"><ChevronDown size={14} /></span>
               </div>
             );
           }
 
           // Beats grouped by the block they compile into — the bracket is the
           // unit that renders, so it's the unit the list is built from.
-          const groups: { block: GenerationBlock | null; items: Beat[] }[] = [];
-          for (const b of mine) {
-            const blk = sceneBlocks.find((x) => x.beat_ids.includes(b.id)) ?? null;
-            const tail = groups[groups.length - 1];
-            if (tail && tail.block?.id === blk?.id) tail.items.push(b);
-            else groups.push({ block: blk, items: [b] });
-          }
-          let bt = win.t0;
+          const groups = groupBeatsByBlock(mine, sceneBlocks);
+          // Each shot's start in the SCENE's own order: groups keep a block's
+          // beats together even when an unplanned beat sits between them, so
+          // accumulating in render order would mis-time every later shot.
+          const startOf = new Map<string, number>();
+          { let t = win.t0; for (const b of mine) { startOf.set(b.id, t); t += b.duration_ms; } }
 
           return (
             <div key={s.id} {...rp} ref={setRow}
-                 className={"sb-scene " + dragCls + (locked ? " locked" : "")}>
-              {/* The scene's STORYBOARD — one panel per shot, in reading
-                  order. This column used to show a single "key still", which
-                  was one arbitrary frame of a scene standing in for the whole
-                  thing: it told you nothing about coverage, and the actual
-                  per-shot panels were relegated to a strip of 6 thumbnails
-                  the size of a fingernail. A storyboard IS the panels. */}
-              <div className="sb-stillcol">
-                {/* Shared with the wizard's review step, which drew a single
-                    key still in this slot long after this page had stopped —
-                    one component so the two cannot disagree about what a
-                    scene's storyboard looks like. */}
-                <ScenePanelGrid beats={mine} sceneNo={s.idx + 1} assetOf={assetOf}
-                                busy={(b) => pending.get(`b:${b.id}`) ?? (queuingSceneId === s.id ? { status: "queued" } : null)}
-                                onOpen={(b) => setLightbox({
-                                  sceneId: s.id,
-                                  index: scenePanels.findIndex((x) => x.beat.id === b.id),
-                                })} />
-                {/* .accent carries `flex: 1`, which in this column means "grow
-                    to the bottom of the card" — hence the explicit basis. */}
-                <button className="ws-microbtn accent" style={{ height: 30, flex: "0 0 auto" }}
-                        disabled={pending.has(`s:${s.id}`) || queuingSceneId === s.id}
-                        title="One panel per shot, anchored on this scene's cast and location sheets"
-                        onClick={() => void generatePanels(s)}>
-                  {pending.has(`s:${s.id}`) || queuingSceneId === s.id
-                    ? <Loader2 size={13} className="ns-spin" />
-                    : <Sparkles size={13} />}
-                  {withStills ? "Re-draw panels" : "Draw storyboard panels"}
-                </button>
-                {mine.length > 0 && (
-                  <div className="sb-stillnote">
-                    {withStills} of {mine.length} shots drawn
-                    {still ? " · key still kept" : ""}
-                  </div>
-                )}
-              </div>
-
+                 className={"sb-scene sb-scene-perblock " + dragCls + (locked ? " locked" : "")}>
+              {/* PANELS SIT BESIDE THEIR OWN BLOCK (user request, QST-2 /
+                  COSTU-55): each block group below draws the panels of ITS
+                  beats, resolved by beat id — the old top-of-scene gallery
+                  made the reader pair 7 pictures with 6 blocks by position.
+                  The scene-wide Re-draw lives once in the header. */}
               <div className="sb-scenebody">
                 <div className="sb-scenehead">
                   <button className="ws-grip" {...drag.handleProps(s.id)}
@@ -920,20 +1085,20 @@ export default function StoryboardView({ episode, projectId }: {
                           title="Drag to re-order — or focus and press ↑ / ↓">
                     <GripVertical size={13} />
                   </button>
-                  {/* An EXPANDED scene had no way in: the collapsed row opens
-                      the editor on click, and once open the same scene became
-                      two inert spans with the action hidden behind a chevron
-                      and a menu. Clicking the scene means the scene, in both
-                      states. */}
-                  <button type="button" title="Open the scene editor"
-                          onClick={() => ws.openModal({ kind: "scene", sceneId: s.id })}
+                  {pick}
+                  {/* The scene's name is the disclosure in both states:
+                      clicking a collapsed row expands it, clicking the name
+                      here collapses it again. The editor is "Edit scene" in
+                      the actions beside it. */}
+                  <button type="button" title="Collapse scene" aria-expanded={true}
+                          onClick={() => toggle(s.id)}
                           style={{ display: "flex", alignItems: "center", gap: 9,
                                    background: "none", border: "none", padding: 0,
                                    cursor: "pointer", color: "inherit", minWidth: 0 }}>
                     <span className="sb-sceneno">S{s.idx + 1}</span>
                     {/* `.sb-scenename` ellipsises, so the whole slug has to
                         stay one hover away here too — the button's own title
-                        is about opening the editor, not about the name. */}
+                        is about collapsing, not about the name. */}
                     <span className="sb-scenename"
                           title={s.slug ?? `SCENE ${s.idx + 1}`}>{s.slug ?? `SCENE ${s.idx + 1}`}</span>
                   </button>
@@ -949,11 +1114,25 @@ export default function StoryboardView({ episode, projectId }: {
                       );
                     })}
                   </span>
+                  <StageLine c={stageCounts(mine, sceneBlocks)} compact />
+                  <QuoteSlot projectId={projectId} scope="scene" id={s.id} stage="video" />
                   <span style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: 11, color: "#75798c" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
                     {fmtAt(win.t0)}–{fmtAt(win.t1)}s · {fmtS(s.duration_ms)}
                   </span>
                   <div className="sb-headacts">
+                    {/* The images stage's price goes beside the action that
+                        spends it; empty until billing answers (lib/quotes). */}
+                    <QuoteSlot projectId={projectId} scope="scene" id={s.id} stage="images" />
+                    <button className="ws-microbtn accent sb-redraw"
+                            disabled={pending.has(`s:${s.id}`) || queuingSceneId === s.id}
+                            title={`One panel per shot, anchored on this scene's cast and location sheets · ${withStills} of ${mine.length} shots drawn`}
+                            onClick={() => void generatePanels(s)}>
+                      {pending.has(`s:${s.id}`) || queuingSceneId === s.id
+                        ? <Loader2 size={13} className="ns-spin" />
+                        : <Sparkles size={13} />}
+                      {withStills ? "Re-draw panels" : "Draw panels"}
+                    </button>
                     {armed === s.id ? (
                       <span className="ws-confirm">
                         <span>
@@ -964,7 +1143,9 @@ export default function StoryboardView({ episode, projectId }: {
                         <button onClick={() => setArmed(null)}>no</button>
                       </span>
                     ) : (
-                      <button className="sb-iconbtn"
+                      // LABELLED, not icon-only: a circular arrow beside a film
+                      // strip was two guesses, and one of them spends GPU time.
+                      <button className="sb-textbtn"
                               title={"Retake this scene's blocks"
                                 + (vmodel.total ? ` on ${vmodelLabel}` : "")
                                 + (vmodel.drifted && projModelKey
@@ -975,12 +1156,14 @@ export default function StoryboardView({ episode, projectId }: {
                                   : "")}
                               disabled={!sceneBlocks.length}
                               onClick={() => setArmed(s.id)}>
-                        <RefreshCw size={13} />
+                        <RefreshCw size={12} aria-hidden="true" />
+                        Retake
                       </button>
                     )}
-                    <button className="sb-iconbtn" title="Open the scene editor"
+                    <button className="sb-textbtn" title="Open the scene editor"
                             onClick={() => ws.openModal({ kind: "scene", sceneId: s.id })}>
-                      <Film size={13} />
+                      <Film size={12} aria-hidden="true" />
+                      Edit scene
                     </button>
                     <Dropdown width={250} align="right"
                       trigger={({ toggle: t }) => (
@@ -995,9 +1178,6 @@ export default function StoryboardView({ episode, projectId }: {
                           </button>
                           <button className="ws-menu-row" onClick={() => { close(); void generateStill(s); }}>
                             {still ? "Regenerate key still" : "Generate key still"}
-                          </button>
-                          <button className="ws-menu-row" onClick={() => { close(); toggle(s.id); }}>
-                            Collapse scene
                           </button>
                           <div className="ws-menu-sep" />
                           {/* Last, under a rule, and it opens a dialog
@@ -1035,6 +1215,10 @@ export default function StoryboardView({ episode, projectId }: {
                         </>
                       )}
                     </Dropdown>
+                    <button type="button" className="sb-chev open" title="Collapse scene"
+                            aria-expanded={true} onClick={() => toggle(s.id)}>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
@@ -1049,8 +1233,20 @@ export default function StoryboardView({ episode, projectId }: {
                   const acc2 = ACCENTS[gi % ACCENTS.length];
                   const dur = g.items.reduce((n, b) => n + b.duration_ms, 0);
                   return (
-                    <div key={g.block?.id ?? `g${gi}`} className="sb-block"
-                         style={{ ["--acc" as string]: acc2, borderLeftColor: `${acc2}59` }}>
+                    // ONE GRID ROW PER SHOT, the panel beside the shot it
+                    // draws. The panels used to be one 2-up grid in a sticky
+                    // column, so a block of four shots put four pictures in
+                    // the top 230px of a 1300px column and left the reader to
+                    // pair them with the beats by counting. The DOM interleaves
+                    // panel, beat, panel, beat; the head and the beats claim
+                    // column 2 and the panels column 1, and grid auto-placement
+                    // then lines each panel up with its own beat — and below
+                    // 760px, where there is one column, the same order reads
+                    // as picture-then-shot. The bracket is each column-2 item's
+                    // own left border, so it stays unbroken with no wrapper.
+                    <div key={g.key} className="sb-blockrow" role="group"
+                         aria-label={g.block ? `Block ${blockRef(g.block.idx)}` : "Shots not yet planned"}
+                         style={{ ["--acc" as string]: acc2, ["--acc-line" as string]: `${acc2}59` }}>
                       <div className="sb-blockhead">
                         {g.block ? (
                           <button className="sb-blockid" style={{ color: acc2 }}
@@ -1061,7 +1257,10 @@ export default function StoryboardView({ episode, projectId }: {
                             BLOCK {blockRef(g.block.idx)}
                           </button>
                         ) : (
-                          <span className="sb-blockid" style={{ color: "#5e6678" }}>NOT YET PLANNED</span>
+                          <span className="sb-blockid" style={{ color: "#9aa4b6" }}
+                                title="Added after the block plan was made — it renders once the render is re-launched">
+                            NOT YET PLANNED{g.after ? ` · after shot ${g.after.idx + 1}` : ""}
+                          </span>
                         )}
                         <span className={"sb-cap" + (dur > CAP_MS ? " over" : "")}>
                           <i style={{ width: `${Math.min(100, (dur / CAP_MS) * 100)}%`, background: acc2 }} />
@@ -1076,18 +1275,27 @@ export default function StoryboardView({ episode, projectId }: {
                         )}
                         {g.block && (() => {
                           const bst = planBlockStatus(g.block.status, !!g.block.active_take_id);
-                          return <StatusChip tone={ST[bst] ?? "#5b6478"} label={bst}
+                          return <StatusChip tone={ST[bst] ?? "#7d869a"} label={bst}
                                              pulse={bst === "generating"} />;
                         })()}
                       </div>
 
                       {g.items.map((b) => {
-                        const s0 = bt; bt += b.duration_ms;
+                        const s0 = startOf.get(b.id) ?? win.t0;
                         const earlier = mine.filter((x) => x.idx < b.idx);
                         const rep = repeatOf(b, earlier);
                         const share = dur ? (b.duration_ms / Math.max(dur, CAP_MS)) * 100 : 0;
                         return (
-                          <div key={b.id} className="sb-beat">
+                          <React.Fragment key={b.id}>
+                          <div className="sb-beatpanel">
+                            <ScenePanelGrid beats={[b]} sceneNo={s.idx + 1} assetOf={assetOf} showTag={false}
+                                            busy={(x) => pending.get(`b:${x.id}`) ?? (queuingSceneId === s.id ? { status: "queued" } : null)}
+                                            onOpen={(x) => setLightbox({
+                                              sceneId: s.id,
+                                              index: scenePanels.findIndex((y) => y.beat.id === x.id),
+                                            })} />
+                          </div>
+                          <div className="sb-beat">
                             <div className="sb-beattime">
                               <b className={rep ? "dim" : ""}>{fmtS(b.duration_ms)}</b>
                               <i className={rep ? "dim" : ""}
@@ -1112,7 +1320,7 @@ export default function StoryboardView({ episode, projectId }: {
                                 <div className="sb-chips">
                                   {sizeOf(b.camera) && (
                                     <span className="sb-chip" title="Shot size">
-                                      <Camera size={11} style={{ color: "#75798c" }} />
+                                      <Camera size={11} style={{ color: "#7d869a" }} />
                                       {sizeOf(b.camera)!.toUpperCase()}
                                     </span>
                                   )}
@@ -1140,7 +1348,7 @@ export default function StoryboardView({ episode, projectId }: {
                                     <b>{bibleById.get(d.speaker_id)?.name ?? d.speaker ?? "?"}</b>
                                     “{d.line}”
                                     {d.delivery && (
-                                      <span className="mono" style={{ color: "#5e6678", fontSize: 11 }}> · {d.delivery}</span>
+                                      <span className="mono" style={{ color: "#7d869a", fontSize: 11 }}> · {d.delivery}</span>
                                     )}
                                   </div>
                                 ))}
@@ -1150,6 +1358,7 @@ export default function StoryboardView({ episode, projectId }: {
                               </div>
                             )}
                           </div>
+                          </React.Fragment>
                         );
                       })}
                     </div>
@@ -1226,5 +1435,41 @@ export default function StoryboardView({ episode, projectId }: {
         />
       )}
     </>
+  );
+}
+
+/** The three stages with their counts (COSTU-55): storyboard images,
+ *  generated video, accepted takes. Nothing here is estimated — see
+ *  lib/storyboardStages.
+ *
+ *  Each stage has its OWN SHAPE (picture, film, check), so the marks differ in
+ *  more than colour. The full line says them in words; `compact` — the
+ *  collapsed scene row — is shape + count, with the words in the title and the
+ *  accessible name, and the page header's full line doubling as the legend.
+ *  Four worded counts did not fit a collapsed row at the storyboard's usual
+ *  width beside the side panel, and a row that silently kept only the first
+ *  one or two ("0/2 images") misstated the scene. */
+function StageLine({ c, compact }: { c: StageCounts; compact?: boolean }) {
+  const part = (done: number, of: number, label: string, cls: string, Icon: typeof Film) => (
+    <span className={"sb-stage " + cls + (of > 0 && done === of ? " full" : "")}
+          title={compact ? `${done} of ${of} ${label}` : undefined}>
+      <Icon size={compact ? 11 : 12} aria-hidden="true" />
+      {compact
+        ? <span><b>{done}</b>/{of}<span className="ws-sr-only"> {label}</span></span>
+        : <span><b>{done}</b>/{of} {label}</span>}
+    </span>
+  );
+  return (
+    <span className={"sb-stages" + (compact ? " compact" : "")}>
+      {part(c.drawn, c.shots, "storyboard images", "img", ImageIcon)}
+      {part(c.rendered, c.blocks, "video", "vid", Film)}
+      {c.rendering > 0 && (
+        <span className="sb-stage run" title={compact ? `${c.rendering} rendering now` : undefined}>
+          <Loader2 size={compact ? 11 : 12} className="ns-spin" aria-hidden="true" />
+          <span>{c.rendering}{compact ? <span className="ws-sr-only"> rendering</span> : " rendering"}</span>
+        </span>
+      )}
+      {part(c.accepted, c.blocks, "accepted takes", "take", CircleCheck)}
+    </span>
   );
 }

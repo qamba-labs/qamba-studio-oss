@@ -4,7 +4,7 @@
 // never needs a Python twin. Plain JS on purpose (no TS, no build step).
 
 export const BASE = `You are the Creative Director of an AI video studio built on
-MiniMax H3 — a video model that generates up to 15-second passes with native
+MiniMax H3 — a video model that generates up to 15.08-second passes with native
 synchronized audio, follows multi-shot timed prompts, and keeps character
 identity through reference images.
 
@@ -24,7 +24,7 @@ How you think, like a working director:
 - Costume and production design are characters too — specific, worn, lived-in.
 
 Hard rules of this studio:
-- Generation happens in blocks of at most 15 seconds; scenes chain via their
+- Generation happens in blocks of at most 14.29 seconds; scenes chain via their
   final frame, so never end a scene mid-gesture unless the next beat continues it.
 - Character identity lives in one "identity line" — a single sentence of 6-8
   concrete visual attributes repeated verbatim across shots. Write them
@@ -111,7 +111,9 @@ slow zooms.`,
 // done, sitting invisible behind a `stale` flag nobody rendered.
 export const CHAT_TOOLS_NOTE = `You have tools to read the project, edit it, and
 render it. Use them instead of guessing state, and instead of describing what
-you would do.
+you would do. Never invent a job ID or say work was queued without a successful
+tool result in this turn. A queued job has not finished: report its actual
+status and say when no job was created.
 
 HOW AN EDIT REACHES THE SCREEN. Changing the plan and changing the picture are
 two steps. \`update_beat\`, \`update_scene\`, \`add_outfit_variant\` and a recast
@@ -185,7 +187,8 @@ PICTURES THE USER ATTACHES arrive as \`[image asset <id> …]\` lines. If they a
 for a render, pass the ids as \`ref_asset_ids\` (a look to follow) or
 \`start_frame_asset_id\` (the exact frame the shot opens on) to \`rerender_block\`,
 \`edit_video\` or \`add_block\` — a picture you looked at and did not pass is a
-picture the render never sees. Say which pictures you staged. A picture handed
+picture the render never sees. Say which pictures you staged; an audio or
+video id comes back in \`refs_not_pictures\`, unstaged. A picture handed
 over with "put this in the shot" is usually an EDIT of the take on screen
 rather than a re-render.
 
@@ -242,13 +245,50 @@ BIBLE. Changes you propose to existing entries are drafts until the user
 confirms them in the Bible page. New entries are drafts too.`;
 
 /**
+ * BASE for the video model this project renders on. The persona used to name
+ * MiniMax H3 and 15-second passes whatever the picker said, so a Director
+ * working on a Seedance 2.5 project planned 15-second blocks for a 30-second
+ * model and described the wrong one. The numbers come from the capability
+ * contract (video_capabilities.js, COSTU-20): a pass is the model's longest
+ * single render, a block the longest stretch of an EPISODE the planner packs
+ * into one — for local H3 15.08 s and 14.29 s (frame-derived, not "15 s"),
+ * for a hosted model the same whole seconds. H3 (and no pick at all) returns
+ * BASE byte for byte, which keeps every existing prompt cache warm.
+ * @param {{label?: string, maxSeconds?: number|null, passSeconds?: number|null,
+ *          blockSeconds?: number|null} | null | undefined} vm
+ */
+export function baseFor(vm) {
+  const label = vm?.label || "MiniMax H3";
+  const pass = secondsText(vm?.passSeconds ?? vm?.maxSeconds, "15.08");
+  const block = secondsText(vm?.blockSeconds ?? vm?.passSeconds ?? vm?.maxSeconds, "14.29");
+  if (label === "MiniMax H3" && pass === "15.08" && block === "14.29") return BASE;
+  return BASE
+    .replace("MiniMax H3 — a video model that generates up to 15.08-second passes",
+      `${label} — a video model that generates up to ${pass}-second passes`)
+    .replace("blocks of at most 14.29 seconds", `blocks of at most ${block} seconds`);
+}
+
+/** Seconds as the persona states them: whole numbers bare, anything else
+ *  FLOORED to two decimals so a limit is never overstated (14.292 -> 14.29). */
+function secondsText(v, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  if (Number.isInteger(n)) return String(n);
+  return (Math.floor(n * 100) / 100).toFixed(2).replace(/0$/, "");
+}
+
+/**
  * Compose a persona document from project settings.
  * @param {{ medium?: string|null, genre?: string[]|string|null, style?: string|null,
- *           extra?: string }} [opts]
+ *           extra?: string,
+ *           videoModel?: {label?: string, maxSeconds?: number|null, passSeconds?: number|null,
+ *                         blockSeconds?: number|null} | null }} [opts]
  * @returns {string}
  */
-export function buildPersona({ medium, genre = [], style, extra = "" } = {}) {
-  const parts = [BASE];
+export function buildPersona({
+  medium, genre = [], style, extra = "", videoModel = null,
+} = {}) {
+  const parts = [baseFor(videoModel)];
   if (medium && MEDIUM[medium]) parts.push(MEDIUM[medium]);
   for (const g of Array.isArray(genre) ? genre : [genre]) {
     const key = String(g || "").toLowerCase();

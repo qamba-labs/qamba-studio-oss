@@ -9,6 +9,8 @@ overwritten here from the map.
 """
 import math, os, json, subprocess
 
+import lora_adaln as LA  # header reading is stdlib; numpy only when converting
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMFY_ROOT = os.environ.get("COMFY_ROOT", "/kaggle/working/ComfyUI")
 MODEL_MAP_PATH = os.environ.get("MODEL_MAP", "/kaggle/working/model_map.json")
@@ -48,6 +50,29 @@ def _on_disk(fn):
     return False
 
 
+def _model_path(fn):
+    """Where a model file actually is, across the directories a loader reads."""
+    for sub in _MODEL_DIRS:
+        p = os.path.join(COMFY_ROOT, "models", sub, fn)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def adaln_policy():
+    """What the render-time AdaLN check may do (see `lora_adaln.fit_to_checkpoint`).
+
+    The DESKTOP converts on its own ("auto"): a hub download is in no map, so
+    nothing else can ever name its converted sibling. The POD only reports
+    ("warn"), because there the map names the converted file explicitly and
+    that is the contract — a render must not start loading different weights
+    because a file appeared on the box. `QAMBA_ADALN_CONVERT` overrides both."""
+    v = (os.environ.get("QAMBA_ADALN_CONVERT") or "").strip().lower()
+    if v in LA.POLICIES:
+        return v
+    return "auto" if TIER == "desktop" else "warn"
+
+
 def _rename_files(node, swap):
     """Rewrite every weight filename in an entry, at any depth."""
     if isinstance(node, str):
@@ -59,7 +84,68 @@ def _rename_files(node, swap):
     return node
 
 
-def apply_rungs(tier):
+# The precisions an Apple silicon GPU cannot run in this engine: fp8 needs a
+# cast MPS refuses, int8_convrot a matmul (`aten::_int_mm`) it does not
+# implement. The measurement, and why a text encoder is exempt, are in
+# `src/lib/engineCatalog.ts` beside `MPS_CANNOT_RUN`, which this twins — as
+# does `planner.rs`'s — and `desktopPlanner.test.ts` pins all three together.
+MPS_CANNOT_RUN = frozenset({"fp8", "int8"})
+
+_WEIGHT_EXT = (".safetensors", ".gguf", ".ckpt", ".pt", ".pth", ".bin")
+
+
+def host_mps():
+    """Is the GPU this render goes to an Apple silicon one?
+
+    ASKED OF THE ENVIRONMENT, NOT THE PLATFORM. `planner.rs` sets
+    `QAMBA_HOST_MPS` for every child it spawns, from the same answer
+    `desktop_render_models` uses — so the picker's "ready" and the render's
+    choice of rung cannot disagree about the machine. Absent is "no": the pod
+    never sets it, and a test on a Mac developer's laptop must not change
+    behaviour because of where it happens to run."""
+    return (os.environ.get("QAMBA_HOST_MPS") or "").strip() == "1"
+
+
+def _weights_of(entry):
+    """Every weight filename an entry names, at any depth, minus the optional
+    adapter table — the generator's `requiredFiles`, for the same reason."""
+    out = []
+
+    def walk(v, key=None):
+        if key == "style_loras":
+            return
+        if isinstance(v, str):
+            if v.lower().endswith(_WEIGHT_EXT):
+                out.append(v)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, key)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, k)
+    walk(entry)
+    return out
+
+
+def mps_blocked(files, precision, mps):
+    """The first file this GPU cannot run, as (file, precision), or None."""
+    if not mps:
+        return None
+    for f in files:
+        p = (precision or {}).get(f)
+        if p in MPS_CANNOT_RUN:
+            return f, p
+    return None
+
+
+def unrunnable_reason(file, prec):
+    """The sentence a refusal carries — twinned in `planner.rs`, whose copy is
+    the one the pickers show."""
+    return (f"its weights are {prec} ({file}), which Apple silicon's GPU "
+            "cannot run in this engine")
+
+
+def apply_rungs(tier, mps=False, precision=None):
     """Point each entry at the PRECISION RUNG this machine actually has.
 
     A model_map entry names one file per role and `engineCatalog` offers up to
@@ -79,13 +165,25 @@ def apply_rungs(tier):
     quietly using different weights from the ones the map names is the silent
     downgrade this repo keeps being bitten by.
 
+    …UNLESS THIS GPU CANNOT RUN IT (`mps`, with the generator's per-file
+    `_precision` table). On Apple silicon an fp8 or int8 rung is skipped
+    wherever it sits: a declared one that is on disk is passed over for the
+    best runnable rung that is, and when NO runnable rung is on disk the entry
+    is pointed at the best runnable one anyway — so what `ensure_model` reports
+    missing is a download that would render, not the fp8 that never will. An
+    entry left with no runnable rung at all (Krea 2's fp8, H3's int8, LTX 2.5)
+    is tagged `_unrunnable` with the sentence, and every lookup that would load
+    it refuses through `refuse_unrunnable` rather than dying inside ComfyUI at
+    the first sampling step. `from_model` inherits the tag: `h3-image` loads
+    `minimax-h3`'s checkpoints.
+
     The alternates the generator emits never change the graph's LOADER (see
     `GGUF_SAFE` there), so this is a rename and nothing else.
     """
     for section in tier.values():
         if not isinstance(section, dict):
             continue
-        for key, entry in section.items():
+        for key, entry in list(section.items()):
             if not isinstance(entry, dict):
                 continue
             alts = entry.pop("_rungs", None)
@@ -94,21 +192,74 @@ def apply_rungs(tier):
             declared = set()
             for a in alts:
                 declared |= set(a["swap"].keys())
-            if all(_on_disk(f) for f in declared):
+            declared_bad = mps_blocked(sorted(declared), precision, mps)
+            if not declared_bad and all(_on_disk(f) for f in declared):
                 continue
+            chosen = fallback = None
             for a in alts:
                 swap = a["swap"]
                 # A file this rung does not rename is one it SHARES with the
                 # declared rung (the generator drops identity mappings), so it
                 # has to be present too.
                 want = set(swap.values()) | (declared - set(swap.keys()))
-                if not all(_on_disk(f) for f in want):
+                if mps_blocked(sorted(want), precision, mps):
                     continue
-                section[key] = _rename_files(entry, swap)
-                _log(f"{key}: rendering on rung {a['id']} — "
-                     + ", ".join(f"{k} -> {v}" for k, v in swap.items()))
-                break
+                if all(_on_disk(f) for f in want):
+                    chosen = a
+                    break
+                if declared_bad and fallback is None:
+                    fallback = a
+            if chosen:
+                section[key] = _rename_files(entry, chosen["swap"])
+                _log(f"{key}: rendering on rung {chosen['id']} — "
+                     + ", ".join(f"{k} -> {v}" for k, v in chosen["swap"].items()))
+            elif fallback:
+                section[key] = _rename_files(entry, fallback["swap"])
+                _log(f"{key}: {declared_bad[1]} is not runnable on this GPU — "
+                     f"pointed at rung {fallback['id']}, which is not on disk yet")
+    if mps:
+        _tag_unrunnable(tier, precision)
     return tier
+
+
+def _tag_unrunnable(tier, precision):
+    """Mark every entry that would still load an fp8/int8 checkpoint."""
+    for section in tier.values():
+        if not isinstance(section, dict):
+            continue
+        for entry in section.values():
+            if not isinstance(entry, dict):
+                continue
+            bad = mps_blocked(_weights_of(entry), precision, True)
+            if bad:
+                entry["_unrunnable"] = unrunnable_reason(*bad)
+    # A second pass, so a parent tagged above reaches every child whatever
+    # order the sections were read in. One level is all the map uses. The
+    # parent is looked for in BOTH tables, `planner.rs::entry_weights`' rule —
+    # a cross-section reference is what `from_model` is for.
+    def parent_of(name):
+        for sec in ("models", "image_models"):
+            p = (tier.get(sec) or {}).get(name) if isinstance(tier.get(sec), dict) else None
+            if isinstance(p, dict):
+                return p
+        return None
+
+    for section in tier.values():
+        if not isinstance(section, dict):
+            continue
+        for entry in section.values():
+            if not isinstance(entry, dict) or entry.get("_unrunnable"):
+                continue
+            parent = parent_of(entry["from_model"]) if entry.get("from_model") else None
+            if parent and parent.get("_unrunnable"):
+                entry["_unrunnable"] = parent["_unrunnable"]
+
+
+def refuse_unrunnable(label, key, entry):
+    """Raise the tagged sentence, if `apply_rungs` tagged one."""
+    why = entry.get("_unrunnable") if isinstance(entry, dict) else None
+    if why:
+        raise ResolveError(f"{label} '{key}' cannot render on this machine — {why}")
 
 
 def load_map():
@@ -116,7 +267,7 @@ def load_map():
         mm = json.load(f)
     tier = mm.get(TIER)
     if isinstance(tier, dict):
-        apply_rungs(tier)
+        apply_rungs(tier, mps=host_mps(), precision=mm.get("_precision"))
     return mm
 
 
@@ -182,6 +333,7 @@ def _audio_entry(section, label, model, mm, files):
         raise ResolveError(
             f"{label} model '{model}' not available on tier '{TIER}' (have: {have})")
     m = entries[model]
+    refuse_unrunnable(f"{label} model", model, m)
     needed = files(m)
 
     def present(sub, fn):
@@ -205,6 +357,10 @@ def _audio_entry(section, label, model, mm, files):
 
 
 def _music_files(m):
+    # YuE2 ships as ONE ComfyUI checkpoint (the AR planner, the NAR generator
+    # and the decoder together), loaded by CheckpointLoaderSimple.
+    if m.get("checkpoint"):
+        return [("checkpoints", m["checkpoint"])]
     tes = list(m.get("text_encoders") or [])
     if m.get("text_encoder"):
         tes.append(m["text_encoder"])
@@ -260,6 +416,7 @@ def ensure_model(model, mm=None):
     if model not in tier["models"]:
         raise ResolveError(f"model '{model}' not available on tier '{TIER}'")
     m = tier["models"][model]
+    refuse_unrunnable("model", model, m)
 
     needed = []  # (subdir, filename)
     for mode_spec in m.get("modes", {}).values():
@@ -395,11 +552,26 @@ def _wire_refs(g, images=None, videos=None, audios=None,
         g[str(nid[0])] = node
         return str(nid[0])
 
-    for i, name in enumerate((images or [])[:9]):
+    # THE VENDOR'S ENVELOPE, as a backstop behind the staging (ref_envelope):
+    # 9 / 3 / 3 of each kind and 12 files in all, the pictures giving way from
+    # the tail; the reference videos share one 15 s between them.
+    import ref_envelope as RE
+    images, videos, audios = list(images or []), list(videos or []), list(audios or [])
+    n_img, n_vid, n_aud = RE.fit_counts(len(images), len(videos), len(audios))
+    if n_img < min(len(images), RE.MAX_PICTURES):
+        print(f"[resolve] reference envelope: {len(images)} picture(s) + {n_vid} video(s) "
+              f"+ {n_aud} audio past {RE.MAX_FILES} files — the last "
+              f"{min(len(images), RE.MAX_PICTURES) - n_img} picture(s) dropped", flush=True)
+    images, videos, audios = images[:n_img], videos[:n_vid], audios[:n_aud]
+    caps = RE.video_frame_caps(
+        [(v.get("duration_ms") if isinstance(v, dict) else None) for v in videos],
+        render_frames)
+
+    for i, name in enumerate(images):
         ins[f"ref_images.ref_image_{i}"] = [add(
             {"class_type": "LoadImage", "inputs": {"image": name}}), 0]
 
-    for i, entry in enumerate((videos or [])[:3]):
+    for i, entry in enumerate(videos):
         name = entry["name"] if isinstance(entry, dict) else entry
         src_w = int(entry.get("width") or 0) if isinstance(entry, dict) else 0
         # Half the render's width, snapped to /32 so the node's canvas rounding
@@ -415,15 +587,16 @@ def _wire_refs(g, images=None, videos=None, audios=None,
         # force_rate 24 matches the node's "frames at 24 fps" contract;
         # frame_load_cap 360 is its 15s ceiling, tightened to the render's own
         # count when known (the node truncates there anyway — loading past it
-        # only spends decode time and RAM).
-        cap_f = min(360, int(render_frames)) if render_frames else 360
+        # only spends decode time and RAM). Two or three videos SHARE the 15 s
+        # (ref_envelope.video_frame_caps); one keeps the whole of it.
+        cap_f = caps[i]
         v = add({"class_type": "VHS_LoadVideo", "inputs": {
             "video": name, "force_rate": 24, "custom_width": cw, "custom_height": 0,
             "frame_load_cap": cap_f, "skip_first_frames": 0, "select_every_nth": 1}})
         ins[f"ref_videos.ref_video_{i}"] = [v, 0]           # IMAGE (frames)
         ins[f"ref_video_audios.ref_video_audio_{i}"] = [v, 2]  # AUDIO (soundtrack)
 
-    for i, name in enumerate((audios or [])[:3]):
+    for i, name in enumerate(audios):
         ins[f"ref_audios.ref_audio_{i}"] = [add(
             {"class_type": "LoadAudio", "inputs": {"audio": name}}), 0]
 
@@ -579,6 +752,61 @@ def _snap_context_frames(want):
     return 5 + ((want - 5) // 17) * 17
 
 
+#: The refmod loader's slot count and empty sentinel, read off the pinned
+#: pack (Luisacaotica/ComfyUI-MiniMaxH3Mod 6131c1f, nodes.py MAX_SLOTS/NONE).
+REFMOD_SLOTS = 8
+REFMOD_NONE = "(none)"
+
+
+def _wire_refmods(g, mods, *, loader_spec=None, apply_spec=None):
+    """Splice H3 reference modules (COSTU-25) onto the latent builder's
+    CONDITIONING: MiniMaxH3RefModsLoader -> MiniMaxH3RefModApply, the apply
+    taking the builder's conditioning and handing it on to whatever read it
+    (BasicGuider, or MotionContext when that is wired — call this AFTER
+    `_wire_motion_context`, which gives builder -> Apply -> MotionContext ->
+    guider, the order the pack's own guide wires).
+
+    `mods`: [{"file": name under models/refmods, "strength": 0..1, "copies": 1..10}],
+    at most REFMOD_SLOTS. A refmod is a pre-encoded reference latent riding H3's
+    own reference-token path — it is not a LoRA and touches no weights, so it
+    composes with PDD, turbo and every style_loras pick by construction; what it
+    COSTS is reference tokens (the loader reports them).
+    """
+    mods = [m for m in (mods or []) if (m or {}).get("file")]
+    if not mods:
+        return
+    if len(mods) > REFMOD_SLOTS:
+        raise ResolveError(f"at most {REFMOD_SLOTS} reference modules per render "
+                           f"(asked for {len(mods)})")
+    builder = next((nid for nid, n in g.items()
+                    if n.get("class_type") in PROMPT_INPUT_CLASSES), None)
+    if builder is None:
+        raise ResolveError("refmods need a MiniMax H3 latent builder to attach to")
+    consumers = [(nid, k) for nid, n in g.items() if n.get("class_type") != "MiniMaxH3RefModApply"
+                 for k, v in (n.get("inputs") or {}).items()
+                 if _islink(v) and v[0] == builder and k in ("conditioning", "positive")]
+    if not consumers:
+        raise ResolveError("refmods: nothing reads the builder's conditioning")
+    from graphs import _fit_node_inputs
+    slot = g[consumers[0][0]]["inputs"][consumers[0][1]][1]
+    nid = max((int(k) for k in g if k.isdigit()), default=0)
+    loader = {}
+    for i in range(1, REFMOD_SLOTS + 1):
+        m = mods[i - 1] if i <= len(mods) else None
+        loader[f"mod_{i}"] = m["file"] if m else REFMOD_NONE
+        loader[f"strength_{i}"] = float(max(0.0, min(1.0, (m or {}).get("strength", 1.0))))
+        loader[f"copies_{i}"] = int(max(1, min(10, (m or {}).get("copies", 1))))
+    g[str(nid + 1)] = {"class_type": "MiniMaxH3RefModsLoader",
+                       "inputs": _fit_node_inputs(loader, loader_spec)}
+    g[str(nid + 2)] = {"class_type": "MiniMaxH3RefModApply",
+                       "inputs": _fit_node_inputs({
+                           "conditioning": [builder, slot], "mods": [str(nid + 1), 0],
+                           "override": False, "retention": 1.0,
+                           "curve_direction": "constant"}, apply_spec)}
+    for cid, k in consumers:
+        g[cid]["inputs"][k] = [str(nid + 2), 0]
+
+
 def _wire_motion_context(g, ctx):
     """Splice MiniMaxH3MotionContext between the H3 latent builder's
     CONDITIONING output and its consumer (BasicGuider), feeding it the
@@ -675,12 +903,21 @@ def _wire_motion_context(g, ctx):
     else:
         ctx_len = _snap_context_frames(want)   # INT input: snap it ourselves
 
+    # `audio: False` pins the picture and NOT the sound. The node's timeline
+    # mode end-aligns the previous clip's tail audio "so the model reads it as
+    # this clip's sound so far and continues it" — which is right for room
+    # tone and wrong for speech: a predecessor whose tail is talking hands the
+    # next block a voice mid-sentence. Measured on Undertow b9 (seed 42, twice,
+    # with and without the speech close): block 8's tail ends in invented
+    # words and b9 opened on six seconds of babble both times. A block whose
+    # sound is its own recorded lines has nothing to continue.
+    carry_audio = ctx.get("audio", True) is not False
     mc_inputs = {
         "conditioning": [builder, cond_consumers[0][2][1]],
         "vae": [vae_id, 0],
         "latent": list(latent_link),
         "context_frames": [vhs, 0],
-        "context_audio": [vhs, 2],
+        **({"context_audio": [vhs, 2]} if carry_audio else {}),
         "context_length": ctx_len,
         "audio_context_length": int(ctx.get("audio_context_length") or int(ctx_len)),
         # pre-0.2.0 inputs; _fit_node_inputs drops them on a current pack.
@@ -689,9 +926,9 @@ def _wire_motion_context(g, ctx):
         "crop": "disabled",
         "audio_mode": "timeline",
     }
-    if audio_vae_id is not None:
+    if audio_vae_id is not None and carry_audio:
         mc_inputs["audio_vae"] = [audio_vae_id, 0]
-    if ctx.get("latent_file") and (spec is None or "context_latent" in all_in):
+    if carry_audio and ctx.get("latent_file") and (spec is None or "context_latent" in all_in):
         ld = add({"class_type": "MiniMaxH3MotionContextLoadLatent",
                   "inputs": {"latent_path": ctx["latent_file"], "clip_index": 0}})
         mc_inputs["context_latent"] = [ld, 0]
@@ -700,6 +937,77 @@ def _wire_motion_context(g, ctx):
               "inputs": _fit_node_inputs(mc_inputs, spec)})
     for onid, key, _v in cond_consumers:
         g[onid]["inputs"][key] = [mc, 0]
+
+
+#: How many of the NEXT shot's opening frames a chain pins at its end. On
+#: H3's 17n+5 grid, as every pinned clip here is, and the same count the head
+#: pins (`h3_timing.DEFAULT_WARMUP_F`), so both joins are pinned alike.
+TAIL_GUIDE_F = 22
+
+
+def _wire_tail_guide(g, tail):
+    """Pin the NEXT shot's opening motion at the END of the render — the tail
+    half of a chain with motion at both ends (research/maestro2/finishing.md
+    §3.7; the head half is `_wire_motion_context`).
+
+    A chain between two stills eases into its anchors: the reference studio
+    reports motion slowing down as it approaches a still anchor and then B
+    cutting in at full speed. Pinning B's first frames as MOTION rather than its first
+    frame as a still is the fix, and core's `MiniMaxH3AddGuide` does it
+    without a pack: the frames are handed over as one clip starting at
+    `frame_idx`, the last `length` frames of the render, which the caller trims
+    back off. It is the node the motion-context fork itself emits, so the
+    guide it adds stacks with the head's.
+
+    tail = {"video": staged file, "skip_frames": where B's content starts in
+    its own file, "length": frames to pin, "frame_idx": where they go}.
+
+    PICTURE ONLY. The head's context carries the predecessor's audio because
+    room tone continues across a join; a tail guide that carried B's opening
+    sound would hand the bridge the next shot's first words ahead of time —
+    the babble the head's speech close exists to stop, arriving from the
+    other end.
+    """
+    builder = next((nid for nid, n in g.items()
+                    if n.get("class_type") in PROMPT_INPUT_CLASSES), None)
+    if builder is None:
+        raise ResolveError("tail_ctx was requested but this workflow has no "
+                           "MiniMax H3 latent builder to guide")
+    latent_link = next((v for n in g.values()
+                        for k, v in n.get("inputs", {}).items()
+                        if _islink(v) and v[0] == builder and k == "latent_image"), None)
+    guiders = [nid for nid, n in g.items()
+               if n.get("class_type") == "BasicGuider"
+               and _islink(n.get("inputs", {}).get("conditioning"))]
+    if latent_link is None or not guiders:
+        raise ResolveError("tail_ctx: could not find the builder's latent or a "
+                           "guider to feed in this workflow")
+    vae_id = next((nid for nid, n in g.items() if n.get("class_type") == "VAELoader"
+                   and "audio" not in str(n["inputs"].get("vae_name", "")).lower()), None)
+    if vae_id is None:
+        raise ResolveError("tail_ctx: workflow has no video VAELoader")
+    nid = max((int(k) for k in g if k.isdigit()), default=0)
+
+    def add(node):
+        nonlocal nid
+        nid += 1
+        g[str(nid)] = node
+        return str(nid)
+
+    length = int(tail.get("length") or TAIL_GUIDE_F)
+    vhs = add({"class_type": "VHS_LoadVideo", "inputs": {
+        "video": tail["video"], "force_rate": 24,
+        "custom_width": 0, "custom_height": 0,
+        "frame_load_cap": length,
+        "skip_first_frames": int(tail.get("skip_frames") or 0),
+        "select_every_nth": 1}})
+    for gid in guiders:
+        ag = add({"class_type": "MiniMaxH3AddGuide", "inputs": {
+            "positive": list(g[gid]["inputs"]["conditioning"]),
+            "latent": list(latent_link),
+            "frame_idx": int(tail["frame_idx"]),
+            "vae": [vae_id, 0], "image": [vhs, 0]}})
+        g[gid]["inputs"]["conditioning"] = [ag, 0]
 
 
 def _wire_context_save(g, save):
@@ -738,8 +1046,65 @@ def _log(msg):
     print(f"[resolve] {msg}", flush=True)
 
 
-def lora_stack(m, loras):
+#: The checkpoint trunks a `style_loras` value may be keyed by. The trunk
+#: follows the MODE, the same rule `pdd` follows: ref2va renders r2v, fl2va
+#: renders everything else.
+LORA_TRUNKS = ("fl2va", "ref2va")
+
+
+def checkpoint_trunk(mode):
+    return "ref2va" if mode == "r2v" else "fl2va"
+
+
+def _is_trunk_keyed(entry):
+    return (isinstance(entry, dict) and bool(entry)
+            and set(entry) <= set(LORA_TRUNKS))
+
+
+def lora_entry_files(entry):
+    """Every file a `style_loras` value names, whatever its shape — a filename,
+    a list of files or {file, strength} parts, or a trunk-keyed dict of either.
+    For callers that ask "is this adapter on disk" rather than "which file does
+    this render load": the desktop map's prune, the tests."""
+    if isinstance(entry, str):
+        return [entry]
+    if _is_trunk_keyed(entry):
+        return [f for v in entry.values() for f in lora_entry_files(v)]
+    if isinstance(entry, dict):
+        return [entry["file"]] if entry.get("file") else []
+    if isinstance(entry, list):
+        return [f for part in entry for f in lora_entry_files(part)]
+    return []
+
+
+def _stage2_value(v):
+    """A pick's `stage2` strength, or None when absent or not a usable number."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return min(f, 4.0) if f >= 0 and f == f and f != float("inf") else None
+
+
+def lora_stack(m, loras, mode=None, stage2=None):
     """Turn a job's LoRA KEYS into [(filename, strength), …] for this model.
+
+    `stage2`, when a dict is passed, is FILLED with {filename: strength} for
+    every pick that states its own `stage2` — the strength that adapter runs at
+    in the low-sigma tail of a split pass, instead of the recipe's one global
+    `lora_scale`. It is in the pick's own units, so for a multi-file pick it
+    scales the set the way `strength` does. A pick without one is absent from
+    the dict and the split pass scales it as it always did.
+
+    A value may be KEYED BY CHECKPOINT TRUNK — `{"fl2va": file, "ref2va":
+    file}` — when one adapter needs a different file per checkpoint. That is
+    the AdaLN case: an adapter trained on H3's table layout is converted once
+    per trunk (`scripts/convert_h3_adaln_lora.py`), because the two trunks'
+    time embeddings differ by ~8% and one trunk's conversion is not the
+    other's. The trunk follows `mode` (r2v loads ref2va). A trunk-keyed value
+    with no mode to pick by, or with no file for this trunk, RAISES rather than
+    loading the other trunk's file: that crossed pairing applies cleanly and is
+    silently wrong, the trap `pdd` names for the same reason.
 
     The video side now stacks adapters the way the image side already does:
     `model_map`'s `style_loras` is a key -> filename table, the browser only
@@ -767,14 +1132,15 @@ def lora_stack(m, loras):
     wanted = []
     for item in (loras or []):
         if isinstance(item, str):
-            wanted.append((item, None))
+            wanted.append((item, None, None))
         elif isinstance(item, dict):
             k = item.get("key") or item.get("lora") or item.get("name")
             if k:
-                wanted.append((k, item.get("strength", item.get("weight"))))
+                wanted.append((k, item.get("strength", item.get("weight")),
+                               _stage2_value(item.get("stage2"))))
 
     out, seen = [], set()
-    for key, strength in wanted:
+    for key, strength, tail in wanted:
         if key in seen:
             continue
         seen.add(key)
@@ -784,9 +1150,20 @@ def lora_stack(m, loras):
         if entry is None:
             _log(f"lora '{key}' is not declared by this model — dropped")
             continue
+        if _is_trunk_keyed(entry):
+            if mode is None:
+                raise ResolveError(f"lora '{key}' is declared per checkpoint trunk "
+                                   f"({', '.join(entry)}) and this render named no mode to pick by")
+            trunk = checkpoint_trunk(mode)
+            if trunk not in entry:
+                raise ResolveError(f"lora '{key}' declares no file for the {trunk} checkpoint "
+                                   f"(mode '{mode}') — only {', '.join(entry)}")
+            entry = entry[trunk]
         if isinstance(entry, str):
             s = strength if strength is not None else per_key.get(key, default_strength)
             out.append((entry, float(s)))
+            if stage2 is not None and tail is not None:
+                stage2[entry] = tail
             continue
         # A multi-FILE adapter: one pick, several files that only work together.
         # The shape that forced it: a stills-trained file at 1.0 that restores
@@ -806,6 +1183,8 @@ def lora_stack(m, loras):
             ps = float(part.get("strength", default_strength)) \
                 if isinstance(part, dict) else default_strength
             out.append((fn, ps * mult))
+            if stage2 is not None and tail is not None:
+                stage2[fn] = ps * tail
     return out
 
 
@@ -1186,6 +1565,71 @@ def split_pass_spec(m, want):
     return spec
 
 
+# Core ComfyUI's block-sparse attention (COSTU-37 / COSTU-43). Sol-Attn is a
+# TRAINING-FREE sparse approximation of attention (arXiv 2607.24027), not an
+# exact kernel swap: it keeps each query block's highest-scoring key blocks
+# exact and skips the rest, so it can change the picture and has to be judged
+# against the render-to-render nondeterminism floor, never assumed identical.
+# The node ships in core since v0.35 (`comfy_extras/nodes_sparse_attention.py`,
+# PR #16072) over comfy-kitchen's `sol_attn` kernel, which has CUDA, eager and
+# HIP backends but NO triton one — on a torch build where comfy-kitchen's CUDA
+# backend is disabled (cu128) the node finds "no compiled sol_attn kernel for
+# this GPU" and runs DENSE, i.e. it is inert rather than harmful there.
+# `sink_conditioning: exact_kv_and_rows` is the H3-specific setting that keeps
+# the packed text/audio/reference rows exact AND runs the target-audio query
+# rows dense — the one that "keeps generated audio intact" per the node's own
+# tooltip, which is the audio this studio lip-syncs dialogue to.
+SPARSE_ATTENTION_DEFAULTS = {
+    "method": "sol-attn",      # sol-attn | sla | vsa (sla/vsa need trained weights)
+    "tau": 1.3,                # sol-attn: higher = sparser (1.0 ~16% kept, 1.5 ~7%)
+    "keep_percent": 10.0,      # sla/vsa only
+    "start_percent": 0.2,      # dense before this point of the schedule
+    "end_percent": 1.0,
+    "min_tokens": 12288,
+    "extra_tokens": 256,
+    "dense_blocks": "",
+    "sink_conditioning": "exact_kv_and_rows",
+    "verbose": True,           # logs WHY a shape stayed dense — the evidence
+}
+
+
+def sparse_attention_spec(value):
+    """True -> the defaults; a dict -> the defaults overridden by it."""
+    spec = dict(SPARSE_ATTENTION_DEFAULTS)
+    if isinstance(value, dict):
+        spec.update({k: v for k, v in value.items() if k in SPARSE_ATTENTION_DEFAULTS})
+    if spec["method"] not in ("sol-attn", "sla", "vsa"):
+        raise ResolveError(f"sparse_attention method '{spec['method']}' is not one of "
+                           f"sol-attn / sla / vsa")
+    return spec
+
+
+def _splice_sparse_attention(g, model, spec):
+    """Splice `BlockSparseAttention` into the MODEL chain.
+
+    `selection` is a DynamicCombo: in API format the chosen option is the
+    input's own value and its sub-inputs are NAMESPACED under it
+    (`selection.tau`), the same shape the H3 latent upscaler's `mode.width`
+    taught this repo — a bare `tau` is dropped, not rejected.
+    """
+    inputs = {
+        "selection": spec["method"],
+        "start_percent": float(spec["start_percent"]),
+        "end_percent": float(spec["end_percent"]),
+        "dense_blocks": str(spec["dense_blocks"] or ""),
+        "min_tokens": int(spec["min_tokens"]),
+        "extra_tokens": int(spec["extra_tokens"]),
+        "sink_conditioning": spec["sink_conditioning"],
+        "verbose": bool(spec["verbose"]),
+    }
+    if spec["method"] == "sol-attn":
+        inputs["selection.tau"] = float(spec["tau"])
+    else:
+        inputs["selection.keep_percent"] = float(spec["keep_percent"])
+    return _splice_model_node(g, model, {"class_type": "BlockSparseAttention",
+                                         "inputs": inputs})
+
+
 def _model_chain(g, head):
     """Walk a MODEL link back to the loader, returning [adapters…] nearest-last.
 
@@ -1211,8 +1655,15 @@ def _model_chain(g, head):
 _STRENGTH_KEYS = ("strength_model", "strength")
 
 
-def _splice_h3_split_pass(g, model, spec):
+def _splice_h3_split_pass(g, model, spec, stage2=None):
     """Split ONE denoise schedule in two and run the tail at reduced LoRA strength.
+
+    `stage2` ({lora file: strength}) overrides the recipe's one `lora_scale`
+    for the adapters a pick gave its own tail strength — a motion adapter wants
+    turning well down in the tail and a style one barely at all, and a single
+    factor for every adapter could only ever be right for one of them. The
+    distillation is never overridden: its `turbo_scale` is part of what makes
+    the step count work.
 
     This is NOT `_splice_h3_refine` with different numbers, and the difference
     is the reason both exist. Refine decodes, UPSCALES the picture, re-encodes
@@ -1297,10 +1748,11 @@ def _splice_h3_split_pass(g, model, spec):
         key = next((k for k in _STRENGTH_KEYS if k in ins), None)
         is_turbo = "Turbo" in (src.get("class_type") or "")
         scale = float(spec["turbo_scale"] if is_turbo else spec["lora_scale"])
+        fixed = None if is_turbo else (stage2 or {}).get(ins.get("lora_name"))
         if key is not None:
-            ins[key] = round(float(ins[key]) * scale, 4)
+            ins[key] = round(float(fixed) if fixed is not None else float(ins[key]) * scale, 4)
             scaled.append(f"{ins.get('lora_name', src.get('class_type'))}"
-                          f"@{ins[key]}")
+                          f"@{ins[key]}{' (picked)' if fixed is not None else ''}")
         ins["model"] = link
         link = [add({"class_type": src["class_type"], "inputs": ins}), 0]
     if not adapters:
@@ -1334,6 +1786,92 @@ def _splice_h3_split_pass(g, model, spec):
          f"tail {spec['split']:.0%} on "
          f"{', '.join(scaled) if scaled else 'the same weights'}")
     return pass2
+
+
+# THE PDD WARMUP SPLIT (research/maestro2/h3-core.md §2.10, from the PDD pack's
+# own `pdd_acc_t2v_warmup_split.json`): the first `base_steps` evaluations of
+# PDD's trained schedule run on the UNDISTILLED model, and the PDD-patched model
+# finishes the same latent. Measured on Undertow: PDD's 8-step trajectory is
+# where the motion blur and translucent doubles come from — the full 20-step H3
+# renders the same block crisply, at ~4.5x the time (b27: 22.5 min against
+# ~5). Motion and structure are decided at high sigma, so the undistilled model
+# deciding them there is the cheap shape of that fix: two base evaluations
+# plus a model switch. Opt-in until an A/B says it helps.
+PDD_WARMUP_DEFAULTS = {"base_steps": 2}
+
+
+def pdd_warmup_spec(value):
+    """True -> the defaults; an int -> that many base steps; a dict -> the
+    defaults overridden by it; falsy -> None."""
+    if not value:
+        return None
+    spec = dict(PDD_WARMUP_DEFAULTS)
+    if isinstance(value, bool):
+        pass
+    elif isinstance(value, (int, float)):
+        spec["base_steps"] = int(value)
+    elif isinstance(value, dict):
+        spec.update({k: v for k, v in value.items() if k in PDD_WARMUP_DEFAULTS})
+    spec["base_steps"] = max(1, min(6, int(spec["base_steps"])))
+    return spec
+
+
+def _splice_pdd_warmup(g, model, spec):
+    """Stage 1: the base model (the MODEL chain minus the PDD apply) samples
+    the first `base_steps` of PDD's own sigmas from the template's noise.
+    Stage 2: the existing PDD sampler continues that latent on the rest of the
+    schedule with no fresh noise. Both stages read the same conditioning and the
+    same euler sampler; everything downstream still reads stage 2, so nothing
+    else moves. The split is ON PDD's grid by construction — its node refuses an
+    off-grid evaluation — because stage 2 takes the tail of the node's own list.
+    """
+    sampler = next((nid for nid, n in g.items()
+                    if n.get("class_type") == "SamplerCustomAdvanced"), None)
+    guider = next((nid for nid, n in g.items()
+                   if n.get("class_type") in ("BasicGuider", "CFGGuider")), None)
+    pdd = next((nid for nid, n in g.items()
+                if n.get("class_type") == "MiniMaxH3PDDAccApply"), None)
+    ksel = g.get(sampler, {}).get("inputs", {}).get("sampler") if sampler else None
+    if not (sampler and guider and pdd and _islink(ksel)):
+        raise ResolveError(
+            f"model '{model}' asks for a PDD warmup split but its graph has no "
+            f"single PDD sampler chain to split")
+    loader, adapters = _model_chain(g, g[guider]["inputs"].get("model"))
+    if loader is None or pdd not in adapters:
+        raise ResolveError(
+            f"model '{model}' PDD warmup cannot find the PDD apply on the "
+            f"guider's MODEL chain")
+
+    nid = [max((int(k) for k in g if k.isdigit()), default=0)]
+
+    def add(node):
+        nid[0] += 1
+        g[str(nid[0])] = node
+        return str(nid[0])
+
+    # the base chain: every adapter but the PDD apply, duplicated so the two
+    # stages share the loader and nothing else
+    link = [loader, 0]
+    for aid in adapters:
+        if aid == pdd:
+            continue
+        ins = dict(g[aid].get("inputs") or {})
+        ins["model"] = link
+        link = [add({"class_type": g[aid]["class_type"], "inputs": ins}), 0]
+    split = add({"class_type": "SplitSigmas", "inputs": {
+        "sigmas": [pdd, 1], "step": int(spec["base_steps"])}})
+    g_base = add({"class_type": g[guider]["class_type"], "inputs": {
+        **g[guider].get("inputs", {}), "model": link}})
+    stage1 = add({"class_type": "SamplerCustomAdvanced", "inputs": {
+        "noise": g[sampler]["inputs"].get("noise"), "guider": [g_base, 0],
+        "sampler": ksel, "sigmas": [split, 0],
+        "latent_image": g[sampler]["inputs"].get("latent_image")}})
+    quiet = add({"class_type": "DisableNoise", "inputs": {}})
+    g[sampler]["inputs"].update({"noise": [quiet, 0], "sigmas": [split, 1],
+                                 "latent_image": [stage1, 0]})
+    _log(f"pdd warmup: {spec['base_steps']} base step(s) before PDD "
+         f"({len(adapters) - 1} adapter(s) kept on the base chain)")
+    return stage1
 
 
 def _splice_model_node(g, model, node):
@@ -1370,10 +1908,14 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
             steps=None, cfg=None, source_image=None, end_image=None,
             ref_images=None, ref_videos=None, ref_audios=None, mm=None,
             exact_frames=None, workflow=None, source_audio=None,
-            motion_ctx=None, context_save=None, loras=None,
+            motion_ctx=None, context_save=None, loras=None, refmods=None,
             ref_background=None, refine=None, split_pass=None,
-            latent_upscale=None):
-    """exact_frames: bypass the legacy Wan-unit conversion and render exactly
+            latent_upscale=None, sparse_attention=None, pdd_warmup=None,
+            tail_ctx=None):
+    """tail_ctx: the NEXT shot's opening frames, pinned at the end of the
+    render by `_wire_tail_guide` — the tail half of a chain with motion at
+    both ends; `motion_ctx` is the head half.
+    exact_frames: bypass the legacy Wan-unit conversion and render exactly
     this many frames (block jobs pre-compute 17n+5 counts in h3_timing).
     workflow: override the mode's template (e.g. minimax_h3_r2v_audiolock.json).
     source_audio: staged filename for the audiolock template's LoadAudio node.
@@ -1396,12 +1938,17 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
     latent_upscale: True (the model's recipe) or a dict of overrides — render
     the FIRST pass small, upscale the latent with a learned resizer and
     re-sample the schedule's tail at the requested size. The one second pass
-    that works on `minimax-h3-pdd`. See `_splice_h3_latent_upscale`."""
+    that works on `minimax-h3-pdd`. See `_splice_h3_latent_upscale`.
+    sparse_attention: True (Sol-Attn at its defaults) or a dict of
+    `sparse_attention_spec` overrides — patch the model with core ComfyUI's
+    `BlockSparseAttention` (v0.35+, comfy-kitchen kernels). See
+    `_splice_sparse_attention`."""
     mm = mm or load_map()
     tier = mm[TIER]
     if model not in tier["models"]:
         raise ResolveError(f"model '{model}' not available on tier '{TIER}'")
     m = tier["models"][model]
+    refuse_unrunnable("model", model, m)
     modes = m.get("modes", {})
     if mode not in modes:
         raise ResolveError(f"mode '{mode}' not available for {model} on tier '{TIER}' "
@@ -1508,6 +2055,15 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
                   "are sized to the first pass) — the chain keeps its frame "
                   "anchor", flush=True)
             motion_ctx = None
+        if tail_ctx:
+            # A motion-at-both-ends chain HAS no frame anchor to keep — its
+            # stills were replaced by the pinned motion — so dropping the
+            # guides here would render a bridge anchored to nothing. Refused;
+            # the caller does not pick this mode with a latent-upscale pass.
+            raise ResolveError(
+                f"model '{model}': a chain with motion at both ends does not "
+                f"combine with latent_upscale — its guides are sized to the "
+                f"first pass")
 
     # which CLIPTextEncode nodes are wired as positive / negative anywhere
     pos_src, neg_src = set(), set()
@@ -1678,6 +2234,14 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
             if "AUDIO_SLICE" in str(ins.get("audio", "")):
                 ins["audio"] = source_audio
 
+    # SPARSE ATTENTION goes on FIRST of all the model splices, and that is
+    # what puts it LAST in the MODEL chain: `_splice_model_node` always inserts
+    # nearest the loader, so everything spliced after this (the style LoRA, the
+    # job's stack, the turbo/PDD apply) lands between the loader and it, and
+    # the guider and scheduler read the fully patched model through it.
+    if sparse_attention:
+        _splice_sparse_attention(g, model, sparse_attention_spec(sparse_attention))
+
     # A style_lora whose workflow template ships no LoraLoaderModelOnly
     # placeholder (every MiniMax H3 template — unlike the Wan/LTX *_style
     # templates, which carry one) gets one spliced in here: after the model
@@ -1707,7 +2271,20 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
     # nothing to grep. The presence check is skipped when the loras directory
     # isn't there at all, so off-pod graph tests still build.
     lora_dir = os.path.join(COMFY_ROOT, "models", "loras")
-    for fn, strength in lora_stack(m, loras):
+    # An H3 adapter trained on the OTHER AdaLN layout than this checkpoint's
+    # loses its whole AdaLN part to ComfyUI's shape check (the `partial` rows).
+    # Checked per file off the headers; see `adaln_policy` for what may happen.
+    ckpt_path = _model_path(mode_spec["checkpoint"]) if mode_spec.get("checkpoint") else None
+    # per-file strengths for a split pass's tail, keyed by the file the graph
+    # actually loads — so a converted AdaLN sibling keeps its pick's value
+    stage2 = {}
+    for fn, strength in lora_stack(m, loras, mode, stage2=stage2):
+        if ckpt_path:
+            src = fn
+            fn = LA.fit_to_checkpoint(fn, lora_dir, ckpt_path, mode, policy=adaln_policy(),
+                                      comfy_root=COMFY_ROOT, log=_log)
+            if fn != src and src in stage2:
+                stage2[fn] = stage2.pop(src)
         p = os.path.join(lora_dir, fn)
         if os.path.isdir(lora_dir) and not (os.path.exists(p) or os.path.islink(p)):
             raise ResolveError(
@@ -1743,10 +2320,25 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
     # LoraLoaderModelOnly; what it rewrites is the SAMPLER (er_sde) and the step
     # count, which `sampler`/`steps` already carry. `turbo_apply` picks, and it
     # defaults to "bypass" so every entry written before this is unchanged.
+    #
+    # A third shape, "lora_bypass": an ordinary distill LoRA (no pack, no
+    # sampler of its own) applied through core ComfyUI's
+    # LoraLoaderBypassModelOnly — a runtime bypass like (1), for the same
+    # reason: on our int8_convrot base a merge rounds part of the delta away.
+    # That covers lightx2v's Ref2VA Turbo and Plaguekind's Parasyte, the two
+    # ref2va-capable distills the H3 Acceleration Arena ranked
+    # (huggingface.co/spaces/multimodalart/h3-acceleration-arena).
     if m.get("turbo_lora"):
-        if (m.get("turbo_apply") or "bypass") == "plain":
+        apply = m.get("turbo_apply") or "bypass"
+        if apply == "plain":
             _splice_model_node(g, model, {
                 "class_type": "LoraLoaderModelOnly", "inputs": {
+                    "lora_name": m["turbo_lora"],
+                    "strength_model": float(m.get("turbo_strength", 1.0)),
+                }})
+        elif apply == "lora_bypass":
+            _splice_model_node(g, model, {
+                "class_type": "LoraLoaderBypassModelOnly", "inputs": {
                     "lora_name": m["turbo_lora"],
                     "strength_model": float(m.get("turbo_strength", 1.0)),
                 }})
@@ -1765,6 +2357,27 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
                                    f"'{wf_name}' has no KSamplerSelect to replace")
             for nid in sampler_ids:
                 g[nid] = {"class_type": "MiniMaxH3TurboSampler", "inputs": {}}
+
+    # THE FLOW SHIFT A DISTILL WAS TRAINED AT (`shift: {video, audio}`).
+    # H3 samples video on shift 12 and derives the audio stream's sigma from it
+    # in closed form (shift 3), and every distill is trained against one pair:
+    # lightx2v's 768p files at 6/3, Plaguekind's Parasyte at 8/3. Sampled at the
+    # stock 12/3 such a LoRA is handed sigmas off its trained grid. Core's
+    # MiniMaxH3SigmaShift sets both shifts coherently (the scheduler's grid
+    # AND the audio mapping the model reads from transformer_options), so it is
+    # one core node (MiniMaxH3SigmaShift) and no pack. PDD emits its own block sigmas, so the two refuse
+    # each other rather than silently fighting over the schedule.
+    if m.get("shift"):
+        if m.get("pdd"):
+            raise ResolveError(f"model '{model}' declares both `pdd` and `shift` — PDD's "
+                               f"sigmas are its trained block boundaries; drop the shift")
+        sh = m["shift"]
+        # node id MiniMaxH3SigmaShift; "ModelSamplingMiniMaxH3" is only its
+        # DISPLAY name, and a graph naming that is rejected as missing_node_type
+        _splice_model_node(g, model, {"class_type": "MiniMaxH3SigmaShift", "inputs": {
+            "shift_video": float(sh.get("video", 12.0)),
+            "shift_audio": float(sh.get("audio", 3.0)),
+        }})
 
     # PDD — Parallel Decoding Distillation, the official alibaba-pai 8-step
     # acceleration (`pdd` in model_map), and a THIRD apply shape beside
@@ -1857,6 +2470,14 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
 
     if motion_ctx:
         _wire_motion_context(g, motion_ctx)
+    if tail_ctx:
+        # builder -> MotionContext -> AddGuide(tail) -> guider.
+        _wire_tail_guide(g, tail_ctx)
+    if refmods:
+        # AFTER motion context: builder -> RefModApply -> MotionContext -> guider.
+        _wire_refmods(g, refmods.get("mods") if isinstance(refmods, dict) else refmods,
+                      loader_spec=(refmods or {}).get("loader_spec") if isinstance(refmods, dict) else None,
+                      apply_spec=(refmods or {}).get("apply_spec") if isinstance(refmods, dict) else None)
     if context_save:
         _wire_context_save(g, context_save)
 
@@ -1888,7 +2509,7 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
             raise ResolveError(
                 f"split_pass is implemented for MiniMax H3 only; '{model}' "
                 f"mode '{mode}' builds no H3 graph")
-        _splice_h3_split_pass(g, model, sspec)
+        _splice_h3_split_pass(g, model, sspec, stage2=stage2)
 
     rspec = refine_spec(m, refine)
     if refine and not rspec:
@@ -1914,6 +2535,20 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
                 f"latent_upscale is implemented for MiniMax H3 only; '{model}' "
                 f"mode '{mode}' builds no H3 graph")
         _splice_h3_latent_upscale(g, model, lu_spec, width=width, height=height, seed=seed)
+
+    # The PDD WARMUP SPLIT, after everything that edits the guider's
+    # conditioning (motion context, reference modules) so the base stage's
+    # guider copies the finished conditioning. See `_splice_pdd_warmup`.
+    wspec = pdd_warmup_spec(pdd_warmup)
+    if wspec:
+        if not m.get("pdd"):
+            _log(f"pdd_warmup: '{model}' is not a PDD row — ignored")
+        elif lu_spec:
+            raise ResolveError(
+                f"model '{model}': `pdd_warmup` and `latent_upscale` both split the "
+                f"PDD schedule — pick one")
+        else:
+            _splice_pdd_warmup(g, model, wspec)
 
     outputs = [nid for nid, n in g.items() if n.get("class_type") in ("SaveVideo", "SaveAnimatedWEBP", "SaveWEBM")]
     if not outputs:

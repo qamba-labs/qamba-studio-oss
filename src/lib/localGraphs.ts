@@ -184,6 +184,11 @@ export interface BuildInput {
    *  compose FROM. The pod keeps the same split (`start_asset_id` vs
    *  `ref_asset_ids`) and so does the composer. */
   refImages?: string[];
+  /** image only: the job asked to EDIT the first reference rather than compose
+   *  a new frame from the set. Most builders cannot tell the two apart and
+   *  ignore it; Qwen Image 2.1 starts the sampler from the reference's own
+   *  latent when it is set, which is the whole difference between the modes. */
+  edit?: boolean;
   /** LoRAs the user picked, in pick order, already RESOLVED TO FILENAMES.
    *
    *  Resolved rather than carrying the `FamilyAddon` it may have come from,
@@ -1035,6 +1040,72 @@ function buildQwenEdit(b: BuildInput): ApiGraph {
 }
 
 /**
+ * Qwen Image 2.1 (COSTU-44) — t2i, reference compose and edit in one graph.
+ *
+ * A port of `worker/graphs.py::qwen21_graph`, which is the API form of
+ * Comfy-Org's own templates. ONE encode node emits positive, negative AND a
+ * latent; `images.image_N` is an AUTOGROW slot and the key is namespaced — a
+ * bare `image1` is dropped by ComfyUI rather than rejected. The encode is
+ * handed the VAE so it encodes the references itself, and the prompt names
+ * them `<image1>`… in this order.
+ *
+ * Edit starts the sampler from the encode's own latent (so the canvas follows
+ * image 1); compose and t2i sample an empty latent at the requested size. The
+ * prefix-KV cache node rides every reference path, as it does on the pod.
+ * cfg 1 is the official recipe, so the negative branch is never evaluated.
+ */
+function buildQwen21(b: BuildInput): ApiGraph {
+  const files = variantFiles(b.family, b.variant);
+  const g: ApiGraph = {
+    1: modelLoader(b.variant, unets(b.variant)[0]),
+    2: clipLoader(filesIn(files, "text_encoders")[0], "qwen_image"),
+    3: { class_type: "VAELoader", inputs: { vae_name: one(files, "vae") } },
+  };
+  const { last } = spliceLoras(g, "1", b.loras, 40);
+  const refs = (b.refImages ?? []).slice(0, QWEN21_MAX_REFS);
+  const edit = !!b.edit && refs.length > 0;
+  let model: [string, number] = [last, 0];
+  if (refs.length) {
+    g["5"] = { class_type: "QwenImage21Cache",
+      inputs: { model, device: "auto", dtype: "default" } };
+    model = ["5", 0];
+  }
+  const enc: Record<string, unknown> = {
+    clip: ["2", 0], prompt: b.prompt, negative_prompt: b.negative,
+    // a total PIXEL budget the references are resized to, not a side; 0 keeps
+    // the edit target's own size (rounded to /32)
+    resolution: edit ? 0 : 1024,
+  };
+  if (refs.length) enc.vae = ["3", 0];
+  refs.forEach((name, i) => {
+    const id = String(20 + i);
+    g[id] = { class_type: "LoadImage", inputs: { image: name } };
+    enc[`images.image_${i + 1}`] = [id, 0];
+  });
+  g["7"] = { class_type: "TextEncodeQwenImage21", inputs: enc };
+  let latent: [string, number] = ["7", 2];
+  if (!edit) {
+    g["6"] = { class_type: "EmptyLatentImage",
+      inputs: { width: b.width, height: b.height, batch_size: 1 } };
+    latent = ["6", 0];
+  }
+  g["9"] = {
+    class_type: "KSampler",
+    inputs: {
+      model, seed: b.seed, steps: b.sampling.steps, cfg: b.sampling.cfg,
+      sampler_name: b.sampling.sampler, scheduler: b.sampling.scheduler,
+      positive: ["7", 0], negative: ["7", 1], latent_image: latent, denoise: 1.0,
+    },
+  };
+  g["10"] = { class_type: "VAEDecode", inputs: { samples: ["9", 0], vae: ["3", 0] } };
+  g["11"] = { class_type: "SaveImage", inputs: { images: ["10", 0], filename_prefix: b.prefix } };
+  return g;
+}
+
+/** Qwen Image 2.1's own ceiling — `graphs.QWEN21_MAX_REFS` on the pod. */
+export const QWEN21_MAX_REFS = 10;
+
+/**
  * MiniMax Music 3 — full songs with sung vocals, on this machine.
  *
  * A port of `worker/graphs.py::music3_graph`. Until this and the SFX builder
@@ -1621,6 +1692,14 @@ export const RECIPES: Record<string, LocalRecipe> = {
     portedFrom: ["worker/graphs.py::qwen_edit_graph"],
     build: buildQwenEdit,
   },
+  qwen21: {
+    family: "qwen21", kind: "image", modes: ["t2i", "r2i", "edit"], dimStep: 32,
+    // The pod's own recipe for the family (`model_map` qwen-image-2.1).
+    sampling: { steps: 40, cfg: 1, sampler: "euler", scheduler: "simple" },
+    sizes: imageSizes([1024, 1328]),
+    portedFrom: ["worker/graphs.py::qwen21_graph"],
+    build: buildQwen21,
+  },
   sdxl: {
     family: "sdxl", kind: "image", modes: ["t2i"], dimStep: 8,
     sampling: { steps: 30, cfg: 7, sampler: "dpmpp_2m", scheduler: "karras" },
@@ -1752,6 +1831,14 @@ export const NO_RECIPE: Record<string, string> = {
   // verdict on a bundled family; this map answers a narrower question.
   mmaudio: "scores a video rather than rendering one — pick it in the Audio & Voice "
     + "studio's Video tab, or from \u201cChange the audio\u2026\u201d on a block",
+  // SAME SHAPE AS MMAUDIO, and "no local GRAPH" again means exactly that. YuE2
+  // renders on this machine through the bundled Python (`music_gen`, family
+  // `yue2`), and what it renders is a SCORE — melody and chords the cue sheet
+  // composes from the episode's theme, or a revision of one — not a composer
+  // prompt. A `local:` row would be a prompt box for a model whose input is a
+  // score. Local-only by the owner's decision: its weights are CC BY-NC 4.0.
+  yue2: "renders a written score rather than a prompt — pick it as a cue's backend in "
+    + "the cue sheet, on a project stored on this computer",
   // EMPTY, and that is the point: every family the catalogue offers now has a
   // local builder. LTX 2.5 was the last one — its two-pass distilled schedule
   // (sample at half size, latent-upsample, refine) is `buildLtx25` above, and

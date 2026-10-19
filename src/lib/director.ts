@@ -21,11 +21,18 @@ import { byokBackendId, byokBackendProvider, byokModelFor, chatFor,
 import { hasKey, refreshByok } from "./byok";
 import { localDirectorModel, runLocalDirectorTurn } from "./localDirector";
 import { buildPersona, CHAT_TOOLS_NOTE } from "../../director/personas.js";
+import { activeVideoModel, directorGuide, modelGuideBlock } from "../../director/modelGuide.js";
+import { browserGuideDocs } from "./directorGuideDocs";
+import { finishPromptDraft } from "../../director/promptDraft.js";
+import { loadCatalog } from "./catalog";
 import { interviewSystem } from "../../director/brief.js";
 import type { BriefToolCtx } from "./localBrief";
 import { BRIEF_TOOLS, BRIEF_TOOL_NAMES, runBriefTool } from "./localBrief";
 import { hasChanges } from "../../director/changes.js";
-import { editSystem, enhanceSystem, guideFor, h3AlignmentLine } from "../../director/prompt_guides.js";
+import { editSystem, enforceMusicRequest, enhanceSystem, guideFor, h3AlignmentLine } from "../../director/prompt_guides.js";
+import {
+  checkH3Rewrite, fallbackWarning, repairH3Rewrite, retryNote, scriptTooLong,
+} from "../../director/enhance_contract.js";
 
 export type DirectorEvent =
   | { t: "thread"; id: string }
@@ -332,7 +339,7 @@ export interface DirectorProject {
  * its own row says it runs here when a model is installed and on the pod
  * otherwise — so an absent model there returns null and the caller queues.
  */
-export async function desktopTurn(backend: string | undefined): Promise<
+export async function desktopTurn(backend: string | undefined,projectId?:string,onProgress?:(text:string,thinking:boolean)=>void): Promise<
   { backendId: string; model: string; chat?: ChatFn } | null> {
   const p = byokBackendProvider(backend);
   if (p) {
@@ -479,7 +486,19 @@ export async function queueLocalDirectorTurn(
   // has no editing session to run, and `systemExtra` already carries its own
   // instructions.
   const isDirector = (opts.kind ?? "director") === "director";
-  const persona = buildPersona(personaOpts) +
+  // The model the picker names decides the persona's pass length AND which
+  // vendor prompt guide the Director writes clip prompts against — the same
+  // resolution the hosted routes make (api/director/_modelGuide.js). The
+  // browser lazy-loads the selected public vendor docs; a QUEUED turn carries
+  // the doc names and the pod appends the text off its own checkout.
+  let videoModel = activeVideoModel(null);
+  try {
+    const id = typeof settings.video_model === "string" ? settings.video_model : "";
+    const row = id ? (await loadCatalog()).find((m) => m.id === id && m.kind === "video") : null;
+    videoModel = activeVideoModel(row ?? null);
+  } catch { /* the default is the studio's own model; never fail a turn over it */ }
+  const guide = directorGuide(videoModel);
+  const persona = buildPersona({ ...personaOpts, videoModel }) +
     (isDirector ? `\n\n${CHAT_TOOLS_NOTE}` : "") +
     (opts.systemExtra ? `\n\n${opts.systemExtra(brief)}` : "") +
     // The situational block is the same string on both transports; hosted
@@ -494,9 +513,11 @@ export async function queueLocalDirectorTurn(
   // machine, or neither (queue it). `desktopTurn` THROWS for a chosen-but-
   // keyless BYOK backend rather than falling through, so that case reaches the
   // caller as an error instead of a reply from a model they did not pick.
-  const desk = await desktopTurn(body.backend);
+  const desk = await desktopTurn(body.backend,body.project_id,(text,thinking)=>{if(!thinking)onEvent({t:'delta',text});});
   const localModel = desk?.model ?? null;
   if (desk && localModel) {
+    const personaHere = `${persona}\n\n${modelGuideBlock({ head: guide.head,
+      docText: await browserGuideDocs(guide.docs) })}`;
     const { data: rows } = await supabase.from("chat_messages")
       .select("role,content").eq("thread_id", threadId)
       .order("created_at").limit(40);
@@ -541,10 +562,14 @@ export async function queueLocalDirectorTurn(
       });
       try {
         const { text } = await runLocalDirectorTurn({
-          system: persona, history, model: localModel,
+          system: personaHere, history, model: localModel,
           // Undefined for the Ollama path, which is its own default — the loop
           // is provider-agnostic and this is the one call that is not.
           chat: desk.chat,
+          ...(isDirector ? { finalize: (text: string, chat: ChatFn) => finishPromptDraft({
+            text, source: body.text, vm: videoModel,
+          }, async (request: string) => (await chat({ system: personaHere, model: localModel,
+            messages: [{ role: 'user', content: request }] })).content ?? '') } : {}),
           toolset: kit && { tools: kit.tools, names: kit.names, run: kit.run },
           ctx: kit ? kit.ctx : {
             projectId: body.project_id, episodeId: body.episode_id ?? null,
@@ -685,6 +710,8 @@ export interface EnhanceRequest {
   shape?: "prompt" | "edit";
   /** model_catalog.family — what selects the guide */
   family?: string | null;
+  /** model_catalog.id — only consulted for an aliased family (`seedance`) */
+  model?: string | null;
   mode?: string | null;
   mode_label?: string | null;
   model_label?: string | null;
@@ -699,6 +726,10 @@ export interface EnhanceRequest {
   alignment?: string;
   project_id?: string | null;
   backend?: string;
+  /** A11 Change 3. "faithful" (the default) sharpens what was written and adds
+   *  no dialogue; "creative" treats the text as a brief and may write supporting
+   *  lines, within a budget computed from the clip. H3 video rewrites only. */
+  writing?: "faithful" | "creative";
 }
 
 export interface EnhanceResult {
@@ -709,13 +740,41 @@ export interface EnhanceResult {
   /** every backend that failed on the way here, oldest first — a rewrite that
    *  arrived on the second choice is still a rewrite, but the caller says so */
   fell_back?: { from: string; to: string; reason: string }[];
+  /** Set when the rewrite could not be used — it failed its checks twice, or
+   *  the lines cannot fit the clip — and `prompt` is the user's own, unchanged.
+   *  The caller shows it beside `fell_back`. */
+  warning?: string;
+}
+
+/** Is this an H3 video PROMPT rewrite — the one kind the contract checks? */
+function isH3Rewrite(body: EnhanceRequest): boolean {
+  if (body.shape === "edit" || body.kind !== "video") return false;
+  return enhanceGuide({ family: body.family, kind: body.kind, mode: body.mode, model: body.model }).format === "h3";
+}
+
+/** The options the contract module reads, off one request. */
+function contractOpts(body: EnhanceRequest) {
+  return {
+    mode: body.mode ?? undefined, alignment: body.alignment ?? undefined,
+    writing: body.writing ?? "faithful", durationMs: body.duration_ms ?? 0,
+  };
+}
+
+/** The deterministic repairs for an answer, the music field included. */
+function repairAnswer(body: EnhanceRequest, text: string): string {
+  return enforceMusicRequest(repairH3Rewrite(body.prompt, text, contractOpts(body)), body.prompt) as string;
 }
 
 /** Which guide a generation would be rewritten against, for UI copy. */
-export function enhanceGuide(sel: { family?: string | null; kind: string; mode?: string | null }) {
-  return guideFor({ family: sel.family ?? undefined, kind: sel.kind, mode: sel.mode ?? undefined }) as {
+export function enhanceGuide(sel: {
+  family?: string | null; kind: string; mode?: string | null; model?: string | null;
+}) {
+  return guideFor({
+    family: sel.family ?? undefined, kind: sel.kind, mode: sel.mode ?? undefined,
+    model: sel.model ?? undefined,
+  }) as {
     id: string; label: string; rules: string; note: string;
-    format: string; docs: string[]; exact: boolean;
+    format: string; docs: string[]; exact: boolean; refLabel: string; words: number;
   };
 }
 
@@ -774,22 +833,37 @@ async function desktopLlm(): Promise<string | null> {
   }
 }
 
+/** One rewrite turn, and for an H3 rewrite ONE retry on the same model when
+ *  the answer fails its checks, with the problems appended to the system prompt
+ *  (A11). The final verdict — and the fallback to the user's own prompt — is
+ *  `finishRewrite`'s, which every path goes through. */
+async function askWithRetry(
+  body: EnhanceRequest, system: string, ask: (system: string) => Promise<string>,
+): Promise<string> {
+  const first = await ask(system);
+  if (!first || !isH3Rewrite(body)) return first;
+  const problems = checkH3Rewrite(body.prompt, repairAnswer(body, first), contractOpts(body)) as string[];
+  if (!problems.length) return first;
+  try {
+    return (await ask(system + retryNote(problems))) || first;
+  } catch {
+    return first;          // the first answer still gets its verdict downstream
+  }
+}
+
 /** The rewrite, run here. Returns null when this machine cannot, so every
  *  caller falls through to the pod rather than failing.
  *
- *  ONE HONEST DIFFERENCE FROM THE POD, stated rather than hidden: the vendor
- *  guides in `director/knowledge/` are read off disk by whoever runs the turn,
- *  and the browser deliberately does not bundle them (they run to 39KB). So a
- *  desktop rewrite is grounded in the guide's RULES, which `enhanceSystem`
- *  already carries inline, and not in the vendor's full documentation. That is
- *  a smaller difference than it sounds — the rules are the part that says what
- *  a good prompt looks like — but it is a difference, and `fell_back` says so.
+ *  Browser rewrites lazy-load the selected vendor document before spending.
+ *  Its text is inserted before the shared output contract, just as on the
+ *  hosted enhance route. Queued rewrites retain worker-side document loading.
  */
 async function desktopEnhance(
   body: EnhanceRequest,
   system: string,
   guide: { id: string; label: string; exact: boolean },
   fellBack?: EnhanceResult["fell_back"],
+  loadSystem?: () => Promise<string>,
 ): Promise<EnhanceResult | null> {
   // A CHOSEN backend is honoured, and only then does a stored key get spent.
   // Reaching for one because it happens to be there would bill the user for a
@@ -799,10 +873,12 @@ async function desktopEnhance(
     await refreshByok();
     if (!hasKey(chosen)) return null;             // let the pod have it
     const model = byokModelFor(body.backend);
-    const out = await chatFor(chosen, model)({
-      system, model, messages: [{ role: "user", content: body.prompt }],
+    const prompt = await askWithRetry(body, loadSystem ? await loadSystem() : system, async (sys) => {
+      const out = await chatFor(chosen, model)({
+        system: sys, model, messages: [{ role: "user", content: body.prompt }],
+      });
+      return (out?.content ?? "").trim();
     });
-    const prompt = (out?.content ?? "").trim();
     if (!prompt) return null;
     return {
       prompt, backend: byokBackendId(chosen, model), guide,
@@ -815,11 +891,10 @@ async function desktopEnhance(
   }
   const model = await desktopLlm();
   if (!model) return null;
-  const out = await ollamaChat({
-    system, model,
+  const prompt = await askWithRetry(body, loadSystem ? await loadSystem() : system, async (sys) => (await ollamaChat({
+    system: sys, model,
     messages: [{ role: "user", content: body.prompt }],
-  });
-  const prompt = (out ?? "").trim();
+  }) ?? "").trim());
   if (!prompt) return null;      // an empty turn is not a rewrite; let the pod try
   return {
     prompt, backend: "ollama-desktop",
@@ -838,7 +913,7 @@ async function queueLocalEnhance(
   opts: { signal?: AbortSignal; waitMs?: number; fellBack?: EnhanceResult["fell_back"] } = {}
 ): Promise<EnhanceResult> {
   const { signal, waitMs = 180_000 } = opts;
-  const guide = enhanceGuide({ family: body.family, kind: body.kind, mode: body.mode });
+  const guide = enhanceGuide({ family: body.family, kind: body.kind, mode: body.mode, model: body.model });
   // Everything except the vendor guide itself: those files run to 39KB and the
   // pod already has them on disk, so the payload names them and the worker
   // appends them (`guide_docs`). Same reasoning as personas travelling built —
@@ -848,19 +923,22 @@ async function queueLocalEnhance(
   // `editSystem`. It also names no vendor doc: 39KB of envelope documentation
   // is the surest way to be handed an envelope.
   const edit = body.shape === "edit";
-  const system = (edit
+  const systemFor = (docText = "") => (edit
     ? editSystem({ refs: body.refs ?? 0 })
     : enhanceSystem({
-      guide, kind: body.kind,
+      guide, kind: body.kind, docText,
       mode: body.mode ?? undefined, modeLabel: body.mode_label ?? undefined,
       alignment: body.alignment ?? undefined, durationMs: body.duration_ms ?? 0,
       style: body.style ?? undefined, refs: body.refs ?? 0, hasStart: body.has_start,
+      source: body.prompt, writing: body.writing ?? "faithful",
     })) as string;
+  const system = systemFor();
 
   // This machine first. Same model family, no queue, no $3.36/hr box to wake
   // — and on a LOCAL project the pod cannot answer at all, because its rows
   // live in a file the worker has never seen.
-  const here = await desktopEnhance(body, system, guide, opts.fellBack);
+  const here = await desktopEnhance(body, system, guide, opts.fellBack,
+    async () => systemFor(edit ? "" : await browserGuideDocs(guide.docs)));
   if (here) return here;
 
   // NOTHING HERE COULD ANSWER. The cloud build queued the rewrite for a
@@ -887,5 +965,44 @@ export async function enhancePrompt(
   body: EnhanceRequest,
   opts: { signal?: AbortSignal } = {}
 ): Promise<EnhanceResult> {
-  return queueLocalEnhance(body, { signal: opts.signal });
+  if (isH3Rewrite(body)) {
+    // A rewrite cannot make these lines fit, and a render would cut them off —
+    // so no model is asked (A11 Change 4).
+    const tooLong = scriptTooLong(body.prompt, body.duration_ms ?? 0) as string | null;
+    if (tooLong) {
+      const g = enhanceGuide({ family: body.family, kind: body.kind, mode: body.mode, model: body.model });
+      return {
+        prompt: body.prompt, backend: "none", warning: tooLong,
+        guide: { id: g.id, label: g.label, exact: g.exact },
+      };
+    }
+  }
+  return finishRewrite(body, await queueLocalEnhance(body, { signal: opts.signal }));
+}
+
+/** The last word on every answer, whichever backend wrote it. An H3 rewrite
+ *  is repaired (the alignment line, a line quoted outside its tag, the music
+ *  field) and CHECKED; one that still fails comes back as the user's own
+ *  prompt with a `warning`. The hosted route and the pod have already retried;
+ *  an answer from a route or pod that predates the contract is caught here. */
+export function finishRewrite(body: EnhanceRequest, res: EnhanceResult): EnhanceResult {
+  if (!isH3Rewrite(body) || res.warning || res.prompt === body.prompt) return guardMusic(body, res);
+  const prompt = repairAnswer(body, res.prompt);
+  const problems = checkH3Rewrite(body.prompt, prompt, contractOpts(body)) as string[];
+  if (problems.length) {
+    return { ...res, prompt: body.prompt, warning: fallbackWarning(problems) as string };
+  }
+  return prompt === res.prompt ? res : { ...res, prompt };
+}
+
+/** Every rewrite comes back through here, whichever backend wrote it: an H3
+ *  rewrite may not invent a score the user's own words never asked for
+ *  (`enforceMusicRequest`). The hosted route applies the same rule; the local,
+ *  BYOK and pod answers have only this one. An edit brief is not an envelope,
+ *  so it has no music field to police. */
+export function guardMusic(body: EnhanceRequest, res: EnhanceResult): EnhanceResult {
+  if (body.shape === "edit" || body.kind !== "video") return res;
+  if (enhanceGuide({ family: body.family, kind: body.kind, mode: body.mode, model: body.model }).format !== "h3") return res;
+  const prompt = enforceMusicRequest(res.prompt, body.prompt) as string;
+  return prompt === res.prompt ? res : { ...res, prompt };
 }

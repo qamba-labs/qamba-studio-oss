@@ -1,4 +1,5 @@
 import type { Asset } from "./db/types";
+import { isPictureAsset } from "../../director/asset_kind.js";
 
 /** Is this asset a PICTURE rather than a moving image?
  *
@@ -19,14 +20,11 @@ import type { Asset } from "./db/types";
  *  panelSpec.ts and comfyProgress.ts.
  *
  *  Kind decides (it is what the library and every picker go on); the two
- *  fallbacks are frameExtractor's own, because an asset registered as `video`
- *  with a `.jpg` key should still show its picture rather than hang. */
+ *  fallbacks are frameExtractor's own, because an asset registered under
+ *  another kind with a `.jpg` key should still show its picture rather than
+ *  hang. The rule itself is `director/asset_kind.js`, shared with the
+ *  director's tools, which stage a picture as an IMAGE reference and must
+ *  answer the same question the same way. */
 export function isStill(a: Asset | undefined | null): boolean {
-  if (!a) return false;
-  if (a.kind === "image" || a.kind === "frame") return true;
-  // Only ever a fallback: an asset whose kind SAYS video is trusted, or a
-  // poster-framed mp4 would stop playing.
-  if (a.kind === "video" || a.kind === "audio") return false;
-  if ((a.content_type ?? "").startsWith("image/")) return true;
-  return /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(a.b2_key);
+  return isPictureAsset(a);
 }

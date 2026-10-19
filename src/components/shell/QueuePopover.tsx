@@ -18,6 +18,8 @@ import type { GenerationBlock } from "../../lib/db/types";
 import { jobLabel, jobWhere, ST } from "../../lib/jobMeta";
 import JobPreview from "./JobPreview";
 import JobPromptModal, { JobPromptButton } from "./JobPromptModal";
+import { fmtRemaining } from "../../lib/etaModel";
+import OomRemedies from "./OomRemedies";
 import { blockRef } from "../../../director/refs.js";
 
 const gb = (bytes: number) => bytes >= 1 << 30
@@ -138,7 +140,7 @@ export default function QueuePopover() {
         <span className="ws-mlabel">
           Queue · {active.length + downloads.length} active
         </span>
-        <span className="mono" style={{ fontSize: 11.5, color: "#5e6678" }}>
+        <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
           {running} running{downloads.length ? ` · ${downloads.length} downloading` : ""}
         </span>
         <span style={{ flex: 1 }} />
@@ -151,7 +153,7 @@ export default function QueuePopover() {
         <div style={{ display: "flex", gap: 3, padding: "10px 15px 4px", flexWrap: "wrap" }}>
           {strip.map((b) => (
             <span key={b.id} title={`${blockRef(b.idx)} · ${b.status}`}
-                  style={{ width: 16, height: 6, borderRadius: 2, background: ST[b.status] ?? "#5b6478" }} />
+                  style={{ width: 16, height: 6, borderRadius: 2, background: ST[b.status] ?? "#7d869a" }} />
           ))}
         </div>
       )}
@@ -165,7 +167,7 @@ export default function QueuePopover() {
             {downloads.map((d) => <DownloadRowView key={d.id} d={d} />)}
             {/* The one thing worth saying out loud: these do not need the
                 screen that started them, and they DO die with the app. */}
-            <div className="m" style={{ fontSize: 10.5, color: "#5e6678", margin: "-2px 0 4px" }}>
+            <div className="m" style={{ fontSize: 10.5, color: "#7d869a", margin: "-2px 0 4px" }}>
               Keeps going if you close the engine window · resumes where it
               stopped if you quit
             </div>
@@ -215,7 +217,7 @@ export default function QueuePopover() {
                   </div>
                 </div>
                 {j.eta_seconds != null && live && !stopping && (
-                  <span className="m">~{Math.round(j.eta_seconds / 60)}m</span>
+                  <span className="m">{fmtRemaining(j.eta_seconds)}</span>
                 )}
 
                 {isRetryable(j) && (
@@ -243,6 +245,9 @@ export default function QueuePopover() {
                 )}
               </div>
               {j.status === "running" && <JobPreview job={j} />}
+              {/* A local render that ran out of memory says which, and what
+                  would fit here instead (renders nothing otherwise). */}
+              {j.status === "error" && j.lane === "local" && <OomRemedies job={j} />}
             </div>
           );
         })}

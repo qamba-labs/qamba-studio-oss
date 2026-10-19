@@ -92,7 +92,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
       context={`${kindLabel} · ${doc.chunks} passage${doc.chunks === 1 ? "" : "s"}`
                + (doc.source ? ` · ${doc.source}` : "")}
       footer={<>
-        <span className="sum" style={{ color: note ? "#e8c268" : "#5e6678" }}>
+        <span className="sum" style={{ color: note ? "#e8c268" : "#7d869a" }}>
           {note ?? "Retrieved a passage at a time, when it is relevant to the scene being written."}
         </span>
         {confirmDelete ? (
@@ -206,7 +206,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
                 </>
               )}
             </Dropdown>
-            <span style={{ flex: 1, minWidth: 200, fontSize: 11.5, lineHeight: 1.55, color: "#5e6678" }}>
+            <span style={{ flex: 1, minWidth: 200, fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
               Entries extracted from here start out with this timing. Changing it does not
               re-time entries already proposed — those may have been corrected by hand.
             </span>
@@ -307,7 +307,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
                     </button>
                   </div>
                   {p.body && (
-                    <span className="ns-scroll" style={{ fontSize: 11.5, lineHeight: 1.65, color: "#5e6678",
+                    <span className="ns-scroll" style={{ fontSize: 11.5, lineHeight: 1.65, color: "#7d869a",
                                                          maxHeight: 88, overflowY: "auto", whiteSpace: "pre-wrap" }}>
                       {p.body}
                     </span>
@@ -322,7 +322,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
           )}
 
           {!proposed.length && lastExtract?.status === "done" && (
-            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678" }}>
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
               The last pass proposed nothing new — either this document's concepts are already
               in the bible, or it is narrative rather than canon. Nothing was changed.
             </div>
@@ -333,13 +333,13 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
             <span className="ws-mlabel">Passages</span>
-            <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
               each one is what a retrieval hit returns
             </span>
           </div>
           {data.chunks.map((c) => (
             <div key={c.id} className="ws-card" style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-              <span className="mono" style={{ fontSize: 10, color: "#5e6678", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: "0 0 auto", marginTop: 2 }}>
                 {String(c.idx + 1).padStart(2, "0")}
               </span>
               <span style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.7, color: "#9aa4b6",
@@ -349,7 +349,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
             </div>
           ))}
           {data.chunks.length >= 200 && (
-            <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
               showing the first 200 passages
             </span>
           )}

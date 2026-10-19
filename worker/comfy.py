@@ -12,6 +12,9 @@ import urllib.parse
 import urllib.request
 import os
 
+import memory_budget
+import timing_facts
+
 COMFY_URL = os.environ.get("COMFY_URL", "http://localhost:8188").rstrip("/")
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -107,6 +110,10 @@ def submit(graph, client_id="neon-worker"):
         raise ComfyError(f"ComfyUI rejected graph: {e.read().decode()[:400]}")
     if res.get("node_errors"):
         raise ComfyError(f"ComfyUI node_errors: {json.dumps(res['node_errors'])[:400]}")
+    # What actually ran, for the ETA history (timing_facts): read here because
+    # every ComfyUI-driving handler passes through with what it resolved.
+    timing_facts.observe_graph(graph)
+    memory_budget.log_submit(graph)
     return res["prompt_id"]
 
 
@@ -250,9 +257,13 @@ def wait(pid, *, timeout=1800, poll=2, on_tick=None):
     t0 = time.time()
     while time.time() - t0 < timeout:
         time.sleep(poll)
+        # The sampler's position feeds the job's load/active split (timing_facts)
+        # even for a handler that passes no on_tick; it is one local GET.
+        prog = sampling_progress() if (on_tick or timing_facts.collecting()) else None
+        timing_facts.observe_tick(prog)
         if on_tick:
             try:
-                on_tick(sampling_progress())
+                on_tick(prog)
             except Canceled:
                 interrupt()
                 raise
@@ -269,25 +280,61 @@ def wait(pid, *, timeout=1800, poll=2, on_tick=None):
     raise ComfyError("ComfyUI timed out")
 
 
+def output_text(outputs, node_id):
+    """The text a PreviewAny node showed — how a graph hands back a STRING or
+    a number (a YuE2 score, the length the music model decided) rather than a
+    file. `None` when the node produced nothing, which callers treat as "not
+    measured" rather than as an empty value."""
+    items = (outputs or {}).get(str(node_id), {}).get("text")
+    if isinstance(items, list) and items:
+        return str(items[0])
+    if isinstance(items, str):
+        return items
+    return None
+
+
+#: The order `fetch_output` prefers an item's `type` in. `input` is absent on
+#: purpose: a file of that type is one the graph was GIVEN, never one it made.
+FETCH_TYPES = ("output", "temp")
+
+
 def fetch_output(outputs, out_nodes, dest):
-    """Download the media file among the save nodes' outputs."""
-    for nid in out_nodes:
-        node_out = outputs.get(nid, {})
-        for items in node_out.values():
-            if not isinstance(items, list):
-                continue
-            for it in items:
-                if not isinstance(it, dict) or "filename" not in it:
+    """Download the media file among the save nodes' outputs.
+
+    A LOADER CAN REPORT ITS INPUT AS AN OUTPUT, and on ComfyUI v0.37 core
+    `LoadVideo` does: its history entry carries `images: [{filename: <the
+    staged source>, type: "input"}]`, listed BEFORE the SaveVideo node's.
+    Every post pass reads footage through that node and fetched with
+    `list(outputs.keys())`, so after the core upgrade each one handed back its
+    own input, byte for byte — a restore, a refine, a grade that "worked" and
+    changed nothing. Measured on the LMS pass (2026-09-23): four arms at
+    adapter strength 0 and 1, with and without a guide, all md5-identical to
+    the conformed source, while ComfyUI's own four renders all differed.
+
+    So a file the graph SAVED (`type: output`) is taken first, a preview
+    (`temp`) only when nothing was saved, and an `input` never. Fixed here
+    rather than at the call sites because there are twenty of them and the
+    failure is silent at every one."""
+    for want in FETCH_TYPES:
+        for nid in out_nodes:
+            node_out = outputs.get(nid, {})
+            for items in node_out.values():
+                if not isinstance(items, list):
                     continue
-                fn = it["filename"]
-                sub = it.get("subfolder", "")
-                typ = it.get("type", "output")
-                url = (f"{COMFY_URL}/view?filename={urllib.parse.quote(fn)}"
-                       f"&subfolder={urllib.parse.quote(sub)}&type={typ}")
-                data = urllib.request.urlopen(url, timeout=300).read()
-                with open(dest, "wb") as f:
-                    f.write(data)
-                return fn
+                for it in items:
+                    if not isinstance(it, dict) or "filename" not in it:
+                        continue
+                    typ = it.get("type", "output")
+                    if typ != want:
+                        continue
+                    fn = it["filename"]
+                    sub = it.get("subfolder", "")
+                    url = (f"{COMFY_URL}/view?filename={urllib.parse.quote(fn)}"
+                           f"&subfolder={urllib.parse.quote(sub)}&type={typ}")
+                    data = urllib.request.urlopen(url, timeout=300).read()
+                    with open(dest, "wb") as f:
+                        f.write(data)
+                    return fn
     raise ComfyError("no output file in ComfyUI history")
 
 

@@ -95,7 +95,7 @@ function ClipRenders({ clip }: { clip: Clip }) {
               <Loader2 size={11} className="ns-spin" />rendering
             </span>
           )}
-          <span className="mono" style={{ fontSize: 12, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
             · the clip is holding a still until it lands
           </span>
           <span style={{ flex: 1 }} />
@@ -314,7 +314,7 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
           <span style={{ fontSize: 13.5, fontWeight: 600 }}>
             {blockLabel(blockKind(block), block.idx)}
           </span>
-          <span className="mono" style={{ fontSize: 12, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
             · {takes.length} take{takes.length === 1 ? "" : "s"}
           </span>
           {block.status === "generating" && (

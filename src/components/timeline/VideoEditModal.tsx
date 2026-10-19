@@ -59,7 +59,7 @@ export default function VideoEditModal({
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <Film size={15} style={{ color: "#c97aff" }} />
           <span style={{ fontSize: 14.5, fontWeight: 600 }}>AI edit</span>
-          <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
             the source video is the model's input — framing, timing and subjects
             are preserved except where you change them
           </span>
@@ -77,7 +77,7 @@ export default function VideoEditModal({
                   style={{ fontSize: 13.5, lineHeight: 1.6 }} />
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
             optional image refs (a look, a wardrobe change, a face to hold)
           </span>
           <span style={{ flex: 1 }} />

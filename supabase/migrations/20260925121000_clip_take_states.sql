@@ -1,0 +1,24 @@
+-- THE IN-POINT EACH TAKE OF A CLIP WAS LAST CUT TO.
+--
+-- A clip has one window, and every take swap carried it across unchanged: a
+-- head trim tuned so take 1 opens on the frame where she turns her head was
+-- applied to take 2, where the turn happens somewhere else, and switching back
+-- to take 1 did not bring the trim back. `take_states` remembers, per take,
+-- the in-point the clip was left at, keyed by the take's asset id:
+--
+--   {"<asset id>": {"in_ms": 1200}, ...}
+--
+-- Written and read by `takeSwapPatch` (src/lib/blockSync.ts) on every take
+-- swap — the takes strip, the takes popover, the assembly screen and the
+-- block sync. Only the in-point is kept: the clip's length and position are
+-- the cut's, not the take's, and restoring those per take would move or
+-- overlap the clips after it.
+--
+-- `{}` for every existing clip is exactly today's behaviour: a take with no
+-- memory keeps the window the clip already has. The browser only writes the
+-- column on rows that already carry it, so a frontend that ships before this
+-- migration is applied goes on swapping takes as it did.
+--
+-- Unqualified, like every column in this directory: `scripts/sqlSchema.mjs`
+-- matches a bare table name, and the local plane's schema is generated from it.
+alter table clips add column if not exists take_states jsonb not null default '{}';

@@ -69,7 +69,7 @@ const PACKS = ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR", "ComfyUI-MiniMax-H3-PDD-Acc
 
 const DESKTOP: WizardFacts = {
   desktop: true, models: DOWN, planner: true, ffmpeg: true, nodes: PACKS,
-  admin: false, localProject: false, speechKeys: [],
+  cloudOpen: false, localProject: false, speechKeys: [],
   breeze: breeze({ installed: true, reachable: true }),
   qwen: qwen({ installed: true, reachable: true }),
 };
@@ -98,7 +98,7 @@ const CASES: { title: string; why: string; facts: WizardFacts }[] = [
     title: "admin · the studio's own machine",
     why: "nothing is blocked — the pod renders every row, so the sections say "
       + "WHERE rather than refusing anything",
-    facts: { ...DESKTOP, admin: true, breeze: breeze({ installed: true }) },
+    facts: { ...DESKTOP, cloudOpen: true, breeze: breeze({ installed: true }) },
   },
   {
     title: "one local engine up, the other not installed",
@@ -125,21 +125,21 @@ const CASES: { title: string; why: string; facts: WizardFacts }[] = [
     title: "weights down, node packs missing",
     why: "the loader is not the weights: a GGUF rung with no ComfyUI-GGUF "
       + "reads as ready off the model map and dies inside ComfyUI",
-    facts: { ...DESKTOP, admin: true, nodes: [] },
+    facts: { ...DESKTOP, cloudOpen: true, nodes: [] },
   },
   {
     title: "project on this computer",
     why: "the pod cannot see these rows at all, so the studio's cards are "
       + "refused to an ADMIN too — while the local ones keep their own "
       + "download, which is the section that can do anything about it",
-    facts: { ...DESKTOP, admin: true, localProject: true },
+    facts: { ...DESKTOP, cloudOpen: true, localProject: true },
   },
   {
     title: "the web build",
     why: "no local plane exists, so there are no sections to draw — one list, "
       + "exactly as it was before this",
     facts: { desktop: false, models: null, planner: false, ffmpeg: false,
-             admin: false, localProject: false, speechKeys: [], nodes: null },
+             cloudOpen: false, localProject: false, speechKeys: [], nodes: null },
   },
 ];
 
@@ -154,7 +154,7 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
                                         textTransform: "uppercase", color: "#5aa2ff" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#5e6678", flex: 1, minWidth: 160 }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "#7d869a", flex: 1, minWidth: 160 }}>{why}</span>
         {fixes.length > 0 && (
           <span className="mono" data-fixes={fixes.join(",")}
                 style={{ fontSize: 11, color: "#6fd08c" }}>
@@ -168,11 +168,11 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, alignItems: "start" }}>
         <WizardModelPicker
           label="Video model" offers={videoOffers(VIDEO_CHOICES, facts)}
-          value={video} onPick={setVideo} admin={facts.admin}
+          value={video} onPick={setVideo} cloudOpen={facts.cloudOpen}
           onFix={(tab) => setFixes((f) => [...f, tab])} />
         <WizardModelPicker
           label="Dialogue voice" offers={voiceOffers(VOICE_CHOICES, facts)}
-          value={voice} onPick={setVoice} admin={facts.admin} blurbs={VOICE_BLURBS}
+          value={voice} onPick={setVoice} cloudOpen={facts.cloudOpen} blurbs={VOICE_BLURBS}
           onFix={(tab) => setFixes((f) => [...f, tab])} />
       </div>
     </section>
@@ -193,7 +193,7 @@ export default function WizardModelsDemo() {
         <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>
           Wizard step 4 — where each pick runs
         </div>
-        <div style={{ fontSize: 12, color: "#5e6678", lineHeight: 1.6, maxWidth: 760 }}>
+        <div style={{ fontSize: 12, color: "#7d869a", lineHeight: 1.6, maxWidth: 760 }}>
           Seven machines, one component. <span className="mono">?case=admin</span> narrows
           it to one. Nothing here queues, downloads or signs in — the tiers are
           computed by the shipped <span className="mono">wizardModels.ts</span> from

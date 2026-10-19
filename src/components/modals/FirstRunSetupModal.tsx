@@ -22,16 +22,16 @@ import {
 import ModalShell from "./ModalShell";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import {
-  detectHardware, isDesktop, machineBudgetGb, machineRamGb,
+  detectHardware, isDesktop, machineBudgetGb, machineHost, machineRamGb,
   type HardwareProfile,
 } from "../../lib/desktop";
 import {
-  FAMILIES, bestFor, fits, fmtSize, mirrorIndex, variantMb,
+  bestFor, fmtSize, mirrorIndex, ramNeedGb, studioVideoRamGap, variantMb,
   type ModelFamily, type ModelVariant,
 } from "../../lib/engineCatalog";
 import { DEFAULT_COMFY, pingComfy, type ComfyStatus } from "../../lib/comfyLocal";
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 const C_OK = "#6fd08c";
 const C_RISK = "#e8a13a";
 
@@ -57,31 +57,6 @@ export const clearSetup = () => localStorage.removeItem(SETUP_KEY);
 export const needsFirstRun = (): boolean => isDesktop() && loadSetup() === null;
 
 const gb = (mb: number) => (mb / 1024).toFixed(mb < 10240 ? 1 : 0);
-
-/**
- * The studio's own video model, refused on MEMORY rather than on the card.
- *
- * This is the least obvious result of the H3 tier benchmark and the one most
- * worth putting on the first screen: a 12GB card clears every H3 rung on VRAM,
- * and the leanest of them still wants ~23GB of system RAM because ComfyUI
- * answers a small card by streaming weights out of host memory. Such a machine
- * silently gets offered Wan instead — a worse model, for a reason that is
- * nowhere on screen, next to a page of graphics-card figures. Someone reading
- * that goes and buys a bigger GPU, which would not help.
- *
- * It asks about the STUDIO DEFAULT specifically rather than "any video model",
- * because Wan carries no measured `ram_gb` and therefore always fills the
- * video slot — making the general question always answer "no". Unset means
- * unmeasured, and unmeasured must never become a refusal.
- */
-function studioVideoRamGap(budgetGb: number, ramGb: number): number | null {
-  const fam = FAMILIES.find((f) => f.media === "video" && f.studioDefaultFor);
-  if (!fam) return null;
-  const onCard = fam.variants.filter((v) => fits(v, budgetGb));
-  if (!onCard.length || onCard.some((v) => fits(v, budgetGb, ramGb))) return null;
-  const needs = onCard.filter((v) => v.ram_gb != null).map((v) => v.ram_gb as number);
-  return needs.length ? Math.min(...needs) : null;
-}
 
 function Row({ icon, label, value, note }: {
   icon: React.ReactNode; label: string; value: React.ReactNode; note?: string;
@@ -128,6 +103,11 @@ export default function FirstRunSetupModal() {
       // with a good card and 16GB of RAM gets promised a render that gets
       // oom-killed 110 seconds in — measured, in a capped cgroup.
       const ram = machineRamGb(p);
+      // …AND WHAT KIND OF MACHINE THEY BELONG TO. On Apple silicon those two
+      // budgets are one pool counted twice, and the GPU cannot execute an fp8
+      // or int8 rung at all — so a 16GB Mac was recommended Klein 4B's fp8
+      // build, which dies at its first step there (`machineHost`).
+      const host = machineHost(p);
       // THE MIRROR HAS TO BE IN HAND BEFORE ANYTHING IS RECOMMENDED, and it was
       // not — this passed `null` and never fetched the index at all.
       //
@@ -146,8 +126,8 @@ export default function FirstRunSetupModal() {
       const mirror = await mirrorIndex();
       if (!live) return;
       const b = {
-        image: bestFor("image", budget, mirror, ram),
-        video: bestFor("video", budget, mirror, ram),
+        image: bestFor("image", budget, mirror, ram, host),
+        video: bestFor("video", budget, mirror, ram, host),
       };
       setBest(b);
       setPreset(b.image?.variant.id ?? null);
@@ -185,10 +165,12 @@ export default function FirstRunSetupModal() {
   const gpu = hw?.gpus[0];
   const budgetGb = machineBudgetGb(hw);
   const ramGb = machineRamGb(hw);
+  const host = machineHost(hw);
   /** H3 clears this card and is refused by this machine's memory — the case
    *  worth naming, because the fix is RAM and every other number on screen is
-   *  about the graphics card. */
-  const h3RamGap = hw ? studioVideoRamGap(budgetGb, ramGb) : null;
+   *  about the graphics card. Never on unified memory, where the card IS the
+   *  RAM — see `studioVideoRamGap`. */
+  const h3RamGap = hw ? studioVideoRamGap(budgetGb, ramGb, !!gpu?.unified) : null;
 
   return (
     <ModalShell
@@ -307,6 +289,17 @@ export default function FirstRunSetupModal() {
                           <b>{best.video.variant.vram_gb}GB of VRAM</b> and{" "}
                           <b>{best.video.variant.ram_gb}GB of system RAM</b> for a 3-second
                           clip. Expect minutes, not seconds — these are floors, not speeds.
+                          {/* ON UNIFIED MEMORY THIS PICK RESTS ON AN ASSUMPTION, and
+                              the screen says so rather than letting two figures from
+                              a discrete card read as a measurement of this machine.
+                              `ramNeedGb` is the rule that let it through. */}
+                          {host.unified && (
+                            <> That machine had a separate graphics card; here both come
+                              out of one pool, so this assumes about{" "}
+                              <b>{ramNeedGb(best.video.variant, host)}GB</b> of it —{" "}
+                              {best.video.family.name} has not been measured on unified
+                              memory yet.</>
+                          )}
                         </p>
                       )}
                     </>
@@ -349,7 +342,7 @@ export default function FirstRunSetupModal() {
                 <Rocket size={14} style={{ color: engine === "install" ? "#5aa2ff" : INK_MUTE }} />
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Install a private engine</span>
                 <span className="mono" style={{
-                  fontSize: 10, padding: "2px 6px", borderRadius: 999, color: C_OK,
+                  fontSize: 10.5, padding: "2px 6px", borderRadius: 999, color: C_OK,
                   background: "rgba(111,208,140,0.12)", border: "1px solid rgba(111,208,140,0.35)",
                 }}>recommended</span>
               </div>

@@ -8,8 +8,9 @@ is garbage, after a safety window).
   purge -> delete manifest keys that are STILL unregistered and whose manifest
            is >=7 days old; flags asset rows whose object 404s.
 
-post_* : the finishing passes, per the mastering canon (restore -> refine ->
-frame rate -> faces -> grade -> grain). Each is file -> file, so ONE
+post_* : the finishing passes, per the mastering canon (faces -> restore ->
+refine -> frame rate -> grade -> grain; post_chain.POST_ORDER says why the
+faces lead). Each is file -> file, so ONE
 implementation serves both callers: the standalone `post_*` job and the post
 chain a timeline render applies per clip (post_chain.py owns the order).
 
@@ -49,18 +50,42 @@ def resolve(kind):
         "post_interpolate": handle_post_interpolate,
         "post_facefix": handle_post_facefix,
         "post_h3_facefix": handle_post_h3_facefix,
+        "post_lms": handle_post_lms,
         "post_ltx_refine": handle_post_ltx_refine,
         "post_grain_color": handle_post_grain_color,
     }[kind]
 
 
 # --------------------------------------------------------------------- gc ----
+def _every_row(path):
+    """Every row `path` names, past PostgREST's max_rows cap. A bare GET
+    returns at most the cap (1000 here) whatever it asks for, and says nothing
+    about the rest — and the sweep DELETES whatever its registered set does not
+    name, so a registered set read in one request marks every asset past the
+    first thousand (and every sidecar of theirs) as garbage. Pages by id and
+    stops on an EMPTY page, not a short one: a short page is exactly what a
+    smaller cap returns, and treating it as the end is the same bug again."""
+    out, off = [], 0
+    sep = "&" if "?" in path else "?"
+    while True:
+        rows = sb.get(f"{path}{sep}order=id&limit=1000&offset={off}")
+        if not rows:
+            return out
+        out.extend(rows)
+        off += len(rows)
+
+
 def handle_gc_sweep(job):
     jid = job["id"]
     phase = (job.get("payload") or {}).get("phase", "scan")
     listing = [{"key": k, "size": s, "mtime_ts": dt.timestamp()}
                for k, s, dt in media.b2_list()]
-    registered = {r["b2_key"] for r in sb.get("assets?select=b2_key")}
+    # An asset's SIDECARS (its filmstrip sprite, its preview proxy) are named
+    # on its meta and live exactly as long as the row: read by JSON path, so
+    # the sweep does not pull every asset's peaks to find two keys.
+    registered = set()
+    for r in _every_row("assets?select=id,b2_key,strip:meta->filmstrip->>key,proxy:meta->>proxy_key"):
+        registered.update(k for k in (r.get("b2_key"), r.get("strip"), r.get("proxy")) if k)
     # v1 tables reference keys directly (shots/takes/references_) — keep those
     # alive too until the v1 retirement migration drops them.
     for tbl, col in (("takes", "output_key"), ("references_", "candidate_key"),
@@ -116,7 +141,7 @@ def handle_gc_sweep(job):
         except Exception as e:
             log(f"gc delete failed {key}: {e}")
     live_keys = {o["key"] for o in listing}
-    missing = [r for r in sb.get("assets?select=id,b2_key,meta") if r["b2_key"] not in live_keys]
+    missing = [r for r in _every_row("assets?select=id,b2_key,meta") if r["b2_key"] not in live_keys]
     for r in missing:
         sb.patch(f"assets?id=eq.{r['id']}",
                  {"meta": {**(r.get("meta") or {}), "b2_missing": True}})
@@ -144,7 +169,7 @@ def _load_source(job):
 def _finish(job, asset, out_path, op, meta_extra=None):
     jid = job["id"]
     key = f"post/{op}/{jid}.mp4"
-    media.b2_put(out_path, key)
+    media.b2_put(out_path, key, ai="generated")
     info = media.probe(out_path)
     row = sb.register_asset(key, "video", project_id=asset.get("project_id"),
                             content_type="video/mp4", bytes_=info["bytes"],
@@ -266,7 +291,7 @@ def handle_image_upscale(job):
         _unstage(name)
 
     key = f"post/upscale/{jid}.png"
-    media.b2_put(out, key, content_type="image/png")
+    media.b2_put(out, key, content_type="image/png", ai="generated")
     width = height = None
     try:
         from PIL import Image
@@ -341,8 +366,31 @@ def _rm(path):
 #: raises or lowers it without a code change.
 POST_CHUNK_PIXELS = int(os.environ.get("POST_CHUNK_PIXELS") or 420_000_000)
 
+#: OVERLAPPING WINDOWS, OPT-IN. A long clip is split into windows that each
+#: restart the pass's temporal context — SeedVR2's, the refine's, the face
+#: tracker's — so an exact partition puts a seam where the context resets
+#: mid-shot. With this set to N frames, every window after the first also
+#: renders the N frames before its seam, and the two renders of that stretch
+#: are crossfaded on a raised-cosine curve. The reference studio overlaps its
+#: restore windows the same way (research/maestro2/finishing.md §3.5: an
+#: 11-frame carried cache for FlashVSR, an 18-frame cosine blend for faces).
+#:
+#: OFF BY DEFAULT because no seam has been MEASURED here: the note's own
+#: verdict is "measure first", and the overlap costs ~N/window extra frames of
+#: the pass plus one encode of the assembled clip (the partition joins with a
+#: stream copy). 18 is the value to A/B, on a block of 13 s or more restored at
+#: 1.54x — two windows, one seam near 6.9 s. `payload.window_overlap` does the
+#: same for one standalone post job, which is how a same-clip A/B runs without
+#: a worker restart. A clip that fits one window is untouched either way.
+POST_WINDOW_OVERLAP = int(os.environ.get("POST_WINDOW_OVERLAP") or 0)
 
-def plan_windows(frames, out_px_per_frame, *, budget=None):
+#: The ops whose applier splits a long clip into windows — the set whose cache
+#: entries an overlap setting can change (handlers/render.op_hash). Pinned
+#: against the `_windowed(` call sites by test_window_overlap.py.
+WINDOWED_OPS = ("lms", "h3_facefix", "upscale", "ltx_refine")
+
+
+def plan_windows(frames, out_px_per_frame, *, budget=None, overlap=0):
     """How to split `frames` so no single pass exceeds the budget.
 
     -> [(start_frame, end_frame)] over the clip, or [] when it all fits in one
@@ -358,24 +406,89 @@ def plan_windows(frames, out_px_per_frame, *, budget=None):
     a 300-frame clip at a 127-frame cap becomes 3 x 100 instead of 127 + 127 +
     46, so the seams fall in comparable material and the runt window — which
     is the one whose restore has least temporal context — does not exist.
+
+    `overlap` > 0 starts every window after the first that many frames EARLY,
+    so consecutive windows share a stretch the caller can crossfade. The
+    partition is sized against the budget MINUS the overlap, so a window with
+    its extra lead-in still fits; an overlap the budget cannot hold (a window
+    would have no frames of its own) falls back to the exact partition. With
+    overlap 0 the answer is exactly what it always was.
     """
     budget = int(budget or POST_CHUNK_PIXELS)
     cap = max(1, budget // max(1, int(out_px_per_frame)))
     frames = max(1, int(frames))
     if frames <= cap:
         return []
-    n = -(-frames // cap)                       # windows, ceil
+    o = max(0, int(overlap or 0))
+    if o and cap - o <= o:
+        o = 0
+    part = cap - o
+    n = -(-frames // part)                      # windows, ceil
     size = -(-frames // n)                      # evened out over them
+    if o >= size:
+        o = 0
     starts = [i * size for i in range(n) if i * size < frames]
     # The open end goes on whichever window is LAST after that filter, not on
     # window n-1: an evened size can leave the final slot empty, and a closed
     # last window would then cut the clip at the estimated frame count.
-    return [(a, None if j == len(starts) - 1 else starts[j + 1])
+    return [(a - o if j else a, None if j == len(starts) - 1 else starts[j + 1])
             for j, a in enumerate(starts)]
 
 
+def window_overlap(plan):
+    """The overlap `plan_windows` actually planned: how far window 1 starts
+    before window 0 ends, 0 for an exact partition or a single window."""
+    if len(plan) < 2 or plan[0][1] is None:
+        return 0
+    return max(0, int(plan[0][1]) - int(plan[1][0]))
+
+
+def blend_graph(lengths, overlap):
+    """-> (filter_complex, out_label) crossfading consecutive windows.
+
+    `lengths[j]` is window j's frame count (None for the last, which is open).
+    Window j >= 1 opens on the `overlap` frames window j-1 closes on; those two
+    renders of one stretch are mixed with a raised-cosine weight that runs from
+    near 0 to near 1 across the stretch — neither end is a pure copy of one
+    side, so the handover has no step. Every other frame is taken from exactly
+    one window, so the clip keeps its length.
+    """
+    o, k = int(overlap), len(lengths)
+    parts, seq = [], []
+    for j, n in enumerate(lengths):
+        last = j == k - 1
+        has_head, has_tail = j > 0, not last
+        branches = 1 + has_head + has_tail
+        src = f"[{j}:v]"
+        labels = [f"s{j}_{b}" for b in range(branches)]
+        if branches > 1:
+            parts.append(f"{src}split={branches}" + "".join(f"[{x}]" for x in labels))
+            src_of = [f"[{x}]" for x in labels]
+        else:
+            src_of = [src]
+        body_start = o if has_head else 0
+        body_end = (int(n) - o) if has_tail else None
+        i = 0
+        if has_head:
+            parts.append(f"{src_of[i]}trim=end_frame={o},setpts=PTS-STARTPTS[h{j}]")
+            i += 1
+        rng = f"start_frame={body_start}" + ("" if body_end is None else f":end_frame={body_end}")
+        parts.append(f"{src_of[i]}trim={rng},setpts=PTS-STARTPTS[b{j}]")
+        i += 1
+        if has_tail:
+            parts.append(f"{src_of[i]}trim=start_frame={int(n) - o}:end_frame={int(n)},"
+                         f"setpts=PTS-STARTPTS[t{j}]")
+        if has_head:
+            w = f"(0.5-0.5*cos(PI*(N+1)/{o + 1}))"
+            parts.append(f"[t{j - 1}][h{j}]blend=all_expr='A+(B-A)*{w}'[x{j}]")
+            seq.append(f"[x{j}]")
+        seq.append(f"[b{j}]")
+    parts.append("".join(seq) + f"concat=n={len(seq)}:v=1:a=0[vout]")
+    return ";".join(parts), "[vout]"
+
+
 def _windowed(job, src, dst, run, *, out_px_per_frame, label, budget=None,
-              cancel_check=None):
+              cancel_check=None, overlap=None):
     """Run `run(in_path, out_path, tag)` over `src`, in windows that fit in VRAM.
 
     `tag` is "" for a clip that fits and "w0", "w1"… per window — the runner
@@ -394,19 +507,22 @@ def _windowed(job, src, dst, run, *, out_px_per_frame, label, budget=None,
     encoder-priming gap at every seam, which is audible where a seam in a
     restored PICTURE is not.
 
-    Windows do not overlap. That is deliberate: an exact partition concatenates
-    with `-c copy`, so the split costs one encode of the input and no
-    generation at all on the way out. If a seam ever shows in practice, the
-    escalation is a few frames of lead-in per window plus a frame-exact trim of
-    the result — which costs a generation per window, so it should be bought
-    with a measurement rather than on principle.
+    By default windows do not overlap: an exact partition concatenates with
+    `-c copy`, so the split costs one encode of the input and no generation at
+    all on the way out. `overlap` (POST_WINDOW_OVERLAP, off by default) is the
+    escalation for a seam that shows: each window after the first also renders
+    the frames before its seam and the two renders are crossfaded
+    (`blend_graph`), which costs those frames of the pass and one encode of
+    the joined clip.
     """
     info = media.probe(src) or {}
     fps = float(info.get("fps") or 0) or 24.0
     frames = max(1, int(round((info.get("duration_ms") or 0) / 1000.0 * fps)))
-    plan = plan_windows(frames, out_px_per_frame, budget=budget)
+    want = POST_WINDOW_OVERLAP if overlap is None else max(0, int(overlap))
+    plan = plan_windows(frames, out_px_per_frame, budget=budget, overlap=want)
     if not plan:
         return run(src, dst, "")
+    ovl = window_overlap(plan)
     # Splitting turns one long pass into several minutes of ffmpeg either side
     # of each one, and a cancel pressed during that should land — same shape as
     # apply_grain's.
@@ -415,7 +531,8 @@ def _windowed(job, src, dst, run, *, out_px_per_frame, label, budget=None,
 
     log(f"post {label}: {frames} frames x {int(out_px_per_frame):,} px is over "
         f"the {int(budget or POST_CHUNK_PIXELS):,} px-frame budget — "
-        f"{len(plan)} windows")
+        f"{len(plan)} windows"
+        + (f", {ovl}-frame crossfaded overlaps" if ovl else ""))
     has_aud = media.has_audio(src)
     made, joins = [], []
     listf, joined = dst + ".cat.txt", dst + ".cat.mp4"
@@ -455,19 +572,59 @@ def _windowed(job, src, dst, run, *, out_px_per_frame, label, budget=None,
                 joins.append(vid)
             finally:
                 _rm(win)   # the window is spent as soon as the pass has read it
-        with open(listf, "w") as f:
-            for o in joins:
-                f.write(f"file '{o}'\n")
         video = joined if has_aud else dst
-        media.run_ff(["-f", "concat", "-safe", "0", "-i", listf,
-                      "-c:v", "copy", "-an", "-movflags", "+faststart", video],
-                     f"{label}-join", cancel_check)
+        if ovl:
+            _blend_join(joins, [None if b is None else b - a for a, b in plan],
+                        ovl, video, label, cancel_check)
+        else:
+            with open(listf, "w") as f:
+                for o in joins:
+                    f.write(f"file '{o}'\n")
+            media.run_ff(["-f", "concat", "-safe", "0", "-i", listf,
+                          "-c:v", "copy", "-an", "-movflags", "+faststart", video],
+                         f"{label}-join", cancel_check)
         if has_aud:
             media.replace_audio(joined, src, dst, cancel_check=cancel_check)
         return dst
     finally:
         for p in made + [listf, joined]:
             _rm(p)
+
+
+def _blend_join(parts, lengths, overlap, out, label, cancel_check=None):
+    """Join overlapping window renders into one picture (no audio — the caller
+    re-muxes the source's whole track, as it does for a partition).
+
+    The crossfade trims by FRAME COUNT, so it needs each closed window to have
+    come back exactly as long as it went in. Every windowed pass preserves its
+    frame count by design; if one ever does not, crossfading by index would
+    blend the wrong frames, so the join falls back to dropping each window's
+    lead-in and butting them together — the partition's result, with a line
+    saying why."""
+    counts = [media.video_stream_facts(p)["frames"] for p in parts[:-1]]
+    exact = all(c == n for c, n in zip(counts, lengths[:-1]))
+    args = []
+    for p in parts:
+        args += ["-i", p]
+    if exact:
+        graph, lab = blend_graph(lengths, overlap)
+    else:
+        log(f"post {label}: a window came back {counts} frames against "
+            f"{lengths[:-1]} planned — butting the windows instead of crossfading")
+        chains = [f"[0:v]setpts=PTS-STARTPTS[b0]"] + [
+            f"[{j}:v]trim=start_frame={int(overlap)},setpts=PTS-STARTPTS[b{j}]"
+            for j in range(1, len(parts))]
+        graph = ";".join(chains) + ";" + "".join(f"[b{j}]" for j in range(len(parts))) \
+            + f"concat=n={len(parts)}:v=1:a=0[vout]"
+        lab = "[vout]"
+    media.run_ff(args + ["-filter_complex", graph, "-map", lab,
+                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "12",
+                         "-preset", "veryfast",
+                         "-colorspace", "bt709", "-color_primaries", "bt709",
+                         "-color_trc", "bt709", "-color_range", "tv",
+                         "-an", "-movflags", "+faststart", out],
+                 f"{label}-blend-join", cancel_check)
+    return out
 
 
 def _stage_for_comfy(local, prefix, jid):
@@ -538,7 +695,9 @@ def _image_model():
     import resolve as R
     mm = R.load_map()
     try:
-        return mm[R.TIER]["image_models"]["krea2"]
+        entry = mm[R.TIER]["image_models"]["krea2"]
+        R.refuse_unrunnable("image model", "krea2", entry)
+        return entry
     except KeyError:
         raise RuntimeError(
             f"the face detailer re-samples through krea2, and tier {R.TIER!r} "
@@ -642,7 +801,8 @@ def h3_face_canvas(key):
 
 
 def apply_upscale(job, src, dst, *, scale=2, seed=0, color_correction="lab",
-                  model=None, steps=None, cfg=None, denoise=None, cap_h=None):
+                  model=None, steps=None, cfg=None, denoise=None, cap_h=None,
+                  window_overlap=None):
     """SeedVR2 restore.
 
     `model` is a key from `graphs.SEEDVR2_MODELS` — 3B by default, 7B where it
@@ -659,6 +819,17 @@ def apply_upscale(job, src, dst, *, scale=2, seed=0, color_correction="lab",
     there. What was genuinely missing was the WEIGHTS —
     the engine window's model list seedvr2.
     """
+    # EVERY SeedVR2 checkpoint here is int8_convrot (`graphs.SEEDVR2_MODELS`,
+    # pinned), and an Apple silicon GPU cannot run int8 in this engine — the
+    # native `aten::_int_mm` it would take is not implemented on MPS. Refused
+    # BEFORE staging, the way a missing file is, rather than at the first
+    # sampling step with the rest of the chain's time already spent. The
+    # browser twin is `engineCatalog.POST_PROCESS`'s `precision`.
+    import resolve as R
+    if R.host_mps():
+        raise RuntimeError(
+            "SeedVR2's checkpoints are int8, which Apple silicon's GPU cannot run "
+            "in this engine — render the upscale in the cloud, or turn it off")
     _require_nodes("SeedVR2Preprocess", "SeedVR2Conditioning", "SeedVR2PostProcessing")
     import graphs
     kw = {k: v for k, v in
@@ -682,7 +853,72 @@ def apply_upscale(job, src, dst, *, scale=2, seed=0, color_correction="lab",
     info = media.probe(src) or {}
     px = int((info.get("width") or 1280) * float(scale)) \
         * int((info.get("height") or 720) * float(scale))
-    return _windowed(job, src, dst, one, out_px_per_frame=px, label="upscale")
+    return _windowed(job, src, dst, one, out_px_per_frame=px, label="upscale",
+                     overlap=window_overlap)
+
+
+#: THE INTERPOLATION GATE: which consecutive source pairs get NO synthesized
+#: frames between them. Interpolating across a hard cut blends two shots into
+#: a ghost frame, and an H3 block routinely holds hard cuts inside ONE take
+#: ([Shot N]), so a slow-motion or >24 fps clip of a multi-shot block carries
+#: one ghost per cut. A gated pair has its in-between frames replaced by the
+#: pair's own left frame — held, never synthesized — so no output frame is a
+#: blend of two shots and the clip's length is unchanged.
+#:
+#: The reference studio gates at SSIM < 0.2 (cut) and > 0.996 (duplicate) on a
+#: Gaussian-window SSIM of 32x32 RGB thumbnails (research/maestro2/
+#: finishing.md §3.9). Those numbers do NOT carry over to ffmpeg's SSIM on
+#: this studio's takes, and they fail in both directions — MEASURED on 14 real
+#: Undertow takes (3,239 consecutive pairs, 2026-09-25):
+#:   * every pair below 0.6 thumbnail-SSIM was a hard cut (21 pairs, 0.133 to
+#:     0.518; ten checked by eye), while every non-cut pair scored 0.749 or
+#:     more — so 0.2 would have caught 5 of the 21 cuts;
+#:   * ordinary motion pairs sit ABOVE 0.996 in most takes (median pair 0.99+,
+#:     and 247 of 322 pairs in one take), so a 0.996 duplicate gate would hold
+#:     most of a slow-motion clip on repeated frames — the pass switched off.
+#: So a cut is thumbnail-SSIM < 0.6, and a duplicate is decided on a DIFFERENT
+#: measure: luma PSNR >= 50 dB at 256 px wide. On the same takes that is 1-2
+#: pairs per clean take (near-static, where holding and interpolating look the
+#: same) against ~37 per take in the synthetic freeze clips of the same shots.
+#: Both are env-overridable for an A/B without a deploy.
+INTERP_CUT_SSIM = float(os.environ.get("INTERP_CUT_SSIM") or 0.6)
+INTERP_DUP_PSNR = float(os.environ.get("INTERP_DUP_PSNR") or 50.0)
+
+
+def interp_holds(pairs, multiplier, *, cut_ssim=None, dup_psnr=None):
+    """-> ([(first, last)], cuts, dups): the OUTPUT frame ranges to hold on
+    their left source frame, for `pairs` from `media.pair_similarity`.
+
+    Core's FrameInterpolate lays N source frames out as (N-1)*m + 1 frames with
+    source frame k at output k*m and the pair's m-1 synthesized frames after it
+    (read off comfy_extras/nodes_frame_interpolation.py), so the in-betweens of
+    pair i are output frames i*m+1 .. i*m+m-1 and the frame they are held on is
+    output i*m — a source frame, never a synthesized one."""
+    cut = INTERP_CUT_SSIM if cut_ssim is None else float(cut_ssim)
+    dup = INTERP_DUP_PSNR if dup_psnr is None else float(dup_psnr)
+    m = int(multiplier)
+    ranges, cuts, dups = [], 0, 0
+    if m < 2:
+        return ranges, cuts, dups
+    for i, (ssim, psnr) in enumerate(pairs or []):
+        is_cut = ssim < cut
+        is_dup = (not is_cut) and psnr >= dup
+        if is_cut or is_dup:
+            ranges.append((i * m + 1, i * m + m - 1))
+            cuts += int(is_cut)
+            dups += int(is_dup)
+    return ranges, cuts, dups
+
+
+def hold_filter(ranges, rate):
+    """-> the filter that holds `ranges` of output frames on the frame before
+    them: DROP them with `select` (timestamps untouched) and let `fps` refill
+    the gaps on the stream's own grid, which it does by repeating the previous
+    frame. Two old, stable filters — no frame-replacement filter a 4.4-era
+    ffmpeg might not carry. The quotes keep the commas inside the expression
+    from splitting the filterchain."""
+    terms = "+".join(f"between(n,{int(a)},{int(b)})" for a, b in ranges)
+    return f"select='not({terms})',fps=fps={rate}"
 
 
 def apply_interpolate(job, src, dst, *, multiplier=2, src_fps=24, model=None,
@@ -692,16 +928,54 @@ def apply_interpolate(job, src, dst, *, multiplier=2, src_fps=24, model=None,
     installed here and has not been needed since core absorbed the feature as
     comfy_extras/nodes_frame_interpolation.py. This pass advertised itself as
     AVAILABLE (postChain.ts set no `unavailable` on it), so unlike the other
-    two it did not warn — it just failed at render time."""
+    two it did not warn — it just failed at render time.
+
+    GATED at cuts and duplicate frames (INTERP_CUT_SSIM): the pairs are scored
+    on the source before the graph runs, and the gated in-betweens are held in
+    the same encode that normalises the output — a clip with no cut and no
+    duplicate takes exactly the path it always did."""
     _require_nodes("FrameInterpolationModelLoader", "FrameInterpolate")
     import graphs
+    m = int(multiplier)
+    cancel = (lambda: sb.cancel_requested(job["id"])) if job else None
+    try:
+        pairs = media.pair_similarity(src, cancel_check=cancel)
+    except InterruptedError:
+        raise
+    except Exception as e:  # noqa: BLE001 — the gate is a repair, not the pass
+        log(f"interpolate: could not score the frame pairs ({e}) — "
+            f"interpolating ungated")
+        pairs = []
+    holds, cuts, dups = interp_holds(pairs, m)
     name = _stage_for_comfy(src, "qamba_interp", job["id"])
     kw = {"model": model} if model else {}
     try:
         outputs = _run_graph(job, graphs.frame_interp_graph(
-            name, multiplier=int(multiplier),
-            fps=float(src_fps or 24) * int(multiplier), **kw))
-        return _comfy_out(job, outputs, dst, cap_h)
+            name, multiplier=m, fps=float(src_fps or 24) * m, **kw))
+        if not holds:
+            return _comfy_out(job, outputs, dst, cap_h)
+        raw = dst + ".raw.mp4"
+        comfy.fetch_output(outputs, list(outputs.keys()), raw)
+        try:
+            facts = media.video_stream_facts(raw)
+            want = len(pairs) * m + 1
+            if facts["frames"] != want or not facts["rate"]:
+                # The index arithmetic assumes the node saw the frames ffmpeg
+                # scored. If the counts disagree, holding by index would freeze
+                # the wrong frames — so the gate stands down and says why.
+                log(f"interpolate: output has {facts['frames']} frames where "
+                    f"{want} were expected — cut/duplicate gate skipped")
+                kw2 = {} if cap_h is None else {"cap_h": cap_h}
+                media.transcode_chain(raw, dst, **kw2)
+            else:
+                log(f"interpolate: holding {len(holds)} pair(s) on their own frame "
+                    f"— {cuts} cut(s), {dups} duplicate(s)")
+                kw2 = {} if cap_h is None else {"cap_h": cap_h}
+                media.transcode_chain(raw, dst, pre_vf=hold_filter(holds, facts["rate"]),
+                                      **kw2)
+        finally:
+            _rm(raw)
+        return dst
     finally:
         _unstage(name)
 
@@ -729,9 +1003,98 @@ def apply_facefix(job, src, dst, *, seed=0, denoise=0.4, prompt="",
         _unstage(name)
 
 
+def face_plates_for_block(block_id, limit=None):
+    """-> the FACE PLATES of the characters a block staged, in its ref plan's
+    order, one per person and at most `limit` (graphs.H3_FACE_MAX_FACES).
+
+    The face plate specifically — `bible_assets` role `face`, never the
+    six-view turnaround a block stages for identity: a face crop restored
+    toward a grid of six views is restored toward a picture of a sheet. A
+    variant with no face plate of its own follows `doc.variant_of` to its
+    parent's, the walk every other reference path takes, and an archived
+    sheet (`slot >= 90`) is never one. A character with no face plate
+    anywhere is left out rather than guessed at; an empty list is the face
+    pass's own fallback, the sharpest crop of the track. A clip with no block
+    (imported media) is that fallback too.
+    """
+    import graphs
+    if not block_id:
+        return []
+    limit = graphs.H3_FACE_MAX_FACES if limit is None else int(limit)
+    rows = sb.get(f"generation_blocks?id=eq.{block_id}&select=ref_plan")
+    plan = ((rows[0] if rows else {}) or {}).get("ref_plan") or []
+    out, seen = [], set()
+    for ent in plan:
+        eid = (ent or {}).get("entry_id")
+        if (ent or {}).get("purpose") != "character" or not eid or eid in seen:
+            continue
+        seen.add(eid)
+        aid = _face_plate(eid)
+        if aid and aid not in out:
+            out.append(aid)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _face_plate(entry_id):
+    """One entry's live face plate, or its parent's for a variant with none."""
+    def plate(eid):
+        rows = sb.get(f"bible_assets?entry_id=eq.{eid}&role=eq.face&slot=lt.90"
+                      f"&order=slot&limit=1&select=asset_id")
+        return rows[0]["asset_id"] if rows else None
+    aid = plate(entry_id)
+    if aid:
+        return aid
+    rows = sb.get(f"bible_entries?id=eq.{entry_id}&select=doc")
+    parent = ((rows[0].get("doc") or {}).get("variant_of") if rows else None)
+    return plate(parent) if parent else None
+
+
+def to_h3_grid(inp, out, *, fps=24):
+    """-> (path, n, grid): the clip padded UP to H3's 17n+5 frame grid by cloning its
+    last frame (its sound padded with silence), or `inp` itself when it is on the
+    grid already. `n` is the clip's own frame count and `grid` what H3 renders.
+
+    THE FACE PASS LEFT THIS TO THE PACK, AND THE PACK'S PADDING CAME BACK AS NOISE.
+    ComfyUI-H3-FaceRefine rounds an off-grid clip up inside the graph ("the 8 extra
+    frames get padded with reference content, refined, then discarded on stitch"),
+    and on a 48-frame window of Undertow b27 the last ~10 frames came back as a
+    block of coloured noise over the face (2026-09-26) — in both finishing orders
+    and with the face pass alone. The LMS pass has always conformed its input to
+    the grid itself (`lms_frames`); this is that, so a clip reaches the graph with
+    nothing to pad."""
+    import h3_timing
+    n = media.frame_count(inp) or 0
+    grid = h3_timing.pad17(n) if n else 0
+    if not n or grid == n:
+        return inp, n, grid
+    audio = media.has_audio(inp)
+    # `-t`, not `-frames:v`: on the pod's ffmpeg 4.4 a frame limit ends the WHOLE
+    # output when the picture reaches it, so the padded sound stopped at 2.03 s
+    # under a 2.33 s picture (measured). The duration bounds both streams.
+    dur = f"{grid / float(fps):.6f}"
+    args = ["-i", inp, "-vf", f"tpad=stop_mode=clone:stop={grid - n}", "-t", dur]
+    args += (["-af", f"apad=whole_dur={dur}", "-c:a", "aac", "-b:a", "192k"]
+             if audio else ["-an"])
+    media.run_ff(args + ["-c:v", "libx264", "-crf", "12", "-preset", "veryfast",
+                         "-pix_fmt", "yuv420p", out], "h3-grid")
+    return out, n, grid
+
+
+def cut_to_frames(inp, out, n, *, fps=24):
+    """The first `n` frames of `inp` (and the sound under them) — undoes `to_h3_grid`."""
+    audio = media.has_audio(inp)
+    media.run_ff(["-i", inp] + media.content_cut_args(0, n, 0, n * 1000.0 / fps, audio=audio)
+                 + ["-c:v", "libx264", "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+                 + (["-c:a", "aac", "-b:a", "192k"] if audio else ["-an"]) + [out], "h3-grid-cut")
+
+
 def apply_h3_facefix(job, src, dst, *, seed=0, denoise=None, canvas=None,
-                     crop_factor=3.0, steps=None, cuts=None,
-                     detector="bbox/face_yolov8m.pt", cap_h=None):
+                     crop_factor=None, steps=None, cuts=None,
+                     detector="bbox/face_yolov8m.pt", cap_h=None,
+                     window_overlap=None, recipe=None, faces=None,
+                     turbo_strength=None):
     """Face refine through H3 itself — the temporally coherent face pass.
 
     `apply_facefix` above inpaints every frame INDEPENDENTLY through an image
@@ -755,6 +1118,13 @@ def apply_h3_facefix(job, src, dst, *, seed=0, denoise=None, canvas=None,
     binds and a longer clip is split. A split RESTARTS THE TRACK, so the
     smoothed trajectory has a discontinuity at the seam — the one place this
     pass is worse than an unsplit one, and it only reaches clips over ~15s.
+
+    `recipe` is graphs.H3_FACE_RECIPES; None is the standard one. The
+    reference recipe restores each face toward a picture — `faces` is the
+    list of face-plate ASSET ids (`face_plates_for_block`), one pass per face,
+    each stitched onto the last pass's output, so its cost is linear in the
+    faces. With no plates it runs once, on the sharpest crop of the largest
+    face's own track (`media.sharpest_frame_index` picks the frame).
     """
     import graphs
     import h3_timing
@@ -769,42 +1139,248 @@ def apply_h3_facefix(job, src, dst, *, seed=0, denoise=None, canvas=None,
         raise RuntimeError(
             f"unknown cut detection {cuts!r} — have "
             f"{', '.join(sorted(graphs.H3_FACE_CUT_MODES))}")
+    recipe = recipe or graphs.H3_FACE_RECIPE_DEFAULT
+    if recipe not in graphs.H3_FACE_RECIPES:
+        raise RuntimeError(
+            f"unknown H3 face recipe {recipe!r} — have "
+            f"{', '.join(graphs.H3_FACE_RECIPES)}")
+    ref_recipe = recipe == "reference"
+    faces = list(faces or [])[:graphs.H3_FACE_MAX_FACES] if ref_recipe else []
 
     h3 = R.load_map()[R.TIER]["models"]["minimax-h3"]
+    R.refuse_unrunnable("model", "minimax-h3", h3)
     audio = media.has_audio(src)
     need = ["H3FaceTrackCrop", "H3InjectVideoLatent", "H3PerFrameDenoise",
             "H3FaceStitch", "MiniMaxH3ReferenceToVideo"]
     if audio:
         need.append("VRGDG_MiniMaxH3AudioDrive")
+    if ref_recipe:
+        need += ["ManualSigmas", "LoadImage" if faces else "ImageFromBatch"]
     _require_nodes(*need)
+    if ref_recipe:
+        have = set(_combo_values("LoraLoaderModelOnly", "lora_name"))
+        if have and graphs.H3_FACE_REF_TURBO not in have:
+            raise RuntimeError(
+                f"the reference face recipe needs {graphs.H3_FACE_REF_TURBO} in "
+                f"models/loras — `bash fetch_models.sh h3-image-turbo` fetches it")
 
     size = h3_face_canvas(canvas)
     px = int(size or 768) ** 2
-    log(f"h3_facefix: canvas {size or 'auto (<=768)'}, cuts {cuts}, denoise "
-        f"{float(denoise if denoise is not None else graphs.H3_FACE_DENOISE):g}, "
-        f"{'lip-synced to the clip' if audio else 'silent clip — no audio lock'}")
+    if ref_recipe:
+        log(f"h3_facefix: reference recipe, canvas {size or 'auto (<=768)'}, "
+            f"cuts {cuts}, {len(faces)} face plate(s)"
+            + ("" if faces else " — none, so the sharpest crop of the track")
+            + f", schedule {graphs.face_restore_sigmas(steps or graphs.H3_FACE_REF_STEPS)}, "
+            + ("lip-synced to the clip" if audio else "silent clip — no audio lock"))
+    else:
+        log(f"h3_facefix: canvas {size or 'auto (<=768)'}, cuts {cuts}, denoise "
+            f"{float(denoise if denoise is not None else graphs.H3_FACE_DENOISE):g}, "
+            f"{'lip-synced to the clip' if audio else 'silent clip — no audio lock'}")
 
-    def one(inp, outp, tag):
-        name = _stage_for_comfy(inp, "qamba_h3face", job["id"] + tag)
-        try:
-            kw = {} if denoise is None else {"denoise": float(denoise)}
-            if steps:
-                kw["steps"] = int(steps)
-            outputs = _run_graph(job, graphs.h3_facefix_graph(
-                h3, name, seed=int(seed), canvas=size,
-                crop_factor=float(crop_factor), detector=detector,
-                cut_detection=cuts,
-                has_audio=media.has_audio(inp),
-                track_spec=_node_spec("H3FaceTrackCrop"),
-                stitch_spec=_node_spec("H3FaceStitch"),
-                denoise_spec=_node_spec("H3PerFrameDenoise"),
-                ref_spec=_node_spec("MiniMaxH3ReferenceToVideo"), **kw))
-            return _comfy_out(job, outputs, outp, cap_h)
-        finally:
+    # The plates are staged ONCE for the whole job, whatever the windowing.
+    plates, staged = [], []
+    try:
+        for i, aid in enumerate(faces):
+            a = sb.asset_by_id(aid)
+            if not a or not a.get("b2_key"):
+                log(f"h3_facefix: face plate {aid} is gone — that face is skipped")
+                continue
+            local = f"/tmp/{job['id']}_faceplate{i}{os.path.splitext(a['b2_key'])[1] or '.png'}"
+            media.b2_get(a["b2_key"], local)
+            try:
+                name = _stage_for_comfy(local, f"qamba_h3ref{i}", job["id"])
+            finally:
+                _rm(local)
+            staged.append(name)
+            plates.append(name)
+        passes = plates or [None]
+
+        def one(inp, outp, tag):
+            fps = (media.probe(inp) or {}).get("fps") or 24
+            cur, n, grid = to_h3_grid(inp, f"{outp}.grid.mp4", fps=fps)
+            padded = cur is not inp
+            final = f"{outp}.full.mp4" if padded else outp
+            if padded:
+                log(f"h3_facefix: {n} frames padded to {grid} (H3's grid) and cut back after")
+            made = [cur] if padded else []
+            try:
+                for i, plate in enumerate(passes):
+                    last = i == len(passes) - 1
+                    out_i = final if last else f"{outp}.face{i}.mp4"
+                    name = _stage_for_comfy(
+                        cur, "qamba_h3face",
+                        job["id"] + tag + (f"_{i}" if len(passes) > 1 else ""))
+                    try:
+                        kw = {}
+                        if denoise is not None and not ref_recipe:
+                            kw["denoise"] = float(denoise)
+                        if steps:
+                            kw["steps"] = int(steps)
+                        if crop_factor is not None:
+                            kw["crop_factor"] = float(crop_factor)
+                        if ref_recipe:
+                            kw["recipe"] = "reference"
+                            if turbo_strength is not None:
+                                kw["turbo_strength"] = float(turbo_strength)
+                            if plate:
+                                kw["reference_image"] = plate
+                            else:
+                                kw["reference_frame"] = media.sharpest_frame_index(cur)
+                        outputs = _run_graph(job, graphs.h3_facefix_graph(
+                            h3, name, seed=int(seed) + i, canvas=size,
+                            detector=detector, cut_detection=cuts,
+                            has_audio=media.has_audio(cur),
+                            track_spec=_node_spec("H3FaceTrackCrop"),
+                            stitch_spec=_node_spec("H3FaceStitch"),
+                            denoise_spec=_node_spec("H3PerFrameDenoise"),
+                            ref_spec=_node_spec("MiniMaxH3ReferenceToVideo"), **kw))
+                        _comfy_out(job, outputs, out_i, cap_h)
+                    finally:
+                        _unstage(name)
+                    made.append(out_i)
+                    if cur is not inp:
+                        _rm(cur)     # the previous face's pass (or the padded input) is spent
+                    cur = out_i
+                if padded:
+                    cut_to_frames(final, outp, n, fps=fps)
+                    _rm(final)
+                return outp
+            except Exception:
+                for p in made:
+                    if p != outp:
+                        _rm(p)
+                raise
+
+        return _windowed(job, src, dst, one, out_px_per_frame=px,
+                         budget=h3_timing.MAX_FRAMES * px, label="h3_facefix",
+                         overlap=window_overlap)
+    finally:
+        for name in staged:
             _unstage(name)
 
+
+#: The largest pixel area the LMS pass renders at by default: H3's own native
+#: 1280x736 is 0.94 MP, and a conform that grew a small clip past the model's
+#: training range would be an upscale wearing a restore's name.
+LMS_MAX_MP = 0.92
+LMS_MIN_MP = 0.258
+
+
+def lms_target_mp(src_w, src_h, target_mp=None):
+    """The pixel area the LMS pass renders at.
+
+    None/"native" keeps the clip's own area (capped at LMS_MAX_MP, floored at
+    the adapter's smallest training bucket) — the pass is a detail pass, and
+    conforming a 1280x704 take down to the author's 0.59 MP only for the body
+    render to scale it back up would throw away exactly what it adds.
+    A number is taken as given (the A/B runs the author's 0.59 beside native).
+    """
+    if target_mp not in (None, "", "native"):
+        mp = float(target_mp)
+        if not (0.1 <= mp <= 2.0):
+            raise RuntimeError(f"LMS target {mp} MP is outside 0.1..2.0")
+        return mp
+    native = int(src_w) * int(src_h) / 1_000_000.0
+    return max(LMS_MIN_MP, min(LMS_MAX_MP, native))
+
+
+def lms_frames(duration_ms, fps=24):
+    """(content frames at 24 fps, frames rendered on H3's 17n+5 grid).
+
+    ai-toolkit snaps DOWN; a post pass may not shorten a clip, so this snaps
+    UP and the pass's extra frames are cut off afterwards (the source's last
+    frame is cloned to fill them, which is what the guide then pins)."""
+    import h3_timing
+    n = max(1, int(round(float(duration_ms) / 1000.0 * fps)))
+    return n, h3_timing.pad17(n)
+
+
+def apply_lms(job, src, dst, *, strength=None, seed=42, target_mp=None,
+              steps=None, cap_h=None, window_overlap=None):
+    """LMS — A Little More Sharpness as a second pass over one clip (COSTU-24).
+
+    The adapter was trained (ai-toolkit, ref2va) to re-render a video it is
+    shown as H3 keyframe guides, and that is what this does — see
+    `graphs.lms_sharpen_graph`. It is a GENERATIVE pass: the picture is
+    re-decided at full denoise under the guides, so identity and timing are
+    held by the guides rather than copied, and the author's own card warns it
+    "can do more than sharpen" at higher strength (it descends from an
+    anime2real adapter). The A/B is what sets the default; nothing applies it
+    unasked.
+
+    `strength` 0 is the control arm: the identical guide re-render with only
+    the turbo adapter, so an A/B isolates the LMS adapter from the re-render.
+
+    100 of the adapter's 516 tensors (its adaln_proj) are 8-wide against H3's
+    2688-wide layer and are skipped by ComfyUI's loader — ~50 `ERROR lora`
+    lines per render are EXPECTED and are not a failure (the catalog marks it
+    partial, the same signature as any table-layout H3 adapter).
+    """
+    import graphs
+    import h3_timing
+    import resolve as R
+
+    strength = graphs.LMS_STRENGTH if strength is None else float(strength)
+    if not (0.0 <= strength <= 2.0):
+        raise RuntimeError(f"LMS strength {strength} is outside 0..2")
+    h3 = R.load_map()[R.TIER]["models"]["minimax-h3"]
+    R.refuse_unrunnable("model", "minimax-h3", h3)
+    _require_nodes("MiniMaxH3AddGuide", "MiniMaxH3SigmaShift",
+                   "EmptyMiniMaxH3LatentAV", "LTXVSeparateAVLatent", "LoadVideo")
+    have = set(_combo_values("LoraLoaderModelOnly", "lora_name"))
+    need = [graphs.LMS_TURBO_LORA] + ([graphs.LMS_LORA] if strength > 0 else [])
+    missing = [f for f in need if have and f not in have]
+    if missing:
+        raise RuntimeError(
+            f"LMS pass needs {missing} in models/loras — `bash fetch_models.sh "
+            f"h3-lms` fetches both (the turbo adapter comes with h3-image-turbo)")
+
+    info = media.probe(src) or {}
+    sw, sh = int(info.get("width") or 0), int(info.get("height") or 0)
+    if not (sw and sh):
+        raise RuntimeError("LMS pass could not read the clip's size")
+    mp = lms_target_mp(sw, sh, target_mp)
+    w, h = graphs.lms_conform_size(sw, sh, mp)
+    px = w * h
+    log(f"lms: {sw}x{sh} -> {w}x{h} ({mp:.3f} MP), strength {strength:g}, "
+        f"{int(steps or graphs.LMS_STEPS)} steps, seed {int(seed)}")
+
+    def one(inp, outp, tag):
+        pi = media.probe(inp) or {}
+        n, L = lms_frames(pi.get("duration_ms") or 0)
+        conf = f"{outp}.conf.mp4"
+        raw = f"{outp}.raw.mp4"
+        cut = f"{outp}.cut.mp4"
+        try:
+            vf = (f"fps=24,scale={w}:{h}:flags=lanczos,setsar=1,"
+                  f"tpad=stop_mode=clone:stop={max(0, L - n)}")
+            media.run_ff(["-i", inp, "-vf", vf, "-frames:v", str(L), "-an",
+                          "-c:v", "libx264", "-crf", "12", "-preset", "veryfast",
+                          "-pix_fmt", "yuv420p", conf], "lms-conform")
+            name = _stage_for_comfy(conf, "qamba_lms", job["id"] + tag)
+            try:
+                outputs = _run_graph(job, graphs.lms_sharpen_graph(
+                    h3, name, width=w, height=h, length=L, strength=strength,
+                    seed=int(seed), steps=int(steps or graphs.LMS_STEPS)))
+                _comfy_out(job, outputs, raw, cap_h)
+            finally:
+                _unstage(name)
+            # the grid padding comes off: a post pass may not change a length
+            media.run_ff(["-i", raw, "-frames:v", str(n), "-an", "-c:v",
+                          "libx264", "-crf", "12", "-preset", "veryfast",
+                          "-pix_fmt", "yuv420p", cut], "lms-trim")
+            if media.has_audio(inp):
+                media.replace_audio(cut, inp, outp)
+            else:
+                os.replace(cut, outp)
+            return outp
+        finally:
+            for p in (conf, raw, cut):
+                _rm(p)
+
     return _windowed(job, src, dst, one, out_px_per_frame=px,
-                     budget=h3_timing.MAX_FRAMES * px, label="h3_facefix")
+                     budget=h3_timing.MAX_FRAMES * px, label="lms",
+                     overlap=window_overlap)
 
 
 #: The one grade that is not a ColorMatch node. Its own constant so the two
@@ -1041,7 +1617,7 @@ def refine_target(src_w, src_h, frame_w, frame_h, *, step=32, cap_h=1080):
 
 def apply_ltx_refine(job, src, dst, *, seed=0, upscale=False, target=None,
                      fit_frame=None, sigmas=None, video_cfg=None, prompt="",
-                     negative="", src_fps=24, cap_h=None):
+                     negative="", src_fps=24, cap_h=None, window_overlap=None):
     """LTX 2.5 as a video-to-video refiner.
 
     A GENERATIVE pass, unlike `apply_upscale` — it runs the footage back
@@ -1090,6 +1666,7 @@ def apply_ltx_refine(job, src, dst, *, seed=0, upscale=False, target=None,
     import resolve as R
     import graphs
     lx = R.load_map()[R.TIER]["models"]["ltx-25"]
+    R.refuse_unrunnable("model", "ltx-25", lx)
 
     info = media.probe(src) or {}
     fps = float(info.get("fps") or src_fps or 24)
@@ -1190,12 +1767,44 @@ def apply_ltx_refine(job, src, dst, *, seed=0, upscale=False, target=None,
     # lands under 2x is legitimately cheaper than the fixed upsample and gets
     # correspondingly longer windows.
     return _windowed(job, src, dst, one, out_px_per_frame=out_w * out_h,
-                     label="ltx_refine")
+                     label="ltx_refine", overlap=window_overlap)
+
+
+#: How grain's STRENGTH maps onto ffmpeg's `noise` strengths. The pass used to
+#: be `noise=alls=S:allf=t+u` — UNIFORM noise at one strength on the luma AND
+#: both chroma planes, which reads as a flat digital fizz with colour speckle
+#: of the same size as the brightness grain. Film grain is neither: its
+#: amplitude is roughly Gaussian, and the brightness component dominates the
+#: colour one (research/maestro2/finishing.md §3.10 records the reference
+#: studio's recipe as Gaussian and luma-led; this is our own ffmpeg version of
+#: that idea, not a port of its code).
+#:
+#: THE STORED OP KEEPS ITS MEANING: `grain: true` still means "the default
+#: grain", and the default's LUMA energy is held where it was. Measured on a
+#: flat mid-grey 256x256 frame (12 frames, 2026-09-25, ffmpeg 8.1): the old
+#: `alls=8:allf=t+u` put a standard deviation of 2.24 code values on Y (2.32 on
+#: U/V); ffmpeg's gaussian noise truncates to integers, so a luma strength of 4
+#: measured 1.94 and 5 measured 2.51 — 5 is the nearer step, hence the 0.6.
+#: Chroma at half the luma strength (rounded up) measured 1.37 at the default,
+#: i.e. about 55% of the luma grain where the old filter had it at 104%. That
+#: ratio is a design choice, not a measurement of film.
+GRAIN_LUMA_PER_STRENGTH = 0.6
+
+
+def grain_filter(strength=8):
+    """-> the ffmpeg filter chain for a grain `strength` (the chain's default is
+    8). Gaussian (`t` without `u`), temporal, luma-led; 0 is no grain."""
+    s = max(0.0, float(strength or 0))
+    luma = int(round(s * GRAIN_LUMA_PER_STRENGTH))
+    chroma = (luma + 1) // 2 if luma else 0
+    return (f"noise=c0s={luma}:c0f=t:c1s={chroma}:c1f=t:c2s={chroma}:c2f=t,"
+            f"format=yuv420p")
 
 
 def apply_grain(job, src, dst, *, strength=8):
-    """De-AI texture via ffmpeg's temporal noise — no models, works on any pod."""
-    vf = f"noise=alls={float(strength):g}:allf=t+u,format=yuv420p"
+    """De-AI texture via ffmpeg's temporal noise — no models, works on any pod.
+    Gaussian and luma-led since 2026-09-25; see `grain_filter`."""
+    vf = grain_filter(strength)
     args = ["-i", src, "-vf", vf,
             "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
             "-movflags", "+faststart"]
@@ -1213,6 +1822,7 @@ APPLIERS = {
     "interpolate": apply_interpolate,
     "facefix": apply_facefix,
     "h3_facefix": apply_h3_facefix,
+    "lms": apply_lms,
     "color_match": apply_color_match,
     "grain": apply_grain,
 }
@@ -1278,7 +1888,8 @@ def handle_post_upscale(job):
     asset, local = _load_source(job)
     out = f"/tmp/{job['id']}_up.mp4"
     apply_upscale(job, local, out, scale=payload.get("scale", 2),
-                  model=payload.get("model"), cap_h=cap_h)
+                  model=payload.get("model"), cap_h=cap_h,
+                  window_overlap=payload.get("window_overlap"))
     _finish(job, asset, out, "upscale")
     for p in (local, out):
         _rm(p)
@@ -1318,12 +1929,48 @@ def handle_post_h3_facefix(job):
     asset, local = _load_source(job)
     payload = job.get("payload") or {}
     out = f"/tmp/{job['id']}_h3face.mp4"
+    faces = payload.get("faces")
+    if payload.get("recipe") == "reference" and faces is None:
+        # A block named instead of plates: its staged characters' own face
+        # plates, the way the post chain resolves them for a timeline clip.
+        faces = face_plates_for_block(payload.get("block_id")
+                                      or (asset.get("meta") or {}).get("block_id"))
     apply_h3_facefix(job, local, out,
                      seed=int(payload.get("seed") or 0),
                      denoise=payload.get("denoise"),
                      canvas=payload.get("canvas"),
-                     cuts=payload.get("cuts"))
+                     cuts=payload.get("cuts"),
+                     window_overlap=payload.get("window_overlap"),
+                     recipe=payload.get("recipe"), faces=faces,
+                     steps=payload.get("steps"),
+                     crop_factor=payload.get("crop_factor"),
+                     turbo_strength=payload.get("turbo_strength"))
     _finish(job, asset, out, "h3_facefix")
+    for p in (local, out):
+        _rm(p)
+
+
+def handle_post_lms(job):
+    """The LMS sharpening pass as a standalone job, on one asset (COSTU-24).
+
+    payload: asset_id, strength (0..2, default the author's 1.0; 0 = the
+    control re-render without the adapter), target_mp ("native" default, or a
+    number such as the author's 0.59), seed (default 42), steps (default 8).
+    """
+    asset, local = _load_source(job)
+    payload = job.get("payload") or {}
+    out = f"/tmp/{job['id']}_lms.mp4"
+    apply_lms(job, local, out,
+              strength=payload.get("strength"),
+              seed=int(payload.get("seed") if payload.get("seed") is not None else 42),
+              target_mp=payload.get("target_mp"),
+              steps=payload.get("steps"),
+              cap_h=_standalone_cap_h(payload),
+              window_overlap=payload.get("window_overlap"))
+    _finish(job, asset, out, "lms", meta_extra={
+        "lms": {"strength": payload.get("strength"),
+                "target_mp": payload.get("target_mp") or "native",
+                "seed": payload.get("seed") if payload.get("seed") is not None else 42}})
     for p in (local, out):
         _rm(p)
 
@@ -1349,7 +1996,8 @@ def handle_post_ltx_refine(job):
                      video_cfg=payload.get("video_cfg"),
                      prompt=payload.get("prompt") or "",
                      negative=payload.get("negative") or "",
-                     src_fps=asset.get("fps") or 24, cap_h=cap_h)
+                     src_fps=asset.get("fps") or 24, cap_h=cap_h,
+                     window_overlap=payload.get("window_overlap"))
     _finish(job, asset, out, "ltx_refine")
     for p in (local, out):
         _rm(p)

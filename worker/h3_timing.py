@@ -17,7 +17,18 @@ FPS = 24
 FRAME_BASE = 17
 FRAME_REM = 5
 MIN_FRAMES = 5 + 17 * 5  # 90f ≈ 3.75s — practical floor below H3's 4s spec
-MAX_FRAMES = 365         # 15.2s — the largest legal count ≤ H3's ceiling
+MAX_FRAMES = 365         # the planning cap (15.2s); 365 is NOT itself on the
+                         # 17n+5 grid — the largest legal count under it is 362
+                         # (15.083s), which is the standalone clip ceiling in
+                         # director/video_capabilities.json (COSTU-20)
+# EXPERIMENTAL single passes up to 30 s (opt-in: `params.extended_duration`).
+# 719 = 17*42 + 5 is the last legal count below 30 s (29.958 s) — the same
+# ceiling Maestro v2.3.0 ships behind its "Experimental H3 clips up to 30
+# seconds" switch (app/models/minimax_h3/duration.py). It is ONE pass, not a
+# window chain: core's MiniMaxH3*ToVideo `length` input allows up to 3600
+# frames, and its own tooltip says the trained range is ~124-362 and longer is
+# untested. Outside MiniMax's published 15 s envelope — judge every use.
+EXTENDED_MAX_FRAMES = 719
 # 22, not 12: Motion-Context pins context in whole latent steps (5/22/39/56 —
 # the 17n+5 grid) and its author's guidance is "use 22" for a near-seamless
 # join. The pinned window must live entirely inside the trimmed warmup, so the
@@ -63,28 +74,36 @@ class TimingPlan:
         return asdict(self)
 
 
+def max_frames(extended: bool = False) -> int:
+    """The single-pass ceiling: 365 (15.2 s), or 719 (29.96 s) opted in."""
+    return EXTENDED_MAX_FRAMES if extended else MAX_FRAMES
+
+
 def plan_block(content_ms: int, *, warmup_f: int = DEFAULT_WARMUP_F,
-               cooldown_f: int = DEFAULT_COOLDOWN_F) -> TimingPlan:
+               cooldown_f: int = DEFAULT_COOLDOWN_F,
+               extended: bool = False) -> TimingPlan:
     """Plan one master pass for an exact content duration.
 
     Raises ValueError when the content cannot fit a single pass even with
-    zero warmup/cooldown — the planner must split earlier.
+    zero warmup/cooldown — the planner must split earlier. `extended` lifts
+    the ceiling to the experimental 719-frame pass.
     """
+    cap = max_frames(extended)
     if content_ms <= 0:
         raise ValueError("content_ms must be positive")
     content_f = ms_to_frames_ceil(content_ms)
-    if content_f > MAX_FRAMES:
-        raise ValueError(f"content {content_ms}ms needs {content_f}f > {MAX_FRAMES}f max")
+    if content_f > cap:
+        raise ValueError(f"content {content_ms}ms needs {content_f}f > {cap}f max")
 
     render_f = pad17(content_f + warmup_f + cooldown_f)
     # Padding beyond the ceiling: shed cooldown, then warmup, then give up.
-    while render_f > MAX_FRAMES and cooldown_f > 0:
+    while render_f > cap and cooldown_f > 0:
         cooldown_f -= 1
         render_f = pad17(content_f + warmup_f + cooldown_f)
-    while render_f > MAX_FRAMES and warmup_f > 0:
+    while render_f > cap and warmup_f > 0:
         warmup_f -= 1
         render_f = pad17(content_f + warmup_f + cooldown_f)
-    if render_f > MAX_FRAMES:
+    if render_f > cap:
         raise ValueError(f"content {content_ms}ms cannot fit a single pass")
     if render_f < MIN_FRAMES:
         render_f = pad17(MIN_FRAMES)
@@ -108,4 +127,10 @@ def plan_block(content_ms: int, *, warmup_f: int = DEFAULT_WARMUP_F,
 # Block-size limits for the planner: content only (warmup/cooldown ride on top
 # and are shed automatically near the ceiling).
 MAX_CONTENT_MS = frames_to_ms(MAX_FRAMES - DEFAULT_WARMUP_F)  # keep warmup room
+EXTENDED_MAX_CONTENT_MS = frames_to_ms(EXTENDED_MAX_FRAMES - DEFAULT_WARMUP_F)
+
+
+def max_content_ms(extended: bool = False) -> int:
+    """Block content ceiling for the planner, standard or extended."""
+    return EXTENDED_MAX_CONTENT_MS if extended else MAX_CONTENT_MS
 MIN_CONTENT_MS = 4000

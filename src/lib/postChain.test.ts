@@ -15,11 +15,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  activeOps, chainNeedsGpu, describeChain, normalizeChain, normalizePostOptions,
+  activeOps, chainNeedsGpu, chainsRestore, describeChain, normalizeChain,
+  normalizePostOptions, RESTORE_OPS,
   offeredOps, POST_OP, POST_OPS, POST_ORDER, POST_OPTIONS_DEFAULT,
   REFINE_SIGMA_PRESETS, REFINE_SIZES,
   chainNeedsEngine, resolvePost, tunableOps, UPSCALE_MODELS, type PostChain,
-  chainConflict, EXCLUSIVE, GRADE_METHODS, H3_FACE_CANVASES, toggleOp,
+  chainConflict, EXCLUSIVE, GRADE_METHODS, H3_FACE_CANVASES, H3_FACE_RECIPES, toggleOp,
 } from "./postChain.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -53,6 +54,20 @@ test("both sides agree which ops drive ComfyUI", () => {
   const pyGpu = new Set([...m![1].matchAll(ID)].map((x) => x[1]));
   const tsGpu = new Set(POST_OPS.filter((o) => o.gpu).map((o) => o.id));
   assert.deepEqual([...pyGpu].sort(), [...tsGpu].sort());
+});
+
+test("both sides agree which passes move a larger delivery onto the render canvas", () => {
+  // A drift here is a dialog that says the restore does the enlarging while
+  // the worker resamples the master up, or the other way round.
+  const m = py.match(/RESTORE_OPS\s*=\s*\{([^}]*)\}/);
+  assert.ok(m, "RESTORE_OPS not found in post_chain.py");
+  const pyRestore = [...m![1].matchAll(ID)].map((x) => x[1]).sort();
+  assert.deepEqual(pyRestore, [...RESTORE_OPS].sort());
+  for (const id of RESTORE_OPS) assert.equal(POST_OP[id].stage, "source", id);
+  assert.equal(chainsRestore([{ grain: true }, null, { interpolate: true }]), false);
+  assert.equal(chainsRestore([{ grain: true }, { upscale: true }]), true);
+  assert.equal(chainsRestore([{ ltx_refine: true }]), true);
+  assert.equal(chainsRestore([]), false);
 });
 
 test("both sides agree which side of the normalize step each op runs on", () => {
@@ -97,6 +112,20 @@ test("anything that is not an object reads as inherit", () => {
 test("ops run in canon order whatever order the row lists them", () => {
   assert.deepEqual(activeOps({ grain: true, upscale: true, interpolate: true } as PostChain),
                    ["upscale", "interpolate", "grain"]);
+});
+
+test("the face passes run at the take's own size and rate — before any restore, refine or interpolation", () => {
+  // After the restore the face pass re-decided the detail SeedVR2 had just
+  // added; after interpolation H3 (a 24 fps model) was handed a 48 fps crop
+  // run. Pinned on both sides of the twin: the Python order is checked above.
+  for (const face of ["facefix", "h3_facefix"] as const) {
+    for (const later of ["upscale", "ltx_refine", "interpolate"] as const) {
+      assert.ok(POST_ORDER.indexOf(face) < POST_ORDER.indexOf(later), `${face} before ${later}`);
+    }
+    assert.ok(POST_ORDER.indexOf("lms") < POST_ORDER.indexOf(face), `lms before ${face}`);
+  }
+  assert.deepEqual(activeOps({ interpolate: true, h3_facefix: true, upscale: true } as PostChain),
+                   ["h3_facefix", "upscale", "interpolate"]);
 });
 
 /* ── the lane ────────────────────────────────────────────────────────────── */
@@ -202,6 +231,7 @@ test("the defaults are what the worker defaults to, so an untouched project is u
   // The browser's keys are the SETTINGS keys (post_*) and the worker's are the
   // short names it uses internally; the pairing is what has to hold.
   assert.deepEqual(py.sort(), ["grade_method", "h3face_canvas", "h3face_denoise",
+                              "h3face_recipe", "lms_size", "lms_strength",
                               "refine_cfg", "refine_sigmas", "refine_size",
                               "upscale_model"]);
   const m = renderPy.match(/^POST_OPTS\s*=\s*\{([\s\S]*?)^\}/m)!;
@@ -211,11 +241,16 @@ test("the defaults are what the worker defaults to, so an untouched project is u
   assert.match(m[1], /"upscale_model":\s*"3b"/);
   assert.match(m[1], /"h3face_canvas":\s*"768"/);
   assert.match(m[1], /"h3face_denoise":\s*0\.4/);
+  assert.match(m[1], /"h3face_recipe":\s*"standard"/);
   assert.match(m[1], /"grade_method":\s*"mkl"/);
+  assert.match(m[1], /"lms_strength":\s*1\.0/);
+  assert.match(m[1], /"lms_size":\s*"native"/);
   assert.deepEqual(POST_OPTIONS_DEFAULT, {
     post_refine_size: "native", post_refine_sigmas: "",
     post_refine_cfg: 1, post_upscale_model: "3b", post_grade_method: "mkl",
     post_h3face_canvas: "768", post_h3face_denoise: 0.4,
+    post_h3face_recipe: "standard",
+    post_lms_strength: 1, post_lms_size: "native",
   });
 });
 
@@ -238,12 +273,28 @@ test("a real value survives the round trip", () => {
     post_refine_cfg: 1.5, post_upscale_model: "7b-sharp",
     post_grade_method: "reinhard_lab_gpu",
     post_h3face_canvas: "512", post_h3face_denoise: 0.25, unrelated: 1,
+    post_h3face_recipe: "reference",
+    post_lms_strength: 0.6, post_lms_size: "0.59",
   }), {
     post_refine_size: "fit", post_refine_sigmas: "faithful",
     post_refine_cfg: 1.5, post_upscale_model: "7b-sharp",
     post_grade_method: "reinhard_lab_gpu",
     post_h3face_canvas: "512", post_h3face_denoise: 0.25,
+    post_h3face_recipe: "reference",
+    post_lms_strength: 0.6, post_lms_size: "0.59",
   });
+});
+
+test("the face recipes the panel offers are the worker's, standard first", () => {
+  // "standard" leads because it is the default on both sides and the MEASURED
+  // one; "reference" is offered for its A/B and nothing turns it on.
+  assert.deepEqual(H3_FACE_RECIPES.map((r) => r.id),
+                   pyTuple(graphsPy, "H3_FACE_RECIPES"));
+  assert.equal(H3_FACE_RECIPES[0].id, "standard");
+  assert.match(renderPy, /"h3face_recipe":\s*"standard"/);
+  assert.match(graphsPy, /^H3_FACE_RECIPE_DEFAULT = "standard"$/m);
+  assert.equal(normalizePostOptions({ post_h3face_recipe: "nicer" }).post_h3face_recipe,
+               "standard");
 });
 
 test("every grade transfer the panel offers is one the worker builds", () => {
@@ -455,4 +506,14 @@ test("tuning rows are offered only for passes that are on", () => {
   assert.deepEqual([...tunableOps({ ltx_refine: true })], ["ltx_refine"]);
   assert.deepEqual([...tunableOps({ upscale: true, ltx_refine: true })].sort(),
                    ["ltx_refine", "upscale"]);
+});
+
+test("LMS strength: 0 is a real setting (the control), and out of range clamps", () => {
+  // 0 is the A/B's control re-render, so it must NOT read as "unset -> 1.0".
+  assert.equal(normalizePostOptions({ post_lms_strength: 0 }).post_lms_strength, 0);
+  assert.equal(normalizePostOptions({ post_lms_strength: 9 }).post_lms_strength, 1.5);
+  assert.equal(normalizePostOptions({ post_lms_strength: "x" }).post_lms_strength, 1);
+  assert.equal(normalizePostOptions({ post_lms_size: "4k" }).post_lms_size, "native");
+  // the worker clamps to the same range
+  assert.match(renderPy, /max\(0\.0,\s*min\(1\.5,\s*ls\)\)/);
 });

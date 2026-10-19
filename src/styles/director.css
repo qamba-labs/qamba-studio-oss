@@ -10,7 +10,7 @@
   backdrop-filter: blur(8px);
 }
 .dir-cardlabel {
-  font-size: 10px; font-weight: 700; letter-spacing: 0.14em;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em;
   text-transform: uppercase; color: var(--mid); margin-bottom: 8px;
 }
 .dir-input {
@@ -122,7 +122,7 @@
 }
 .blockcell { position: relative; display: inline-flex; flex-direction: column; gap: 2px; align-items: center; }
 .blockprog { display: block; height: 3px; background: var(--blue); border-radius: 2px; align-self: flex-start; }
-.blockstale { font-size: 9px; color: #c98fe8; }
+.blockstale { font-size: 10.5px; color: #c98fe8; }
 .blockretake {
   position: absolute; top: -6px; right: -6px;
   background: var(--surface); border: 1px solid var(--line) !important;
@@ -255,7 +255,7 @@
 .refslot { position: relative; width: 74px; }
 .refslot img { width: 74px; height: 74px; object-fit: cover; border-radius: 9px; }
 .refrole {
-  position: absolute; left: 4px; bottom: 4px; font-size: 9px;
+  position: absolute; left: 4px; bottom: 4px; font-size: 10.5px;
   background: rgba(0, 0, 0, 0.65); border-radius: 5px; padding: 1px 5px;
 }
 .refdel {

@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_OF, modelNameByKey, modelPatch, sceneModelState, type ModelBlock } from "./blockModel.ts";
+import {
+  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, MODEL_OF, modelNameByKey, modelPatch,
+  sceneModelState, type ModelBlock,
+} from "./blockModel.ts";
 
 const blk = (idx: number, params: Record<string, unknown>, scenes = ["s1"]): ModelBlock =>
   ({ id: `b${idx}`, idx, scene_ids: scenes, params });
@@ -114,4 +117,56 @@ test("names come off the catalog's video rows only, keyed by model_map key", () 
   assert.equal(m.get("minimax-h3-pdd"), "MiniMax H3 · PDD 8-step");
   assert.equal(m.has("minimax-h3-image"), false, "image rows are not video models");
   assert.equal(m.size, 2, "a desktop id has no key and contributes nothing");
+});
+
+/* ── the scene editor's video picker ─────────────────────────────────── */
+
+const row = (id: string, provider = "local", caps: Record<string, unknown> = {}) =>
+  ({ id, kind: "video", provider, capabilities: caps });
+
+test("a block can be stamped only onto a studio checkpoint with a model_map key", () => {
+  assert.equal(blockRenderRefusal(row("h3-pdd-local")), null);
+  assert.equal(blockRenderRefusal(row("h3-local")), null);
+  // A hosted row renders clips, never a storyboard block (no hosted episode
+  // path); a key of yours does not change that, so it is refused either way.
+  assert.match(blockRenderRefusal(row("fal-h3-2k", "fal")) ?? "", /one-off clips/);
+  assert.match(blockRenderRefusal(row("byok:fal/some-endpoint", "fal")) ?? "", /one-off clips/);
+  assert.match(blockRenderRefusal(row("byok-offer:wan3-video", "alibaba")) ?? "", /one-off clips/);
+  assert.match(blockRenderRefusal(row("wan3-video", "alibaba", { byok: true })) ?? "", /one-off clips/);
+  // A composer recipe on this machine has no model_map key at all.
+  assert.match(blockRenderRefusal(row("local:wan22-5b/Q6_K")) ?? "", /one-off clip recipe/);
+});
+
+test("a project on this computer renders its blocks on the desktop map", () => {
+  const rows = [row("h3-local"), row("h3-pdd-local"), row("h3-turbo-local"), row("fal-h3-2k", "fal")];
+  const marked = markBlockRowsHere(rows, [
+    { key: "minimax-h3", kind: "video", ready: true, missing: [] },
+    { key: "minimax-h3-pdd", kind: "video", ready: false, missing: ["pdd_fl2va.safetensors", "pdd_ref2va.safetensors"] },
+    // An IMAGE entry of the same id space must not satisfy a video row.
+    { key: "minimax-h3-turbo", kind: "image", ready: true, missing: [] },
+  ]);
+  const cap = (id: string) => marked.find((m) => m.id === id)!.capabilities as Record<string, unknown>;
+  assert.equal(cap("h3-local").desktop, "ready");
+  assert.equal(cap("h3-pdd-local").desktop, "blocked");
+  assert.equal(cap("h3-pdd-local").desktopFix, "models");
+  assert.match(String(cap("h3-pdd-local").desktopWhy), /2 files missing/);
+  assert.equal(cap("h3-turbo-local").desktop, "blocked");
+  assert.equal(cap("h3-turbo-local").desktopFix, undefined);
+  // A refused row is left exactly as it was.
+  assert.deepEqual(cap("fal-h3-2k"), {});
+  // Marks are new objects: the caller's catalogue is never mutated.
+  assert.deepEqual(rows[0].capabilities, {});
+});
+
+test("no desktop answer leaves the rows alone", () => {
+  const rows = [row("h3-local")];
+  assert.equal(markBlockRowsHere(rows, null), rows);
+});
+
+test("the picker finds the catalog id a model_map key belongs to", () => {
+  const rows = [row("h3-turbo-local"), row("h3-local"), row("h3-pdd-local")];
+  assert.equal(catalogIdForKey(rows, "minimax-h3"), "h3-local");
+  assert.equal(catalogIdForKey(rows, "minimax-h3-pdd"), "h3-pdd-local");
+  assert.equal(catalogIdForKey(rows, "ltx-25"), null);
+  assert.equal(catalogIdForKey(rows, null), null);
 });

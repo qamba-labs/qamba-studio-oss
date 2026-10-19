@@ -55,8 +55,45 @@ def test_every_op_declares_a_stage_and_grain_finishes_last():
 def test_stage_filter_splits_the_chain_around_the_normalize_step():
     chain = {op: True for op in pc.POST_ORDER}
     assert pc.active_ops(chain, "source") == [
-        "upscale", "ltx_refine", "interpolate", "facefix", "h3_facefix"]
+        "lms", "facefix", "h3_facefix", "upscale", "ltx_refine", "interpolate"]
     assert pc.active_ops(chain, "finish") == ["color_match", "grain"]
+
+
+def test_lms_sharpens_the_take_before_anything_enlarges_it():
+    """LMS is a detail pass trained at <=0.59 MP and run at the take's own
+    size; after a restore it would re-decide pixels SeedVR2 just enlarged, at
+    a size it never saw."""
+    assert pc.POST_ORDER.index("lms") < pc.POST_ORDER.index("upscale")
+
+
+@pytest.mark.parametrize("face", ["facefix", "h3_facefix"])
+@pytest.mark.parametrize("later", ["upscale", "ltx_refine", "interpolate"])
+def test_the_face_passes_run_before_the_restore_the_refine_and_the_frame_rate(face, later):
+    """The same argument as LMS. After the restore, the face pass re-samples
+    the crop from a high sigma and re-decides the detail SeedVR2 just added;
+    after interpolation, H3 (a 24 fps model) receives a 48 fps crop run whose
+    audio covers half its latent's clock."""
+    assert pc.POST_ORDER.index(face) < pc.POST_ORDER.index(later)
+    assert pc.POST_ORDER.index("lms") < pc.POST_ORDER.index(face)
+
+
+def test_the_new_order_re_keys_only_chains_whose_order_changed():
+    """The op list is in the cache key IN ORDER, so the reorder invalidates a
+    clip whose chain holds a face pass beside a restore — correctly, since its
+    picture changes — and nothing else. A chain whose run order did not move
+    keys exactly as it would have before."""
+    import hashlib
+    old = {"b2": ASSET["b2_key"], "in": 0, "out": 4000, "ops": [],
+           "fps": 24, "w": 1920, "h": 1080, "pipe": 2}
+    for chain, old_ops in (({"upscale": True}, ["upscale"]),
+                           ({"h3_facefix": True}, ["h3_facefix"])):
+        legacy = json.dumps({**old, "post": old_ops}, sort_keys=True)
+        assert render.op_hash(ASSET, CLIP, 24, 1920, 1080, chain) \
+            == hashlib.sha1(legacy.encode()).hexdigest()
+    moved = json.dumps({**old, "post": ["upscale", "h3_facefix"]}, sort_keys=True)
+    assert render.op_hash(ASSET, CLIP, 24, 1920, 1080,
+                          {"upscale": True, "h3_facefix": True}) \
+        != hashlib.sha1(moved.encode()).hexdigest()
 
 
 def test_restore_runs_before_the_generative_refine():
@@ -419,16 +456,25 @@ def test_the_final_mix_takes_the_longest_lane_not_the_picture():
     ffmpeg call built from locals and there is nothing to call."""
     src = io.open("handlers/render.py", encoding="utf-8").read().replace("\r\n", "\n")
     mux = src[src.index("def handle_tl_render"):]
-    assert "duration=longest[aout]" in mux
-    assert "duration=first[aout]" not in mux    # the comment still names it
+    assert "duration=longest[amix]" in mux
+    assert "duration=first[amix]" not in mux and "duration=first[aout]" not in mux
+    # and the sum reaches the file through the master's ceiling
+    assert "[amix]{mix.MASTER_LIMITER}[aout]" in mux
     # THE TAIL IS A CONCAT PIECE NOW, not a tpad in the final mux — a filtered
     # stream cannot also be `-c:v copy`, so the tpad version re-encoded the
     # whole cut at the last step on any timeline with an outro. The black
     # segment is encoded once with the same settings as every other piece and
     # stream-copied on, which is what lets `can_copy_video` actually fire.
-    assert "tpad=stop_mode" not in mux
-    assert "color=c=black" in mux                # the tail piece encode
-    assert "anullsrc" in mux                     # ...with matching silence
+    # (the xfade join is exempt: it holds A's last frame through a dissolve
+    # on a piece that is being re-encoded anyway — ED-2)
+    i = mux.index("def _assemble_pairwise")
+    j = mux.index("\ndef ", i + 1)
+    assert "tpad=stop_mode" not in mux[:i] + mux[j:]
+    # the tail is a `_black_piece`, the same recipe a V1 gap uses (ED-1)
+    assert '_black_piece(jid, tail_ms, tl, "tail"' in mux
+    piece = src[src.index("def _black_piece"):src.index("def handle_tl_render")]
+    assert "color=c=black" in piece              # the tail piece encode
+    assert "anullsrc" in piece                   # ...with matching silence
     assert 'log(f"tl_render: {tail_ms}ms of audio past the last shot' in mux
 
 

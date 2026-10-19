@@ -46,12 +46,13 @@ export function cap(text: string, words: number): string {
   return out.replace(/[ ,;]+$/, "");
 }
 
-/** Python's `str.capitalize()`: first character up, EVERY OTHER ONE DOWN.
- *  The table below is already lowercase so the difference never shows — which
- *  is exactly why it would survive as a silent divergence if a future entry
- *  carried a capital. */
+/** First character up, the rest AS WRITTEN. This was a twin of Python's
+ *  `str.capitalize()`, which lowercases every other character — harmless while
+ *  every framing was lowercase, and it mangled the first entries that carry a
+ *  capital: the solo framings name the person ("Villian rei alone from the
+ *  waist up"). Both composers upper the first character only now. */
 function capitalize(s: string): string {
-  return s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s;
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
 // ── the tables, transcribed from image_prompt.py ───────────────────────────
@@ -109,6 +110,104 @@ const PROSE_FRAMING: Record<string, string> = {
   "INSERT": "the object alone, filling the frame",
 };
 
+/** Twin of `_SOLO_PROSE`: the framing for a shot that stages exactly ONE
+ *  person. The plural framings above ("the figures", "onto the other") drew
+ *  that person twice on a reference-editing model — measured on the COSTU
+ *  pilot panels (Qwen Image 2.1); the A/B is in `worker/image_prompt.py`. */
+const SOLO_PROSE: Record<string, string> = {
+  "EXTREME WIDE": "a very wide view where the place itself is the subject and {who} is small and distant",
+  "WIDE ESTABLISHING": "a wide establishing view of the whole place, with {who} small in the frame",
+  "WIDE": "a wide view of the whole place, with {who} small in the frame",
+  "FULL SHOT": "a full-length view showing {who} head to foot with the place around them",
+  "MEDIUM WIDE": "a medium-wide view of {who} from the knees up, the space clearly readable behind them",
+  "TWO-SHOT": "{who} alone in frame from the waist up",
+  "MEDIUM SHOT": "{who} alone from the waist up",
+  "OVER-THE-SHOULDER": "framed past a soft, out-of-focus shoulder in the near foreground onto {who}, whose face is the only one visible",
+};
+/** An over-the-shoulder "behind <that person>" makes them the foreground. */
+const SOLO_OTS_BEHIND =
+  "framed from behind {who}, their shoulder and the back of their head soft in the near foreground, looking past them {toward}";
+const BEHIND = /\bbehind\s+(?:the\s+)?([A-Za-z][A-Za-z'’-]*)/i;
+const TOWARD = /\btowards?\s+([^;,.]+)/i;
+const SOLO_PRONOUNS = new Set(["her", "him", "them"]);
+
+/** Twin of `_EMPTY_PROSE`: the framing for a shot that stages NOBODY. The
+ *  portrait framings ("the face fills most of the frame", "the figures from
+ *  the waist up") drew a stranger's face and extra people on a location-only
+ *  shot — measured on the COSTU pilot's SURGE_CLIMAX; see image_prompt.py. */
+const EMPTY_PROSE: Record<string, string> = {
+  "EXTREME WIDE": "a very wide view where the place itself is the subject",
+  "WIDE ESTABLISHING": "a wide establishing view of the whole place",
+  "WIDE": "a wide view of the whole place",
+  "FULL SHOT": "a full view of {what} with the place around it",
+  "MEDIUM WIDE": "a medium-wide view of {what}, the space clearly readable around it",
+  "TWO-SHOT": "a medium view of {what}",
+  "MEDIUM SHOT": "a medium view of {what}, filling about half the frame",
+  "OVER-THE-SHOULDER": "a medium view of {what}",
+  "MEDIUM CLOSE-UP": "a medium close-up of {what}",
+  "CLOSE-UP": "a close-up where {what} fills most of the frame",
+  "EXTREME CLOSE-UP": "an extreme close-up of {what} filling the frame",
+  "INSERT": "{what} alone, filling the frame",
+};
+const SHOT_SUBJECT =
+  /\b(?:shot|close-up|closeup|insert|view)\s+(?:on|of)\s+(.+?)(?=\s+(?:at|from)\s+(?:a\s+|an\s+)?(?:low|high|eye|slight|dutch|worm|overhead|bird)|[;,.]|$)/i;
+const DETAIL_SIZES = ["CLOSE-UP", "EXTREME CLOSE-UP", "INSERT", "MEDIUM CLOSE-UP"];
+
+/** Twin of `empty_prose_framing`. */
+export function emptyProseFraming(head: string, camera?: unknown): string | null {
+  const h = String(head ?? "").trim().toUpperCase();
+  if (!Object.prototype.hasOwnProperty.call(EMPTY_PROSE, h)) return null;
+  const tmpl = EMPTY_PROSE[h];
+  const m = SHOT_SUBJECT.exec(String(camera ?? ""));
+  let what = m ? m[1].trim() : "";
+  if (tmpl.includes("{what}") && !what) {
+    what = DETAIL_SIZES.includes(h) ? "a single detail of the place" : "the place";
+  }
+  return tmpl.replace("{what}", () => what);
+}
+
+/** Twin of `detail_prose_framing`: a close-up whose subject is not a face. */
+export function detailProseFraming(head: string, camera: unknown, names: string[]): string | null {
+  const h = String(head ?? "").trim().toUpperCase();
+  if (!DETAIL_SIZES.includes(h)) return null;
+  const m = SHOT_SUBJECT.exec(String(camera ?? ""));
+  if (!m) return null;
+  const what = m[1].trim();
+  const bare = what.replace(/['’]s\s+face$/i, "").trim().toLowerCase();
+  const people = new Set<string>();
+  for (const n of names ?? []) {
+    people.add(String(n).toLowerCase());
+    for (const t of String(n).match(/[A-Za-z][A-Za-z'’-]*/g) ?? []) {
+      if (t.length >= 3) people.add(t.toLowerCase());
+    }
+  }
+  if (people.has(bare)) return null;
+  return EMPTY_PROSE[h].replace("{what}", () => what);
+}
+
+/** Twin of `solo_prose_framing`. `head` is the size key, `who` the one staged
+ *  person, `camera` the planner's camera line (read only for "behind X"). */
+export function soloProseFraming(head: string, who: string, camera?: unknown): string | null {
+  const h = String(head ?? "").trim().toUpperCase();
+  const w = String(who ?? "").trim();
+  if (!w || !Object.prototype.hasOwnProperty.call(SOLO_PROSE, h)) return null;
+  if (h === "OVER-THE-SHOULDER") {
+    const cam = String(camera ?? "");
+    const m = BEHIND.exec(cam);
+    if (m) {
+      const word = m[1].replace(/['’]s$/, "").toLowerCase();
+      const tokens = new Set((w.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [])
+        .filter((t) => t.length >= 3).map((t) => t.toLowerCase()));
+      if (tokens.has(word) || SOLO_PRONOUNS.has(word)) {
+        const t = TOWARD.exec(cam);
+        const toward = t ? `toward ${t[1].trim()}` : "into the scene";
+        return SOLO_OTS_BEHIND.replace("{who}", () => w).replace("{toward}", () => toward);
+      }
+    }
+  }
+  return SOLO_PROSE[h].replace("{who}", () => w);
+}
+
 const PLATE_MOVE = "Reposition the camera inside this location and shoot a new setup";
 const PLATE_MOVE_TAIL =
   "The reference plate establishes what the place is made of, not where this camera stands";
@@ -121,6 +220,60 @@ export function shotFraming(camera: unknown): [string, string] {
   const size = BY_LEN.find(([k]) => cam.includes(k))?.[1] ?? "";
   const angle = SHOT_ANGLES.find(([k]) => cam.includes(k))?.[1] ?? "";
   return [size, angle];
+}
+
+/** Twin of `_STILL_EFFECT` — what a moving camera or a slow shutter produces,
+ *  which a still can only render as a smear. */
+const STILL_EFFECT =
+  /\b(?:motion[- ]?blur(?:red|ring|s)?|speed[- ]?lines?|long[- ]?exposures?|camera[- ]?shak(?:e|es|ing|y)|blur(?:red|ry)?[- ]effects?)\b/i;
+const STILL_EFFECT_ALL = new RegExp(STILL_EFFECT.source, "gi");
+/** One clause with the punctuation and space after it; the pieces rejoin to
+ *  the text exactly. */
+const ACTION_PIECE = /[^,;.!?…]*[,;.!?…]*\s*/g;
+const PIECE_PARTS = /^([\s\S]*?)([,;.!?…]*)(\s*)$/;
+const ENDS_SENTENCE = /[.!?…]/;
+
+function pieceParts(piece: string): [string, string, string] {
+  const m = PIECE_PARTS.exec(piece)!;
+  return [m[1], m[2], m[3]];
+}
+
+/** Twin of `still_action`: a panel's action with every clause that asks for a
+ *  motion effect ("motion blur", "speed lines", "the camera shakes", "a long
+ *  exposure") taken out, since a panel is a still and renders the effect as a
+ *  smear its block then inherits. Untouched when it names none. A dropped
+ *  clause that ended its sentence hands its full stop to the clause before
+ *  it; a clause that now opens a sentence is capitalised; when every clause
+ *  names an effect only the effect words go. Panels only — a VIDEO prompt
+ *  keeps "camera shake", which there is a real instruction. */
+export function stillAction(text: string): string {
+  if (!text || !STILL_EFFECT.test(text)) return text;
+  const kept: string[] = [];
+  let origStart = true;
+  for (const raw of text.match(ACTION_PIECE) ?? []) {
+    let piece = raw;
+    if (!piece) continue;
+    const [body, delim, space] = pieceParts(piece);
+    const ends = ENDS_SENTENCE.test(delim);
+    if (STILL_EFFECT.test(body)) {
+      if (ends && kept.length) {
+        const [pb, pd] = pieceParts(kept[kept.length - 1]);
+        if (!ENDS_SENTENCE.test(pd)) {
+          kept[kept.length - 1] = pb + delim.replace(/[,;]/g, "") + space;
+        }
+      }
+      origStart = ends;
+      continue;
+    }
+    const newStart = !kept.length || ENDS_SENTENCE.test(pieceParts(kept[kept.length - 1])[1]);
+    if (newStart && !origStart) piece = piece.slice(0, 1).toUpperCase() + piece.slice(1);
+    kept.push(piece);
+    origStart = ends;
+  }
+  const out = kept.join("").trim().replace(/[\s,;]+$/, "");
+  if (out) return out;
+  const words = text.replace(STILL_EFFECT_ALL, "").replace(/\s{2,}/g, " ");
+  return words.replace(/\s+([,;])/g, "$1").replace(/^[ ,;]+|[ ,;]+$/g, "");
 }
 
 // ── the composer ──────────────────────────────────────────────────────────
@@ -142,13 +295,28 @@ export interface PanelSpecLike {
  *  END, 50-75 tokens. */
 export function panelProse(spec: PanelSpecLike): string {
   const [size, angle] = shotFraming(spec.size || spec.camera);
-  const frame = PROSE_FRAMING[size ? size.split(":")[0] : ""] ?? "";
+  const head = size ? size.split(":")[0] : "";
+  let frame = PROSE_FRAMING[head] ?? "";
   const loc = (spec.location && typeof spec.location === "object" ? spec.location : {}) as
     { name?: unknown; identity?: unknown };
   const place = clean(loc.name);
   const placeDesc = clean(loc.identity);
   const names = (spec.cast ?? []).map((c) => clean(c?.name)).filter(Boolean);
   const who = names.slice(0, 3).join(" and ");
+  // One person staged and nobody else in the cast: say them, not "the figures".
+  if (names.length === 0) {
+    // Nobody staged: frame the shot's own subject, not a face that is not there.
+    frame = emptyProseFraming(head, spec.camera) ?? frame;
+  } else {
+    const detail = detailProseFraming(head, spec.camera, names);
+    if (detail) {
+      // A close-up on a hand, a prop, a screen: frame that, not a face.
+      frame = detail;
+    } else if (names.length === 1 && spec.cast_complete) {
+      // One person staged and nobody else in the cast: say them, not "the figures".
+      frame = soloProseFraming(head, names[0], spec.camera) ?? frame;
+    }
+  }
 
   const out: string[] = [];
   // With a location plate staged the framing has to be an INSTRUCTION TO MOVE
@@ -168,7 +336,7 @@ export function panelProse(spec: PanelSpecLike): string {
   if (place) {
     out.push(`The location is ${place}${placeDesc ? `, ${cap(placeDesc, 22)}` : ""}.`);
   }
-  const action = (clean(spec.action) || "the scene continues").replace(/\.+$/, "");
+  const action = (stillAction(clean(spec.action)) || "the scene continues").replace(/\.+$/, "");
   out.push((who ? `${who}: ` : "") + cap(action, 30) + ".");
   const tod = clean(spec.time_of_day);
   if (tod) out.push(`It is ${tod}.`);
@@ -177,8 +345,11 @@ export function panelProse(spec: PanelSpecLike): string {
     { palette?: unknown };
   const pal = clean(world.palette);
   const art = "aeiou".includes(style.slice(0, 1).toLowerCase()) ? "an" : "a";
-  out.push(`In the style of ${art} ${style} storyboard frame`
-    + (pal ? `, ${cap(pal, 8)}` : "") + ".");
+  const styled = `In the style of ${art} ${style} storyboard frame`
+    + (pal ? `, ${cap(pal, 8)}` : "") + ".";
+  // Twin of A21's arm (`style_position: "lead"`): the same sentence, first.
+  if (spec.style_position === "lead") out.unshift(styled);
+  else out.push(styled);
   return out.join(" ");
 }
 

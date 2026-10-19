@@ -98,6 +98,12 @@ export interface WizardPageDraft {
   logline?: string;
   notes?: string;
   lyricsText?: string;
+  durationS?: number;
+  tier?: 1 | 2;
+  backend?: string;
+  bpm?: string;
+  offsetMs?: string;
+  audio?: { assetId: string; name: string; durationMs?: number } | null;
 }
 
 export function getWizardPageDraft(projectId?: string | null): WizardPageDraft {

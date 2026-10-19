@@ -61,6 +61,104 @@ LANGUAGES = (
 ACE_INSTRUMENTAL = "[instrumental]"
 INSTRUMENTAL_HINT = "instrumental, no vocals, no lyrics"
 
+# LOCAL-ONLY MODELS (YuE2). The owner's decision (2026-09-24): YuE2 is offered
+# only where the user downloads the CC BY-NC weights themselves and renders on
+# their own machine — the desktop tier — and never by the studio cloud. The
+# worker is the backstop for that, not the only guard: no cloud catalog row
+# offers it and the cue sheet refuses it on the cloud plane first. The one
+# exception is an explicit, recorded owner decision on a job (the studio's own
+# production), which the asset then carries in its provenance.
+LOCAL_ONLY_OVERRIDE = "owner-local-production"
+PLAN_RETRIES = 2
+
+
+def local_only_refusal(entry, payload, tier=None):
+    """-> None when this job may render `entry` here, else the sentence why not."""
+    if not (entry or {}).get("local_only"):
+        return None
+    if (tier or R.TIER) == "desktop":
+        return None
+    if (payload or {}).get("local_only_override") == LOCAL_ONLY_OVERRIDE:
+        return None
+    return ("YuE2 runs only on your own machine — its weights are CC BY-NC 4.0, downloaded "
+            "from Hugging Face by you, and the studio cloud does not offer it. Install it in "
+            "the desktop app's engine window and render from a project on this computer, or "
+            "pick ACE-Step for a studio render.")
+
+
+def _peek_entry(model_key):
+    """The map entry WITHOUT fetching its files — a refusal must come before
+    `R.music_model` starts downloading gigabytes onto a box that will not use them."""
+    try:
+        mm = R.load_map()
+        return ((mm.get(R.TIER) or {}).get("music_models") or {}).get(model_key) or {}
+    except Exception:
+        return {}
+
+
+def _yue2_score(jid, entry, payload, style, instrumental, seed, spec_abc):
+    """The score a YuE2 render plays -> (abc, lyrics, source, report).
+
+    A SUPPLIED score (the cue sheet's composer, the Director's revision, a
+    person's edit) is validated and used as written — silenced first if the job
+    is instrumental and it still carries sung notes. With none, the MODEL plans
+    one (`yue2_plan_graph`), and an instrumental job keeps the harmony and the
+    Ins theme it wrote while its sung line becomes rests. A plan the native
+    validator cannot read is re-planned on a new seed, a bounded number of
+    times, rather than rendered: an unreadable score is one nobody can check
+    or revise."""
+    import yue2_score as Y
+    lyrics = str(payload.get("lyrics") or "").strip()
+    abc = str(payload.get("abc") or "")
+    if (payload.get("mode") or "") == "off":
+        # No score at all: the node falls back to its unplanned "off" mode. Kept
+        # for the evaluation's comparison arm; the cue sheet never asks for it.
+        return "", lyrics or ("[instrumental]" if instrumental else ""), "none", None
+    if abc.strip():
+        rep = Y.check(abc)
+        source = payload.get("abc_source") or "supplied"
+        if instrumental and rep["vocal_notes"]:
+            abc = Y.silence_vocal(abc)
+            rep = Y.check(abc)
+            source += "+silenced"
+        if instrumental and not lyrics:
+            lyrics = _section_tags(abc)
+        return abc, lyrics, source, rep
+    plan_lyrics = lyrics or "[intro]\n[verse]\n[outro]"
+    last = None
+    for attempt in range(PLAN_RETRIES + 1):
+        built = graphs.yue2_plan_graph(entry, style=style, lyrics=plan_lyrics,
+                                       seed=seed + attempt, mode=payload.get("mode") or "full",
+                                       node_spec=_node_spec("YuE2GenerateABC"))
+        pid = comfy.submit(built["graph"])
+        outputs = comfy.wait(pid, timeout=900)
+        text = comfy.output_text(outputs, built["text_node"]) or ""
+        try:
+            rep = Y.check(text)
+        except Y.ScoreError as e:
+            last = e
+            log(f"music_gen [yue2] plan {attempt + 1}: unreadable score ({e}) — re-planning")
+            continue
+        source = "model"
+        if instrumental and rep["vocal_notes"]:
+            text = Y.silence_vocal(text)
+            rep = Y.check(text)
+            source = "model+silenced"
+        return text, plan_lyrics if not instrumental else _section_tags(text), source, rep
+    raise ValueError(f"YuE2 wrote no readable score in {PLAN_RETRIES + 1} tries: {last}")
+
+
+def _section_tags(abc):
+    """Bare lyric section tags matching a score's `% section` comments — the
+    vocal-silent recipe's lyrics: structure, no words to sing."""
+    seen = []
+    for line in (abc or "").splitlines():
+        if line.startswith("% "):
+            name = line[2:].strip().split()[0] if line[2:].strip() else ""
+            if name and (not seen or seen[-1] != name):
+                seen.append(name)
+    return "\n".join(f"[{s}]" for s in seen) or "[instrumental]"
+
 
 def resolve_kind(kind):
     return {"music_gen": handle_music_gen}[kind]
@@ -190,6 +288,9 @@ def handle_music_gen(job):
     payload = job.get("payload") or {}
 
     model_key = payload.get("model_key") or DEFAULT_MODEL
+    refusal = local_only_refusal(_peek_entry(model_key), payload)
+    if refusal:
+        raise ValueError(refusal)
     # Loads the map, checks every file, and fetches what is missing before the
     # graph is built — a 10GB entry that was never pulled onto this box is the
     # likeliest way a music job fails, and it should say so in those words.
@@ -201,7 +302,12 @@ def handle_music_gen(job):
         raise ValueError("music_gen needs a prompt — the caption/tags describing the track")
     lyrics = str(payload.get("lyrics") or "").strip()
     instrumental = bool(payload.get("instrumental")) or not lyrics
-    if instrumental:
+    if instrumental and fam == "yue2":
+        # The vocal-silent recipe lives in the SCORE and the lyrics (bare
+        # section tags), and upstream's advice is a style with no singer in it
+        # at all — so nothing is appended to the style here.
+        pass
+    elif instrumental:
         # Say it in BOTH channels. The caption is what the planner reads to
         # decide whether there is a singer at all, and an empty lyric field on
         # its own is not an instruction — it is an absence, which these models
@@ -249,6 +355,71 @@ def handle_music_gen(job):
         built = graphs.music3_graph(
             entry, caption=prompt, lyrics=lyrics,
             top_k=payload.get("top_k"), node_spec=spec, **common)
+    elif fam == "yue2":
+        import yue2_score as Y
+        abc, lyrics, abc_source, rep = _yue2_score(jid, entry, payload, prompt,
+                                                   instrumental, seed, payload.get("abc"))
+        # The score decides the length; the cap sits past its end so a natural
+        # ending is never cut and a runaway one is. A payload cap is honoured
+        # only when it is LONGER than the score needs. With no score ("off"),
+        # the requested duration is the only length there is.
+        if rep:
+            cap = Y.max_duration_s(rep["nominal_ms"])
+        else:
+            cap = Y.max_duration_s(int(seconds * 1000))
+        if payload.get("max_duration_s"):
+            cap = max(cap, min(Y.MAX_DURATION_S, float(payload["max_duration_s"])))
+        seconds = cap
+        recipe = {
+            "abc": abc or None, "abc_sha256": rep["sha256"] if rep else None,
+            "abc_source": abc_source,
+            "score": ({k: rep[k] for k in ("bars", "bpm", "key", "nominal_ms",
+                                           "vocal_notes", "ins_notes", "chords")}
+                      if rep else None),
+            "bpm": rep["bpm"] if rep else None, "mode": payload.get("mode") or "full",
+            "max_duration_s": cap, "cfg_scale": payload.get("cfg_scale"),
+            "sampler": {"steps": int(payload.get("steps") or entry.get("steps", 32)),
+                        "cfg": float(payload.get("cfg") or entry.get("cfg", 1.0)),
+                        "sampler": entry.get("sampler", "dpm_2"),
+                        "scheduler": entry.get("scheduler", "sgm_uniform")},
+            "checkpoint": entry.get("checkpoint"),
+            "checkpoint_sha256": entry.get("checkpoint_sha256"),
+            "hf": entry.get("hf"), "license": entry.get("license"),
+            "local_only": True,
+        }
+        if payload.get("local_only_override"):
+            recipe["local_only_override"] = payload["local_only_override"]
+        if payload.get("revision_of"):
+            # A REVISION names the track it revises, and the asset records
+            # whether the theme survived it — the Ins voice compared note for
+            # note against the score it was revised from. A revision may change
+            # the theme on purpose, so this RECORDS rather than refuses: what an
+            # agent-requested edit did to the music is then a fact on the row,
+            # not a claim in a chat.
+            recipe["revision_of"] = payload["revision_of"]
+            recipe["revision_note"] = str(payload.get("revision_note") or "")[:400] or None
+            try:
+                rows = sb.get(f"assets?id=eq.{payload['revision_of']}&select=meta") or []
+                before = ((rows[0].get("meta") or {}) if rows else {}).get("abc")
+                if before and abc:
+                    chk = Y.compare_theme(before, abc, allow_tempo_change=True)
+                    recipe["theme_check"] = {"match": chk["match"],
+                                             "differences": chk["differences"][:6],
+                                             "tempo_changed": Y.check(before)["bpm"] != rep["bpm"]}
+                else:
+                    recipe["theme_check"] = {"match": None,
+                                             "differences": ["the revised track carried no score"]}
+            except Exception as e:                              # recorded, never fatal
+                recipe["theme_check"] = {"match": None, "differences": [f"not checked: {e}"]}
+        built = graphs.yue2_graph(
+            entry, style=prompt, lyrics=lyrics, abc=abc, seed=seed,
+            mode=recipe["mode"], max_duration=cap, steps=payload.get("steps"),
+            cfg=payload.get("cfg"), cfg_scale=payload.get("cfg_scale"),
+            temperature=payload.get("temperature"), top_p=payload.get("top_p"),
+            top_k=payload.get("top_k"),
+            repetition_penalty=payload.get("repetition_penalty"),
+            tiled=bool(payload.get("tiled")), quality=payload.get("quality") or "V0",
+            node_spec=_node_spec("YuE2GenerateMusic"))
     else:
         raise ValueError(f"unknown music family {fam!r} on model '{model_key}'")
 
@@ -263,12 +434,28 @@ def handle_music_gen(job):
     # legitimate render.
     outputs = comfy.wait(pid, on_tick=make_tick(job), timeout=3600)
 
+    if built.get("seconds_node"):
+        # How long the model decided the music was — and whether it was the
+        # model that stopped or the cap. A hit cap is a score whose ending was
+        # cut, which the cue sheet should know before it places the render.
+        said = comfy.output_text(outputs, built["seconds_node"])
+        try:
+            gen_s = float(said)
+        except (TypeError, ValueError):
+            gen_s = None
+        if gen_s is not None:
+            recipe["generated_ms"] = int(round(gen_s * 1000))
+            recipe["truncated"] = gen_s >= float(recipe.get("max_duration_s") or 0) - 0.05
+            log(f"music_gen [yue2] the model wrote {gen_s:.2f}s against a score of "
+                f"{(recipe.get('score') or {}).get('nominal_ms', 0) / 1000:.1f}s"
+                f"{' — CAP HIT' if recipe['truncated'] else ''}")
+
     sb.job_progress(jid, 0.9, note="upload")
     mp3 = f"/tmp/{jid}.mp3"
     comfy.fetch_output(outputs, built["outputs"], mp3)
     key = f"library/music/{jid}.mp3"
     try:
-        media.b2_put(mp3, key, content_type="audio/mpeg")
+        media.b2_put(mp3, key, content_type="audio/mpeg", ai="generated")
         info = media.probe(mp3)
         asset = sb.register_asset(
             key, "audio", project_id=payload.get("project_id"),
@@ -280,6 +467,7 @@ def handle_music_gen(job):
             # conditioned on. Together they are enough to re-render this track
             # or vary one thing about it.
             meta={"prompt": prompt, "lyrics": lyrics, "model": model_key,
+                  **({"batch": payload["batch"]} if payload.get("batch") else {}),
                   "family": fam, "seed": seed, "instrumental": instrumental,
                   "requested_ms": int(seconds * 1000),
                   "kind_hint": "music", **recipe},
@@ -294,8 +482,13 @@ def handle_music_gen(job):
             })
         except Exception as e:
             log(f"music_gen: asset_ingest enqueue failed: {e}")
-        _attach(payload.get("target") or {}, asset, info, bpm=payload.get("bpm"),
-                lyrics=lyrics, instrumental=instrumental)
+        # A cue sheet render (COSTU-59) lands on its CUE, never as the
+        # storyboard's master track — `_attach` would replace the master and
+        # mark every block stale over a 20-second underscore cue.
+        from . import cues
+        if not cues.land(payload.get("target") or {}, asset, info, job_id=jid, path=mp3):
+            _attach(payload.get("target") or {}, asset, info, bpm=payload.get("bpm") or recipe.get("bpm"),
+                    lyrics=lyrics, instrumental=instrumental)
         sb.job_done(jid, output_key=key, output_asset_id=asset["id"])
         log(f"JOB DONE music_gen -> {key} ({(info.get('duration_ms') or 0) / 1000:.1f}s)")
     finally:

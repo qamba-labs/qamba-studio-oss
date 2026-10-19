@@ -1,0 +1,306 @@
+{
+  "about": "Shared golden cases for director/promptDraft.js and worker/prompt_draft.py (COSTU-20/28). `contract` is what the browser sends a queued turn (guideFor's exact/words); `issues` is the JS answer, which the Python twin must reproduce.",
+  "cases": [
+    {
+      "name": "ordinary conversation",
+      "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+      "source": "Explain budgets.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": []
+    },
+    {
+      "name": "conversation with a duration note",
+      "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nDuration note: 15 seconds.",
+      "source": "Explain budgets.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": []
+    },
+    {
+      "name": "missing duration note on a prompt request",
+      "text": "Shot 1: A courier enters.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": [
+        "Return the copyable prompt and the requested brief Duration note."
+      ]
+    },
+    {
+      "name": "explicit word count wins",
+      "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nDuration note: 15 seconds.",
+      "source": "Write a video prompt and a duration note. Use 300 words.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": []
+    },
+    {
+      "name": "two passes within budget",
+      "text": "Prompt 1\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nPrompt 2\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nDuration note: two 15-second passes.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": []
+    },
+    {
+      "name": "one oversized pass",
+      "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nDuration note: 15 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": [
+        "This pass has 205 words; trim toward 170 words (writing target, not an API limit)."
+      ]
+    },
+    {
+      "name": "a valid Mini draft",
+      "text": "Shot 1: A courier splashes into the alley and says {Not this way.}\nDuration note: 15 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": []
+    },
+    {
+      "name": "Omni continuous shot only in the note",
+      "text": "The courier walks.\nDuration note: single continuous shot. No scene cuts.",
+      "source": "Write a video prompt. Use a single continuous shot.",
+      "vm": {
+        "family": "gemini-omni"
+      },
+      "contract": {
+        "family": "gemini-omni",
+        "exact": true,
+        "words": 160
+      },
+      "issues": [
+        "Put “Single continuous shot. No scene cuts.” inside the copyable prompt."
+      ]
+    },
+    {
+      "name": "Omni continuous shot in the prompt",
+      "text": "Single continuous shot. No scene cuts. The courier walks.\nDuration note: 10 seconds.",
+      "source": "Write a video prompt. Use a single continuous shot.",
+      "vm": {
+        "family": "gemini-omni"
+      },
+      "contract": {
+        "family": "gemini-omni",
+        "exact": true,
+        "words": 160
+      },
+      "issues": []
+    },
+    {
+      "name": "Wan 6 s segment",
+      "text": "Shot 1 [00:00-00:06]: Walk.\nDuration note: 6 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "wan3"
+      },
+      "contract": {
+        "family": "wan3",
+        "exact": true,
+        "words": 220
+      },
+      "issues": [
+        "Use the guide-recommended 2–5 second shot segments, preserving the requested total duration."
+      ]
+    },
+    {
+      "name": "Wan 5 s segments",
+      "text": "Shot 1 (0-5s): Walk. hard cut. Shot 2 (5-10s): Stop.\nDuration note: 10 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "wan3"
+      },
+      "contract": {
+        "family": "wan3",
+        "exact": true,
+        "words": 220
+      },
+      "issues": []
+    },
+    {
+      "name": "H3 native draft",
+      "text": "integrated_multimodal_description: [Shot 1] Courier (S1) says <d>[English] Not this way.</d>\noverall_soundscape: Splashes.\nnon_diegetic_music: N/A\nDuration note: 12 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "minimax-h3"
+      },
+      "contract": {
+        "family": "minimax-h3",
+        "exact": true,
+        "words": 0
+      },
+      "issues": []
+    },
+    {
+      "name": "H3 prose draft",
+      "text": "The courier talks.\nDuration note: 12 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "minimax-h3"
+      },
+      "contract": {
+        "family": "minimax-h3",
+        "exact": true,
+        "words": 0
+      },
+      "issues": [
+        "Preserve the requested spoken words: Not this way",
+        "Use H3’s three native fields and [Shot N] tags.",
+        "Use an (S1) speaker and <d>[Language] dialogue</d> tags.",
+        "Use non_diegetic_music: N/A; the user requested no music."
+      ]
+    },
+    {
+      "name": "H3 invented music",
+      "text": "integrated_multimodal_description: [Shot 1] Courier (S1) says <d>[English] Not this way.</d>\noverall_soundscape: Splashes.\nnon_diegetic_music: Orchestra\nDuration note: 12 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "minimax-h3"
+      },
+      "contract": {
+        "family": "minimax-h3",
+        "exact": true,
+        "words": 0
+      },
+      "issues": [
+        "Use non_diegetic_music: N/A; the user requested no music."
+      ]
+    },
+    {
+      "name": "H3 music requested",
+      "text": "integrated_multimodal_description: [Shot 1] Courier (S1) says <d>[English] Not this way.</d>\noverall_soundscape: Splashes.\nnon_diegetic_music: Orchestra\nDuration note: 12 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.” with an orchestral score",
+      "vm": {
+        "family": "minimax-h3"
+      },
+      "contract": {
+        "family": "minimax-h3",
+        "exact": true,
+        "words": 0
+      },
+      "issues": []
+    },
+    {
+      "name": "invented quality claim",
+      "text": "Shot 1: 4K 24fps. A courier splashes into the alley and says {Not this way.}\nDuration note: 15 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": [
+        "Remove invented output resolution or frame-rate settings."
+      ]
+    },
+    {
+      "name": "dropped spoken line",
+      "text": "Shot 1: The courier is silent.\nDuration note: 15 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": [
+        "Preserve the requested spoken words: Not this way"
+      ]
+    },
+    {
+      "name": "duplicated spoken line",
+      "text": "Shot 1: A courier splashes into the alley and says {Not this way.} Audio: Not this way.\nDuration note: 15 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "seedance-2"
+      },
+      "contract": {
+        "family": "seedance-2",
+        "exact": true,
+        "words": 170
+      },
+      "issues": [
+        "Write each requested spoken take once; do not duplicate it in shared audio instructions."
+      ]
+    },
+    {
+      "name": "markdown around H3 labels",
+      "text": "**integrated_multimodal_description:** [Shot 1] Courier (S1) says <d>[English] Not this way.</d>\n**overall_soundscape:** Splashes.\n**non_diegetic_music:** N/A\n**Duration note:** 12 seconds.",
+      "source": "Write a video prompt with the courier saying “Not this way.”",
+      "vm": {
+        "family": "minimax-h3"
+      },
+      "contract": {
+        "family": "minimax-h3",
+        "exact": true,
+        "words": 0
+      },
+      "issues": []
+    },
+    {
+      "name": "unknown family never checks",
+      "text": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nDuration note: 15 seconds.",
+      "source": "Write a video prompt and a duration note.",
+      "vm": {
+        "family": "not-a-family"
+      },
+      "contract": {
+        "family": "not-a-family",
+        "exact": false,
+        "words": 0
+      },
+      "issues": []
+    }
+  ]
+}

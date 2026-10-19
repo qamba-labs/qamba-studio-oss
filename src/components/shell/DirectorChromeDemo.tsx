@@ -19,6 +19,8 @@ import BackendMenu, { backendShort, backendTierLabel } from "../ui/BackendMenu";
 import { tierOf } from "../../lib/localModels";
 import type { ModelCatalogRow } from "../../lib/db/types";
 import { DirectorMsg } from "./DirectorDock";
+import { turnActions } from "../../lib/directorTurns";
+import { changesOf } from "../../lib/directorRevert";
 import RevertTurnDialog from "../modals/RevertTurnDialog";
 import { DockIconBtn, ErrorRow, LlmChip, ModelChip, StaleNotice } from "./DirectorChrome";
 import StaleBlocksModal from "../modals/StaleBlocksModal";
@@ -161,6 +163,8 @@ const DEMO_MESSAGES = [
   },
 ] as const;
 
+const DEMO_TURNS = turnActions(DEMO_MESSAGES as never, changesOf);
+
 export default function DirectorChromeDemo() {
   /** the journal of the reply whose Revert was pressed, while its dialog is up */
   const [revertOps, setRevertOps] = React.useState<Record<string, unknown>[] | null>(null);
@@ -232,6 +236,10 @@ export default function DirectorChromeDemo() {
               actions on the one screen meant for reviewing this chrome. */}
           {DEMO_MESSAGES.map((m, i) => (
             <DirectorMsg key={m.id} m={m}
+                         // Revert/Edit sit under the USER message since COSTU-47,
+                         // and only appear with the turn the dock computes.
+                         turn={DEMO_TURNS.get(m.id)}
+                         onEdit={m.role === "user" ? () => {} : undefined}
                          onOpenAsset={() => {}} onOpenBlock={() => {}} onPickChoice={() => {}}
                          onRevert={setRevertOps}
                          onRetry={i === DEMO_MESSAGES.length - 1

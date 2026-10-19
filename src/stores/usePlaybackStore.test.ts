@@ -114,3 +114,46 @@ test("a seek while playing holds the clock again until the picture reports in; a
   st().seek(500);
   assert.equal(st().isHeld(), false, "a paused seek has nothing to wait for");
 });
+
+// ── the J/K/L shuttle ─────────────────────────────────────────────────────
+test("L starts at 1x and doubles to a 4x ceiling; J starts over the other way", () => {
+  st().seek(5000);
+  st().shuttle(1);
+  assert.equal(st().playing, true);
+  assert.equal(st().rate, 1);
+  st().shuttle(1); assert.equal(st().rate, 2);
+  st().shuttle(1); assert.equal(st().rate, 4);
+  st().shuttle(1); assert.equal(st().rate, 4, "capped");
+  st().shuttle(-1); assert.equal(st().rate, -1, "the other direction starts over at 1x");
+  st().shuttle(-1); assert.equal(st().rate, -2);
+});
+
+test("the clock runs at the shuttle speed, backwards included, with no jump at a change", async () => {
+  st().seek(5000);
+  st().shuttle(1); st().shuttle(1); st().shuttle(1);          // 4x
+  await sleep(50);
+  const a = st().nowMs();
+  assert.ok(a > 5000 + 4 * 30, `4x should have covered >120ms, got ${a - 5000}`);
+  st().shuttle(-1);                                           // -1x, re-based
+  const b = st().nowMs();
+  assert.ok(Math.abs(b - a) < 25, "changing speed must not move the playhead");
+  await sleep(40);
+  assert.ok(st().nowMs() < b, "reverse runs the clock backwards");
+});
+
+test("reverse stops at the start, and pause or play put the speed back to 1", async () => {
+  st().seek(30);
+  st().shuttle(-1); st().shuttle(-1);                         // -2x from 30ms
+  await sleep(40);
+  frames.splice(0).forEach((f) => f());                       // one tick
+  assert.equal(st().playing, false);
+  assert.equal(st().nowMs(), 0);
+  assert.equal(st().rate, 1);
+  st().shuttle(1); st().shuttle(1);
+  st().pause();
+  assert.equal(st().rate, 1);
+  st().shuttle(1); st().shuttle(1);
+  st().play();
+  assert.equal(st().rate, 1, "Space while shuttling plays normally from here");
+  assert.equal(st().playing, true);
+});

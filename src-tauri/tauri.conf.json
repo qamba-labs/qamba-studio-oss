@@ -69,8 +69,11 @@
       "../worker/*.py": "worker/",
       "../workflows/*.json": "workflows/",
       "../infra/model_map.desktop.json": "infra/model_map.desktop.json",
+      "../director/video_capabilities.json": "director/video_capabilities.json",
+      "../director/atlas_schemas.json": "director/atlas_schemas.json",
       "../worker/handlers/*.py": "worker/handlers/",
-      "../director/knowledge/*.md": "director/knowledge/"
+      "../director/knowledge/*.md": "director/knowledge/",
+      "../worker/yue2_abc_tools.LICENSE": "worker/yue2_abc_tools.LICENSE"
     }
   }
 }

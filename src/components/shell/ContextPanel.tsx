@@ -12,18 +12,23 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
-  Check, ChevronDown, FolderOpen, Loader2, Mic, Music2,
+  Check, ChevronDown, FileText, FolderOpen, ImageOff, Loader2, MoreHorizontal,
   PanelLeft, Play, Plus, RefreshCw, RotateCcw, Square, Users, Wand2, X,
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import { LoraStack, styleLoras, validLoras } from "../ui/ImageModelPicker";
 import TieredModelMenu, { type Quality } from "../ui/TieredModelMenu";
+import StylePresetGrid from "../ui/StylePresetGrid";
+import AspectGlyph from "../ui/AspectGlyph";
+import { ratioOf } from "../../lib/resolution";
+import { earlyFrameUrl, isMovingImage, mediaLabel, stillIdOf, thumbKind } from "../../lib/assetThumb";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useMarkedCatalog } from "../../hooks/useSheetModels";
 import PostChainToggles from "../ui/PostChainToggles";
 import PostRefPicker from "../ui/PostRefPicker";
 import PostOptionsPanel from "../ui/PostOptionsPanel";
 import { activeOps, normalizePostOptions, POST_OP } from "../../lib/postChain";
+import "../../styles/redesign.css";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { useJobCancel } from "../../hooks/useJobCancel";
@@ -32,6 +37,7 @@ import { useTimelineStore } from "../../stores/useTimelineStore";
 import { supabase } from "../../lib/supabase";
 import { assetUrl, loadAssets } from "../../lib/db/assets";
 import { loadCatalog } from "../../lib/catalog";
+import { chunkIds, clipOf, shotAssetIds, shotTakeOf, shotTakePlan } from "../../lib/shotsRail";
 import {
   enqueueJob, loadRecentJobs, queueBlockRender,
 } from "../../lib/db/jobs";
@@ -40,6 +46,7 @@ import {
   resolveDefaults, saveProjectSettings, STYLE_PRESETS, styleTextFor,
   type ProjectSettings, type StylePreset,
 } from "../../lib/projectSettings";
+import { DIALOGUE_MODES, dialogueModeDef } from "../../lib/dialogueMode";
 import { useVideoLoras } from "../../hooks/useVideoLoras";
 import { jobLabel, ST } from "../../lib/jobMeta";
 import { displayBlockStatus } from "../../lib/staleBlocks";
@@ -51,29 +58,54 @@ import { AudioVoiceStudio } from "./AudioVoiceStudio";
 import JobPreview from "./JobPreview";
 import { blockRef } from "../../../director/refs.js";
 import { blockKind, blockLabel } from "../../lib/blockKind";
+import { fmtRemaining } from "../../lib/etaModel";
 
 export { ST };
 
+/** Status as a WORD beside its dot — colour alone is not a status (COSTU-53). */
+const STATUS_WORD: Record<string, string> = {
+  planned: "Planned", queued: "Queued", generating: "Rendering",
+  generated: "Generated", failed: "Failed", stale: "Out of date",
+};
 
-const TTS_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
-const EMOTIONS = ["", "calm", "warm", "excited", "sad", "angry", "whisper", "urgent"];
 const ASPECTS = ["16:9", "9:16", "1:1", "4:3"];
 
 /** One clickable + draggable media row: thumb, name, meta, actions. */
+/** A thumbnail <img> that says "not reachable" in the app's own terms when
+ *  the file is not there, instead of the browser's broken-image glyph. */
+function ThumbImg({ src }: { src: string | null | undefined }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (!src || failed) {
+    return (
+      <i title="This file could not be loaded"
+         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+        <ImageOff size={12} />
+      </i>
+    );
+  }
+  return <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
+}
+
 function MediaRow({
-  asset, label, sub, actions,
+  asset, label, sub, actions, still,
   onClick, onDragStart, playing, onPlay,
 }: {
   asset: Asset;
   label: string;
   sub?: string;
   actions?: React.ReactNode;
+  /** A moving image's own extracted frame, when one is on hand (assetThumb). */
+  still?: Asset | null;
   onClick?: () => void;
   onDragStart?: (e: React.DragEvent) => void;
   playing?: boolean;
   onPlay?: (a: Asset) => void;
 }) {
   const url = assetUrl(asset);
+  // WHAT TO DRAW is decided by kind AND content, not by `kind === "video"`:
+  // a timeline render is kind `render` and came out as a broken <img>.
+  const tk = thumbKind(asset, still);
   return (
     <div className="ws-shot" style={{ cursor: onClick ? "pointer" : "grab" }}
          draggable={!!onDragStart}
@@ -81,17 +113,26 @@ function MediaRow({
          onClick={onClick}
          title={onDragStart ? "Drag onto a timeline lane (A1–A3 for audio), or drop into the generate dock" : undefined}>
       <span className="th">
-        {asset.kind === "audio"
-          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#5e6678" }}>
+        {tk === "audio"
+          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
               {playing ? <Square size={10} /> : <Play size={10} />}
             </i>
-          : asset.kind === "video"
-            ? <video src={url ?? undefined} muted preload="metadata" playsInline
+          : tk === "still"
+            ? <ThumbImg src={assetUrl(still!)} />
+          : tk === "video"
+            // `#t=` asks for a frame up front — a seek, which is what a
+            // never-played element in a list of them was missing — and the
+            // handler below is the fallback for an engine that ignores it.
+            ? <video src={earlyFrameUrl(url)} muted preload="metadata" playsInline
                      onLoadedMetadata={(e) => {
                        const v = e.currentTarget;
-                       if (v.duration) v.currentTime = v.duration * 0.35;
+                       if (v.duration && v.currentTime < 0.05) v.currentTime = Math.min(0.1, v.duration / 2);
                      }} />
-            : <img src={url ?? undefined} alt="" loading="lazy" />}
+          : tk === "picture"
+            ? <ThumbImg src={url} />
+            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+                <FileText size={12} />
+              </i>}
       </span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="nm">{label}</span>
@@ -138,13 +179,119 @@ interface ShotHover {
   sub?: string;
 }
 
+/* ─────────────────────────────────────────────── what the panel fetches ── */
+//
+// ONE QUERY PER KIND OF DATA, each ENABLED only while the panel that draws it
+// is open. This used to be a single loader that fetched everything every panel
+// might want — blocks, every take, an asset row per take and per clip, the
+// bible, the recent jobs, the pod heartbeat, the project row, the catalog —
+// subscribed to nine tables, and running even with the panel collapsed. The
+// pod writes `jobs` progress every ~2.3 s and `pod_status` every ~5.3 s during
+// a render pass, so each tick re-ran the whole thing: ~16 REST calls and
+// ~1.3 MB, 241 times in five minutes, from a hidden tab on 2026-09-25 — the
+// storm that took the API down (see hooks/liveSchedule.ts). Now a progress
+// tick costs the Shots rail one `jobs` read, throttled, and a heartbeat costs
+// it nothing: it does not draw the pod.
+
+/** Columns the Shots rail reads off a block — not `*`. Measured on the storm's
+ *  own storyboard (145 blocks): whole rows are 793 kB, of which
+ *  `compiled_prompt` is 493 kB and `ref_plan` 126 kB, and this rail draws
+ *  neither; `select=*` was the slowest query of every run, ~800 ms at the
+ *  origin. `params` stays — `blockKind` reads it. */
+const SHOT_BLOCK_COLS = "id,storyboard_id,idx,status,t_start_ms,t_end_ms,mode,active_take_id,params";
+type ShotBlockRow = Pick<GenerationBlock,
+  "id" | "storyboard_id" | "idx" | "status" | "t_start_ms" | "t_end_ms" | "mode" | "active_take_id" | "params">;
+
+interface ShotsData {
+  blocks: ShotBlockRow[];
+  takeById: Map<string, BlockTake>;
+  /** The takes of blocks with NO active take, one per block — see shotsRail. */
+  takeByBlockId: Map<string, BlockTake>;
+  assetById: Map<string, Asset>;
+}
+
+/** `select cols where column in (ids)`, in URL-sized runs. A run that fails
+ *  contributes nothing rather than failing the panel: the rail draws what it
+ *  can, as it always has. */
+async function selectIn<T>(table: string, column: string, ids: string[], cols = "*"): Promise<T[]> {
+  if (!ids.length) return [];
+  const res = await Promise.all(
+    chunkIds(ids).map((chunk) => supabase.from(table).select(cols).in(column, chunk)));
+  return res.flatMap((r) => ((r.data ?? []) as unknown as T[]));
+}
+
+async function loadShots(episodeId: string): Promise<ShotsData> {
+  const { data: sbs } = await supabase.from("storyboards").select("id")
+    .eq("episode_id", episodeId).order("created_at", { ascending: false }).limit(1);
+  const sbId = (sbs as { id: string }[] | null)?.[0]?.id;
+  const blocks = sbId
+    ? ((await supabase.from("generation_blocks").select(SHOT_BLOCK_COLS)
+        .eq("storyboard_id", sbId).order("idx")).data ?? []) as unknown as ShotBlockRow[]
+    : [];
+  // The clips are read at RUN time. Captured in the loader's closure they were
+  // the clips of whenever the loader was made, and the old one fetched assets
+  // for a cut that was no longer on screen.
+  const clips = useTimelineStore.getState().clips;
+  const plan = shotTakePlan(blocks);
+  const [active, fallback] = await Promise.all([
+    selectIn<BlockTake>("block_takes", "id", plan.takeIds),
+    selectIn<BlockTake>("block_takes", "block_id", plan.fallbackBlockIds),
+  ]);
+  const takeById = new Map([...active, ...fallback].map((t) => [t.id, t]));
+  const takeByBlockId = new Map(fallback.map((t) => [t.block_id, t]));
+  const assets = await selectIn<Asset>("assets", "id",
+    shotAssetIds(blocks, clips, takeById, takeByBlockId));
+  return { blocks, takeById, takeByBlockId, assetById: new Map(assets.map((a) => [a.id, a])) };
+}
+
+interface CastData {
+  entries: BibleEntry[];
+  links: { entry_id: string; asset_id: string; role: string }[];
+  assetById: Map<string, Asset>;
+}
+
+async function loadCast(projectId: string): Promise<CastData> {
+  const { data: rows } = await supabase.from("bible_entries").select("*")
+    .eq("project_id", projectId).order("kind").order("name");
+  const entries = (rows ?? []) as BibleEntry[];
+  const { data: links } = entries.length
+    ? await supabase.from("bible_assets").select("*").in("entry_id", entries.map((e) => e.id)).order("slot")
+    : { data: [] };
+  const linkRows = (links ?? []) as CastData["links"];
+  const assets = await selectIn<Asset>("assets", "id", [...new Set(linkRows.map((l) => l.asset_id))]);
+  return { entries, links: linkRows, assetById: new Map(assets.map((a) => [a.id, a])) };
+}
+
+/** Every kind the audio studio renders — its result rows resolve a job's output
+ *  through the asset map, so a kind missing here shows as a permanently
+ *  "queued" row long after the render finished. */
+const AUDIO_OUTPUT_KINDS = new Set(["tts", "sfx_gen", "music_gen"]);
+
 export default function ContextPanel({ episode, projectId }: { episode: Episode | null; projectId: string }) {
   const ws = useWorkspaceStore();
   const nav = useNavigate();
   const [adding, setAdding] = useState(false);
   const [addErr, setAddErr] = useState<string | null>(null);
+  // Retry is a paid render one click from a row you navigate with, so the
+  // first press ARMS it and only the second queues (COSTU-53: no accidental
+  // generation). Disarms by itself.
+  const [armedRetry, setArmedRetry] = useState<string | null>(null);
+  // The confirm appears where the retry icon was, so the second click of a
+  // DOUBLE-click lands on it — measured queueing a render from one gesture.
+  // A press that arrives this soon after arming is the same gesture, and is
+  // swallowed; a deliberate second press is never that fast.
+  const armedAt = useRef(0);
+  const ARM_GUARD_MS = 500;
+  useEffect(() => {
+    if (!armedRetry) return;
+    const t = setTimeout(() => setArmedRetry(null), 4000);
+    return () => clearTimeout(t);
+  }, [armedRetry]);
   const [note, setNote] = useState<{ msg: string; bad: boolean } | null>(null);
   const select = useTimelineStore((s) => s.select);
+  // Subscribed, not read once: the row that is lit must follow the selection
+  // after a take lands or a clip is split (COSTU-53).
+  const selectedClipId = useTimelineStore((s) => s.selectedClipId);
   const clips = useTimelineStore((s) => s.clips);
   const tlAssets = useTimelineStore((s) => s.assets);
   const { playingId, toggle } = useAudioPreview();
@@ -165,122 +312,139 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
     if (shotHoverTimer.current) clearTimeout(shotHoverTimer.current);
   };
 
-  const { data, reload } = useLiveQuery(
-    async () => {
-      // The bible and the storyboard chain are independent of the first round
-      // and of each other — both ride it rather than adding sequential hops.
-      const [catalog, jobs, settingsRow, recent, { data: bibleRows }, sbsRes] = await Promise.all([
-        loadCatalog(),
-        loadRecentJobs(60),
-        supabase.from("projects").select("settings,style,title").eq("id", projectId).maybeSingle(),
-        loadAssets({ projectId, limit: 24 }),
-        supabase.from("bible_entries").select("*").eq("project_id", projectId).order("kind").order("name"),
-        episode
-          ? supabase.from("storyboards").select("id").eq("episode_id", episode.id)
-              .order("created_at", { ascending: false }).limit(1)
-          : Promise.resolve({ data: null }),
-      ]);
-      let blocks: GenerationBlock[] = [];
-      let takes: BlockTake[] = [];
-      if (episode) {
-        const sbs = sbsRes.data;
-        blocks = sbs?.length
-          ? ((await supabase.from("generation_blocks").select("*")
-              .eq("storyboard_id", sbs[0].id).order("idx")).data ?? []) as GenerationBlock[]
-          : [];
-        const blockIds = blocks.map((b) => b.id);
-        const takeIds = blocks.map((b) => b.active_take_id).filter(Boolean) as string[];
-        if (blockIds.length > 0) {
-          const { data: bTakes } = await supabase.from("block_takes").select("*").in("block_id", blockIds);
-          takes = (bTakes ?? []) as BlockTake[];
-          const foundIds = new Set(takes.map((t) => t.id));
-          const missingActiveIds = takeIds.filter((id) => !foundIds.has(id));
-          if (missingActiveIds.length > 0) {
-            const { data: moreTakes } = await supabase.from("block_takes").select("*").in("id", missingActiveIds);
-            if (moreTakes?.length) takes = [...takes, ...(moreTakes as BlockTake[])];
-          }
-        }
-      }
-      const entries = (bibleRows ?? []) as BibleEntry[];
-      const { data: links } = entries.length
-        ? await supabase.from("bible_assets").select("*").in("entry_id", entries.map((e) => e.id)).order("slot")
-        : { data: [] };
-      const jobsAll = (jobs ?? []) as Job[];
-      const want = new Set<string>([
-        ...takes.map((t) => t.asset_id),
-        ...clips.map((c) => c.asset_id).filter(Boolean),
-        ...(links ?? []).map((l) => l.asset_id),
-        // Every kind the audio studio renders — its result rows resolve the
-        // job's output through this map, so a kind missing here shows as a
-        // permanently-"queued" row long after the render finished.
-        ...jobsAll.filter((j) => j.kind === "tts" || j.kind === "sfx_gen"
-          || j.kind === "music_gen")
-          .map((j) => j.output_asset_id).filter(Boolean) as string[],
-      ]);
-      const wantList = [...want];
-      let wantRows: Asset[] = [];
-      if (wantList.length > 0) {
-        const chunkSize = 80;
-        const chunks: string[][] = [];
-        for (let i = 0; i < wantList.length; i += chunkSize) {
-          chunks.push(wantList.slice(i, i + chunkSize));
-        }
-        const resList = await Promise.all(
-          chunks.map((chunk) => supabase.from("assets").select("*").in("id", chunk))
-        );
-        wantRows = resList.flatMap((r) => (r.data ?? []) as Asset[]);
-      }
-      return {
-        blocks,
-        takeById: new Map(takes.map((t) => [t.id, t])),
-        takeByBlockId: new Map(takes.map((t) => [t.block_id, t])),
-        assetById: new Map((wantRows as Asset[] | null ?? []).map((a) => [a.id, a])),
-        entries, links: (links ?? []) as { entry_id: string; asset_id: string; role: string }[],
-        jobs: jobsAll,
-        // `.data`, not the builder: awaiting a PostgREST query yields the
-        // {data, error} envelope, so indexing it as if it were the rows gives
-        // undefined every time. This panel therefore never read the project's
-        // saved settings at all — it rendered resolveDefaults({}), i.e. the
-        // built-in defaults, and no style preset ever showed as Active on a
-        // project that had one. Silent, because "the app's default" and "your
-        // saved choice" look identical until you save something and watch it
-        // not stick.
-        settings: ((settingsRow.data as { settings?: ProjectSettings } | null)?.settings ?? {}) as ProjectSettings,
-        projectStyle: (settingsRow.data as { style?: string } | null)?.style ?? null,
-        projectTitle: (settingsRow.data as { title?: string } | null)?.title ?? null,
-        catalog: (catalog ?? []) as ModelCatalogRow[],
-        recent: (recent ?? []) as Asset[],
-      };
-    },
-    ["generation_blocks", "block_takes", "storyboards", "jobs", "bible_entries",
-     "bible_assets", "assets", "projects"],
-    [episode?.id, projectId]
-  );
+  // WHICH PANEL IS OPEN decides what is fetched. A collapsed panel, and every
+  // panel but the one showing, costs nothing — each query below is switched
+  // off, keeping what it last had, until its panel is back on screen.
+  const open = ws.panelOpen;
+  const onShots = open && ws.panel === "shots" && !!episode;
+  const onRefs = open && ws.panel === "refs";
+  const onAudio = open && ws.panel === "audio";
+  const onQueue = open && ws.panel === "queue";
+  const onModels = open && ws.panel === "models";
+  const onLibrary = open && ws.panel === "library";
+
+  // BELOW 1240px THE PANEL IS A DRAWER over the stage (workspace.css). It used
+  // to be display:none there while the icon rail went on lighting up — six
+  // buttons that did nothing. A drawer is dismissed the way every other
+  // overlay here is: Escape, or a press outside it. Only when it really is the
+  // workspace's panel (a child of .ws-body): the /ui/ harness mounts it alone.
+  const asideRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1240px)");
+    const isDrawer = () =>
+      mq.matches && !!asideRef.current?.parentElement?.classList.contains("ws-body");
+    const close = () => useWorkspaceStore.getState().set("panelOpen", false);
+    // Opening the app on a narrow window must not start with the stage covered.
+    if (open && isDrawer() && !drawerSeen) close();
+    drawerSeen = true;
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !isDrawer()) return;
+      if (document.querySelector('[aria-modal="true"]')) return;   // a modal owns Escape
+      close();
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!isDrawer()) return;
+      const t = e.target as Element | null;
+      // Portalled menus and dialogs opened FROM the panel are not "outside" it.
+      if (!t?.closest || t.closest(".ws-panel, .ws-rail, .ws-menu, .ws-scrim, .ws-hover, [role='dialog']")) return;
+      close();
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [open]);
+
+  // The rail. It re-runs when a block, a take or the storyboard changes —
+  // which is when a thumbnail or a block status can — and NOT on `jobs` or
+  // `pod_status`: those two ticked every few seconds for the whole of a render
+  // pass and each tick rebuilt all of it. Job status reaches the rail through
+  // the jobs query below.
+  const { data: shots, loading: shotsLoading, error: shotsErr, reload: reloadShots } = useLiveQuery(
+    () => (episode ? loadShots(episode.id) : Promise.resolve(null)),
+    ["generation_blocks", "block_takes", "storyboards"],
+    [episode?.id], 400, 0, { enabled: onShots, minIntervalMs: 2000 });
+  // Recent jobs: the rail's running/queued marks, the queue list and the
+  // audio studio's result rows. A progress tick does change it, so it is
+  // throttled rather than dropped — the queue panel draws the progress.
+  // `projectId` is a dep although the query does not name it: a local
+  // project's jobs are on another plane (chosen by the URL), so switching
+  // project is a different question.
+  const { data: jobsData } = useLiveQuery(
+    () => loadRecentJobs(60), ["jobs"], [projectId], 400, 0,
+    { enabled: onShots || onAudio || onQueue, minIntervalMs: 1500 });
+  const jobs = useMemo(() => (jobsData ?? []) as Job[], [jobsData]);
+  // The cast and its sheets: the refs palette, the rail's "In this episode"
+  // faces, the audio studio's speakers.
+  const { data: castData } = useLiveQuery(
+    () => loadCast(projectId), ["bible_entries", "bible_assets"], [projectId], 400, 0,
+    { enabled: onShots || onRefs || onAudio, minIntervalMs: 2000 });
+  // `.data`, not the builder, on the project row: awaiting a PostgREST query
+  // yields the {data, error} envelope, and indexing that as if it were the
+  // rows gave undefined every time — this panel once rendered the built-in
+  // defaults for every project because of it.
+  const { data: project, reload: reloadProject } = useLiveQuery(
+    async () => (await supabase.from("projects").select("settings,style,title")
+      .eq("id", projectId).maybeSingle()).data as
+        { settings?: ProjectSettings; style?: string; title?: string } | null,
+    ["projects"], [projectId], 400, 0, { enabled: onModels || onAudio });
+  // Cached module-side: a round trip once per session.
+  const { data: catalogData } = useLiveQuery(
+    () => loadCatalog(), [], [], 400, 0, { enabled: onModels || onAudio });
+  const { data: recentData } = useLiveQuery(
+    () => loadAssets({ projectId, limit: 24 }), ["assets"], [projectId], 400, 0,
+    { enabled: onLibrary || onAudio, minIntervalMs: 2000 });
+  // The audio studio's finished renders, keyed on the ids themselves: an
+  // output appearing IS the change, and nothing else about those rows moves.
+  const audioOutKey = useMemo(() => [...new Set(jobs
+    .filter((j) => AUDIO_OUTPUT_KINDS.has(j.kind))
+    .map((j) => j.output_asset_id).filter(Boolean) as string[])].sort().join(","), [jobs]);
+  const { data: audioOut } = useLiveQuery(
+    () => selectIn<Asset>("assets", "id", audioOutKey ? audioOutKey.split(",") : []),
+    [], [audioOutKey], 400, 0, { enabled: onAudio });
+  // The studio resolves a job's output — and a re-scored clip's source —
+  // through one map: its own outputs, plus the takes and sheets the other
+  // panels already hold. Nothing extra is fetched for the second half; a
+  // source that is not here is looked up when it is asked for.
+  const audioAssetById = useMemo(() => new Map<string, Asset>([
+    ...(shots?.assetById ?? []), ...(castData?.assetById ?? []),
+    ...((audioOut ?? []).map((a) => [a.id, a] as [string, Asset])),
+  ]), [shots, castData, audioOut]);
+  // Memoized so the settings rail's optimistic overlay is not re-checked on
+  // every render: `?? {}` would be a new object each time.
+  const projectSettings = useMemo(
+    () => (project ? (project.settings ?? {}) as ProjectSettings : undefined), [project]);
 
   if (!ws.panelOpen) return null;
 
-  const blocks = data?.blocks ?? [];
-  const kept = blocks.filter((b) => b.status === "generated").length;
+  const blocks = shots?.blocks ?? [];
+  // Counted the way the rows below word it: a stale block that still has its
+  // take reads "Generated" there, so it is kept here too.
+  const kept = blocks.filter((b) => displayBlockStatus(b.status, !!b.active_take_id) === "generated").length;
   const totalMs = blocks.length ? blocks[blocks.length - 1].t_end_ms : 0;
   const jobFor = (id: string) =>
-    (data?.jobs ?? []).find((j) => (j.payload as { block_id?: string })?.block_id === id);
-  const clipForBlock = (id: string) => clips.find((c) => c.block_id === id);
+    jobs.find((j) => (j.payload as { block_id?: string })?.block_id === id);
+  const clipForBlock = (id: string) => clipOf(clips, id);
   const assetsOf = (entryId: string): Asset[] =>
-    (data?.links ?? []).filter((l) => l.entry_id === entryId)
-      .map((l) => data?.assetById.get(l.asset_id)).filter((a): a is Asset => !!a);
+    (castData?.links ?? []).filter((l) => l.entry_id === entryId)
+      .map((l) => castData?.assetById.get(l.asset_id)).filter((a): a is Asset => !!a);
   const faceOf = (entry: BibleEntry): Asset | null => {
     const list = assetsOf(entry.id);
     if (!list.length) return null;
-    const role = (id: string) => data?.links.find((l) => l.asset_id === id)?.role;
+    const role = (id: string) => castData?.links.find((l) => l.asset_id === id)?.role;
     if (entry.kind === "character") {
       return list.find((a) => role(a.id) === "face") ?? list.find((a) => role(a.id) === "master") ?? list[0];
     }
     return list.find((a) => role(a.id) === "master") ?? list[0];
   };
-  const ttsJobs = (data?.jobs ?? []).filter((j) => j.kind === "tts").slice(0, 8);
-  const cast = (data?.entries ?? []).filter((e) => e.kind === "character");
-  const locations = (data?.entries ?? []).filter((e) => e.kind === "environment");
-  const otherEntries = (data?.entries ?? []).filter((e) => e.kind !== "character" && e.kind !== "environment");
+  const cast = (castData?.entries ?? []).filter((e) => e.kind === "character");
+  const locations = (castData?.entries ?? []).filter((e) => e.kind === "environment");
+  const otherEntries = (castData?.entries ?? []).filter((e) => e.kind !== "character" && e.kind !== "environment");
+  const catalog = (catalogData ?? []) as ModelCatalogRow[];
+  const recent = (recentData ?? []) as Asset[];
   const libraryHref = episode
     ? `/project/${projectId}/ep/${episode.id}/library` : "/library";
 
@@ -292,16 +456,18 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
   const say = (msg: string, bad = true) => setNote({ msg, bad });
 
   return (
-    <aside className="ws-panel ns-scroll">
+    <aside ref={asideRef} className="ws-panel ns-scroll" aria-label={panelTitle[ws.panel] ?? "Panel"}>
       <div className="ws-panel-head">
-        <span className="ws-mlabel">{panelTitle[ws.panel] ?? "Panel"}</span>
+        <h2 className="ws-mlabel" style={{ margin: 0 }}>{panelTitle[ws.panel] ?? "Panel"}</h2>
         {ws.panel === "refs" && !!ws.refShelf.length && (
           <span className="ws-pill" title="References queued for the generate composer (opens on the library view)">
             <Plus size={10} /> {ws.refShelf.length}
           </span>
         )}
         <span style={{ flex: 1 }} />
-        <button title="Collapse" onClick={() => ws.toggle("panelOpen")}><PanelLeft size={13} /></button>
+        <button title="Close panel" aria-label="Close panel" onClick={() => ws.toggle("panelOpen")}>
+          <PanelLeft size={13} aria-hidden />
+        </button>
       </div>
 
       {note && (
@@ -316,27 +482,42 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
           <>
             <div style={{ padding: "11px 12px 6px", display: "flex", flexDirection: "column", gap: 7 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                <span style={{ fontSize: 12.5, color: "#9aa4b6" }}>
-                  {blocks.length} blocks · {(totalMs / 1000).toFixed(1)}s
-                </span>
-                <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#6fd08c" }}>{kept} kept</span>
+                {/* No count until there is something counted: "0 blocks" over a
+                    list that is still loading, or failed to, is an invented
+                    number. */}
+                {shots ? (
+                  <>
+                    <span style={{ fontSize: 12.5, color: "#9aa4b6" }}>
+                      {blocks.length} blocks · {(totalMs / 1000).toFixed(1)}s
+                    </span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#6fd08c" }}>{kept} kept</span>
+                  </>
+                ) : (
+                  <span style={{ fontSize: 12.5, color: "#9aa4b6" }} role="status">
+                    {shotsErr ? "Shots unavailable" : "Loading shots…"}
+                  </span>
+                )}
               </div>
-              <div className="ws-shotbar">
-                {blocks.map((b) => <span key={b.id} style={{ background: ST[jobFor(b.id)?.status === "running" ? "generating"
-                                          : jobFor(b.id)?.status === "queued" ? "queued"
-                                          : displayBlockStatus(b.status, !!b.active_take_id)] ?? "#5b6478" }} />)}
+              {/* A glance summary only — every row below says its status in
+                  words, so the bar is hidden from assistive tech. */}
+              <div className="ws-shotbar" aria-hidden="true">
+                {blocks.map((b) => {
+                  const st = jobFor(b.id)?.status === "running" ? "generating"
+                    : jobFor(b.id)?.status === "queued" ? "queued"
+                    : displayBlockStatus(b.status, !!b.active_take_id);
+                  return <span key={b.id} title={`${blockRef(b.idx)} · ${STATUS_WORD[st] ?? st}`}
+                               style={{ background: ST[st] ?? "#7d869a" }} />;
+                })}
               </div>
             </div>
 
-            <div style={{ padding: "6px 8px 14px", display: "flex", flexDirection: "column", gap: 3 }}>
+            <div className="ws-shotlist" role="list" aria-label="Blocks in this episode"
+                 style={{ padding: "6px 8px 14px", display: "flex", flexDirection: "column", gap: 3 }}>
               {blocks.map((b) => {
                 const clip = clipForBlock(b.id);
-                const take = (b.active_take_id ? data?.takeById.get(b.active_take_id) : null)
-                  ?? (clip?.take_id ? data?.takeById.get(clip.take_id) : null)
-                  ?? data?.takeByBlockId?.get(b.id)
-                  ?? null;
-                const asset = (take ? data?.assetById.get(take.asset_id) ?? tlAssets.get(take.asset_id) : null)
-                  ?? (clip?.asset_id ? tlAssets.get(clip.asset_id) ?? data?.assetById.get(clip.asset_id) : null)
+                const take = shots ? shotTakeOf(b, clip, shots.takeById, shots.takeByBlockId) : null;
+                const asset = (take ? shots?.assetById.get(take.asset_id) ?? tlAssets.get(take.asset_id) : null)
+                  ?? (clip?.asset_id ? tlAssets.get(clip.asset_id) ?? shots?.assetById.get(clip.asset_id) : null)
                   ?? null;
                 const job = jobFor(b.id);
                 const dur = ((b.t_end_ms - b.t_start_ms) / 1000).toFixed(1);
@@ -355,105 +536,222 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                 const st = job?.status === "running" ? "generating"
                   : job?.status === "queued" && b.status !== "generating" ? "queued"
                   : displayBlockStatus(b.status, !!b.active_take_id);
+                const on = !!clip && clip.id === selectedClipId;
+                const stWord = STATUS_WORD[st] ?? st;
+                const openMain = () => {
+                  if (clip) {
+                    select(clip.id);
+                    if (!ws.inspOpen) ws.set("inspOpen", true);
+                    return;
+                  }
+                  ws.openModal(b.active_take_id
+                    ? { kind: "takes", blockId: b.id }
+                    : { kind: "prompt", blockId: b.id });
+                };
+                // Only ever reached as a SECOND step: the armed confirm below,
+                // or the touch menu's item (opening the menu is the first).
+                const retry = () => queueBlockRender(b.id, {
+                  project_id: projectId, episode_id: episode.id, model_id: "h3-local",
+                  payload: { auto_activate: true },
+                }).then(() => say(`${blockRef(b.idx)} queued for a new render.`, false))
+                  .catch((e) => say(`Could not queue ${blockRef(b.idx)}: ${String((e as Error).message).slice(0, 90)}`));
+                const label = blockLabel(blockKind(b), b.idx);
                 return (
-                  <button key={b.id} className={"ws-shot" + (clip && clip.id === useTimelineStore.getState().selectedClipId ? " on" : "")}
-                          draggable={!!b.active_take_id}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData("application/x-qamba-block", b.id);
-                            e.dataTransfer.effectAllowed = "copy";
-                          }}
-                          onPointerEnter={(e) => {
-                            if (asset) {
-                              openShotHover({
-                                blockId: b.id,
-                                asset,
-                                label: blockLabel(blockKind(b), b.idx),
-                                sub: `${blockRef(b.idx)} · ${dur}s · ${st === "generated" ? mode : st}`,
-                              }, e.currentTarget);
-                            }
-                          }}
-                          onPointerLeave={closeShotHover}
-                          title={b.active_take_id
-                            ? (clip ? "Click to select its clip · drag onto a lane to place another copy"
-                                    : "Click to open takes · drag onto a timeline lane")
-                            : "Click to open prompt & references"}
-                          onClick={() => {
-                            if (clip) {
-                              select(clip.id);
-                              if (!ws.inspOpen) ws.set("inspOpen", true);
-                              return;
-                            }
-                            ws.openModal(b.active_take_id
-                              ? { kind: "takes", blockId: b.id }
-                              : { kind: "prompt", blockId: b.id });
-                          }}>
-                    <span className="th" style={st === "planned" ? { borderStyle: "dashed" } : undefined}>
-                      {asset && (
-                        isVid ? (
-                          <video
-                            src={assetUrl(asset) ?? undefined}
-                            muted
-                            preload="metadata"
-                            playsInline
-                            onLoadedMetadata={(e) => {
-                              const v = e.currentTarget;
-                              if (v.duration) v.currentTime = v.duration * 0.35;
+                  // A ROW, not one big button: the actions beside it are real,
+                  // focusable buttons, and a button inside a button is neither
+                  // (COSTU-53). The main button is what ↑/↓ move between.
+                  <div key={b.id} className={"ws-shot sr" + (on ? " on" : "")} data-block-id={b.id}
+                       draggable={!!b.active_take_id}
+                       onDragStart={(e) => {
+                         e.dataTransfer.setData("application/x-qamba-block", b.id);
+                         e.dataTransfer.effectAllowed = "copy";
+                       }}
+                       onPointerEnter={(e) => {
+                         if (asset) {
+                           openShotHover({
+                             blockId: b.id,
+                             asset,
+                             label: blockLabel(blockKind(b), b.idx),
+                             sub: `${blockRef(b.idx)} · ${dur}s · ${stWord}`,
+                           }, e.currentTarget);
+                         }
+                       }}
+                       onPointerLeave={closeShotHover}>
+                    <button type="button" className="sr-main" data-shot-row
+                            aria-current={on ? "true" : undefined}
+                            aria-label={`${blockLabel(blockKind(b), b.idx)}, ${dur} seconds, ${stWord}`}
+                            title={`${blockRef(b.idx)} · ` + (b.active_take_id
+                              ? (clip ? "Select its clip on the timeline · drag onto a lane to place another copy"
+                                      : "Open takes · drag onto a timeline lane")
+                              : "Open prompt & references")}
+                            onKeyDown={(e) => {
+                              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+                              e.preventDefault();
+                              const rows = [...(e.currentTarget.closest(".ws-shotlist")?.querySelectorAll<HTMLButtonElement>("[data-shot-row]") ?? [])];
+                              const i = rows.indexOf(e.currentTarget);
+                              const to = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1
+                                : Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+                              rows[to]?.focus();
                             }}
-                          />
+                            onClick={openMain}>
+                      <span className="th" style={st === "planned" ? { borderStyle: "dashed" } : undefined}>
+                        {asset && (
+                          isVid ? (
+                            <video
+                              src={assetUrl(asset) ?? undefined}
+                              muted
+                              preload="metadata"
+                              playsInline
+                              onLoadedMetadata={(e) => {
+                                const v = e.currentTarget;
+                                if (v.duration) v.currentTime = v.duration * 0.35;
+                              }}
+                            />
+                          ) : (
+                            <img src={assetUrl(asset) ?? undefined} alt="" loading="lazy" />
+                          )
+                        )}
+                      </span>
+                      <span className="sr-txt" style={{ flex: 1, minWidth: 0 }}>
+                        {/* "Extension 19", "Chain 17", "Block 20": the same noun
+                            the lane and the director use. */}
+                        <span className="nm" style={st === "planned" ? { color: "#9aa4b6" } : undefined}>
+                          {blockLabel(blockKind(b), b.idx)}
+                        </span>
+                        <span className="mt">
+                          {/* No "b5 ·" here: it only repeats the number in the
+                              name above (both are idx + 1), and those 33px
+                              are what the row actions overlay — with it, a
+                              failed row's icons covered "Failed". The ref is
+                              in the row's tooltip, for the director's "b5". */}
+                          <span className="tc">{dur}s</span>
+                          {/* Status is a dot AND a word, never colour alone. */}
+                          <span className={"sr-st st-" + st}>
+                            {st === "generating"
+                              ? <Loader2 size={10} className="ns-spin" aria-hidden="true" />
+                              : <i aria-hidden="true" style={{ background: ST[st] ?? "#7d869a" }} />}
+                            {stWord}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                    <span className="sr-acts">
+                      {b.status === "failed" && (
+                        // Retry, for a job that ERRORED. A stale block
+                        // deliberately gets none — see lib/staleBlocks. Two
+                        // presses: the first arms it and says what it costs.
+                        armedRetry === b.id ? (
+                          <button type="button" className="sr-act bad armed"
+                                  title="Queues a new render of this block on the GPU"
+                                  aria-label={`Confirm: render ${blockLabel(blockKind(b), b.idx)} again`}
+                                  autoFocus
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") { e.stopPropagation(); setArmedRetry(null); }
+                                    // A held Enter: the repeat would click the
+                                    // confirm the first press just focused.
+                                    else if (e.repeat) e.preventDefault();
+                                  }}
+                                  onBlur={() => setArmedRetry(null)}
+                                  onClick={() => {
+                                    if (performance.now() - armedAt.current < ARM_GUARD_MS) return;
+                                    setArmedRetry(null);
+                                    void retry();
+                                  }}>
+                            Render again?
+                          </button>
                         ) : (
-                          <img src={assetUrl(asset) ?? undefined} alt="" loading="lazy" />
+                          <button type="button" className="sr-act bad" title="Retry this render (asks before queueing)"
+                                  aria-label={`Retry the render of ${blockLabel(blockKind(b), b.idx)}`}
+                                  onClick={() => { armedAt.current = performance.now(); setArmedRetry(b.id); }}>
+                            <RefreshCw size={12} aria-hidden />
+                          </button>
                         )
                       )}
-                      {st !== "planned" && <i style={{ background: ST[st] ?? "#5b6478" }} />}
+                      {/* While a retry is armed it is the only action on the
+                          row, so the question has room and nothing sits beside
+                          it to be pressed by mistake. */}
+                      {armedRetry !== b.id && (
+                        <>
+                          <button type="button" className="sr-act" title="Choose a take from the library"
+                                  aria-label={`Choose a take from the library for ${blockLabel(blockKind(b), b.idx)}`}
+                                  onClick={() => ws.openModal({ kind: "pickTake", blockId: b.id, clipId: clip?.id })}>
+                            <FolderOpen size={12} aria-hidden />
+                          </button>
+                          <button type="button" className="sr-act" title="Prompt & references"
+                                  aria-label={`Prompt and references for ${blockLabel(blockKind(b), b.idx)}`}
+                                  onClick={() => ws.openModal({ kind: "prompt", blockId: b.id })}>
+                            <Wand2 size={12} aria-hidden />
+                          </button>
+                        </>
+                      )}
                     </span>
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      {/* "Extension 19", "Chain 17", "Block 20": the same noun
-                          the lane and the director use. Every row read "Block"
-                          here, so an extension the timeline made sat between
-                          two shots indistinguishable from them — and the one
-                          fact that explains its length and its i2v mode was
-                          missing from the only list that names every block. */}
-                      <span className="nm" style={st === "planned" ? { color: "#9aa4b6" } : undefined}>
-                        {blockLabel(blockKind(b), b.idx)}
-                      </span>
-                      <span className="mt" style={st === "generating" ? { color: "#5aa2ff" } : st === "failed" ? { color: "#ff8080" } : undefined}>
-                        {blockRef(b.idx)} · {dur}s · {st === "generated" ? mode : st}
-                      </span>
+                    {/* TOUCH: one 44px menu instead of three buttons. At 44px
+                        each they would take 146px of a 269px row and crush the
+                        name and status; at 26px they are too small to hit.
+                        Opening the menu is the first press, so "Render again"
+                        inside it is already the confirming second. */}
+                    <span className="sr-more">
+                      <Dropdown width={236} align="right"
+                        trigger={({ open, toggle }) => (
+                          <button type="button" className="sr-act" onClick={toggle}
+                                  aria-haspopup="menu" aria-expanded={open}
+                                  aria-label={`Actions for ${label}`}>
+                            <MoreHorizontal size={15} aria-hidden />
+                          </button>
+                        )}>
+                        {(close) => (
+                          <div role="menu" aria-label={`Actions for ${label}`} className="sr-menu"
+                               style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                            {b.status === "failed" && (
+                              <button type="button" role="menuitem" className="ws-menu-row"
+                                      onClick={() => { close(); void retry(); }}>
+                                <RefreshCw size={13} aria-hidden style={{ color: "var(--red)", flex: "none" }} />
+                                <span style={{ flex: 1, minWidth: 0 }}>
+                                  <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>Render again</span>
+                                  <span style={{ display: "block", fontSize: 11, color: "var(--mid)" }}>
+                                    Queues a new render on the GPU
+                                  </span>
+                                </span>
+                              </button>
+                            )}
+                            <button type="button" role="menuitem" className="ws-menu-row"
+                                    onClick={() => { close(); ws.openModal({ kind: "pickTake", blockId: b.id, clipId: clip?.id }); }}>
+                              <FolderOpen size={13} aria-hidden style={{ flex: "none" }} />
+                              <span style={{ flex: 1, fontSize: 13 }}>Choose a take from the library</span>
+                            </button>
+                            <button type="button" role="menuitem" className="ws-menu-row"
+                                    onClick={() => { close(); ws.openModal({ kind: "prompt", blockId: b.id }); }}>
+                              <Wand2 size={13} aria-hidden style={{ flex: "none" }} />
+                              <span style={{ flex: 1, fontSize: 13 }}>Prompt &amp; references</span>
+                            </button>
+                          </div>
+                        )}
+                      </Dropdown>
                     </span>
-                    {job?.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "#e8c268" }} />}
-                    <span className="act" title="Choose take from library"
-                          onClick={(e) => { e.stopPropagation(); ws.openModal({ kind: "pickTake", blockId: b.id, clipId: clip?.id }); }}>
-                      <FolderOpen size={11} />
-                    </span>
-                    <span className="act" title="Prompt & references"
-                          onClick={(e) => { e.stopPropagation(); ws.openModal({ kind: "prompt", blockId: b.id }); }}>
-                      <Wand2 size={11} />
-                    </span>
-                    {/* Retry, for a job that ERRORED. A stale block deliberately
-                        gets none: its take rendered fine, and re-rendering it is
-                        a plan decision made on the storyboard or through the
-                        director's review popup, where the other blocks it
-                        chains with are on screen too. */}
-                    {b.status === "failed" && (
-                      <span className="act" style={{ color: "#ff8080" }}
-                            title="Retry render"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              queueBlockRender(b.id, {
-                                project_id: projectId, episode_id: episode.id, model_id: "h3-local",
-                                payload: { auto_activate: true },
-                              }).catch(console.error);
-                            }}>
-                        <RefreshCw size={11} />
-                      </span>
-                    )}
-                  </button>
+                  </div>
                 );
               })}
               {!blocks.length && (
-                <div className="ws-empty" style={{ margin: 4 }}>
-                  No blocks yet — plan a storyboard, or add one by hand below.
-                </div>
+                // Loading is not an empty state: "No blocks yet" over a rail
+                // that simply has not answered reads as a lost storyboard.
+                // Nor is a failed load — that one says so and offers a retry.
+                shotsErr && !shots ? (
+                  <div className="ws-empty" role="alert" style={{ margin: 4, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <span>Couldn't load this episode's shots — {String(shotsErr.message).slice(0, 120)}</span>
+                    <button type="button" className="ws-ghost" style={{ height: 30, alignSelf: "flex-start" }}
+                            onClick={reloadShots}>
+                      <RefreshCw size={12} aria-hidden /> Try again
+                    </button>
+                  </div>
+                ) : shotsLoading && !shots ? (
+                  <div className="ws-empty" style={{ margin: 4, display: "flex", alignItems: "center", gap: 7 }}>
+                    <Loader2 size={12} className="ns-spin" /> Loading shots…
+                  </div>
+                ) : (
+                  <div className="ws-empty" style={{ margin: 4 }}>
+                    No blocks yet — plan a storyboard, or add one by hand below.
+                  </div>
+                )
               )}
               <div style={{ display: "flex", gap: 6, margin: "8px 4px 4px" }}>
                 <button className="ws-dashbtn" style={{ flex: 1 }}
@@ -509,7 +807,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     </span>
                   );
                 })}
-                {!cast.length && <span style={{ fontSize: 12, color: "#5e6678" }}>No cast yet.</span>}
+                {!cast.length && <span style={{ fontSize: 12, color: "#7d869a" }}>No cast yet.</span>}
               </div>
             </div>
 
@@ -562,43 +860,40 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
         <AudioVoiceStudio
           projectId={projectId}
           say={say}
-          jobs={data?.jobs ?? []}
-          assetById={data?.assetById}
+          jobs={jobs}
+          assetById={audioAssetById}
           cast={cast}
-          catalog={data?.catalog ?? []}
-          recentAssets={data?.recent ?? []}
+          catalog={catalog}
+          recentAssets={recent}
           playingId={playingId}
           toggle={toggle}
           onDrag={dragData}
           onOpen={(id) => ws.openModal({ kind: "asset", assetId: id })}
-          llmBackend={data?.settings.director_backend || "auto"}
+          llmBackend={projectSettings?.director_backend || "auto"}
         />
       )}
 
       {/* ═══════════════════════════ RENDER QUEUE & GPU ═══════════════════════ */}
       {ws.panel === "queue" && (
         <div style={{ padding: "8px 12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
-          {/* Admin-only, the same rule as TopBar's chip: this is the second
-              start/stop surface in the app and it is the studio's own machine
-              on the studio's own card. A member's queue below is unchanged. */}
-          <QueueList jobs={data?.jobs ?? []} say={say} />
+          <QueueList jobs={jobs} say={say} />
         </div>
       )}
 
       {/* ═══════════════════════════ PROJECT SETTINGS ═════════════════════════ */}
       {ws.panel === "models" && (
         <div style={{ padding: "8px 12px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
-          <ModelsPanel projectId={projectId} settings={data?.settings}
-                       projectTitle={data?.projectTitle ?? null}
-                       projectStyle={data?.projectStyle ?? null}
-                       catalog={data?.catalog ?? []} say={say}
-                       reload={reload} />
+          <ModelsPanel projectId={projectId} settings={projectSettings}
+                       projectTitle={project?.title ?? null}
+                       projectStyle={project?.style ?? null}
+                       catalog={catalog} say={say}
+                       reload={reloadProject} />
         </div>
       )}
 
       {/* ═══════════════════════════ QUICK MEDIA BIN ═══════════════════════════ */}
       {ws.panel === "library" && (
-        <MediaBin assets={data?.recent ?? []} libraryHref={libraryHref}
+        <MediaBin assets={recent} libraryHref={libraryHref}
                   playingId={playingId} toggle={toggle}
                   onDrag={dragData} onOpen={(id) => ws.openModal({ kind: "asset", assetId: id })} />
       )}
@@ -778,126 +1073,6 @@ function CastGroup({ title, entries, faceOf, assetsOf, onDrag, onOpen }: {
   );
 }
 
-/* ----------------------------------------------------------------- audio --- */
-
-function VoiceStudio({ projectId, say, ttsJobs, assetsOfTts, playingId, toggle, onDrag, onOpen }: {
-  projectId: string;
-  say: (msg: string, bad?: boolean) => void;
-  ttsJobs: Job[];
-  assetsOfTts: (j: Job) => Asset | undefined;
-  playingId: string | null;
-  toggle: (a: Asset) => void;
-  onDrag: (e: React.DragEvent, a: Asset) => void;
-  onOpen: (id: string) => void;
-}) {
-  const [text, setText] = useState("");
-  const [voice, setVoice] = useState("alloy");
-  const [emotion, setEmotion] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const go = async () => {
-    const line = text.trim();
-    if (!line || busy) return;
-    setBusy(true);
-    try {
-      await enqueueJob({
-        kind: "tts", lane: "cpu", priority: 30, project_id: projectId,
-        payload: { text: line, voice, ...(emotion ? { emotion } : {}) },
-      });
-      setText("");
-      say("Voiceover queued — it lands in Recent voiceovers below and in the library.", false);
-    } catch (e) {
-      say(`Could not queue: ${String((e as Error).message).slice(0, 120)}`);
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <span className="ws-mlabel">Voiceover</span>
-      <textarea className="ws-input ns-scroll" rows={3} value={text}
-                placeholder="Line to speak — dialogue or narration. One generation per line."
-                onChange={(e) => setText(e.target.value)}
-                style={{ fontSize: 12, lineHeight: 1.5, resize: "none" }} />
-      <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
-        <select className="ws-input mono" value={voice}
-                onChange={(e) => setVoice(e.target.value)}
-                style={{ flex: 1, height: 30, fontSize: 11.5 }}>
-          {TTS_VOICES.map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-        <select className="ws-input mono" value={emotion}
-                onChange={(e) => setEmotion(e.target.value)}
-                style={{ flex: 1, height: 30, fontSize: 11.5 }}>
-          <option value="">emotion — none</option>
-          {EMOTIONS.filter(Boolean).map((m) => <option key={m} value={m}>{m}</option>)}
-        </select>
-      </div>
-      <button className="ws-dashbtn" style={{ justifyContent: "center" }} disabled={!text.trim() || busy}
-              onClick={() => void go()}>
-        {busy ? <Loader2 size={12} className="ns-spin" /> : <Mic size={12} />}
-        {busy ? "Queueing…" : "Generate voiceover"}
-      </button>
-      <div className="ws-inline-note">
-        TTS runs on the worker (Fish Audio preferred, OpenAI fallback). The MP3
-        lands as an audio asset — drag it onto A3 on the timeline.
-      </div>
-
-      {ttsJobs.length > 0 && (
-        <>
-          <span className="ws-mlabel" style={{ marginTop: 6 }}>Recent voiceovers</span>
-          {ttsJobs.map((j) => {
-            const a = assetsOfTts(j);
-            const done = j.status === "done" && !!a;
-            return (
-              <div key={j.id} className="ws-shot" style={{ cursor: done ? "pointer" : "default" }}
-                   title={done ? "Drag onto a lane, or click to open" : undefined}>
-                <span className="th" draggable={done}
-                      onDragStart={done ? (e) => onDrag(e, a) : undefined}
-                      onClick={() => { if (done) onOpen(a.id); }}>
-                  <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#5e6678" }}>
-                    {j.status === "running" ? <Loader2 size={10} className="ns-spin" />
-                      : j.status === "done" ? <Mic size={11} style={{ color: "#6fd08c" }} />
-                      : j.status === "error" ? <X size={11} style={{ color: "#ff8080" }} /> : <Music2 size={11} />}
-                  </i>
-                </span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="nm" style={{ whiteSpace: "normal", lineHeight: 1.35 }}>
-                    {(j.payload as { text?: string })?.text?.slice(0, 42) ?? "voiceover"}
-                  </span>
-                  <span className="mt">
-                    {j.status === "done" && a
-                      ? `${a.duration_ms ? ((a.duration_ms / 1000).toFixed(1) + "s · ") : ""}${(a.meta as { provider?: string })?.provider ?? "tts"}`
-                      : j.status === "running" ? (j.progress_note ?? "synth…")
-                      : j.status === "error" ? (j.error_msg ?? "failed").slice(0, 40) : j.status}
-                  </span>
-                </span>
-                {done && (
-                  <>
-                    <button className="act" title="Preview" onClick={() => toggle(a)}>
-                      {playingId === a.id ? <Square size={10} /> : <Play size={10} />}
-                    </button>
-                    <button className="act" title="Open asset" onClick={() => onOpen(a.id)}>
-                      <FolderOpen size={10} />
-                    </button>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </>
-      )}
-
-      <div className="ws-hdiv" />
-      <span className="ws-mlabel">Sound effects</span>
-      <div className="ws-inline-note">
-        The studio cloud renders image and video only — there is no SFX synthesis model
-        installed, so nothing here would generate real sound. Use the H3 video
-        composer for effects inside a clip (H3 carries native audio), or upload
-        a royalty-free file in the library and drag it onto A2.
-      </div>
-    </div>
-  );
-}
-
 /* ----------------------------------------------------------------- queue --- */
 
 function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolean) => void }) {
@@ -938,7 +1113,7 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
               </div>
             </div>
             {j.eta_seconds != null && live && !stopping && (
-              <span className="m">~{Math.round(j.eta_seconds / 60)}m</span>
+              <span className="m">{fmtRemaining(j.eta_seconds)}</span>
             )}
 
             {isRetryable(j) && (
@@ -976,6 +1151,9 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
 
 /* ---------------------------------------------------------------- models --- */
 
+/** Once per page load: see the drawer effect in ContextPanel. */
+let drawerSeen = false;
+
 function ModelPickerDropdown({
   label, models, value, disabled, lorasCount = 0, onPick, quality, onQuality,
 }: {
@@ -1000,9 +1178,12 @@ function ModelPickerDropdown({
           className={`ws-model-select-btn ${open ? "open" : ""}`}
           onClick={toggle}
           disabled={disabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={`${label}: ${current?.display_name ?? value}`}
           title={current?.display_name ?? value}
         >
-          <span className="ws-model-select-title mono">
+          <span className="ws-model-select-title">
             {current?.display_name ?? value}
             {lorasCount > 0 && (
               <span style={{ color: "#c97aff", marginLeft: 6, fontSize: 10.5 }}>
@@ -1014,7 +1195,7 @@ function ModelPickerDropdown({
             size={13}
             style={{
               flex: "none",
-              color: "#5e6678",
+              color: "#7d869a",
               transform: open ? "rotate(180deg)" : "rotate(0deg)",
               transition: "transform 0.15s ease",
             }}
@@ -1042,6 +1223,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
   say: (msg: string, bad?: boolean) => void;
   reload?: () => void;
 }) {
+  const ws = useWorkspaceStore();
   const engine = useLocalEngine();
   // ABOVE every early return, like the hooks around it. See `all` below.
   const marked = useMarkedCatalog(catalog);
@@ -1130,29 +1312,35 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
     }
   };
 
+  // How many of the advanced passes are switched on, for the disclosure's
+  // summary — a closed "Advanced" must still say it is doing something.
+  const postOn = Object.values(eff.post ?? {}).filter(Boolean).length;
   return (
-    <>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <span className="ws-mlabel">Style presets</span>
-        <div className="ws-preset-grid">
-          {STYLE_PRESETS.map((p) => {
-            const isActive = isPresetActive(p);
-            return (
-              <button key={p.id}
-                      className={"ws-preset-card" + (isActive ? " on" : "")}
-                      disabled={busy}
-                      title={`${p.label}\n${p.guide}`}
-                      onClick={() => void save({ style_guide: p.guide }, p.label)}>
-                <img src={p.image} alt={p.label} className="ws-preset-card-img" />
-                <div className="ws-preset-card-overlay" />
-                <div className="ws-preset-card-content">
-                  <span className="ws-preset-card-title">{p.label}</span>
-                  {isActive && <span className="ws-preset-card-badge">Active</span>}
-                </div>
-              </button>
-            );
-          })}
+    <div className="ps">
+      <p className="ps-intro">
+        Defaults for new work in this project. Shots already rendered keep what they were made with.
+      </p>
+
+      {/* FORMAT: what the picture looks like. */}
+      <section className="ps-group" aria-labelledby="ps-format">
+        <h3 id="ps-format" className="ws-mlabel">Format</h3>
+        <div className="ps-field">
+          <span className="ps-label">Aspect ratio</span>
+            <div className="ws-seg">
+          {ASPECTS.map((a) => (
+            <button key={a} className={"ws-aspectbtn" + (eff.aspect === a ? " on" : "")} disabled={busy}
+                    aria-pressed={eff.aspect === a}
+                    onClick={() => void save({ aspect: a })}>
+              <AspectGlyph ratio={ratioOf(a)} size={13} />{a}
+            </button>
+          ))}
         </div>
+          <span className="ps-scope">New generations open on this shape.</span>
+        </div>
+        <div className="ps-field">
+          <span className="ps-label">Look</span>
+        <StylePresetGrid isActive={isPresetActive} disabled={busy}
+                         onPick={(p) => void save({ style_guide: p.guide }, p.label)} />
         {styleText.source === "guide" && !STYLE_PRESETS.some((p) => p.guide.trim() === styleText.text.trim()) && (
           <button className="ws-microbtn ghost" style={{ alignSelf: "flex-start" }}
                   title="The project has a hand-written guide — clear it to fall back to a preset"
@@ -1160,27 +1348,83 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
             clear custom guide
           </button>
         )}
-      </div>
-
-      <div className="ws-hdiv" />
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-        <span className="ws-mlabel">Aspect default</span>
-        <div className="ws-seg">
-          {ASPECTS.map((a) => (
-            <button key={a} className={eff.aspect === a ? "on" : ""} disabled={busy}
-                    onClick={() => void save({ aspect: a })}>{a}</button>
-          ))}
+          <span className="ps-scope">Applies to new images and shots; nothing already rendered is redrawn.</span>
         </div>
-        <div className="ws-inline-note">
-          The generate dock opens on this aspect for this project.
+      </section>
+
+      {/* TIMING: how long and how smooth a shot is. Frame rate and shot length
+          are properties of the VIDEO MODEL, not settings of their own, so they
+          are stated here with where they come from rather than offered as
+          controls nothing would honour. Dialogue decides whether a line keeps
+          its recorded timing, which is why it lives with them. */}
+      <section className="ps-group" aria-labelledby="ps-timing">
+        <h3 id="ps-timing" className="ws-mlabel">Timing</h3>
+        <dl className="ps-facts">
+          <div>
+            <dt>Frame rate</dt>
+            <dd>{selectedVideoModel?.fps ? `${selectedVideoModel.fps} fps` : "set by the model"}</dd>
+          </div>
+          <div>
+            <dt>Longest shot</dt>
+            <dd>{selectedVideoModel?.max_seconds ? `${selectedVideoModel.max_seconds} s` : "set by the model"}</dd>
+          </div>
+        </dl>
+        <span className="ps-scope">
+          Both come from the video model{selectedVideoModel ? ` (${selectedVideoModel.display_name})` : ""}.
+          Longer scenes are split into shots automatically.
+        </span>
+        <div className="ps-field">
+          <span className="ps-label" id="ps-dialogue-label">Dialogue</span>
+          <Dropdown width={300} align="left"
+            trigger={({ open, toggle }) => (
+              <button type="button" className={`ws-model-select-btn ${open ? "open" : ""}`}
+                      onClick={toggle} disabled={busy}
+                      aria-haspopup="listbox" aria-expanded={open}
+                      aria-labelledby="ps-dialogue-label ps-dialogue-value">
+                <span id="ps-dialogue-value" className="ws-model-select-title">
+                  {dialogueModeDef(eff.dialogue_mode).label}
+                </span>
+                <ChevronDown size={13} aria-hidden
+                             style={{ flex: "none", color: "var(--low)",
+                                      transform: open ? "rotate(180deg)" : "none",
+                                      transition: "transform 150ms var(--ease-out)" }} />
+              </button>
+            )}>
+            {(close) => (
+              <div role="listbox" aria-label="How dialogue is made"
+                   style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                {DIALOGUE_MODES.map((d) => {
+                  const sel = d.id === eff.dialogue_mode;
+                  return (
+                    <button key={d.id} type="button" role="option" aria-selected={sel}
+                            className={"ws-menu-row" + (sel ? " on" : "")}
+                            onClick={() => { close(); if (!sel) void save({ dialogue_mode: d.id }); }}>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>{d.label}</span>
+                        <span style={{ display: "block", fontSize: 11, lineHeight: 1.45, color: "var(--mid)",
+                                       whiteSpace: "normal" }}>
+                          {d.hint}
+                        </span>
+                      </span>
+                      {sel && <Check size={13} aria-hidden style={{ flex: "none", color: "var(--blue)" }} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Dropdown>
+          <span className="ps-scope">
+            Applies to the next episode you queue; takes already rendered keep their sound.
+          </span>
         </div>
-      </div>
+      </section>
 
-      <div className="ws-hdiv" />
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-        <span className="ws-mlabel">Image model</span>
+      {/* GENERATION DEFAULTS: which model makes new work. Where a model RUNS
+          (this computer, your key, the studio cloud) is part of the model
+          pick — said here so it is never read as where the project lives. */}
+      <section className="ps-group" aria-labelledby="ps-gen">
+        <h3 id="ps-gen" className="ws-mlabel">Generation defaults</h3>
+        <span className="ps-label">Image model</span>
         <ModelPickerDropdown
           label="Image model"
           models={imageModels}
@@ -1209,7 +1453,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           </div>
         )}
 
-        <span className="ws-mlabel" style={{ marginTop: 2 }}>Video model</span>
+        <span className="ps-label">Video model</span>
         <ModelPickerDropdown
           label="Video model"
           models={videoModels}
@@ -1235,35 +1479,44 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
             />
           </div>
         )}
-      </div>
+        <span className="ps-scope">
+          Each model is labelled with where it runs.
+        </span>
+      </section>
 
-      <div className="ws-hdiv" />
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-        <span className="ws-mlabel">Post process</span>
+      {/* ADVANCED: finishing passes. Native disclosure, closed by default,
+          with a count so a closed section still says it is active. */}
+      <details className="ps-adv">
+        <summary>
+          <span className="ws-mlabel">Advanced</span>
+          <span className="ps-sumtext">Finishing passes</span>
+          <span className="ps-count">{postOn ? `${postOn} on` : "off"}</span>
+        </summary>
+        <div className="ps-adv-body">
         <PostChainToggles chain={eff.post} disabled={busy}
-                          onChange={(next) => void save({ post: next })} />
-        <PostOptionsPanel chain={eff.post} disabled={busy}
-                          value={normalizePostOptions(settings)}
-                          onChange={(patch) => void save(patch)} />
-        {eff.post.color_match && (
-          // Only when the pass is on. It is REQUIRED rather than optional —
-          // without it the render fails rather than passing the clip through
-          // ungraded — so it appears with the switch that needs it instead of
-          // sitting in the settings as a slot with no consequence.
-          <>
-            <span className="ws-mlabel" style={{ marginTop: 2 }}>Grade reference</span>
-            <PostRefPicker projectId={projectId} disabled={busy}
-                           strength={Math.max(0, Math.min(1, Number(settings?.post_ref_strength ?? 1) || 0))}
-                           onStrength={(v) => void save({ post_ref_strength: v })}
-                           value={(settings?.post_ref_asset_id as string | null) ?? null}
-                           onChange={(id) => void save({ post_ref_asset_id: id })}
-                           mode={settings?.post_ref_mode === "asset" ? "asset" : "source"}
-                           onMode={(m) => void save({ post_ref_mode: m })} />
-          </>
-        )}
-      </div>
-    </>
+                            onChange={(next) => void save({ post: next })} />
+          <PostOptionsPanel chain={eff.post} disabled={busy}
+                            value={normalizePostOptions(settings)}
+                            onChange={(patch) => void save(patch)} />
+          {eff.post.color_match && (
+            // Only when the pass is on. It is REQUIRED rather than optional —
+            // without it the render fails rather than passing the clip through
+            // ungraded — so it appears with the switch that needs it instead of
+            // sitting in the settings as a slot with no consequence.
+            <>
+              <span className="ps-label">Grade reference</span>
+              <PostRefPicker projectId={projectId} disabled={busy}
+                             strength={Math.max(0, Math.min(1, Number(settings?.post_ref_strength ?? 1) || 0))}
+                             onStrength={(v) => void save({ post_ref_strength: v })}
+                             value={(settings?.post_ref_asset_id as string | null) ?? null}
+                             onChange={(id) => void save({ post_ref_asset_id: id })}
+                             mode={settings?.post_ref_mode === "asset" ? "asset" : "source"}
+                             onMode={(m) => void save({ post_ref_mode: m })} />
+            </>
+          )}
+        </div>
+      </details>
+    </div>
   );
 }
 
@@ -1279,7 +1532,37 @@ function MediaBin({ assets, libraryHref, playingId, toggle, onDrag, onOpen }: {
 }) {
   const nav = useNavigate();
   const [kind, setKind] = useState<"all" | Asset["kind"]>("all");
-  const shown = kind === "all" ? assets : assets.filter((a) => a.kind === kind);
+  // "video" means moving pictures — a timeline render is one too.
+  const shown = kind === "all" ? assets
+    : kind === "video" ? assets.filter((a) => isMovingImage(a))
+    : assets.filter((a) => a.kind === kind || (kind === "image" && a.kind === "frame"));
+  // A VIDEO'S OWN FRAME, so its row shows a picture without decoding video.
+  // The worker registers one for every block take (`last_frame_asset_id`);
+  // most are already in this list, and the rest are one small query away.
+  const byId = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
+  const missing = useMemo(() => [...new Set(assets.map(stillIdOf)
+    .filter((id): id is string => !!id && !byId.has(id)))], [assets, byId]);
+  const [fetched, setFetched] = useState<Map<string, Asset>>(() => new Map());
+  const missingKey = missing.join(",");
+  useEffect(() => {
+    const need = missing.filter((id) => !fetched.has(id));
+    if (!need.length) return;
+    let alive = true;
+    void supabase.from("assets").select("*").in("id", need).is("deleted_at", null)
+      .then(({ data }) => {
+        if (!alive || !data) return;
+        setFetched((cur) => {
+          const next = new Map(cur);
+          for (const a of data as Asset[]) next.set(a.id, a);
+          return next;
+        });
+      });
+    return () => { alive = false; };
+  }, [missingKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const stillOf = (a: Asset): Asset | null => {
+    const id = stillIdOf(a);
+    return id ? byId.get(id) ?? fetched.get(id) ?? null : null;
+  };
   return (
     <div style={{ padding: "8px 12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -1296,9 +1579,8 @@ function MediaBin({ assets, libraryHref, playingId, toggle, onDrag, onOpen }: {
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
         {shown.slice(0, 14).map((a) => (
-          <MediaRow key={a.id} asset={a}
-                    label={(a.meta as { original_name?: string })?.original_name
-                      ?? `${a.kind} · ${a.duration_ms ? (a.duration_ms / 1000).toFixed(1) + "s" : (a.width ? `${a.width}×${a.height}` : "")}`}
+          <MediaRow key={a.id} asset={a} still={stillOf(a)}
+                    label={mediaLabel(a)}
                     sub={a.origin === "uploaded" ? "uploaded" : a.origin ?? a.kind}
                     playing={playingId === a.id}
                     onPlay={toggle}

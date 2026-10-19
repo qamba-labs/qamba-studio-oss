@@ -7,8 +7,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  answeredQuestions, briefDigest, briefIsEmpty, briefPatchProblems, briefReadiness, briefToPlan,
-  duplicateGroups, interviewSystem, mergeBrief, noteBriefResult,
+  answeredQuestions, briefDigest, briefIsEmpty, briefListGroups, briefPatchProblems, briefReadiness,
+  briefToPlan, dropFromBriefList, duplicateGroups, foldList, interviewSystem, mergeBrief,
+  noteBriefResult, tidyBrief,
 } from "./brief.js";
 
 test("a patch adds without erasing what came before", () => {
@@ -640,4 +641,91 @@ test("the entries that DID have a name still land, and only the rest are reporte
 test("a well-formed patch reports nothing", () => {
   assert.deepEqual(briefPatchProblems({ cast: [{ name: "Lucy" }], tone: "dread" }), []);
   assert.deepEqual(briefPatchProblems(undefined), []);
+});
+
+// ── the tidied view (tidyBrief) ────────────────────────────────────────────
+// Real text from a wizard draft whose "picked up so far" panel had grown to
+// twenty-odd motifs and forty open questions.
+const MOTIFS = [
+  "photograph", "note reading \u201cRemember this love, Rei\u201d", "colored glass and marbles",
+  "reflection changes before reality", "repeatable control rhythm",
+  "Colored glass and cloudy marbles as a control rhythm",
+  "The photograph and handwritten note: \u201cRemember this love, Rei.\u201d",
+  "Reflections change before reality", "borrowed sky",
+];
+
+test("a motif said twice, or said again at more length, is one entry", () => {
+  const shown = foldList(MOTIFS).map((g) => g.shown);
+  assert.deepEqual(shown, [
+    "note reading \u201cRemember this love, Rei\u201d",
+    "reflection changes before reality",
+    "repeatable control rhythm",
+    "Colored glass and cloudy marbles as a control rhythm",
+    "The photograph and handwritten note: \u201cRemember this love, Rei.\u201d",
+    "borrowed sky",
+  ]);
+  const glass = foldList(MOTIFS).find((g) => g.shown.startsWith("Colored glass"));
+  assert.deepEqual(glass.members.sort(),
+    ["Colored glass and cloudy marbles as a control rhythm", "colored glass and marbles"].sort());
+});
+
+test("a shorter constraint is NOT folded into a longer one — it is a different rule", () => {
+  const shown = foldList(["avoid red", "avoid red in the flashback", "Avoid red."], { subsume: false })
+    .map((g) => g.shown);
+  assert.deepEqual(shown, ["avoid red", "avoid red in the flashback"]);
+  const b = tidyBrief({ constraints: ["avoid red", "avoid red in the flashback"] });
+  assert.equal(b.constraints.length, 2);
+});
+
+test("open questions read as the working set: newest twelve, answered ones gone, rewordings folded", () => {
+  const stale = [
+    "immediate threat", "Rei's visual identity", "alternate city", "hideout look", "tone palette",
+    "episode turn", "Rei visual identity", "mentor or self-training", "immediate training obstacle",
+    "attached brief contents", "Rei identity line", "Ally identity line", "Miko identity line",
+    "Astronaut identity line", "exact Episode 2 outfits", "training failure consequence",
+    "Drop 1 visual rhythm", "photo placement", "ending silent or one line", "flashback capture location",
+    "working title", "Rei exact visual identity", "Guide Rei exact visual identity",
+    "Miko exact visual identity", "failed-attempt consequence", "outro dialogue or silent",
+    "portal machine appearance", "portal delay action", "cold-open threat", "Rei exact continuity look",
+    "portal machine design", "creature appearance", "ending dialogue or silence",
+    "outro dialogue or silence", "portal initialization staging", "photo discovery placement",
+  ];
+  const brief = {
+    open_questions: stale, tone: "melancholy, reflective",
+    cast: [{ name: "Rei", look: "black hoodie, turquoise streak" }, { name: "Guide Rei", look: "sheet" }],
+    world: [{ name: "Plant World" }],
+  };
+  const open = tidyBrief(brief).open_questions;
+  assert.ok(open.length <= 12, `still ${open.length}`);
+  assert.ok(!open.includes("tone palette"), "tone is set, so the tone question is answered");
+  assert.ok(!open.some((q) => /Rei exact continuity look/.test(q)), "Rei has a look");
+  // …and each shown gap stands for its rewordings, so dropping one clears them
+  const groups = briefListGroups(brief, "open_questions");
+  assert.equal(new Set(groups.flatMap((g) => g.members)).size,
+    groups.flatMap((g) => g.members).length, "a question is in exactly one group");
+});
+
+test("the planner receives exactly the tidied lists the panel shows", () => {
+  const notes = briefToPlan({ logline: "x", motifs: MOTIFS }).notes;
+  const line = notes.split("\n").find((l) => l.startsWith("Motifs:"));
+  assert.equal(line, `Motifs: ${tidyBrief({ motifs: MOTIFS }).motifs.join("; ")}`);
+  assert.ok(!/colored glass and marbles/.test(line));
+});
+
+test("dropping a shown motif takes the phrasings it stood for, and nothing else", () => {
+  const b = { motifs: MOTIFS };
+  const left = dropFromBriefList(b, "motifs", "Colored glass and cloudy marbles as a control rhythm");
+  assert.ok(!left.includes("colored glass and marbles"), "its folded twin would come straight back");
+  assert.ok(left.includes("repeatable control rhythm"), "a different motif that shares words stays");
+  assert.equal(left.length, MOTIFS.length - 2);
+});
+
+test("dropping a constraint removes its exact rewordings but not a broader rule", () => {
+  const b = { constraints: ["avoid red", "avoid red in the flashback", "Avoid red in the flashback."] };
+  assert.deepEqual(dropFromBriefList(b, "constraints", "avoid red in the flashback"), ["avoid red"]);
+});
+
+test("a brief with nothing to fold comes back unchanged", () => {
+  const b = { logline: "x", motifs: ["salt", "rope"], constraints: ["no dialogue"] };
+  assert.deepEqual(tidyBrief(b), b);
 });

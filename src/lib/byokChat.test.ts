@@ -84,7 +84,9 @@ test("anthropic sends max_tokens, which is required, and reads back both parts",
   const out = await anthropicTurn(
     { system: "you are the director", messages: CONVO, model: "claude-opus-5", tools: TOOLS }, http);
   assert.equal(seen[0].path, "/v1/messages");
-  assert.equal(seen[0].body.max_tokens, 4096);
+  // The reply's budget plus room to think: thinking is on by default on these
+  // models and spends from the same cap (LLM-5).
+  assert.equal(seen[0].body.max_tokens, 4096 + 8192);
   assert.equal(seen[0].body.system, "you are the director");
   assert.equal(out.content, "Renamed it.");
   assert.deepEqual(out.tool_calls, [{ function: { name: "update_scene", arguments: { id: "S3" } } }]);
@@ -358,4 +360,12 @@ test("chatFor binds the provider and falls back to that provider's default", asy
   }
   const fn = chatFor("anthropic", "");
   assert.equal(typeof fn, "function");
+});
+
+test("Gemini tool history retains the original signature only for the model that produced it", () => {
+  const parts=[{functionCall:{name:"describe_project",args:{}},thoughtSignature:"opaque-provider-signature"}];
+  const msg={role:"assistant",tool_calls:[{function:{name:"describe_project",arguments:{}}}],
+    provider_state:{model:"google/gemini-3.8-flash",parts}};
+  assert.deepEqual(geminiContents([msg],"google/gemini-3.8-flash"),[{role:"model",parts}]);
+  assert.notDeepEqual(geminiContents([msg],"another-model"),[{role:"model",parts}]);
 });

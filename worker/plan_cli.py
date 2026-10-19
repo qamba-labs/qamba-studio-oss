@@ -113,6 +113,18 @@ KINDS = {
     "tl_render": "ffmpeg",
     "frame_extract": "ffmpeg",
     "block_from_clip": "ffmpeg",
+    # The storyboard as a timed, voiced, captioned preview: pictures already
+    # drawn, the dialogue spine, ffmpeg. No ComfyUI and no model map — which
+    # is the whole point of it: a twenty-minute episode can be watched before
+    # a single GPU minute is spent, with the pod stopped.
+    "animatic_render": "ffmpeg",
+    # The episode's CUE SHEET (COSTU-59): derive, queue the renders, place them
+    # on the cut, check the mix. Pure decisions plus `sb` reads and writes, and
+    # ffmpeg only to measure a landed render's quiet stretches. It is here so a
+    # project on this computer can score itself — and it is how a LOCAL-ONLY
+    # backend (YuE2, whose CC BY-NC weights the user downloads) is reached at
+    # all: on this tier the render is allowed; on the pod it is refused.
+    "cue_sheet": "ffmpeg",
     # ── the ones that drive ComfyUI ──────────────────────────────────────
     # A REFERENCE SHEET IS NOT ONE PICTURE, WHICH IS WHY THIS IS HERE AND
     # `clip_gen` IS NOT. `localRender` renders a prompt; `handlers/images.py`

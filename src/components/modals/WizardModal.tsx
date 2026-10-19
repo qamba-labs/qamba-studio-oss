@@ -1,9 +1,9 @@
 // One-shot wizard (design: 1180px, full height, 4 steps with green-check
 // stepper). Real mechanics = the M5 pipeline: the brief conversation feeds an
-// llm_task plan_storyboard (tier 2 — approve first) at "Draft cast & world";
+// llm_task plan_storyboard (tier 2 — approve first) at "Confirm and plan";
 // the plan writes scenes/beats + draft bible entries and queues ref sheets;
 // "Queue the episode" approves the storyboard and enqueues launch_render.
-// Tier 1 (full auto) skips both approvals by auto-launching from the plan job.
+// Both tiers now reach the explicit model and render review before launch.
 //
 // Step 1 is a real agent turn, not a canned prompt list: /api/director/brief
 // (an llm_task the browser queues, for a local model) runs the director as an
@@ -13,7 +13,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
-  FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Maximize2, Mic, MicOff,
+  FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Lock, Maximize2, Mic, MicOff,
   Minimize2, Music, Paperclip, Pause, Play, Plus, RefreshCw, Send, Sparkles, Trash2, Upload, X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -27,7 +27,7 @@ import { isLocalId, type ModelTier } from "../../lib/localModels";
 import { breezeStatus, type BreezeStatus } from "../../lib/breezeLocal";
 import { qwenStatus, type QwenStatus } from "../../lib/qwenLocal";
 import { LOCAL_ENGINES, type DialogueProvider } from "../../lib/speechProviders";
-import { isDesktop } from "../../lib/desktop";
+import { detectHardware, isDesktop } from "../../lib/desktop";
 import { byIds, useDragReorder } from "../../hooks/useDragReorder";
 import { supabase, mediaUrl } from "../../lib/supabase";
 import { assetUrl, registerAsset } from "../../lib/db/assets";
@@ -40,6 +40,8 @@ import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useByok } from "../../hooks/useByok";
 import { providersFor } from "../../lib/byokProviders";
 import WizardModelPicker from "./WizardModelPicker";
+import DialogueModePicker from "../ui/DialogueModePicker";
+import { dialogueModeParams, type DialogueMode } from "../../lib/dialogueMode";
 import {
   VIDEO_CHOICES, VOICE_BLURBS, VOICE_CHOICES, defaultChoice, localReason,
   parsePick, pickOf, pickedOffer, videoOffers, voiceOffers, type WizardFacts,
@@ -50,7 +52,8 @@ import CastWorldRefsBar, { type RefEntry } from "./CastWorldRefsBar";
 import RedrawSheetsDialog from "./RedrawSheetsDialog";
 import CastWorldVoiceBar from "./CastWorldVoiceBar";
 import PlanAutoCard from "./PlanAutoCard";
-import { autoForTier, planAutoFlags, toggleAuto, type AutoKey } from "../../lib/planAuto";
+import { autoForTier, planAutoFlags, reviewFirstPlanMode, toggleAuto, type AutoKey } from "../../lib/planAuto";
+import { createWizardLaunchGate } from "../../lib/wizardLaunch";
 import {
   assignVoices, pickTtsVoice, providerForEntry, speakingRoles, voiceRefPayload, type SpeakingRole,
 } from "../../lib/voiceRefs";
@@ -73,7 +76,7 @@ import ScenePanelGrid from "../shell/ScenePanelGrid";
 import type { ProjectSettings } from "../../lib/projectSettings";
 import { buildPersona } from "../../../director/personas.js";
 import {
-  EXPERTS, briefIsEmpty, briefReadiness, briefToPlan, openingLine,
+  EXPERTS, briefIsEmpty, briefListGroups, briefReadiness, briefToPlan, dropFromBriefList, openingLine,
 } from "../../../director/brief.js";
 import {
   DIRECTOR_BACKENDS, backendLabel, describeDirectorError,
@@ -93,9 +96,20 @@ import NewEntryModal from "./NewEntryModal";
 import ReplanModal, { type ReplanChoice } from "./ReplanModal";
 import { replanBlocker, replanJob } from "../../lib/replan";
 import SceneEditorModal from "./SceneEditorModal";
-import { estimateBatchSeconds, fmtEta, loadTimings } from "../../lib/eta";
+import { estimateBatch, loadTimings, type EtaEstimate } from "../../lib/eta";
+import RenderTimeCard from "../ui/RenderTimeCard";
+import { localTimingRows } from "../../lib/localTimings";
+import { DEFAULT_WARMUP_F, MAX_FRAMES, msToFramesCeil } from "../../lib/h3timing";
+import { blockLimits, gridLimits, padFrames } from "../../../director/video_capabilities.js";
+import { activeVideoModel } from "../../../director/modelGuide.js";
+import { blockCap } from "../../lib/renderPreflight";
+import { useHardware } from "../../hooks/useHardware";
 import { ST } from "../shell/ContextPanel";
 import type { Asset, BibleEntry, ChatMessage, Episode, Job, JobLane, Project, Scene } from "../../lib/db/types";
+import WizardRenderProgress from "./WizardRenderProgress";
+import "../../styles/wizard-render.css";
+// .ps-adv (the Advanced disclosure on step 1) is the settings rail's own.
+import "../../styles/redesign.css";
 
 function formatFileSize(bytes?: number | null): string {
   if (!bytes) return "";
@@ -155,7 +169,7 @@ interface Brief {
 function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number) => void; maxStep: number }) {
   const items = ["Brief", "Cast & world", "Storyboard", "Models & render"];
   return (
-    <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 0 }}>
+    <nav aria-label="Wizard steps" className="wz-stepper" style={{ flex: 1, display: "flex", alignItems: "center", gap: 0, minWidth: 0 }}>
       {items.map((label, i) => {
         const n = i + 1;
         const done = n < step;
@@ -170,11 +184,15 @@ function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number
                                : "rgba(255,255,255,.1)" }} />
             )}
             <button onClick={() => reachable && setStep(n)}
+                    className={"wz-stepbtn" + (on ? " on" : "")}
+                    aria-current={on ? "step" : undefined}
+                    aria-disabled={!reachable || undefined}
+                    aria-label={`Step ${n}: ${label}${done ? " (done)" : on ? " (current)" : reachable ? "" : " (not reached yet)"}`}
                     style={{ display: "flex", alignItems: "center", gap: 7, height: 28, padding: "0 12px",
                              borderRadius: 11, cursor: reachable ? "pointer" : "default",
                              border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid transparent",
                              background: on ? "rgba(90,162,255,.11)" : "none",
-                             color: done ? "#6fd08c" : on ? "#5aa2ff" : reachable ? "#9aa4b6" : "#5e6678",
+                             color: done ? "#6fd08c" : on ? "#5aa2ff" : reachable ? "#9aa4b6" : "#7d869a",
                              fontSize: 13, fontWeight: 600 }}>
               <span style={{ width: 17, height: 17, borderRadius: "50%", display: "grid", placeItems: "center",
                              ...(done ? { background: "rgba(111,208,140,.16)", border: "1px solid rgba(111,208,140,.45)" }
@@ -182,12 +200,12 @@ function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number
                     className="mono">
                 {done ? <Check size={10} /> : <span style={{ fontSize: 10.5, fontWeight: 700 }}>{n}</span>}
               </span>
-              {label}
+              <span className="wz-steplabel">{label}</span>
             </button>
           </React.Fragment>
         );
       })}
-    </div>
+    </nav>
   );
 }
 
@@ -213,7 +231,7 @@ const Says = ({ children }: { children: React.ReactNode }) => (
 
 const ToolRow = ({ name, status }: { name: string; status: string }) => (
   <div className="mono" style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 32,
-                                 fontSize: 11, color: status === "err" ? "#ff8080" : "#5e6678" }}>
+                                 fontSize: 11, color: status === "err" ? "#ff8080" : "#7d869a" }}>
     {status === "run" ? <Loader2 size={11} className="ns-spin" />
       : status === "err" ? <X size={11} /> : <Check size={11} style={{ color: "#6fd08c" }} />}
     {TOOL_LABEL[name] ?? name}
@@ -260,7 +278,7 @@ function Turn({ m }: { m: ChatMessage }) {
                                         borderRadius: 11, background: "rgba(13,17,25,.8)",
                                         border: "1px solid rgba(255,255,255,.14)", fontSize: 12 }}
                        title={b.label ?? undefined}>
-                    <span style={{ fontSize: 9.5, fontWeight: 700, padding: "2px 5px", borderRadius: 4,
+                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 5px", borderRadius: 4,
                                    color: badge.color, background: badge.bg, fontFamily: "var(--font-mono)" }}>
                       {badge.label}
                     </span>
@@ -298,7 +316,7 @@ function Turn({ m }: { m: ChatMessage }) {
         return null;
       })}
       {m.streaming && (
-        <div style={{ marginLeft: 32 }}><Loader2 size={13} className="ns-spin" style={{ color: "#5e6678" }} /></div>
+        <div style={{ marginLeft: 32 }}><Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} /></div>
       )}
     </>
   );
@@ -310,7 +328,7 @@ function LiveTurn({ live }: { live: { text: string; tools: { name: string; statu
       {live.text ? <Says><Markdown text={live.text} /></Says>
         : !live.tools.length && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 32, fontSize: 13,
-                        color: "#5e6678" }}>
+                        color: "#7d869a" }}>
             <Loader2 size={13} className="ns-spin" />thinking…
           </div>
         )}
@@ -437,7 +455,7 @@ function ChatSidebar({
         </span>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>Director</div>
-          <div className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>{subtitle}</div>
+          <div className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>{subtitle}</div>
         </div>
       </div>
       <div ref={scroll} className="ns-scroll"
@@ -446,7 +464,7 @@ function ChatSidebar({
         {(messages ?? []).slice(-8).map((m) => <Turn key={m.id} m={m} />)}
         {live && <LiveTurn live={live} />}
         {!messages?.length && !live && (
-          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#5e6678" }}>{hint}</div>
+          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a" }}>{hint}</div>
         )}
       </div>
       <div style={{ padding: "10px 14px 14px", borderTop: "1px solid rgba(255,255,255,.07)",
@@ -493,34 +511,92 @@ function Field({ label, value, tone }: { label: string; value?: string; tone?: s
   if (!value?.trim()) return null;
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 9.5, color: "#5e6678", marginBottom: 3 }}>{label}</div>
+      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 3 }}>{label}</div>
       <div style={{ fontSize: 12.5, lineHeight: 1.5, color: tone ?? "#dfe4ec" }}>{value}</div>
     </div>
   );
 }
 
-function Chips({ label, items, tone, onDrop }:
-  { label: string; items?: string[]; tone: string; onDrop?: (name: string) => void }) {
-  if (!items?.length) return null;
+/** How much of each list shows before "+N more". The panel is a summary of the
+ *  interview, and a wall of every phrasing it produced is what made it read
+ *  as noise; the rest stays one click away. */
+const LIST_PREVIEW = { tags: 10, gaps: 8, rules: 3 } as const;
+/** The brief's string lists — the ones `tidyBrief` folds. */
+const BRIEF_STRING_LISTS = new Set<string>(["motifs", "references", "constraints", "open_questions"]);
+
+/** One of the brief's string lists as `briefListGroups` folds it: quiet tags
+ *  for motifs and references, dashed outlines for what is still open (a gap,
+ *  not a fact), and plain rows with a lock for constraints — rules, which were
+ *  red boxes that read as errors. Each entry may stand for several stored
+ *  phrasings, and dropping it drops them all (`dropFromBriefList`). */
+function BriefList({ label, groups, kind, onDrop }: {
+  label: string;
+  groups: { shown: string; members: string[] }[];
+  kind: keyof typeof LIST_PREVIEW;
+  onDrop: (shown: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  if (!groups.length) return null;
+  const limit = LIST_PREVIEW[kind];
+  const visible = all ? groups : groups.slice(0, limit);
   return (
-    <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 9.5, color: "#5e6678", marginBottom: 4 }}>{label}</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-        {items.map((s) => (
-          <span key={s} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 8px",
-                                 borderRadius: 9, fontSize: 11.5, lineHeight: 1.4,
-                                 background: `${tone}14`, border: `1px solid ${tone}40`, color: tone }}>
-            {s}
-            {onDrop && (
-              <button title="Drop this" onClick={() => onDrop(s)}
-                      style={{ display: "grid", placeItems: "center", cursor: "pointer", color: "inherit",
-                               opacity: .55, background: "none", border: "none", padding: 0 }}>
-                <X size={9} />
-              </button>
-            )}
-          </span>
-        ))}
+    <div className="bp-list" data-kind={kind} data-open={all || undefined}>
+      <div className="ws-mlabel bp-label">
+        {label}<span className="bp-count">{groups.length}</span>
       </div>
+      <ul className={kind === "rules" ? "bp-rules" : "bp-tags"}>
+        {visible.map((g) => {
+          const also = g.members.filter((m) => m !== g.shown);
+          return (
+            <li key={g.shown} className="bp-item"
+                title={also.length ? `Also said as: ${also.join(" · ")}` : undefined}>
+              {kind === "rules" && <Lock size={11} className="bp-lock" aria-hidden="true" />}
+              <span className="bp-text">{g.shown}</span>
+              <button type="button" className="bp-drop" aria-label={`Drop “${g.shown}”`}
+                      title="Drop this — it won't reach the planner" onClick={() => onDrop(g.shown)}>
+                <X size={10} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {groups.length > limit && (
+        <button type="button" className="bp-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : `+${groups.length - limit} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** What each specialist in the room said, one row each. Neutral text with the
+ *  expert's colour as a dot: six rainbow labels in caps were the loudest thing
+ *  in the panel and the least important. Two lines each until asked. */
+function RoomNotes({ notes }: { notes: [string, string][] }) {
+  const [full, setFull] = useState(false);
+  if (!notes.length) return null;
+  const long = notes.some(([, n]) => n.length > 150);
+  return (
+    <div className="bp-room">
+      <div className="bp-roomhead">
+        <span className="ws-mlabel bp-label">The room</span>
+        {long && (
+          <button type="button" className="bp-more" aria-expanded={full} onClick={() => setFull(!full)}>
+            {full ? "Shorter" : "Full notes"}
+          </button>
+        )}
+      </div>
+      <dl className={"bp-notes" + (full ? " full" : "")}>
+        {notes.map(([id, note]) => {
+          const e = EXPERTS.find((x: { id: string }) => x.id === id) as { label?: string; tone?: string } | undefined;
+          return (
+            <div key={id} className="bp-note">
+              <dt><i style={{ background: e?.tone ?? "#9aa4b6" }} aria-hidden="true" />{e?.label ?? id}</dt>
+              <dd>{note}</dd>
+            </div>
+          );
+        })}
+      </dl>
     </div>
   );
 }
@@ -552,7 +628,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
   if (!items?.length) return null;
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 9.5, color: "#5e6678", marginBottom: 4 }}>
+      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 4 }}>
         {label} · {items.length}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -563,7 +639,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
           const refs = (Array.isArray(it.ref_asset_ids) ? it.ref_asset_ids as string[] : [])
             .map((id) => ({ id, ...(pictures?.get(id) ?? { url: null, label: null }) }));
           return (
-            <div key={it.name} style={{ position: "relative", maxWidth: 260, padding: "6px 9px",
+            <div key={it.name} className="bp-card" style={{ position: "relative", maxWidth: 260, padding: "6px 9px",
                                         borderRadius: 12, background: `${tone}0d`,
                                         border: `1px solid ${tone}38`,
                                         display: "flex", gap: 8, alignItems: "flex-start" }}>
@@ -585,7 +661,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
                     </div>
                   ))}
                   {refs.length > 2 && (
-                    <span className="mono" style={{ fontSize: 9, textAlign: "center", color: tone, opacity: .7 }}>
+                    <span className="mono" style={{ fontSize: 10.5, textAlign: "center", color: tone, opacity: .7 }}>
                       +{refs.length - 2}
                     </span>
                   )}
@@ -594,9 +670,8 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 600, color: tone }}>{it.name}</span>
-                  <button title="Drop this — it won't reach the planner" onClick={() => onDrop(it.name)}
-                          style={{ display: "grid", placeItems: "center", cursor: "pointer", color: tone,
-                                   opacity: .5, background: "none", border: "none", padding: 0 }}>
+                  <button type="button" className="bp-drop" aria-label={`Drop ${it.name}`}
+                          title="Drop this — it won't reach the planner" onClick={() => onDrop(it.name)}>
                     <X size={10} />
                   </button>
                 </div>
@@ -608,7 +683,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
                   </div>
                 )}
                 {!!refs.length && (
-                  <div className="mono" style={{ fontSize: 9.5, marginTop: 3, color: tone, opacity: .8 }}>
+                  <div className="mono" style={{ fontSize: 10.5, marginTop: 3, color: tone, opacity: .8 }}>
                     YOUR SHEET{refs.length > 1 ? `S · ${refs.length}` : ""}
                   </div>
                 )}
@@ -650,7 +725,7 @@ function ScoreCard({ score, setScore, isMV }: {
         <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#9aa4b6", flex: 1 }}>
           {isMV ? "Original master track" : "Original score"}
         </span>
-        <button style={{ color: "#5e6678" }} title="Don't generate a track"
+        <button style={{ color: "#7d869a" }} title="Don't generate a track"
                 onClick={() => setScore(null)}><X size={11} /></button>
       </div>
       <textarea className="ws-input ns-scroll" rows={2} value={score.prompt}
@@ -681,14 +756,14 @@ function ScoreCard({ score, setScore, isMV }: {
       )}
       {ace && (
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="mono" style={{ fontSize: 10, color: "#5e6678", width: 54 }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", width: 54 }}>
             {score.bpm} BPM
           </span>
           <input type="range" min={50} max={180} step={1} value={score.bpm}
                  onChange={(e) => set({ bpm: +e.target.value })} style={{ flex: 1 }} />
         </div>
       )}
-      <span className="mono" style={{ fontSize: 10, lineHeight: 1.5, color: "#5e6678" }}>
+      <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" }}>
         {isMV
           ? (ace
               ? "Renders while the episode plans; the blocks are then cut to its beat grid."
@@ -739,7 +814,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
           borderBottom: fullSize ? "1px solid rgba(255,255,255,.08)" : undefined,
         }}
       >
-        <span className="ws-mlabel" style={{ fontSize: 10.5, color: empty ? "#5e6678" : "#9aa4b6" }}>
+        <span className="ws-mlabel" style={{ fontSize: 10.5, color: empty ? "#7d869a" : "#9aa4b6" }}>
           Picked up so far
         </span>
         <span style={{ display: "flex", gap: 3 }}>
@@ -754,7 +829,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
             READY TO DRAFT
           </span>
         ) : !empty ? (
-          <span style={{ fontSize: 11.5, color: "#5e6678", overflow: "hidden", textOverflow: "ellipsis",
+          <span style={{ fontSize: 11.5, color: "#7d869a", overflow: "hidden", textOverflow: "ellipsis",
                          whiteSpace: "nowrap" }}>
             still need {r.missing.join(", ")}
           </span>
@@ -791,7 +866,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
           <ChevronDown
             size={14}
             style={{
-              color: "#5e6678",
+              color: "#7d869a",
               flexShrink: 0,
               transform: open || fullSize ? "none" : "rotate(-90deg)",
               transition: "transform .15s",
@@ -809,7 +884,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
           }}
         >
           {empty ? (
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#5e6678", padding: fullSize ? "24px 0" : 0 }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a", padding: fullSize ? "24px 0" : 0 }}>
               Nothing yet — this fills in as we talk, and it's exactly what gets handed to the planner.
             </div>
           ) : (
@@ -830,33 +905,23 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
                           onDrop={(n) => onDrop("world", n)} />
               <NamedCards label="Props" items={brief.props} tone="#ffb454" pictures={pictures}
                           onDrop={(n) => onDrop("props", n)} />
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 13 }}>
-                <Chips label="Motifs" items={brief.motifs} tone="#c97aff"
-                       onDrop={(n) => onDrop("motifs", n)} />
-                <Chips label="References" items={brief.references} tone="#9aa4b6"
-                       onDrop={(n) => onDrop("references", n)} />
-                <Chips label="Constraints" items={brief.constraints} tone="#ff8080"
-                       onDrop={(n) => onDrop("constraints", n)} />
-                <Chips label="Still open" items={brief.open_questions} tone="#e8c268"
-                       onDrop={(n) => onDrop("open_questions", n)} />
-              </div>
-              {!!notes.length && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div className="ws-mlabel" style={{ fontSize: 9.5, color: "#5e6678" }}>The room</div>
-                  {notes.map(([id, note]) => {
-                    const e = EXPERTS.find((x: { id: string }) => x.id === id);
-                    return (
-                      <div key={id} style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: 1.5 }}>
-                        <span className="mono" style={{ flexShrink: 0, fontSize: 11, fontWeight: 600,
-                                                        color: e?.tone ?? "#9aa4b6" }}>
-                          {(e?.label ?? id).toUpperCase()}
-                        </span>
-                        <span style={{ color: "#9aa4b6" }}>{note}</span>
-                      </div>
-                    );
-                  })}
+              {/* Folded the way the planner will read them (tidyBrief):
+                  rewordings merged, answered questions gone. */}
+              <div className="bp-listwrap">
+                {/* The rules and the gaps first — what the planner must obey and
+                    what it will otherwise decide alone — then the flavour. */}
+                <div className="bp-lists">
+                  <BriefList label="Constraints" kind="rules" groups={briefListGroups(brief, "constraints")}
+                             onDrop={(n) => onDrop("constraints", n)} />
+                  <BriefList label="Still open" kind="gaps" groups={briefListGroups(brief, "open_questions")}
+                             onDrop={(n) => onDrop("open_questions", n)} />
+                  <BriefList label="Motifs" kind="tags" groups={briefListGroups(brief, "motifs")}
+                             onDrop={(n) => onDrop("motifs", n)} />
+                  <BriefList label="References" kind="tags" groups={briefListGroups(brief, "references")}
+                             onDrop={(n) => onDrop("references", n)} />
                 </div>
-              )}
+              </div>
+              <RoomNotes notes={notes as [string, string][]} />
             </div>
           )}
         </div>
@@ -922,15 +987,97 @@ const RES_HINT: Record<keyof typeof RES_DIMS, string> = {
  *  Anthropic key. That is the "backend and llm_model must be set TOGETHER"
  *  rule, which the Haiku default made sharper rather than moot.
  *  Ollama ignores it either way (its branch sends `OLLAMA_MODEL`). */
-const PIPELINE_MODEL = "gpt-5.6-terra";
+//
+// GPT-6 LUNA since COSTU-60 (2026-09-23): measured equal to GPT-5.6 Luna on a
+// real script import at half its price (and a twentieth of GPT-5.6 Terra,
+// which this named until then), and the worker re-runs any stage whose
+// answer is not readable JSON once on GPT-5.6 Luna (`llm.complete_stage`).
+// Keep it in step with the worker's DEFAULT_PIPELINE_MODEL.
+const PIPELINE_MODEL = "gpt-6-luna";
 const pipelineModel = (id: string | undefined): string | undefined =>
   (id ?? "").startsWith("openai-compat") ? PIPELINE_MODEL : undefined;
 
 
-export default function WizardModal({ project, episode }: { project: Project; episode: Episode | null }) {
+/** DEV fixture only: mounts the real render step over an already seeded local
+ * storyboard. Production ignores this prop, and no fixture may enqueue work. */
+export type WizardRenderFixture = { initialStep: 4 };
+
+export default function WizardModal({ project, episode, renderFixture }: {
+  project: Project; episode: Episode | null; renderFixture?: WizardRenderFixture;
+}) {
   const ws = useWorkspaceStore();
   const nav = useNavigate();
-  const [step, setStep] = useState(1);
+  const fixtureMode = import.meta.env.DEV && renderFixture?.initialStep === 4;
+  const [step, setStep] = useState(fixtureMode ? 4 : 1);
+  // Step 4 has two decisions with different stakes. Keep the render action out
+  // of the model comparison phase, while retaining every choice when moving
+  // back from review.
+  const [finalPhase, setFinalPhase] = useState<"models" | "review" | "progress">("models");
+  const [briefReview, setBriefReview] = useState(false);
+  // Opening the review moves focus into it, so a keyboard user lands on what
+  // they asked to see rather than staying on a button that no longer leads.
+  const briefReviewRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (briefReview) requestAnimationFrame(() => briefReviewRef.current?.focus({ preventScroll: false }));
+  }, [briefReview]);
+
+  // A REAL DIALOG. The wizard is its own scrim rather than a ModalShell, so it
+  // had none of the shell's behaviour: Escape did nothing, Tab walked out
+  // into the workspace behind the scrim, and focus stayed wherever the click
+  // that opened it had been. Drafts save themselves, so closing on Escape
+  // loses nothing — but a dialog OPENED FROM the wizard (a nested ModalShell,
+  // portalled after it) owns Escape while it is up, and a field being typed in
+  // is left first, the shell's rule.
+  const frameRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const frame = frameRef.current;
+    if (frame && !frame.contains(document.activeElement)) frame.focus({ preventScroll: true });
+    const topmost = () => {
+      const all = document.querySelectorAll('[aria-modal="true"]');
+      return all.length ? all[all.length - 1] === frameRef.current : false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const root = frameRef.current;
+      if (!root || !topmost()) return;
+      if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
+        const a = document.activeElement as HTMLElement | null;
+        if (a && root.contains(a) && (a instanceof HTMLTextAreaElement
+            || (a instanceof HTMLInputElement && !["checkbox", "radio", "range", "button"].includes(a.type))
+            || a.isContentEditable)) {
+          // Focus the frame rather than blur(): the field still commits, and
+          // focus stays inside the dialog instead of falling to <body>.
+          root.focus({ preventScroll: true }); e.preventDefault(); return;
+        }
+        e.preventDefault();
+        useWorkspaceStore.getState().closeModal();
+        return;
+      }
+      if (e.key !== "Tab" || !root.contains(document.activeElement)) return;
+      const items = [...root.querySelectorAll<HTMLElement>(
+        'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+      )].filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (opener && document.contains(opener)
+          && (!document.activeElement || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  const [briefError, setBriefError] = useState<string | null>(null);
+  const [launchJobId, setLaunchJobId] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => getWizardDraft(project.id, threadId));
   const [sideDraft, setSideDraft] = useState(() => getWizardSideDraft(project.id, threadId));
@@ -961,8 +1108,9 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   }, [sideDraft, project.id, threadId]);
 
   const [experts, setExperts] = useState<string[]>(["writing", "directing", "vfx"]);
-  // gpt-5.6-terra (openai-compat) is the studio default for pipeline LLM work;
-  // the fallback chain still walks Claude and the pod when it is down.
+  // openai-compat (GPT-6 Luna, see PIPELINE_MODEL) is the studio default for
+  // pipeline LLM work; the fallback chain still walks Claude and the pod when
+  // it is down.
   const [backend, setBackend] = useState("openai-compat");
   /** Where the plan will run — see the effect beside `imageModel`. */
   const [planWhere, setPlanWhere] = useState<{ why: string; pod: string[] } | null>(null);
@@ -980,6 +1128,9 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     return () => { live = false; };
   }, [localProject]);
   const isAdmin = useIsAdmin();
+  // The pickers' "is the studio's own tier offered" input. There is no account
+  // here to ask about, so it is the same answer as `useIsAdmin()`.
+  const cloudOpen = isAdmin;
   // the interview: one wizard thread, its live turn, and the brief it fills in
   const [live, setLive] = useState<{ text: string; tools: { name: string; status: string }[] } | null>(null);
   const [brief, setBrief] = useState<Brief>({});
@@ -1007,7 +1158,9 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     prompt: string; lyrics: string; instrumental: boolean;
     model: string; bpm: number;
   } | null>(null);
+  const [musicSourceChoice, setMusicSourceChoice] = useState<"uploaded" | "generated" | null>(null);
   const [planJobId, setPlanJobId] = useState<string | null>(null);
+  const planningRef = useRef(false);
   const [tier, setTier] = useState<1 | 2>(2);
   /**
    * What the plan draws for you the moment it lands — see `src/lib/planAuto.ts`.
@@ -1090,7 +1243,10 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   // same way it carries the model key — an episode must not gain or lose an
   // adapter shot to shot. Pruning here rather than trusting the saved value
   // because the wizard's model choice is independent of the project default.
-  const { data: catalogRows } = useLiveQuery(() => loadCatalog(), ["model_catalog"], []);
+  // No tables: `model_catalog` is not in the realtime publication (and must not
+  // be bound — see realtimeTables.ts), so naming it only logged a refusal on
+  // every open. The catalog is cached per session anyway.
+  const { data: catalogRows } = useLiveQuery(() => loadCatalog(), [], []);
   const engine = useLocalEngine();
   const sheetModels = useSheetModels(catalogRows, imageModel, engine.rows);
   // Wrapped so a hub-downloaded adapter on this machine survives `validLoras`,
@@ -1127,6 +1283,13 @@ export default function WizardModal({ project, episode }: { project: Project; ep
    *  otherwise. Rides `params` like every other block flag, so an episode
    *  refines consistently or not at all. */
   const [refine, setRefine] = useState(false);
+  /** HOW THE DIALOGUE IS MADE (lib/dialogueMode.ts): recorded voices locked
+   *  into the take — with or without an effects bed under them — or the
+   *  video model re-performing the recording. Seeded from the project's own
+   *  setting, saved with the draft, and sent RESOLVED on both launch paths
+   *  (`blockParams`), so the episode renders the mode this card showed. */
+  const [dialogueMode, setDialogueMode] = useState<DialogueMode>(
+    () => resolveDefaults(project.settings as never).dialogue_mode);
   /** Which engine RECORDS the dialogue — the plan casts every character on it
    *  and floors each shot to its recorded lines. Breeze (the pod's own model)
    *  designs a voice per character from the writer's description and performs
@@ -1167,7 +1330,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     // is planned and the block claimed.
     nodes: engine.status?.nodes ?? null,
     nodesBroken: engine.status?.nodes_broken ?? null,
-    admin: isAdmin,
+    cloudOpen,
     localProject,
     breeze: breezeSvc,
     qwen: qwenSvc,
@@ -1178,7 +1341,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     speechKeys: providersFor("speak").map((p) => p.id).filter((id) => byok.keyed.has(id)),
   }), [engine.desktop, engine.videoModels, engine.planner, engine.status?.ffmpeg,
        engine.status?.nodes, engine.status?.nodes_broken,
-       isAdmin, localProject, breezeSvc, qwenSvc, byok.keyed]);
+       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed]);
   const videoRows = useMemo(() => videoOffers(VIDEO_CHOICES, facts), [facts]);
   const voiceRows = useMemo(() => voiceOffers(VOICE_CHOICES, facts), [facts]);
   const videoValue = pickOf(videoModel, videoPlane);
@@ -1196,6 +1359,28 @@ export default function WizardModal({ project, episode }: { project: Project; ep
    */
   const whyNotHere = videoPick ? localReason(videoPick, facts) : { why: "" };
   const renderHere = videoPlane === "local" && !!videoPick && !videoPick.blocked;
+  /**
+   * A HARDWARE BLOCK CAP, stated rather than applied silently. On a machine
+   * that cannot hold a full 15-second pass at this size, the launch packs
+   * shorter blocks (`hw_max_content_ms` -> memory_budget.block_cap_ms at the
+   * planner seam): more blocks, same film. Long blocks measured ~35% cleaner
+   * per second, so the trade is a real cost and the card says so out loud.
+   * Five pictures is what an episode block typically stages.
+   */
+  const hw = useHardware();
+  const hwCap = useMemo(() => {
+    if (!renderHere) return null;
+    const { w, h } = RES_DIMS[res];
+    const cap = blockCap(modelKeyOf(videoModel) ?? videoModel, w, h, hw,
+                         { passFrames: MAX_FRAMES, warmupF: DEFAULT_WARMUP_F });
+    if (!cap) return null;
+    if (cap.ms == null) {
+      return { ms: null, note: `This machine cannot hold ${cap.label} at ${w}×${h} — `
+        + "pick a lower resolution, a lighter rung, or the studio cloud." };
+    }
+    return { ms: cap.ms, note: `This machine renders up to ${(cap.ms / 1000).toFixed(1)}s per `
+      + `block at ${w}×${h}, so the episode is cut into more, shorter blocks — same film.` };
+  }, [renderHere, videoModel, res, hw]);
   /** A VIDEO pick that cannot be queued at all — a member on the studio's
    *  cloud, a project on this disk the pod cannot see, weights that are not
    *  down. Every one of those is an episode whose blocks each fail a minute
@@ -1239,11 +1424,13 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   }, [voiceRows, voiceValue]);
   /** Segment storyboards: one numbered board per block, composed by the
    *  worker from the block's own panels and staged INTO the render as a
-   *  single reference (measured: 4-14deg of hue spread across a block against
-   *  95 for loose panels, and every shot composed rather than two). Rides the
-   *  plan job AND the launch, because blocks exist only once launch_render has
-   *  planned them. */
-  const [boards, setBoards] = useState(true);
+   *  single reference. OFF by default: measured on the renders that used
+   *  them, a board steered its take less than an individual panel in the same
+   *  slot (opening correlation -0.03 against 0.27; per-shot matches at chance)
+   *  though it never reproduced the grid — research/maestro2/references-
+   *  storyboards.md §2.2. Rides the plan job AND the launch, because blocks
+   *  exist only once launch_render has planned them. */
+  const [boards, setBoards] = useState(false);
   // The block-shaping flags, in ONE place. They have to reach two different
   // enqueues (the plan job, which tier 1 forwards to its own launch_render,
   // and the wizard's own launch_render), and keeping two hand-written spread
@@ -1255,6 +1442,12 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     // and here that is not a harmless no-op the way an unread payload key
     // usually is: `resolve()` raises, so it would fail every block.
     ...(refine && refineOk ? { refine: true } : {}),
+    // ALWAYS sent, resolved — unlike the flags above, whose absence means
+    // the worker's own default. The worker would resolve an absent mode from
+    // the PROJECT row, and this card can differ from it for one session; the
+    // episode must render the mode the card showed. A music video ignores
+    // it (its blocks lock to the song, never to a dialogue spine).
+    ...dialogueModeParams(dialogueMode),
   };
   /** Everything `launch_render` copies onto every generation_block: the
    *  checkpoint, its concept LoRAs, and the block flags.
@@ -1293,13 +1486,16 @@ export default function WizardModal({ project, episode }: { project: Project; ep
       ? { model_key: modelKeyOf(videoModel),
           ...(sentLoras.length ? { loras: sentLoras } : {}) }
       : {}),
+    // This machine's block ceiling, when it has one (see `hwCap`).
+    ...(hwCap?.ms ? { hw_max_content_ms: hwCap.ms } : {}),
     ...blockParams,
   };
 
   const [launching, setLaunching] = useState(false);
+  const launchGateRef = useRef(createWizardLaunchGate());
   /** set when the episode is queued — the session is finished, not resumable */
   const [queuedAt, setQueuedAt] = useState<string | null>(null);
-  const [eta, setEta] = useState("…");
+  const [eta, setEta] = useState<EtaEstimate | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -1325,6 +1521,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     },
     ["jobs"], [planJobId]);
   const planDone = plan?.status === "done";
+  const wizardReady = planDone || fixtureMode;
   // A canceled plan is a STOPPED plan, and until this existed the wizard read it
   // as one that had not started yet: `request_job_cancel` flips a queued row
   // straight to `canceled`, nothing else ever writes to it again, and step 2's
@@ -1362,7 +1559,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     },
     ["jobs"], [replanJobId]);
   const replanRunning = replan?.status === "queued" || replan?.status === "running";
-  const maxStep = planDone ? 4 : 1;
+  const maxStep = wizardReady ? 4 : 1;
   // Local to the waiting panel: `chatErr` renders in the side chat, which is
   // only mounted once the plan is done — i.e. never while this button exists.
   const [canceling, setCanceling] = useState<false | true | string>(false);
@@ -1421,7 +1618,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
 
   const { data: world, reload: reloadWorld } = useLiveQuery(
     async () => {
-      if (!planDone || !ep) return null;
+      if (!wizardReady || !ep) return null;
       const sbs = await storyboardsForEpisode(ep.id);
       // Newest, unless a re-plan is mid-write — see `pinnedBoard`. A pin that
       // names a board this episode no longer has falls back rather than
@@ -1486,7 +1683,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                assets: new Map(((assets ?? []) as Asset[]).map((a) => [a.id, a])) };
     },
     ["bible_entries", "bible_assets", "scenes", "beats", "jobs", "assets"],
-    [planDone, ep?.id, pinnedBoard], 400,
+    [wizardReady, ep?.id, pinnedBoard], 400,
     // Realtime is the fast path, not the only one: a sheet landing while the
     // socket is asleep otherwise leaves the card saying "generating" forever.
     // Costs nothing when nothing is rendering.
@@ -1543,9 +1740,11 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     if (s.videoPlane) setVideoPlane(s.videoPlane);
     if (s.dialogueProvider) setDialogueProvider(s.dialogueProvider as DialogueProvider);
     if (s.voicePlane) setVoicePlane(s.voicePlane as ModelTier);
+    if (s.dialogueMode) setDialogueMode(s.dialogueMode as DialogueMode);
     if (s.imageModel) setImageModel(s.imageModel);
     setAudio(s.audio);
     setScore(s.score ?? null);
+    setMusicSourceChoice(null);
     setChatErr(null); setNotice(null); setLive(null);
   };
 
@@ -1590,7 +1789,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     clearWizardSideDraft(project.id, null);
     setThreadId(null); setBrief({}); setPlanJobId(null); setReplanJobId(null); setStep(1);
     setSent(false); setDraft(""); setSideDraft(""); setAttachments([]); setChatErr(null); setNotice(null); setRanOn(null);
-    setAudio(null); setScore(null); setMedium(project.medium);
+    setAudio(null); setScore(null); setMusicSourceChoice(null); setMedium(project.medium);
   };
 
   const onUploadFiles = async (files: FileList | File[] | null) => {
@@ -1698,13 +1897,14 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   const resumed = useRef(false);
   const restoring = !sessions && !threadId && !resumed.current;
   useEffect(() => {
+    if (fixtureMode) { resumed.current = true; return; }
     if (resumed.current || !sessions) return;
     resumed.current = true;
     if (threadId || sent || draft.trim()) return;   // they got here first
     const t = pickResumeSession(sessions);
     if (t) hydrate(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessions]);
+  }, [sessions, fixtureMode]);
 
   // Write the session back whenever it moves. Nothing to save before the first
   // turn creates the thread — and nothing worth saving either.
@@ -1715,13 +1915,13 @@ export default function WizardModal({ project, episode }: { project: Project; ep
         step, planJobId, replanJobId, medium, tier, lengthS, experts, backend, res, post,
         auto: [...auto],
         refine, videoModel, videoPlane, imageModel, audio, score, queuedAt,
-        dialogueProvider, voicePlane,
+        dialogueProvider, voicePlane, dialogueMode,
       })).catch(() => { /* a lost autosave is not worth interrupting the draft */ });
     }, 400);
     return () => clearTimeout(id);
   }, [threadId, step, planJobId, replanJobId, medium, tier, lengthS, experts, backend,
       res, post, auto, refine, videoModel, videoPlane, imageModel, audio, score, queuedAt,
-      dialogueProvider, voicePlane]);
+      dialogueProvider, voicePlane, dialogueMode]);
 
   // The transcript is the thread's own rows, so the local backend (which
   // pseudo-streams into chat_messages from the pod) and the hosted stream land
@@ -1758,6 +1958,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   }, [messages, live]);
 
   const readiness = briefReadiness(brief);
+  const interpretedBrief = briefToPlan(brief, { lengthS, experts, medium });
   // Local flag first: the hosted path writes the user row server-side, so
   // waiting for chat_messages to come back left the draft button dead for a
   // second after every turn — exactly when people reach for it.
@@ -1887,6 +2088,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   const askAboutStoryboard = (studioKey?: string) =>
     askDirectorHere(() => storyboardContext({
       blocks: blockCount, totalS, medium,
+      video: activeVideoModel(videoRow ?? null),
       scenes: (world?.scenes ?? []).map((sc) => ({
         id: sc.id, idx: sc.idx, slug: sc.slug, duration_ms: sc.duration_ms,
         scene_prompt: sc.scene_prompt,
@@ -1910,8 +2112,14 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   const dropFromBrief = async (key: keyof Brief, name: string) => {
     const list = brief[key];
     if (!Array.isArray(list)) return;
-    const kept = (list as (string | { name?: string })[]).filter(
-      (x) => (typeof x === "string" ? x : x?.name ?? "").toLowerCase() !== name.toLowerCase());
+    // A string list drops every phrasing the shown entry stood for — the panel
+    // folds rewordings into one entry (`tidyBrief`), and leaving the hidden
+    // twin behind would bring it straight back as the next in line. A named
+    // list (cast, world, props) drops by name.
+    const kept = BRIEF_STRING_LISTS.has(key)
+      ? dropFromBriefList(brief, key, name)
+      : (list as { name?: string }[]).filter(
+          (x) => (x?.name ?? "").toLowerCase() !== name.toLowerCase());
     const next = { ...brief, [key]: kept } as Brief;
     setBrief(next);
     if (threadId) await supabase.from("chat_threads").update({ brief: next }).eq("id", threadId);
@@ -1940,11 +2148,16 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   };
   useEffect(() => () => recRef.current?.stop(), []);
 
+  // The picked model's own block limits (COSTU-20): an LTX 2.5 episode packs
+  // into 9.125 s blocks, H3 into 14.292 s ones. Before anything is planned the
+  // count is an estimate at the planner's typical fill (13 s of H3's 14.292 s),
+  // scaled to the model's ceiling.
+  const blockLim = useMemo(() => blockLimits(videoRow ?? null) ?? gridLimits("h3")!, [videoRow]);
   const blockCount = useMemo(() => {
     if (world?.blocks.length) return world.blocks.length;
     const dur = world?.scenes.reduce((s, x) => s + x.duration_ms, 0) ?? lengthS * 1000;
-    return Math.max(1, Math.ceil(dur / 13000));
-  }, [world, lengthS]);
+    return Math.max(1, Math.ceil(dur / (blockLim.block_max_ms * (13000 / 14292))));
+  }, [world, lengthS, blockLim]);
   const totalS = (world?.scenes.reduce((s, x) => s + x.duration_ms, 0) ?? lengthS * 1000) / 1000;
   // Which family is rendering — a turbo model samples 6 steps instead of 20,
   // and LTX 2.5 measured 79s warm for a 6.4s shot where H3 turbo took ~220s.
@@ -1955,22 +2168,42 @@ export default function WizardModal({ project, episode }: { project: Project; ep
 
   useEffect(() => {
     if (step !== 4) return;
-    loadTimings().then((ts) => {
-      // estimateSeconds scales its measured rate by frames x pixels x STEPS and
-      // falls back to the all-model pool when a model has no samples yet, so a
-      // turbo estimate is right from the first render rather than after twenty.
-      // LTX's step count is a fixed distillation recipe (its ManualSigmas
-      // schedules), so a `steps` override is inert there — 6 keeps the
-      // estimator from scaling it like a 20-step pass until real samples land.
-      const s = estimateBatchSeconds(ts, Array.from({ length: blockCount }, () => ({
-        modelId: videoModel, width: RES_DIMS[res].w, height: RES_DIMS[res].h,
-        frames: 328, steps: isTurbo || isLtx ? 6 : 20,
-      })));
-      setEta(s ? fmtEta(s) : isLtx ? "~8m" : isTurbo ? "~18m" : "~45m");
-    }).catch(() => setEta(isLtx ? "~8m" : isTurbo ? "~18m" : "~45m"));
-  }, [step, blockCount, res, videoModel, isTurbo, isLtx]);
+    let live = true;
+    // ONE ESTIMATE PER BLOCK, sized from the storyboard's own length. The
+    // constants this replaced ("~45m", "~18m") said the same thing for three
+    // blocks and for thirty. Each block renders its content plus the warmup
+    // the pass trims off its head, on H3's frame grid (LTX's 8n+1 lands within
+    // a frame of it).
+    const blockMs = (totalS * 1000) / Math.max(1, blockCount);
+    const frames = padFrames(blockLim.grid, msToFramesCeil(blockMs) + blockLim.warmup_frames);
+    const qs = Array.from({ length: blockCount }, () => ({
+      kind: "master_pass", modelId: videoModel, mode: "r2v",
+      width: RES_DIMS[res].w, height: RES_DIMS[res].h, frames,
+      // Only an UNKNOWN model's pace is scaled by steps (against the studio
+      // prior); a known one is learned per model, because turbo and PDD
+      // measured a 2x difference that their step counts do not predict.
+      steps: isTurbo || isLtx ? 6 : 20, coldLoad: true,
+      plane: renderHere ? ("desktop" as const) : ("pod" as const),
+    }));
+    // The desktop learns from THIS machine's renders only: a pod's pace says
+    // nothing about a laptop's, and the estimate says "calibrating" instead.
+    const rows = renderHere
+      ? detectHardware().then((hw) => localTimingRows(hw)).catch(() => [])
+      : loadTimings();
+    rows.then((ts) => { if (live) setEta(estimateBatch(ts, qs)); })
+      .catch(() => { if (live) setEta(estimateBatch([], qs)); });
+    return () => { live = false; };
+  }, [step, blockCount, totalS, res, videoModel, isTurbo, isLtx, renderHere, blockLim]);
 
   const launchPlan = async () => {
+    if (planningRef.current) return;
+    if (audio && score && !musicSourceChoice) {
+      throw new Error("Choose the uploaded track or generated score before planning.");
+    }
+    planningRef.current = true;
+    try {
+    const planAudio = audio && (!score || musicSourceChoice === "uploaded") ? audio : null;
+    const planScore = score && (!audio || musicSourceChoice === "generated") ? score : null;
     const target = ep ?? (await mainEpisode(project.id));
     if (!target) return;
     // Hand over the structured brief, not a transcript: the planner reads
@@ -2020,8 +2253,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     // because that is where the worker reads each one — see `planAutoFlags`,
     // which is pinned against `llm.py` precisely because a flag on the wrong
     // object is not an error: the default is TRUE, so it generates anyway and
-    // nothing says so. Tier 1 overrides: it launches the render from this job
-    // and never reaches a step whose buttons would draw these.
+    // nothing says so. Tier 1 prepares references but waits for render review.
     const autoFlags = planAutoFlags(autoForTier(tier, auto));
     const j = await enqueueJob({
       kind: "llm_task", lane: here ? "local" : "llm", priority: 20,
@@ -2032,21 +2264,21 @@ export default function WizardModal({ project, episode }: { project: Project; ep
         brief: {
           logline, notes, medium,
           duration_target_ms: (brief.shape?.length_s ?? lengthS) * 1000,
-          audio_asset_id: audio?.id ?? null,
+          audio_asset_id: planAudio?.id ?? null,
           // Generated in the BACKGROUND, alongside the sheets and voices, and
           // depended on by launch_render — so a music video's blocks are still
           // planned against a real track and its beat grid rather than against
           // silence. See llm.py's score section.
-          ...(score ? {
+          ...(planScore ? {
             music: {
               generate: true,
-              prompt: score.prompt.trim() || undefined,
-              lyrics: score.instrumental ? undefined : score.lyrics.trim() || undefined,
-              instrumental: score.instrumental,
-              model_key: score.model,
+              prompt: planScore.prompt.trim() || undefined,
+              lyrics: planScore.instrumental ? undefined : planScore.lyrics.trim() || undefined,
+              instrumental: planScore.instrumental,
+              model_key: planScore.model,
               // ACE-Step only — Music 3 has no BPM input, and sending one
               // would be a payload key nothing reads.
-              ...(score.model.startsWith("acestep") ? { bpm: score.bpm } : {}),
+              ...(planScore.model.startsWith("acestep") ? { bpm: planScore.bpm } : {}),
             },
           } : {}),
           experts,
@@ -2055,21 +2287,19 @@ export default function WizardModal({ project, episode }: { project: Project; ep
           ...autoFlags.brief,
         },
         ...autoFlags.payload,
-        tier, auto_launch: tier === 1,
-        // Tier 1 queues its own launch_render from the pod once the sheets
-        // land, forwarding these verbatim — so everything that shapes the
-        // render has to ride the PLAN job as well as the wizard's own launch,
-        // or the one path that never passes through "Queue the episode"
-        // renders an episode with none of the choices the user made. All
-        // three were missing: `params.model_key` (so a one-shot rendered on
-        // plain H3 whatever the picker said), `dims` (so it rendered at the
-        // 1280x720 default whatever the Resolution card said), and
-        // `video_model`. Inert on tier 2, which launches from queueEpisode.
+        // Every path waits for the separate model and render review. Tier 1
+        // can still prepare references automatically; launch_render is queued
+        // only by queueEpisode after the user confirms its actual settings.
+        // The worker also auto-launches whenever tier == 1, regardless of
+        // auto_launch. Preserve the user's tier in wizard state and the final
+        // approval, but send tier 2 for this review-first planning pass.
+        ...reviewFirstPlanMode(),
         ...(Object.keys(episodeParams).length ? { params: episodeParams } : {}),
         dims: RES_DIMS[res],
         video_model: videoModel,
         dialogue_provider: dialogueProvider,
-        ...(boards ? { block_sheets: true } : {}),
+        // Sent BOTH ways: the worker composes boards unless told not to.
+        block_sheets: boards,
         // The planner runs on whatever model ran the interview — picking a
         // backend for the brief and then having the plan land on a different
         // one (with different limits and a different bill) is a surprise.
@@ -2093,6 +2323,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
     });
     setPlanJobId(j.id);
     setStep(2);
+    } finally { planningRef.current = false; }
   };
 
   // ---- re-plan: the two routes out of the popup ---------------------------
@@ -2160,8 +2391,9 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   };
 
   const queueEpisode = async () => {
-    if (!world || !ep) return;
+    if (fixtureMode || !world || !ep || launchJobId || !launchGateRef.current.start()) return;
     setLaunching(true);
+    setLaunchError(null);
     try {
       // THIS is the commit. Everything the plan invented has been a stamped
       // draft until now — invisible to the Bible page and the pickers, and
@@ -2169,20 +2401,21 @@ export default function WizardModal({ project, episode }: { project: Project; ep
       // used to leave its phantom cast in a bible the whole series shares.
       // Pressing Queue is what makes it canon.
       if (threadId) {
-        await confirmDraftSession(project.id, threadId)
-          .catch((e: Error) => setChatErr(`Could not confirm the draft: ${e.message}`));
+        await confirmDraftSession(project.id, threadId);
       }
-      await supabase.from("storyboards").update({
+      const { error: approvalError } = await supabase.from("storyboards").update({
         status: "approved",
         brief: { post, resolution: res, video_model: videoModel, tier },
       }).eq("id", world.storyboard.id);
-      await enqueueJob({
+      if (approvalError) throw approvalError;
+      const launched = await enqueueJob({
         kind: "launch_render", lane: "cpu", priority: 30,
         project_id: project.id, episode_id: ep.id,
         payload: {
           storyboard_id: world.storyboard.id, dims: RES_DIMS[res],
           model_id: videoModel,
-          ...(boards ? { block_sheets: true } : {}),
+          // Sent BOTH ways: the worker composes boards unless told not to.
+          block_sheets: boards,
           // `launch_render` copies these onto every generation_block it plans,
           // and the block is what each render reads its model from — so the
           // choice made here is fixed for the whole episode, including a later
@@ -2193,6 +2426,8 @@ export default function WizardModal({ project, episode }: { project: Project; ep
           params: episodeParams,
         },
       });
+      setLaunchJobId(launched.id);
+      setFinalPhase("progress");
       // Stamp the session done before leaving, so reopening the wizard starts a
       // new brief instead of resuming an episode that is already rendering.
       const at = new Date().toISOString();
@@ -2203,8 +2438,9 @@ export default function WizardModal({ project, episode }: { project: Project; ep
           refine, videoModel, imageModel, audio, score, queuedAt: at,
         })).catch(() => { /* the render is queued either way */ });
       }
-      ws.closeModal();
-      nav(`/project/${project.id}/ep/${ep.id}/timeline`);
+    } catch (e) {
+      launchGateRef.current.release();
+      setLaunchError(`Could not queue the episode: ${(e as Error).message}`);
     } finally { setLaunching(false); }
   };
 
@@ -2907,8 +3143,8 @@ export default function WizardModal({ project, episode }: { project: Project; ep
           </div>
           <p style={{ fontSize: 13, lineHeight: 1.6, color: "#c8cfdb", margin: "12px 0 16px" }}>
             One-shot can plan an episode here — the writer, the cinematographer, the character
-            sheets — but it runs as Python, and this build has not installed one yet. A project
-            on this computer renders on this computer.
+            sheets — but local planning runs as Python, and this build has not installed one yet.
+            Where a project is stored is separate from where its generations run.
             <br /><br />
             Planning needs the interpreter and nothing else — no ComfyUI, no PyTorch. The
             engine window has it as <b>Utilities only</b>, which adds ffmpeg for cutting and
@@ -2931,21 +3167,24 @@ export default function WizardModal({ project, episode }: { project: Project; ep
   }
 
   return (
-    <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)", padding: 34 }}
+    <div className="ws-scrim wz-modal-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)" }}
          onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
-      <div className="ns-rise" style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
+      <div className="ns-rise wz-modal-frame" ref={frameRef} role="dialog" aria-modal="true"
+           aria-label="One-shot episode wizard" tabIndex={-1}
+           style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
                                         flexDirection: "column", borderRadius: 26, overflow: "hidden",
                                         background: "rgba(13,17,25,.94)", border: "1px solid rgba(255,255,255,.1)",
                                         boxShadow: "0 40px 110px -30px rgba(0,0,0,.95)" }}>
-        <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16, padding: "15px 20px",
+        <div className="wz-head" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16, padding: "15px 20px",
                       borderBottom: "1px solid rgba(255,255,255,.07)" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
-            <Sparkles size={15} style={{ color: "#c97aff" }} />One-shot
+            <Sparkles size={15} style={{ color: "#c97aff" }} aria-hidden /><span className="wz-headname">One-shot</span>
           </span>
           <Stepper step={step} setStep={setStep} maxStep={maxStep} />
           <Dropdown width={330} align="right" maxHeight={420}
             trigger={({ toggle }) => (
               <button className="ws-icobtn" onClick={toggle}
+                      aria-label={sessions?.length ? `Saved drafts (${sessions.length})` : "Saved drafts"}
                       title={sessions?.length ? `${sessions.length} saved draft${sessions.length > 1 ? "s" : ""}`
                                               : "Saved drafts"}
                       style={{ position: "relative" }}>
@@ -2954,7 +3193,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   <span className="mono" style={{ position: "absolute", top: -3, right: -3, minWidth: 13,
                                                   height: 13, padding: "0 3px", borderRadius: 7,
                                                   background: "rgba(90,162,255,.9)", color: "#07090e",
-                                                  fontSize: 8.5, fontWeight: 700, lineHeight: "13px" }}>
+                                                  fontSize: 10, fontWeight: 700, lineHeight: "13px" }}>
                     {sessions.length}
                   </span>
                 )}
@@ -2975,11 +3214,11 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   </div>
                 ) : !sessions ? (
                   <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 12px",
-                                fontSize: 12, color: "#5e6678" }}>
+                                fontSize: 12, color: "#7d869a" }}>
                     <Loader2 size={12} className="ns-spin" />loading…
                   </div>
                 ) : !sessions.length ? (
-                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#5e6678" }}>
+                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
                     Drafts save themselves from your first message — close the wizard whenever,
                     they'll be here.
                   </div>
@@ -2999,14 +3238,15 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                           {sessionTitle(t)}
                         </span>
                         <span className="mono" style={{ display: "flex", gap: 7, marginTop: 3,
-                                                        fontSize: 10.5, color: "#5e6678" }}>
+                                                        fontSize: 10.5, color: "#7d869a" }}>
                           <span style={{ color: st.tone }}>{st.label}</span>
                           <span>·</span><span>{ago(t.updated_at)}</span>
                           {t.turns > 0 && <><span>·</span><span>{t.turns} turns</span></>}
                         </span>
                       </button>
                       <button title="Delete this draft — including any cast and locations it invented"
-                              style={{ flex: "none", color: "#5e6678", cursor: "pointer", marginTop: 2 }}
+                              aria-label={`Delete the draft “${sessionTitle(t)}”`}
+                              style={{ flex: "none", color: "#7d869a", cursor: "pointer", marginTop: 2 }}
                               onClick={async () => {
                                 clearWizardDraft(project.id, t.id);
                                 clearWizardSideDraft(project.id, t.id);
@@ -3029,13 +3269,16 @@ export default function WizardModal({ project, episode }: { project: Project; ep
               </>
             )}
           </Dropdown>
-          <button className="ws-icobtn" onClick={ws.closeModal}><X size={15} /></button>
+          <button className="ws-icobtn" onClick={ws.closeModal}
+                  aria-label="Close the wizard" title="Close (Esc) — the draft is saved">
+            <X size={15} aria-hidden />
+          </button>
         </div>
 
         {/* ─── step 1: brief ─── */}
         {step === 1 && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            <div
+          <div className="wz-step1" style={{ flex: 1, minHeight: 0, display: "flex" }}>
+            <div className="wz-step1-main"
               style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}
               onDragEnter={(e) => {
                 e.preventDefault();
@@ -3092,7 +3335,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   {openingLine({ ...project, medium })}
                 </div>
                 {restoring && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#5e6678" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
                     <Loader2 size={13} className="ns-spin" />looking for your last draft…
                   </div>
                 )}
@@ -3102,7 +3345,53 @@ export default function WizardModal({ project, episode }: { project: Project; ep
               <BriefPanel brief={brief} open={panelOpen} setOpen={setPanelOpen}
                           pictures={briefPictures}
                           onDrop={(k, n) => void dropFromBrief(k, n)} />
-              <div style={{ flexShrink: 0, padding: "12px 28px 18px", borderTop: "1px solid rgba(255,255,255,.07)" }}>
+              {briefReview && (
+                <section className="wz-brief-review" aria-labelledby="wz-brief-title"
+                         tabIndex={-1} ref={briefReviewRef}>
+                  <h3 id="wz-brief-title">Review the brief before planning</h3>
+                  <p><b>Story</b> — {interpretedBrief.logline || project.logline || project.title}</p>
+                  <p><b>Length</b> — {brief.shape?.length_s ?? lengthS} seconds · {medium.replaceAll("_", " ")}</p>
+                  <p><b>Direction</b> — {interpretedBrief.notes || "No extra direction yet"}</p>
+                  <p><b>Sources</b> — {attachments.length
+                    ? `${attachments.length} attached ${attachments.length === 1 ? "file" : "files"}`
+                    : "No reference files attached"}
+                    {audio ? ` · uploaded track: ${audio.name}` : ""}
+                    {score ? ` · generated score: ${score.model}` : ""}</p>
+                  {audio && score && <fieldset className="wz-scope">
+                    <legend>Music source for this plan</legend>
+                    <p>You have both an uploaded track and a generated score draft. Choose one for this plan; both drafts stay here if you edit the brief.</p>
+                    <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "uploaded"}
+                      onChange={() => setMusicSourceChoice("uploaded")} /> Use uploaded track</label>
+                    <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "generated"}
+                      onChange={() => setMusicSourceChoice("generated")} /> Generate score</label>
+                  </fieldset>}
+                  {!readiness.ready && <p className="wz-review-warning">
+                    Still open: {readiness.missing.join(", ")}. The planner may fill these gaps.
+                  </p>}
+                  {briefError && <p className="wz-review-error" role="alert">{briefError}</p>}
+                  <div className="wz-review-actions">
+                    <button type="button" className="ws-ghost" onClick={() => { setBriefReview(false); setBriefError(null); }}>
+                      Edit brief
+                    </button>
+                    <button type="button" className="ws-primary" disabled={!!planJobId}
+                            onClick={() => {
+                              if (audio && score && !musicSourceChoice) {
+                                setBriefError("Choose the uploaded track or generated score before planning.");
+                                return;
+                              }
+                              if (brief.shape?.length_s && (brief.shape.length_s < DUR_MIN_S || brief.shape.length_s > DUR_MAX_S)) {
+                                setBriefError(`Set a length between ${DUR_MIN_S} and ${DUR_MAX_S} seconds.`);
+                                return;
+                              }
+                              setBriefError(null);
+                              void launchPlan().catch((e) => setBriefError(`Planning could not start: ${(e as Error).message}`));
+                            }}>
+                      Confirm and plan
+                    </button>
+                  </div>
+                </section>
+              )}
+              <div className="wz-composer" style={{ flexShrink: 0, padding: "12px 28px 18px", borderTop: "1px solid rgba(255,255,255,.07)" }}>
                 {notice && (
                   <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8,
                                 padding: "5px 9px", borderRadius: 10, fontSize: 12,
@@ -3191,10 +3480,11 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   </div>
                 )}
 
-                <div style={{ display: "flex", gap: 9, alignItems: "flex-end" }}>
+                <div className="wz-composer-row" style={{ display: "flex", gap: 9, alignItems: "flex-end" }}>
                   <div style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", alignItems: "center" }}>
                     <textarea
                       ref={composerRef}
+                      aria-label="Message the director"
                       className="ws-input ns-scroll"
                       value={draft}
                       disabled={!!live}
@@ -3218,6 +3508,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     />
                     <button
                       type="button"
+                      aria-label="Attach images or documents"
                       title="Attach images or documents (PDF, TXT, MD, DOCX, CSV, JSON)"
                       disabled={!!live || uploading != null}
                       style={{ position: "absolute", right: 8, bottom: 7, width: 30, height: 30, borderRadius: 10, display: "grid", placeItems: "center", cursor: "pointer", background: "none", border: "none", color: "#8b93a7", transition: "color .15s" }}
@@ -3235,6 +3526,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     style={{ width: 44, height: 44, borderRadius: 16, flexShrink: 0 }}
                     disabled={(!draft.trim() && !attachments.length) || !!live}
                     onClick={() => void sendTurn()}
+                    aria-label="Send message"
                     title="Send message (Enter)"
                   >
                     {live ? <Loader2 size={16} className="ns-spin" /> : <Send size={16} />}
@@ -3251,21 +3543,22 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     {listening ? "Listening…" : "Voice"}
                   </button>
                   */}
-                  <button className="ws-primary"
-                          style={{ height: 44, padding: "0 17px", fontSize: 13.5, flexShrink: 0,
-                                   ...(readiness.ready
-                                     ? { border: "1px solid rgba(111,208,140,.55)",
-                                         background: "rgba(111,208,140,.16)", color: "#6fd08c" }
-                                     : {}) }}
-                          title={readiness.ready ? "The brief holds — plan it"
+                  {/* The one primary on this step. Readiness is said in words
+                      (the line under the composer) and a check, not by
+                      repainting the button green. */}
+                  <button className={(briefReview ? "ws-ghost" : "ws-primary") + " wz-reviewbtn"}
+                          aria-expanded={briefReview}
+                          style={{ height: 44, padding: "0 17px", fontSize: 13.5, flexShrink: 0 }}
+                          title={readiness.ready ? "The brief holds — review it, then plan"
                                                  : `Still thin on: ${readiness.missing.join(", ")}`}
                           disabled={!hasSaid && !project.logline && !attachments.length}
-                          onClick={() => void launchPlan()}>
-                    Draft cast & world<ChevronRight size={14} />
+                          onClick={() => { setBriefReview(true); setBriefError(null); }}>
+                    {readiness.ready && <Check size={14} aria-hidden />}
+                    Review brief<ChevronRight size={14} aria-hidden />
                   </button>
                 </div>
-                <div style={{ marginTop: 7, display: "flex", alignItems: "center", gap: 12,
-                              fontSize: 11.5, color: "#5e6678" }}>
+                <div className="wz-composer-hint" style={{ marginTop: 7, display: "flex", alignItems: "center", gap: 12,
+                              fontSize: 11.5, color: "#7d869a" }}>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     {readiness.ready
                       ? "Enough to plan — keep refining if you like, the button won't move."
@@ -3296,18 +3589,26 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                 />
               </div>
             </div>
-            <aside className="ns-scroll" style={{ ...Aside, width: 288 }}>
+            <aside className="ns-scroll wz-step1-aside" aria-label="Brief settings" style={{ ...Aside, width: 288 }}>
+              {/* WHO RUNS THE INTERVIEW, first. It decides every answer in the
+                  chat to the left — and whether a turn costs the studio's
+                  subscription, your own key or nothing — so it sat badly
+                  behind "Advanced", where it was the one setting in there
+                  that changes the conversation already on screen. */}
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Director model</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Director model</span>
                 <Dropdown width={300} align="left"
                   trigger={({ toggle }) => (
+                    // Full width like every other control in this column —
+                    // the chat header's 210px cap cut the name mid-word here.
                     <button className="ws-threadbtn" onClick={toggle}
+                            style={{ maxWidth: "none", width: "100%", height: 34, padding: "0 11px" }}
                             title="Which model runs the interview">
                       <span className="t">
                         {ranOn && ranOn !== backend ? `${backendLabel(ranOn)} (fell back)`
                           : backendLabel(backend)}
                       </span>
-                      <ChevronDown size={12} style={{ flex: "none", color: "#5e6678" }} />
+                      <ChevronDown size={12} style={{ flex: "none", color: "#7d869a" }} />
                     </button>
                   )}>
                   {/* THE DOCK'S OWN MENU, not a second copy of it. This list
@@ -3322,61 +3623,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                 </Dropdown>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Duration</span>
-                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                  <input type="range" min={DUR_MIN_S} max={DUR_MAX_S} step={DUR_STEP_S} value={lengthS}
-                         title={`Target length — ${lengthS}s`}
-                         onChange={(e) => setLengthS(+e.target.value)} style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: 12, color: "#9aa4b6", width: 44, textAlign: "right" }}>{durLabel(lengthS)}</span>
-                </div>
-                {/* The soundtrack. Bring one, or have the studio write one —
-                    and the second is not MV-only: a film or a series episode
-                    gets a score bed the same way, which is why this sits
-                    outside the isMV gate that the upload keeps. */}
-                {score ? (
-                  <ScoreCard score={score} setScore={setScore} isMV={isMV} />
-                ) : isMV && audio ? null : (
-                  <button className="ws-dashbtn" style={{ height: 36, fontSize: 12 }}
-                          title="Generate an original track while the episode plans"
-                          onClick={() => setScore({
-                            prompt: "", lyrics: "", instrumental: !isMV,
-                            model: isMV ? "minimax-music3" : "acestep-1.5", bpm: 100,
-                          })}>
-                    <Music size={13} /> {isMV ? "…or write me one" : "Add an original score"}
-                  </button>
-                )}
-                {isMV && !score && (
-                  audio ? (
-                    <div className="ws-pill" style={{ justifyContent: "space-between" }}>
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}><Music size={11} /> {audio.name}</span>
-                      <button style={{ color: "#5e6678" }} onClick={() => setAudio(null)}><X size={11} /></button>
-                    </div>
-                  ) : (
-                    <label className="ws-dashbtn" style={{ height: 36, fontSize: 12, cursor: "pointer" }}>
-                      <Upload size={13} />
-                      {uploadPct != null ? `Uploading ${Math.round(uploadPct * 100)}%…` : "Drop the master track"}
-                      <input type="file" accept="audio/*" hidden onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        setUploadPct(0);
-                        try {
-                          const key = `audio/${project.id}/${Date.now()}_${f.name.replace(/[^\w.-]+/g, "_")}`;
-                          await uploadMedia(f, key, setUploadPct);
-                          const a = await registerAsset({
-                            b2_key: key, kind: "audio", project_id: project.id,
-                            content_type: f.type || "audio/mpeg", bytes: f.size, tags: ["master-track"],
-                            ...(await probedUploadMeta(f)),   // don't wait on the pod
-                          });
-                          await enqueueJob({ kind: "asset_ingest", lane: "cpu", priority: 60, payload: { asset_id: a.id } });
-                          setAudio({ id: a.id, name: f.name });
-                        } finally { setUploadPct(null); }
-                      }} />
-                    </label>
-                  )
-                )}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Making a</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Making a</span>
                 {/* The medium decides how the director thinks — a music video
                     asks about the track and cuts to sections, a series honours
                     the show bible — so it is a choice here, not a label. The
@@ -3416,37 +3663,104 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   </div>
                 )}
               </div>
-              {/* Above the experts, because it is about what the plan SPENDS
-                  rather than how it writes — and because it is the one control
-                  on this screen that cannot be reached again once the plan has
-                  run. */}
-              <PlanAutoCard on={auto} tier={tier} disabled={!!planJobId}
-                            onToggle={(k) => setAuto((cur) => toggleAuto(cur, k))} />
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Experts on this brief</span>
-                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                  {(EXPERTS as { id: string; label: string; tone: string }[]).map((e) => {
-                    const on = experts.includes(e.id);
-                    const note = brief.expert_notes?.[e.id];
-                    return (
-                      <label key={e.id} title={note || undefined}
-                             onClick={() => setExperts((x) => on ? x.filter((y) => y !== e.id) : [...x, e.id])}
-                             style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 12,
-                                      cursor: "pointer",
-                                      border: on ? `1px solid ${e.tone}4d` : "1px solid rgba(255,255,255,.07)",
-                                      background: on ? `${e.tone}12` : "rgba(255,255,255,.03)" }}>
-                        <span style={{ width: 14, height: 14, borderRadius: 4, display: "grid", placeItems: "center",
-                                       ...(on ? { border: `1px solid ${e.tone}`, background: `${e.tone}4d`, color: e.tone }
-                                              : { border: "1px solid #222a39" }) }}>
-                          {on && <Check size={10} />}
-                        </span>
-                        <span style={{ fontSize: 13, flex: 1, color: on ? "#eaeef6" : "#9aa4b6" }}>{e.label}</span>
-                        {note && <Check size={11} style={{ color: e.tone, flexShrink: 0 }} />}
-                      </label>
-                    );
-                  })}
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Duration</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                  <input type="range" min={DUR_MIN_S} max={DUR_MAX_S} step={DUR_STEP_S} value={lengthS}
+                         title={`Target length — ${lengthS}s`}
+                         onChange={(e) => setLengthS(+e.target.value)} style={{ flex: 1 }} />
+                  <span className="mono" style={{ fontSize: 12, color: "#9aa4b6", width: 44, textAlign: "right" }}>{durLabel(lengthS)}</span>
                 </div>
+                {/* The soundtrack. Bring one, or have the studio write one —
+                    and the second is not MV-only: a film or a series episode
+                    gets a score bed the same way, which is why this sits
+                    outside the isMV gate that the upload keeps. */}
+                {score ? (
+                  <ScoreCard score={score} setScore={setScore} isMV={isMV} />
+                ) : isMV && audio ? null : (
+                  <button className="ws-dashbtn" style={{ height: 36, fontSize: 12 }}
+                          title="Generate an original track while the episode plans"
+                          onClick={() => setScore({
+                            prompt: "", lyrics: "", instrumental: !isMV,
+                            model: isMV ? "minimax-music3" : "acestep-1.5", bpm: 100,
+                          })}>
+                    <Music size={13} /> {isMV ? "…or write me one" : "Add an original score"}
+                  </button>
+                )}
+                {isMV && !score && (
+                  audio ? (
+                    <div className="ws-pill" style={{ justifyContent: "space-between" }}>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}><Music size={11} /> {audio.name}</span>
+                      <button style={{ color: "#7d869a" }} onClick={() => setAudio(null)}><X size={11} /></button>
+                    </div>
+                  ) : (
+                    <label className="ws-dashbtn" style={{ height: 36, fontSize: 12, cursor: "pointer" }}>
+                      <Upload size={13} />
+                      {uploadPct != null ? `Uploading ${Math.round(uploadPct * 100)}%…` : "Drop the master track"}
+                      <input type="file" accept="audio/*" hidden onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setUploadPct(0);
+                        try {
+                          const key = `audio/${project.id}/${Date.now()}_${f.name.replace(/[^\w.-]+/g, "_")}`;
+                          await uploadMedia(f, key, setUploadPct);
+                          const a = await registerAsset({
+                            b2_key: key, kind: "audio", project_id: project.id,
+                            content_type: f.type || "audio/mpeg", bytes: f.size, tags: ["master-track"],
+                            ...(await probedUploadMeta(f)),   // don't wait on the pod
+                          });
+                          await enqueueJob({ kind: "asset_ingest", lane: "cpu", priority: 60, payload: { asset_id: a.id } });
+                          setAudio({ id: a.id, name: f.name });
+                        } finally { setUploadPct(null); }
+                      }} />
+                    </label>
+                  )
+                )}
               </div>
+              {/* ADVANCED: what the plan draws on its own, and which
+                  specialists sit in. Every default
+                  here is the conservative one (nothing is drawn until asked),
+                  so the basics above are all a first brief needs — COSTU-50. */}
+              <details className="ps-adv wz-adv">
+                <summary>
+                  <span className="ws-mlabel">Advanced</span>
+                  <span className="ps-sumtext">Auto-draw, experts</span>
+                  <span className="ps-count">{experts.length} expert{experts.length === 1 ? "" : "s"}</span>
+                </summary>
+                <div className="ps-adv-body" style={{ gap: 16 }}>
+                  {/* Above the experts, because it is about what the plan SPENDS
+                      rather than how it writes — and because it is the one control
+                      on this screen that cannot be reached again once the plan has
+                      run. */}
+                  <PlanAutoCard on={auto} tier={tier} disabled={!!planJobId}
+                                onToggle={(k) => setAuto((cur) => toggleAuto(cur, k))} />
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Experts on this brief</span>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                      {(EXPERTS as { id: string; label: string; tone: string }[]).map((e) => {
+                        const on = experts.includes(e.id);
+                        const note = brief.expert_notes?.[e.id];
+                        return (
+                          <label key={e.id} title={note || undefined}
+                                 onClick={() => setExperts((x) => on ? x.filter((y) => y !== e.id) : [...x, e.id])}
+                                 style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 12,
+                                          cursor: "pointer",
+                                          border: on ? `1px solid ${e.tone}4d` : "1px solid rgba(255,255,255,.07)",
+                                          background: on ? `${e.tone}12` : "rgba(255,255,255,.03)" }}>
+                            <span style={{ width: 14, height: 14, borderRadius: 4, display: "grid", placeItems: "center",
+                                           ...(on ? { border: `1px solid ${e.tone}`, background: `${e.tone}4d`, color: e.tone }
+                                                  : { border: "1px solid #222a39" }) }}>
+                              {on && <Check size={10} />}
+                            </span>
+                            <span style={{ fontSize: 13, flex: 1, color: on ? "#eaeef6" : "#9aa4b6" }}>{e.label}</span>
+                            {note && <Check size={11} style={{ color: e.tone, flexShrink: 0 }} />}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </details>
             </aside>
           </div>
         )}
@@ -3506,7 +3820,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                               return (
                                 <div key={prefix} style={{ display: "flex", alignItems: "center", gap: 8,
                                   fontSize: 12.5,
-                                  color: state === "on" ? "#dfe5f1" : state === "done" ? "#6fd08c" : "#5e6678" }}>
+                                  color: state === "on" ? "#dfe5f1" : state === "done" ? "#6fd08c" : "#7d869a" }}>
                                   {state === "done" ? <Check size={12} />
                                     : state === "on" ? <Loader2 size={12} className="ns-spin" />
                                     : <span style={{ width: 12, textAlign: "center" }}>·</span>}
@@ -3576,7 +3890,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     // The plan is done but its storyboard hasn't come back yet.
                     // Saying so beats rendering an empty cast, which reads as
                     // "the planner produced nobody".
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#5e6678" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
                       <Loader2 size={13} className="ns-spin" />loading the cast the planner drafted…
                     </div>
                   )}
@@ -3620,7 +3934,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                         setVoicePlane(t);
                       }}
                       onFix={(tab) => ws.openModal({ kind: "engine", tab })}
-                      admin={isAdmin} blurbs={VOICE_BLURBS}
+                      cloudOpen={cloudOpen} blurbs={VOICE_BLURBS}
                       queuing={voicesQueuing}
                       onGenerate={() => void generateMissingVoices()}
                       onOpen={setEntryModal} />
@@ -3667,12 +3981,12 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                   <span className="mono"
                                         style={{ position: "absolute", left: 4, top: 4, padding: "2px 5px",
                                                  borderRadius: 7, background: "rgba(90,162,255,.9)",
-                                                 fontSize: 8, fontWeight: 700, color: "#07090e" }}>
+                                                 fontSize: 10, fontWeight: 700, color: "#07090e" }}>
                                     YOURS
                                   </span>
                                 )}
                               </button>
-                              <span className="mono" style={{ fontSize: 10, fontWeight: 500, textAlign: "center",
+                              <span className="mono" style={{ fontSize: 10.5, fontWeight: 500, textAlign: "center",
                                                               color: ready ? "#6fd08c" : inflight ? "#e8c268" : "#c97aff" }}>
                                 {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
                               </span>
@@ -3680,7 +3994,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                             <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                               <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
                                 <span style={{ fontSize: 14.5, fontWeight: 600, letterSpacing: "-.01em" }}>{c.name}</span>
-                                <span className="mono" style={{ fontSize: 11.5, color: "#5e6678" }}>
+                                <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
                                   {c.status === "confirmed" ? `bible v${c.version}` : "new"}
                                 </span>
                               </div>
@@ -3759,7 +4073,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                 )}
                                 {c.status !== "confirmed" && (
                                   <button className="ws-microbtn" title="Drop this draft"
-                                          style={{ height: 28, padding: "0 9px", fontSize: 11.5, color: "#5e6678" }}
+                                          style={{ height: 28, padding: "0 9px", fontSize: 11.5, color: "#7d869a" }}
                                           onClick={async () => {
                                             await deleteDraftEntry(c.id).catch((e: Error) => setChatErr(e.message));
                                             reloadWorld();
@@ -3802,7 +4116,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                 <span className="mono" style={{ position: "absolute", left: 8, top: 8, padding: "3px 8px",
                                                                 borderRadius: 10,
                                                                 background: own ? "rgba(90,162,255,.9)" : "rgba(201,122,255,.85)",
-                                                                fontSize: 9, fontWeight: 700, color: "#07090e" }}>
+                                                                fontSize: 10.5, fontWeight: 700, color: "#07090e" }}>
                                   {own ? "YOURS" : "NEW"}
                                 </span>
                               )}
@@ -3814,7 +4128,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                   {e.name}
                                 </span>
                                 {e.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#5e6678", cursor: "pointer", flexShrink: 0 }}
+                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
                                           onClick={async () => {
                                             await deleteDraftEntry(e.id).catch((err: Error) => setChatErr(err.message));
                                             reloadWorld();
@@ -3898,14 +4212,14 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                 <span className="mono" style={{ position: "absolute", left: 7, top: 7, padding: "3px 7px",
                                                                 borderRadius: 10,
                                                                 background: own ? "rgba(90,162,255,.9)" : "rgba(201,122,255,.85)",
-                                                                fontSize: 9, fontWeight: 700, color: "#07090e" }}>
+                                                                fontSize: 10.5, fontWeight: 700, color: "#07090e" }}>
                                   {own ? "YOURS" : "NEW"}
                                 </span>
                               )}
                               {!!reads && (
                                 <span className="mono" title={reads}
                                       style={{ position: "absolute", left: 0, right: 0, bottom: 0,
-                                               padding: "5px 7px", textAlign: "left", fontSize: 9.5,
+                                               padding: "5px 7px", textAlign: "left", fontSize: 10.5,
                                                lineHeight: 1.35, color: "#ffcf8a",
                                                background: "linear-gradient(transparent, rgba(6,8,12,.9) 55%)",
                                                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -3921,7 +4235,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                   {p.name}
                                 </span>
                                 {p.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#5e6678", cursor: "pointer", flexShrink: 0 }}
+                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
                                           onClick={async () => {
                                             await deleteDraftEntry(p.id).catch((err: Error) => setChatErr(err.message));
                                             reloadWorld();
@@ -4227,7 +4541,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                     : "No shots planned for this scene"}
                                   onClick={() => toggleShots(s.id)}
                                   style={{ display: "flex", alignItems: "center", gap: 5, padding: 0,
-                                           fontSize: 11.5, color: shotsOpen ? "#c8cfdb" : "#5e6678",
+                                           fontSize: 11.5, color: shotsOpen ? "#c8cfdb" : "#7d869a",
                                            cursor: beats.length ? "pointer" : "default" }}>
                             {(s.duration_ms / 1000).toFixed(1)}s · {beats.length} beats
                             {!!beats.length && (
@@ -4275,14 +4589,14 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                             gap: 10, padding: "8px 0",
                                             borderTop: bi ? "1px solid rgba(255,255,255,.05)" : undefined }}>
                                 <div className="mono" style={{ display: "flex", flexDirection: "column", gap: 3,
-                                                               fontSize: 10, color: "#5e6678", paddingTop: 1 }}>
+                                                               fontSize: 10.5, color: "#7d869a", paddingTop: 1 }}>
                                   <span style={{ color: "#9aa4b6", fontWeight: 600 }}>{bi + 1}</span>
                                   <span>{(b.duration_ms / 1000).toFixed(1)}s</span>
                                 </div>
                                 <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
                                   {b.camera && (
-                                    <div className="mono" style={{ fontSize: 10, letterSpacing: ".04em",
-                                                                   color: "#75798c", overflow: "hidden",
+                                    <div className="mono" style={{ fontSize: 10.5, letterSpacing: ".04em",
+                                                                   color: "#7d869a", overflow: "hidden",
                                                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                                          title={b.camera}>
                                       {b.camera}
@@ -4296,7 +4610,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                   </button>
                                   {(b.dialogue ?? []).map((d, di) => (
                                     <div key={di} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                                      <span className="mono" style={{ fontSize: 10, fontWeight: 600, color: "#ffb454",
+                                      <span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: "#ffb454",
                                                                       flexShrink: 0 }}>
                                         {nameOf(d).toUpperCase()}
                                       </span>
@@ -4304,8 +4618,8 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                                      color: "#dfe4ec", fontStyle: "italic" }}>
                                         "{d.line}"
                                         {d.delivery && (
-                                          <span className="mono" style={{ fontStyle: "normal", color: "#5e6678",
-                                                                          fontSize: 10 }}> · {d.delivery}</span>
+                                          <span className="mono" style={{ fontStyle: "normal", color: "#7d869a",
+                                                                          fontSize: 10.5 }}> · {d.delivery}</span>
                                         )}
                                       </span>
                                     </div>
@@ -4315,7 +4629,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                                     // gives sfx: it is ambient detail, and a
                                     // tinted line on a review screen reads as a
                                     // status about the shot.
-                                    <div className="mono" style={{ fontSize: 10, color: "#5e6678",
+                                    <div className="mono" style={{ fontSize: 10.5, color: "#7d869a",
                                                                    overflow: "hidden", textOverflow: "ellipsis",
                                                                    whiteSpace: "nowrap" }} title={b.sfx}>
                                       sfx · {b.sfx}
@@ -4345,7 +4659,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                       onClick={() => setStep(4)}>
                 Approve &amp; pick models<ChevronRight size={14} />
               </button>
-              <div className="mono" style={{ fontSize: 10.5, color: "#5e6678", textAlign: "center" }}>
+              <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", textAlign: "center" }}>
                 {world.scenes.length} scenes · {blockCount} blocks · {totalS.toFixed(1)}s
               </div>
             </ChatSidebar>
@@ -4354,9 +4668,37 @@ export default function WizardModal({ project, episode }: { project: Project; ep
 
         {/* ─── step 4: models & render ─── */}
         {step === 4 && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            <div className="ns-scroll" style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: "22px 26px" }}>
-              <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>What should render this, and how big?</div>
+          finalPhase === "progress" && launchJobId && ep && world ? (
+            <WizardRenderProgress projectId={project.id} episodeId={ep.id}
+              storyboardId={world.storyboard.id} launchJobId={launchJobId}
+              onClose={ws.closeModal} />
+          ) :
+          <div className="wz-final" style={{ flex: 1, minHeight: 0, display: "flex" }}>
+            <div className="ns-scroll wz-final-main" style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>
+                    {finalPhase === "models" ? "Choose compatible models" : "Review the render"}
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: 12, color: "#8a93a6" }}>
+                    {finalPhase === "models"
+                      ? "Compare where each model runs before submitting the episode."
+                      : "Confirm the scope and settings before the job enters the queue."}
+                  </div>
+                </div>
+                <div className="wz-phase" aria-label="Render preparation">
+                  <button type="button" aria-pressed={finalPhase === "models"}
+                          className={finalPhase === "models" ? "on" : ""}
+                          onClick={() => setFinalPhase("models")}>1. Models</button>
+                  {/* Review is reached only with a video model that can
+                      render: an invalid pick cannot proceed (COSTU-49). */}
+                  <button type="button" aria-pressed={finalPhase === "review"}
+                          className={finalPhase === "review" ? "on" : ""}
+                          disabled={!!queueBlocked && finalPhase !== "review"}
+                          title={queueBlocked ? `Pick a video model that can render first — ${queueBlocked.why}` : undefined}
+                          onClick={() => setFinalPhase("review")}>2. Review</button>
+                </div>
+              </div>
               {/* WHERE THE PLAN WILL RUN, said before it is queued rather than
                   discovered as a stalled queue. `planHere` is what decides,
                   and `podStillNeeded` is honest per KIND: sheets and panels
@@ -4398,7 +4740,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   )}
                 </div>
               )}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 18 }}>
+              {finalPhase === "models" && <div className="wz-model-grid">
                 <WizardModelPicker
                   label="Video model" offers={videoRows} value={videoValue}
                   onPick={(p) => {
@@ -4406,7 +4748,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     setVideoModel(id);
                     setVideoPlane(tier === "local" ? "local" : "cloud");
                   }}
-                  admin={isAdmin}
+                  cloudOpen={cloudOpen}
                   onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
                 <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                   {/* No "Stills & refs" picker here, deliberately: `imageModel`
@@ -4419,7 +4761,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                       to sit here as a static, non-interactive label that
                       always read "Krea 2" regardless of what was actually
                       picked — dead AND wrong. */}
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Resolution</span>
+                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Resolution</span>
                   <div className="ws-seg">
                     {(["480p", "704p", "720p", "1080p"] as const).map((r) => (
                       <button key={r} className={"mono" + (res === r ? " on" : "")} style={{ fontSize: 12.5 }}
@@ -4428,7 +4770,7 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                       </button>
                     ))}
                   </div>
-                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "#5e6678" }}>
+                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
                     {RES_HINT[res]}
                   </span>
                 {/* Dialogue voice. The engine every character is CAST on at
@@ -4449,19 +4791,41 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                       setDialogueProvider(id as DialogueProvider);
                       setVoicePlane(tier);
                     }}
-                    admin={isAdmin} blurbs={VOICE_BLURBS}
+                    cloudOpen={cloudOpen} blurbs={VOICE_BLURBS}
                     onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
                 </div>
+                {/* How that recording reaches the picture. Hidden on a music
+                    video: its blocks lock to the song, and the dialogue spine
+                    this chooses a path for is never built there. */}
+                {!isMV && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>
+                      Dialogue
+                    </span>
+                    <DialogueModePicker value={dialogueMode} onPick={setDialogueMode} />
+                    {/* THE BED'S VOICE STRIPPING IS NOT IN THE LOCAL ENGINE, and
+                        the render says so on the take rather than failing — so
+                        the card says it before the click, where it can change
+                        the choice. */}
+                    {renderHere && dialogueMode === "locked_fx" && (
+                      <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "#ffb454" }}>
+                        This episode renders on this machine, which has no voice-stripping
+                        step for the effects bed yet — the recorded lines will play over
+                        room tone, as with "Recorded voices only".
+                      </span>
+                    )}
+                  </div>
+                )}
                 {/* Segment storyboards. One numbered board per block, staged into
                     the render as ONE reference in place of two loose panels. */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678", marginTop: 6 }}>Segment storyboards</span>
+                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Segment storyboards</span>
                   <div style={{ padding: "10px 11px", borderRadius: 14,
                                 border: boards ? "1px solid rgba(111,208,140,.32)" : "1px solid rgba(255,255,255,.08)",
                                 background: boards ? "rgba(111,208,140,.06)" : "rgba(255,255,255,.025)",
                                 display: "flex", flexDirection: "column", gap: 7 }}>
                     <div className="ws-toggrow">
-                      <span style={{ color: boards ? "#6fd08c" : "#5e6678", display: "grid", placeItems: "center" }}>
+                      <span style={{ color: boards ? "#6fd08c" : "#7d869a", display: "grid", placeItems: "center" }}>
                         <Sparkles size={13} />
                       </span>
                       <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
@@ -4493,13 +4857,13 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                     would double a picker that already has six of them. */}
                 {refineOk && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678", marginTop: 6 }}>Refinement</span>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Refinement</span>
                     <div style={{ padding: "10px 11px", borderRadius: 14,
                                   border: refine ? "1px solid rgba(255,180,84,.32)" : "1px solid rgba(255,255,255,.08)",
                                   background: refine ? "rgba(255,180,84,.06)" : "rgba(255,255,255,.025)",
                                   display: "flex", flexDirection: "column", gap: 7 }}>
                       <div className="ws-toggrow">
-                        <span style={{ color: refine ? "#ffb454" : "#5e6678", display: "grid", placeItems: "center" }}>
+                        <span style={{ color: refine ? "#ffb454" : "#7d869a", display: "grid", placeItems: "center" }}>
                           <Sparkles size={13} />
                         </span>
                         <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
@@ -4524,32 +4888,60 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   </div>
                 )}
                 </div>
-              </div>
+              </div>}
+              {finalPhase === "review" && (
+                <section className="wz-review" aria-labelledby="wz-review-title">
+                  <div className="wz-review-head">
+                    <span className="ws-mlabel" id="wz-review-title">Render summary</span>
+                    <button type="button" className="ws-ghost" onClick={() => setFinalPhase("models")}>
+                      Edit models
+                    </button>
+                  </div>
+                  <dl>
+                    <div><dt>Duration</dt><dd>{totalS.toFixed(1)} seconds</dd></div>
+                    <div><dt>Scenes</dt><dd>{world?.scenes.length ?? 0} scenes · {blockCount} blocks</dd></div>
+                    <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel} · {renderHere ? "this machine" : "studio cloud"}</dd></div>
+                    <div><dt>Resolution</dt><dd>{res}</dd></div>
+                    <div><dt>Stage costs</dt><dd>Quote data is not available for this project.</dd></div>
+                  </dl>
+                  <fieldset className="wz-scope">
+                    <legend>Submission scope</legend>
+                    <label><input type="radio" name="render-scope" checked readOnly /> Whole project</label>
+                    <label>
+                      <input type="radio" name="render-scope" disabled /> Selected scenes
+                    </label>
+                    <p>Selected scenes cannot be queued from this wizard yet. Use Whole project to submit the approved storyboard.</p>
+                    <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                  </fieldset>
+                </section>
+              )}
             </div>
-            <aside className="ns-scroll" style={{ ...Aside, width: 296, padding: 20, gap: 14 }}>
-              {/* Render time hidden for now; will revisit with more data later
-              <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>Render time</span>
-                <div style={{ padding: 12, borderRadius: 16, border: "1px solid rgba(255,255,255,.08)",
-                              background: "rgba(255,255,255,.025)", display: "flex", flexDirection: "column", gap: 8 }}>
-                  <span style={{ fontSize: 22, fontWeight: 700, letterSpacing: "-.02em" }}>{eta}</span>
-                  <div className="mono" style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 11.5, color: "#9aa4b6" }}>
-                    <Cpu size={12} />{renderHere ? "on this machine" : "in the studio cloud"}
-                  </div>
-                  <div style={{ display: "flex", gap: 2, height: 6, borderRadius: 3, overflow: "hidden" }}>
-                    <span style={{ width: "72%", background: "#5aa2ff" }} />
-                    <span style={{ width: "14%", background: "#c97aff" }} />
-                    <span style={{ width: "9%", background: "#6fd08c" }} />
-                    <span style={{ width: "5%", background: "#5b6478" }} />
-                  </div>
-                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "#9aa4b6" }}>
-                    Measured from your own renders, not a guess.
-                  </span>
+            <aside className="ns-scroll wz-final-rail" style={{ ...Aside, gap: 14 }}>
+              {finalPhase === "models" && (
+                <div className="wz-review-rail">
+                  <span className="ws-mlabel">Next</span>
+                  <p>Review the selected models, planned duration and job scope before queueing.</p>
+                  {queueBlocked && (
+                    <p className="wz-review-warning" role="status">
+                      The video model you picked cannot render here — {queueBlocked.why}. Pick
+                      another, or fix it with the button on its card.
+                    </p>
+                  )}
+                  <button type="button" className="ws-primary" disabled={!!queueBlocked}
+                          onClick={() => setFinalPhase("review")}>
+                    Review render <ChevronRight size={14} aria-hidden />
+                  </button>
                 </div>
-              </div>
-              */}
+              )}
+              {finalPhase === "review" && <>
+              {/* RENDER TIME, back now that there is history to learn it from:
+                  hidden while every number here was a constant (no master pass
+                  had ever recorded a size). Per block, per model, and it says
+                  how sure it is. */}
+              <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
+                              where={renderHere ? "on this machine" : "in the studio cloud"} />
               <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>How much should it decide?</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>How much should it decide?</span>
                 {([[1, "Full auto", "render everything, tell me when it's done."],
                    [2, "Stop at first pass", "one take per block, then I pick."]] as const).map(([t, name, blurb]) => {
                   const on = tier === t;
@@ -4585,23 +4977,27 @@ export default function WizardModal({ project, episode }: { project: Project; ep
                   {queueBlocked.why} — pick another above.
                 </div>
               )}
+              {launchError && <p role="alert" className="wz-review-error">{launchError}</p>}
               {!queueBlocked && voiceBlocked && (
                 <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#8a93a6" }}>
                   Lines will be timed by estimate rather than recorded —{" "}
                   {voiceBlocked.why}.
                 </div>
               )}
-              <button disabled={launching || !world || !!queueBlocked}
+              {fixtureMode && <p className="wz-review-warning">Fixture preview: queueing is disabled.</p>}
+              {/* The one primary on the step, in the app's primary style —
+                  it was amber, the colour everything else here uses for a
+                  warning. Disabled (not faded) when it cannot run, and the
+                  reason is said above it in words. */}
+              <button className="ws-primary"
+                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId}
                       onClick={() => void queueEpisode()}
                       title={queueBlocked?.why}
-                      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, height: 42,
-                               borderRadius: 15, border: "1px solid rgba(255,180,84,.5)", background: "rgba(255,180,84,.13)",
-                               color: "#ffb454", fontSize: 14.5, fontWeight: 600,
-                               cursor: queueBlocked ? "not-allowed" : "pointer",
-                               opacity: queueBlocked ? 0.45 : 1 }}>
-                {launching ? <Loader2 size={15} className="ns-spin" /> : <Clapperboard size={15} />}
-                Queue the episode
+                      style={{ justifyContent: "center", gap: 8, height: 42, fontSize: 14.5 }}>
+                {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
+                {launching ? "Queueing…" : "Queue the episode"}
               </button>
+              </>}
             </aside>
           </div>
         )}

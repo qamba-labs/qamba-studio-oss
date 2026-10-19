@@ -31,12 +31,12 @@ import { activeLocalStore } from "./localPlane";
 import { planesFor } from "./localPlanes";
 import { localRest } from "./localRest";
 import { isDesktop, invokeStrict } from "./desktop";
-import { installedDirectorModel, ollamaStatus } from "./ollamaLocal";
+import { installedDirectorModel, numCtxFor, ollamaStatus } from "./ollamaLocal";
 import {
   MAX_ROUNDS, TOOLS, TOOL_NAMES, configureTools, runTool,
 } from "../../director/tools.js";
 import type { ToolDef } from "./localDirectorRules";
-import { asOllamaTools, localDirectorBlocker, parseLooseToolCall } from "./localDirectorRules";
+import { asOllamaTools, localDirectorBlocker, parseLooseToolCall, boundedToolResult } from "./localDirectorRules";
 
 /* ─────────────────────────────────────────────── the injected database ── */
 
@@ -202,6 +202,7 @@ interface OllamaToolCall {
 interface OllamaMessage {
   content?: string;
   thinking?: string;
+  provider_state?: { model: string; parts: unknown[] };
   tool_calls?: OllamaToolCall[];
 }
 
@@ -217,7 +218,11 @@ export interface ChatTurnReq {
  *  this shape. */
 export type ChatFn = (req: ChatTurnReq) => Promise<OllamaMessage>;
 
-const ollamaTurn: ChatFn = (req) => invokeStrict<OllamaMessage>("ollama_chat", { req });
+// The window rides every turn (LLM-3): the daemon's own default below 24GB of
+// VRAM is 4K, smaller than the tool block, and it answers a prompt past the
+// window by dropping its front — the tool list first.
+const ollamaTurn: ChatFn = (req) =>
+  invokeStrict<OllamaMessage>("ollama_chat", { req: { ...req, num_ctx: numCtxFor(req.model) } });
 
 /**
  * Run one director turn against the local model, tools and all.
@@ -236,9 +241,12 @@ export async function runLocalDirectorTurn(args: {
   ctx: Record<string, unknown>;
   onEvent?: (e: LocalTurnEvent) => void;
   maxRounds?: number;
+  maxToolResultBytes?: number;
   /** which model call to make. Defaults to the local Ollama; `byokChat.ts`
    *  passes one bound to the user's own provider key. */
   chat?: ChatFn;
+  /** One bounded check/rewrite of a copyable prompt, using this same backend. */
+  finalize?: (text: string, chat: ChatFn) => Promise<string>;
   /** WHOSE TOOLS THIS TURN GETS. Defaults to the director's forty. The
    *  wizard's interview passes its own three (`localBrief.ts`) — it is a
    *  different agent with a different contract, and handing it the editing
@@ -275,11 +283,13 @@ export async function runLocalDirectorTurn(args: {
       if (loose) wanted = [{ function: { name: loose.name, arguments: loose.arguments } }];
     }
     if (!wanted.length) {
-      const text = (msg?.content ?? "").trim();
+      let text = (msg?.content ?? "").trim();
+      if (args.finalize) text = await args.finalize(text, chatTurn);
       onEvent?.({ t: "text", text });
       return { text, calls };
     }
-    convo.push({ role: "assistant", content: msg?.content ?? "", tool_calls: wanted });
+    convo.push({ role: "assistant", content: msg?.content ?? "", tool_calls: wanted,
+      ...(msg?.provider_state ? {provider_state:msg.provider_state} : {}) });
     for (const c of wanted) {
       const name = c.function?.name ?? "";
       const raw = c.function?.arguments;
@@ -299,7 +309,8 @@ export async function runLocalDirectorTurn(args: {
       const failed = !!(result && typeof result === "object" && "error" in (result as object));
       onEvent?.({ t: "tool", name, status: failed ? "err" : "ok", result });
       calls.push({ name, input, result });
-      convo.push({ role: "tool", content: JSON.stringify(result).slice(0, 4000) });
+      convo.push({ role: "tool", content: args.maxToolResultBytes
+        ? boundedToolResult(name,result,args.maxToolResultBytes) : JSON.stringify(result).slice(0, 4000) });
     }
   }
 
@@ -319,6 +330,7 @@ export async function runLocalDirectorTurn(args: {
          + (did.length ? did.join(", ") : "nothing")
          + ". Ask me to continue and I'll pick up from there.";
   }
+  if (args.finalize) text = await args.finalize(text, chatTurn);
   onEvent?.({ t: "text", text });
   return { text, calls };
 }

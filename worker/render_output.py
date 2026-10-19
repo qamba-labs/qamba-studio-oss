@@ -11,6 +11,12 @@ Pure: no imports, no I/O, so it is testable off the pod.
 Every codec here was checked against the pod's own ffmpeg (4.4.2) rather than
 assumed available. AV1 is deliberately absent — that build has neither
 libsvtav1 nor av1_nvenc.
+
+HARDWARE IS A FAMILY, and which one a machine has is a probe, not a setting
+(`encoders.hardware_family`, ED-12): NVENC on the pod (`hw_encoder`), Apple
+VideoToolbox on a Mac desktop (`hw_apple`, checked against Homebrew ffmpeg 8 —
+all three encode). A format neither family serves stays software, and the
+render retries any hardware encode that fails in software.
 """
 
 #: id -> (ext, content_type, encoder, hw_encoder|None, quality kind,
@@ -18,25 +24,25 @@ libsvtav1 nor av1_nvenc.
 VIDEO_FORMATS = {
     "h264": {
         "ext": "mp4", "content_type": "video/mp4",
-        "encoder": "libx264", "hw_encoder": "h264_nvenc",
+        "encoder": "libx264", "hw_encoder": "h264_nvenc", "hw_apple": "h264_videotoolbox",
         "quality": "crf", "q_min": 14, "q_max": 32, "q_default": 18,
         "audio": ["aac", "none"],
     },
     "h265": {
         "ext": "mp4", "content_type": "video/mp4",
-        "encoder": "libx265", "hw_encoder": "hevc_nvenc",
+        "encoder": "libx265", "hw_encoder": "hevc_nvenc", "hw_apple": "hevc_videotoolbox",
         "quality": "crf", "q_min": 18, "q_max": 36, "q_default": 22,
         "audio": ["aac", "none"],
     },
     "prores": {
         "ext": "mov", "content_type": "video/quicktime",
-        "encoder": "prores_ks", "hw_encoder": None,
+        "encoder": "prores_ks", "hw_encoder": None, "hw_apple": "prores_videotoolbox",
         "quality": "profile", "q_min": 0, "q_max": 5, "q_default": 3,
         "audio": ["pcm_s24le", "aac", "none"],
     },
     "vp9": {
         "ext": "webm", "content_type": "video/webm",
-        "encoder": "libvpx-vp9", "hw_encoder": None,
+        "encoder": "libvpx-vp9", "hw_encoder": None, "hw_apple": None,
         "quality": "crf", "q_min": 24, "q_max": 45, "q_default": 31,
         "audio": ["opus", "none"],
     },
@@ -117,15 +123,29 @@ def normalize(v):
 
     return {
         "format": fmt, "quality": q,
-        "hardware": bool(v.get("hardware")) and f["hw_encoder"] is not None,
+        "hardware": bool(v.get("hardware")) and has_hardware(fmt),
         "audio": audio, "audio_bitrate": br, "sample_rate": sr,
         "resolution": res, "fps": fps,
     }
 
 
-def encoder(spec):
+def has_hardware(fmt):
+    """Some hardware family can encode `fmt` — the switch is offered."""
+    f = VIDEO_FORMATS[fmt]
+    return f["hw_encoder"] is not None or f["hw_apple"] is not None
+
+
+#: family (encoders.FAMILIES) -> the format table's field naming its encoder.
+FAMILY_FIELD = {"nvenc": "hw_encoder", "videotoolbox": "hw_apple"}
+
+
+def encoder(spec, family="nvenc"):
+    """The encoder the spec gets on a machine with hardware `family` (None:
+    none usable). Hardware asked for and not available for this format there
+    is the SOFTWARE encoder — never an encoder the machine does not have."""
     f = VIDEO_FORMATS[spec["format"]]
-    return f["hw_encoder"] if spec["hardware"] and f["hw_encoder"] else f["encoder"]
+    hw = f.get(FAMILY_FIELD.get(family or "", ""), None) if spec["hardware"] else None
+    return hw or f["encoder"]
 
 
 def ext(spec):
@@ -148,6 +168,36 @@ def out_size(spec, width, height):
     return even(width * f), even(height * f)
 
 
+def render_canvas(spec, width, height, restore):
+    """-> (w, h): the frame the CLIPS are rendered at, given the timeline's.
+
+    The timeline's own frame, except when a restore or refine pass runs
+    (post_chain.RESTORE_OPS) and the delivery is LARGER than the timeline —
+    then it is the delivery frame itself. Otherwise the restore enlarges only
+    as far as the timeline's height (its fit-scale follows the frame it is
+    fitted to), the body render fits it there, and this module's own
+    `scale=…:flags=lanczos` then blows the flattened master up to the
+    delivery size: the restore's detail is spent on a frame that is resampled
+    away, and the delivered detail is lanczos's. MEASURED as waste in
+    CLAUDE.md's post-chain notes (the 720-timeline, 1080p-delivery case: "two
+    resamples that cancel geometrically and destroy the detail the restore
+    just paid for"), and a restore at the delivered size measured far more
+    detail than one squeezed through a smaller frame and resampled up (+95.2%
+    edge energy against +2.2%, the 4K measurement in the same notes).
+
+    The cost is the other half and is real: the restore's work is linear in
+    output pixels, so a 1080p delivery of a 720 timeline restores ~2.25x the
+    pixels it did. Only the delivery ABOVE the timeline changes anything — a
+    smaller or equal one keeps the timeline's frame, and so does a render with
+    no restore, where both routes resample the picture once.
+    """
+    if not restore or not spec.get("resolution"):
+        return width, height
+    if int(spec["resolution"]) <= min(int(width), int(height)):
+        return width, height
+    return out_size(spec, width, height)
+
+
 def can_copy_video(spec, width, height):
     """True when the requested output IS what the intermediates already are, so
     the final mux can `-c:v copy` and skip a whole re-encode of the cut.
@@ -167,23 +217,42 @@ def can_copy_video(spec, width, height):
             and spec["fps"] is None)
 
 
-def video_args(spec, width=None, height=None):
-    """ffmpeg output args for the picture.
+def vt_quality(crf):
+    """A CRF on VideoToolbox's 1..100 `-q:v` scale (higher is better): 18, the
+    intermediate's CRF, lands at 64 — Apple's own "high" — and the ends of the
+    CRF range at 76 and 22. A mapping, not a measurement of equal quality."""
+    return max(1, min(100, int(round(118 - 3 * crf))))
+
+
+def video_args(spec, width=None, height=None, family="nvenc", nvenc_bv0=False):
+    """ffmpeg output args for the picture, on a machine with hardware `family`.
 
     NVENC does NOT take -crf: it is a different rate-control entirely, and
     passing crf to it is silently ignored rather than refused — the render
     comes back at the encoder's own default bitrate and nothing says the
     quality setting did nothing. `-cq` with `-rc vbr` is the equivalent knob.
+    `nvenc_bv0` adds `-b:v 0`, which lets VBR follow `-cq` without a default
+    bitrate target — OFF until it has been A/B'd on the pod (bitrate and
+    quality on a fixed clip); nothing turns it on by default.
     """
     f = VIDEO_FORMATS[spec["format"]]
-    enc = encoder(spec)
+    enc = encoder(spec, family)
     args = ["-c:v", enc]
 
-    if spec["hardware"]:
+    if enc == f["hw_encoder"]:
         # -preset p5 is NVENC's balanced tier (p1 fastest .. p7 slowest); the
         # x264 preset names it also accepts are deprecated aliases.
         args += ["-rc", "vbr", "-cq", str(spec["quality"]), "-preset", "p5",
-                 "-pix_fmt", "yuv420p"]
+                 "-pix_fmt", "yuv420p"] + (["-b:v", "0"] if nvenc_bv0 else [])
+    elif enc == f["hw_apple"] and f["quality"] == "profile":
+        # ProRes on VideoToolbox takes the same profile numbers and picks its
+        # own 10-bit pixel format for them. No `-realtime`: a master is not a
+        # live stream, and realtime lets the encoder trade quality for pace.
+        args += ["-profile:v", str(spec["quality"])]
+    elif enc == f["hw_apple"]:
+        args += ["-q:v", str(vt_quality(spec["quality"])), "-pix_fmt", "yuv420p"]
+        if spec["format"] == "h265":
+            args += ["-tag:v", "hvc1"]   # what QuickTime needs to open HEVC in mp4
     elif f["quality"] == "profile":
         # prores_ks wants the profile as an INT and its own pixel format:
         # 422 variants are yuv422p10le, 4444 is yuva444p10le. Handing it
@@ -201,7 +270,7 @@ def video_args(spec, width=None, height=None):
         args += ["-crf", str(spec["quality"]), "-preset", "veryfast",
                  "-pix_fmt", "yuv420p"]
 
-    if spec["format"] in ("h264", "h265", "vp9") and not spec["hardware"]:
+    if spec["format"] in ("h264", "h265", "vp9") and enc != f["hw_encoder"]:
         # The intermediates are tagged bt709/tv (handlers/render.COLOR_TAGS)
         # and the copy path carries the tags for free; a re-encoding delivery
         # has to restate them or the deliverable arrives untagged and every
@@ -235,11 +304,11 @@ def audio_args(spec):
             "-ar", str(spec["sample_rate"]), "-ac", "2"]
 
 
-def describe(spec):
+def describe(spec, family="nvenc"):
     f = VIDEO_FORMATS[spec["format"]]
     q = (f"profile {spec['quality']}" if f["quality"] == "profile"
          else f"crf {spec['quality']}")
-    bits = [spec["format"], q, encoder(spec), spec["audio"]]
+    bits = [spec["format"], q, encoder(spec, family), spec["audio"]]
     if spec["resolution"]:
         bits.append(f"{spec['resolution']}p")
     if spec["fps"]:

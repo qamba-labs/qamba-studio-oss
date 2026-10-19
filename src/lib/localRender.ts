@@ -17,14 +17,20 @@
 // sampler's own `N/M`, so that is what is read. It works only for an engine
 // this app started; anything else degrades to elapsed time, which is honest
 // rather than a bar that does not move.
-import { httpFetch, invoke, isDesktop } from "./desktop.ts";
 import {
-  DEFAULT_COMFY, getOutputHistory, interrupt, submitPrompt, type HistoryOutput,
+  detectHardware, httpFetch, invoke, invokeStrict, isDesktop, machineHost,
+  type HardwareProfile,
+} from "./desktop.ts";
+import { recordLocalTiming } from "./localTimings.ts";
+import { markGeneratedImage } from "../../director/aiMarking.js";
+import { classifyFailure, failureMessage } from "./oomClassify.ts";
+import {
+  DEFAULT_COMFY, comfyLog, getOutputHistory, interrupt, pingComfy, submitPrompt, type HistoryOutput,
 } from "./comfyLocal.ts";
 import { resolveLocal, addonById } from "./localModels.ts";
-import { POST_PROCESS } from "./engineCatalog.ts";
-import { postRecipe, samplingFor, snapFrames } from "./localGraphs.ts";
-import { resolveLoraPicks } from "./localLoras.ts";
+import { POST_PROCESS, hostBlocker } from "./engineCatalog.ts";
+import { postRecipe, samplingFor, snapFrames, type LoraPick } from "./localGraphs.ts";
+import { allLocalLoras, resolveLoraPicks } from "./localLoras.ts";
 import { applySlots, type ApiGraph } from "./workflowAdapter.ts";
 import { loadWorkflow, recordTest } from "./db/customWorkflows.ts";
 import { progressFromLog } from "./comfyProgress.ts";
@@ -36,10 +42,19 @@ import type { CustomWorkflow } from "./db/customWorkflows.ts";
 
 /** How often the run loop asks the engine where it is. */
 const TICK_MS = 1500;
+/** The model this app last rendered on the local engine, for the history's
+ *  cold/warm flag: a switch reloads weights, a repeat usually does not. */
+let lastLocalModel: string | null = null;
 /** A render this long has hung; ComfyUI is interrupted and the job fails. */
 const MAX_MS = 90 * 60 * 1000;
 
 export class LocalRenderError extends Error {}
+
+/** This machine's profile, probed once per page — the refusal below and the
+ *  timing record both read it, and `detect_hardware` shells out to the GPU
+ *  tooling. The machine does not change mid-session. */
+let hwOnce: Promise<HardwareProfile | null> | null = null;
+const hardwareHere = () => (hwOnce ??= detectHardware().catch(() => null));
 
 /* ── talking to the engine ──────────────────────────────────────────────── */
 
@@ -117,6 +132,9 @@ export interface LocalJobPayload {
   instrumental?: boolean;
   /** post only: which pass, over which clip, by how much. */
   post?: { tool: string; asset_id: string; factor?: number };
+  /** A multi-output request's group tag (batchGen.BatchTag). Carried onto
+   *  the output asset so the outputs stay grouped after the job rows age out. */
+  batch?: { id: string; index: number; count: number };
   label?: string;
   project_id?: string | null;
   engine_base?: string;
@@ -170,6 +188,51 @@ export interface LocalResult {
  * spliced below the sampler, a frame count off the family's grid) and the part
  * a unit test can actually check.
  */
+/**
+ * Swap an H3 hub adapter for its AdaLN-converted sibling when it was trained
+ * on the OTHER layout than this rung's checkpoint.
+ *
+ * The desktop's recommended rung is the pruned (table) release and every
+ * other H3 rung here is the full layout, so a hub adapter trained on one is
+ * `partial` on the other: ComfyUI skips all of its AdaLN modules. The probe
+ * (`loraProbe`, stored on the registry entry at download) says which layout it
+ * has; the conversion itself is `worker/lora_adaln.py`, run by the engine's
+ * Python through `lora_adaln_fit`, which writes the sibling once and names it
+ * thereafter. A conversion that fails FAILS THE RENDER with the reason: the
+ * picker promised this adapter would be converted, and rendering it partial
+ * instead is the silent downgrade the probe exists to prevent.
+ */
+async function fitAdalnLayout(
+  pick: NonNullable<ReturnType<typeof resolveLocal>>, picks: LoraPick[], wantsRefs: boolean,
+): Promise<LoraPick[]> {
+  const layout = pick.variant.adaln;
+  if (!layout || !picks.length) return picks;
+  // The checkpoint `buildH3` loads: the reference one when refs are staged.
+  const ckpt = (wantsRefs && pick.variant.refCheckpoint?.filename)
+    || pick.variant.files.find((f) => f.dir === "diffusion_models")?.filename;
+  if (!ckpt) return picks;
+  const reg = allLocalLoras();
+  const out: LoraPick[] = [];
+  for (const lp of picks) {
+    const files: string[] = [];
+    for (const f of lp.files) {
+      const l = reg[f];
+      const trained = l?.probe?.adaln?.layout;
+      if (!trained || trained === layout) { files.push(f); continue; }
+      try {
+        const r = await invokeStrict<{ file: string; log: string }>("lora_adaln_fit",
+          { filename: f, checkpoint: ckpt, mode: wantsRefs ? "r2v" : "t2v" });
+        files.push(r.file);
+      } catch (e) {
+        throw new LocalRenderError(`"${l?.name ?? f}" was trained on the other H3 AdaLN layout `
+          + `and could not be converted for this rung: ${String((e as Error)?.message ?? e)}`);
+      }
+    }
+    out.push({ ...lp, files });
+  }
+  return out;
+}
+
 export async function graphForJob(
   job: Job, startImage?: string, io: JobIO = OPEN_PROJECT_IO, engineFiles?: string[],
   refImages: string[] = [], sourceVideo?: string,
@@ -267,12 +330,12 @@ export async function graphForJob(
   // second branch did not exist and the `.filter()` below dropped every hub
   // LoRA silently — the render succeeded, unstyled, with nothing to say the
   // pick had been ignored.
-  const picks = resolveLoraPicks(pick.family, p.loras ?? [], {
+  const picks = await fitAdalnLayout(pick, resolveLoraPicks(pick.family, p.loras ?? [], {
     addon: (key) => addonById(pick.family, key),
     // `undefined` means nobody asked the engine what is on disk (the unit
     // tests, which have no engine) — then the registry is trusted.
     onDisk: engineFiles ? new Set(engineFiles) : null,
-  });
+  }), !!refImages?.length);
 
   const sampling = samplingFor(pick.recipe, pick.variant.id, picks,
                                p.steps ? { steps: p.steps } : {});
@@ -297,6 +360,9 @@ export async function graphForJob(
     width: p.width ?? 832, height: p.height ?? 480,
     seed: p.seed ?? 0,
     sampling, frames, startImage, endImage, refImages,
+    // Only a builder that distinguishes an edit from a compose reads this —
+    // the pod keeps the same split on `payload.mode`.
+    edit: p.mode === "edit",
     // Seconds rather than frames: the audio models take a duration directly,
     // and Music 3 treats it as a CEILING its own planner may finish under.
     seconds: (p.duration_ms ?? 10_000) / 1000,
@@ -324,6 +390,20 @@ export async function runLocalJob(
   const p = (job.payload ?? {}) as LocalJobPayload;
   const base = p.engine_base || DEFAULT_COMFY;
   const t0 = Date.now();
+
+  // 0. A RUNG THIS GPU CANNOT RUN never reaches the engine. The pickers list
+  //    an fp8 or int8 rung on Apple silicon as disabled (`localModelRows`),
+  //    but a job can predate that, or name the rung from a project default —
+  //    and ComfyUI's own answer is `Undefined type Float8_e4m3fn` or a missing
+  //    `aten::_int_mm` at the first sampling step, after every reference has
+  //    been staged. Refused here, BEFORE staging, in the pickers' own words.
+  const here = resolveLocal(job.model_id ?? "");
+  if (here) {
+    const why = hostBlocker(here.variant, machineHost(await hardwareHere()));
+    if (why) {
+      throw new LocalRenderError(`${here.family.name} · ${here.variant.label}: ${why}`);
+    }
+  }
 
   // 1. any picture the graph will NAME has to be on the engine's disk first.
   //
@@ -437,6 +517,7 @@ export async function attachLocalJob(
   let outputs: HistoryOutput[] = [];
   let tick = 0;
   let pct = -1;
+  let firstTickAt: number | null = null;
   let note = "waiting for the engine";
   for (;;) {
     if (Date.now() - t0 > MAX_MS) {
@@ -457,12 +538,34 @@ export async function attachLocalJob(
       await interrupt(base).catch(() => {});
       throw new LocalRenderError("canceled");
     }
-    const h = await getOutputHistory(prompt_id, base);
-    if (h.error) throw new LocalRenderError(h.error);
+    let h: Awaited<ReturnType<typeof getOutputHistory>>;
+    try {
+      h = await getOutputHistory(prompt_id, base);
+    } catch (e) {
+      // THE ENGINE MAY HAVE DIED UNDER THE RENDER. The OS's out-of-memory
+      // killer ends a process without a word, so a transport failure is asked
+      // one more question — is anything still listening — before it is filed
+      // as anything but a hiccup (oomClassify.ts: "killed" says "most likely").
+      if ((await pingComfy(base).catch(() => null))?.reachable === false) {
+        const log = (await invoke<string>("engine_log", { lines: 40 }).catch(() => "")) ?? "";
+        const cls = classifyFailure({ log, engineGone: true });
+        if (cls) throw new LocalRenderError(failureMessage("", cls));
+      }
+      throw e;
+    }
+    if (h.error) {
+      // Classified from ComfyUI's own exception first and its log second, so
+      // a memory failure arrives with a name and the remedies can be computed.
+      const log = await comfyLog(base, 40).catch(() => "");
+      throw new LocalRenderError(failureMessage(h.error, classifyFailure({ message: h.error, log })));
+    }
     if (h.done) { outputs = h.outputs; break; }
 
     const tail = (await invoke<string>("engine_log", { lines: 4 })) ?? "";
     const step = progressFromLog(tail);
+    // The first tick of an unfinished bar ends the load: a finished bar can
+    // still be the PREVIOUS render's last line (worker/timing_facts.py).
+    if (step && firstTickAt == null && step.done < step.total) firstTickAt = Date.now();
     pct = step ? Math.min(0.98, step.done / step.total) : -1;
     note = step
       ? `sampling ${step.done}/${step.total}`
@@ -496,7 +599,9 @@ export async function attachLocalJob(
     const isVideo = ct.startsWith("video/");
     const isAudio = ct.startsWith("audio/");
     const key = `local/${job.id}${outputs.length > 1 ? `_${i}` : ""}.${ext}`;
-    await io.upload(new File([blob], key.split("/").pop()!, { type: ct }), key);
+    // EU AI Act Art. 50(2) marking; PNG only here (a browser cannot remux video).
+    const marked = ct === "image/png" ? markGeneratedImage(new Uint8Array(await blob.arrayBuffer()), ct) : blob;
+    await io.upload(new File([marked], key.split("/").pop()!, { type: ct }), key);
     assets.push(await io.register({
       b2_key: key,
       kind: isVideo ? "video" : isAudio ? "audio" : "image",
@@ -526,6 +631,7 @@ export async function attachLocalJob(
           : { model: job.model_id, family: pick!.family.id, variant: pick!.variant.id,
               steps: sampling!.steps, cfg: sampling!.cfg }),
         ...(frames ? { frames, fps } : {}),
+        ...(p.batch ? { batch: p.batch } : {}),
         prompt_id,
       },
     }));
@@ -538,6 +644,20 @@ export async function attachLocalJob(
 
     // A workflow is only ever proven by a render — never by a clean import.
     await tell(true);
+    // THIS MACHINE'S history, for its own ETA (localTimings.ts). A custom
+    // graph is not recorded: its steps and checkpoint are the author's, so a
+    // pace filed under the picker's model id would be a pace of nothing.
+    if (!custom && pick) {
+      const hw = await hardwareHere();
+      recordLocalTiming(hw, {
+        kind: job.kind, model_id: job.model_id ?? null, mode: p.mode ?? null,
+        width: p.width ?? null, height: p.height ?? null, frames: frames ?? 1,
+        steps: sampling?.steps ?? null, wall_seconds: (Date.now() - t0) / 1000,
+        load_seconds: firstTickAt != null ? (firstTickAt - t0) / 1000 : null,
+        cold_load: lastLocalModel !== job.model_id, facts_source: "local",
+      });
+      lastLocalModel = job.model_id ?? null;
+    }
     return { assets, promptId: prompt_id, seconds: Math.round((Date.now() - t0) / 1000) };
   }
 }

@@ -29,8 +29,26 @@ see handlers/render.source_window, and handlers/post.POST_CHUNK_PIXELS for the
 bound that catches the clips which are genuinely that long.
 """
 
-POST_ORDER = ["upscale", "ltx_refine", "interpolate", "facefix", "h3_facefix",
-              "color_match", "grain"]
+#: THE FACES GO FIRST, right after LMS and before the restore, the refine and
+#: the frame-rate pass. They sat after all three until 2026-09-25, and each of
+#: those put the face pass in a worse position than the take itself:
+#:   * after SeedVR2, H3 re-samples the face crop from a high starting sigma
+#:     (0.889 on the default schedule), which re-decides exactly the fine
+#:     detail the restore had just added — a soft face on a sharpened frame;
+#:   * after interpolation, H3 (a 24 fps model) is handed a 48 fps crop run
+#:     whose audio covers only half its latent's clock, so the lip-sync
+#:     reference is wrong by construction;
+#:   * after an enlarge, the tracker crops and samples a bigger frame for no
+#:     gain, since the stitch resamples back into it anyway.
+#: This is LMS's own argument (below), applied to the face passes: a pass that
+#: re-decides pixels belongs at the size and rate the model was trained at.
+#: The reference studio in research/maestro2/finishing.md §3.1 orders its face
+#: refiner before interpolation and restoration for the same reasons.
+#: UNMEASURED here as an A/B — the order is a correctness argument, and the
+#: op list's order is part of the clip cache key, so every clip whose chain
+#: holds a face pass beside a restore, refine or interpolate re-renders once.
+POST_ORDER = ["lms", "facefix", "h3_facefix", "upscale", "ltx_refine",
+              "interpolate", "color_match", "grain"]
 
 #: Passes that may not run together, with the reason a caller can print.
 #: The two face passes are alternatives, not a stack: one inpaints every
@@ -41,10 +59,19 @@ POST_ORDER = ["upscale", "ltx_refine", "interpolate", "facefix", "h3_facefix",
 EXCLUSIVE = [
     (("facefix", "h3_facefix"),
      "the two face passes rewrite the same faces — pick one"),
+    # Both re-render the whole picture generatively at full denoise, from two
+    # different models; stacked, the refine re-decides every detail LMS added.
+    # Untested as a stack — refused like the two face passes until measured.
+    (("lms", "ltx_refine"),
+     "LMS and the LTX refine both re-render the whole picture — pick one"),
 ]
 
 #: op id -> which side of the clip's normalize step it runs on
 POST_STAGE = {
+    # LMS FIRST: it is a detail pass at the take's own size (ref2va re-render
+    # under keyframe guides) — run after the restore it would be asked to
+    # re-decide pixels SeedVR2 just enlarged, at a size it was not trained at.
+    "lms": "source",
     "upscale": "source",
     "ltx_refine": "source",
     "interpolate": "source",
@@ -62,8 +89,16 @@ POST_STAGE = {
 #: no model: it runs on KJNodes' ColorMatch, so it occupies the ComfyUI queue,
 #: which is the serial resource this set exists to protect. Membership is
 #: "drives ComfyUI", not "uses the GPU". Only `grain` is genuinely ffmpeg-only.
-GPU_OPS = {"upscale", "ltx_refine", "interpolate", "facefix", "h3_facefix",
-           "color_match"}
+GPU_OPS = {"lms", "upscale", "ltx_refine", "interpolate", "facefix",
+           "h3_facefix", "color_match"}
+
+#: The passes that restore or refine the picture BEFORE it is fitted to the
+#: frame — the ones whose detail survives only if the frame they are fitted to
+#: is the one the cut delivers. When any clip runs one and the delivery is
+#: larger than the timeline, the render uses the delivery size as its canvas
+#: (handlers/render.handle_tl_render), so the flattened master is never
+#: resampled upward. Twin of RESTORE_OPS in src/lib/postChain.ts.
+RESTORE_OPS = {"upscale", "ltx_refine"}
 
 _IDS = set(POST_ORDER)
 

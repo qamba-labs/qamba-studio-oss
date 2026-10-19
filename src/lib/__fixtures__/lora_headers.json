@@ -1,0 +1,75 @@
+{
+  "_note": "Header shapes of H3 adapters, and the AdaLN input width each was trained against. Read by BOTH src/lib/loraProbe.test.ts and worker/tests/test_lora_adaln.py, because the probe (TypeScript, at download) and the converter (Python, at render) must agree on what an adapter is — a disagreement is a picker saying 'fits' over a render that drops 50 tensors. Shapes are the real ones: [96768, r] up-projections, 2688 full width, 8-wide table.",
+  "cases": [
+    {
+      "name": "diffusers naming, table layout",
+      "tensors": {
+        "diffusion_model.blocks.0.adaln_proj.linear.lora_A.weight": [128, 8],
+        "diffusion_model.blocks.0.adaln_proj.linear.lora_B.weight": [96768, 128],
+        "diffusion_model.blocks.49.adaln_proj.linear.lora_A.weight": [128, 8],
+        "diffusion_model.blocks.49.adaln_proj.linear.lora_B.weight": [96768, 128],
+        "diffusion_model.blocks.0.attn.qkv_proj.lora_A.weight": [128, 5376],
+        "diffusion_model.blocks.0.attn.qkv_proj.lora_B.weight": [21504, 128]
+      },
+      "adaln_width": 8,
+      "adaln_modules": 2
+    },
+    {
+      "name": "kohya naming with alpha, full layout",
+      "tensors": {
+        "lora_unet_blocks_3_adaln_proj_linear.lora_down.weight": [16, 2688],
+        "lora_unet_blocks_3_adaln_proj_linear.lora_up.weight": [96768, 16],
+        "lora_unet_blocks_3_adaln_proj_linear.alpha": [],
+        "lora_unet_blocks_3_attn_out_proj.lora_down.weight": [16, 5376],
+        "lora_unet_blocks_3_attn_out_proj.lora_up.weight": [5376, 16]
+      },
+      "adaln_width": 2688,
+      "adaln_modules": 1
+    },
+    {
+      "name": "no AdaLN at all (combat, the HM set) — applies whole on either layout",
+      "tensors": {
+        "diffusion_model.blocks.7.mlp.fc1.lora_A.weight": [16, 5376],
+        "diffusion_model.blocks.7.mlp.fc1.lora_B.weight": [28672, 16]
+      },
+      "adaln_width": null,
+      "adaln_modules": 0
+    },
+    {
+      "name": "the final layer's AdaLN reads the same embedding",
+      "tensors": {
+        "diffusion_model.final_layer.adaln_proj.linear.lora_A.weight": [4, 8],
+        "diffusion_model.final_layer.adaln_proj.linear.lora_B.weight": [10752, 4]
+      },
+      "adaln_width": 8,
+      "adaln_modules": 1
+    },
+    {
+      "name": "peft default spelling",
+      "tensors": {
+        "transformer.blocks.2.adaln_proj.linear.lora_A.default.weight": [32, 2688],
+        "transformer.blocks.2.adaln_proj.linear.lora_B.default.weight": [96768, 32]
+      },
+      "adaln_width": 2688,
+      "adaln_modules": 1
+    },
+    {
+      "name": "bare lora_A / lora_B (the mochi spelling)",
+      "tensors": {
+        "blocks.1.adaln_proj.linear.lora_A": [8, 8],
+        "blocks.1.adaln_proj.linear.lora_B": [96768, 8]
+      },
+      "adaln_width": 8,
+      "adaln_modules": 1
+    },
+    {
+      "name": "a width that is neither layout",
+      "tensors": {
+        "diffusion_model.blocks.0.adaln_proj.linear.lora_A.weight": [16, 64],
+        "diffusion_model.blocks.0.adaln_proj.linear.lora_B.weight": [96768, 16]
+      },
+      "adaln_width": 64,
+      "adaln_modules": 1
+    }
+  ]
+}

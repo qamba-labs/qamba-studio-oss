@@ -2,9 +2,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  asOllamaTools, localDirectorBlocker, parseLooseToolCall, turnBlocks,
+  asOllamaTools, localDirectorBlocker, parseLooseToolCall, turnBlocks, boundedToolResult,
 } from "./localDirectorRules.ts";
 import { TOOLS, TOOL_NAMES } from "../../director/tools.js";
+
+test('bounded cloud project results retain real episode counts and readable JSON',()=>{
+  const episodes=Array.from({length:50},(_,i)=>({id:'ep-'+i,title:'Episode '+i}));
+  const result={project:{id:'project-1',title:'A real title',medium:'film'},episodes,bible:Array(100).fill({summary:'long detail'.repeat(500)}),pod:{state:'stopped'}};
+  const wire=boundedToolResult('get_project_state',result,1600),summary=JSON.parse(wire);
+  assert.ok(new TextEncoder().encode(wire).length<=1600);
+  assert.equal(summary.project.title,'A real title');
+  assert.equal(summary.episode_count,50);
+  assert.equal(summary.bible_count,100);
+  assert.equal(summary.episodes[0].id,'ep-0');
+  assert.equal(summary.truncated,true);
+  const other=boundedToolResult('search_lore',{text:'🌍'.repeat(2000)},800);
+  assert.ok(new TextEncoder().encode(other).length<=800);
+  assert.equal(JSON.parse(other).truncated,true);
+  assert.equal(boundedToolResult('get_job',{id:'job-1',status:'done'},1600),JSON.stringify({id:'job-1',status:'done'}));
+});
 
 test("the schema lands on `parameters`, which is where Ollama looks", () => {
   // Anthropic says `input_schema`, Ollama says `function.parameters`. Passed

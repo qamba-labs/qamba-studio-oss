@@ -37,7 +37,7 @@ const firstName = (n: string) => n.split(" — ")[0];
  *  `<Subject N>` it defines and what that subject is. Ordered identically to
  *  `refs`/`anchors`, so `<Picture N>` is just the 1-based index. */
 export interface RefSubject {
-  kind: "character" | "location";
+  kind: "character" | "location" | "prop";
   name: string;
   identity: string | null;
 }
@@ -585,8 +585,29 @@ export function panelSpec(scene: Scene, beat: Beat, ctx: PanelCtx, sceneBeats: B
   // …and on a wide the LOCATION leads with at most `wideFaceCap` faces behind
   // it. One is a slot-budget rule from the four-image families; on a ten-slot
   // model it drops a character the action prose still names.
-  const [ordered] = orderAnchors(beat.camera ?? "", facePairs, envPair,
-                                 wideFaceCap(ctx.imageModel));
+  const [placed] = orderAnchors(beat.camera ?? "", facePairs, envPair,
+                                wideFaceCap(ctx.imageModel));
+  // The PROP sheets the shot's own text names — twin of the prop branch in
+  // llm.scene_panel_specs, which no caller fed until 2026-09-25, so no panel
+  // on either side ever staged a prop: Undertow EP01 v2's orange skiff was a
+  // fan hovercraft in some panels and a sleek speedboat in others, and each
+  // block copied its own panel over the prop sheet it was also handed
+  // (OWNER_DECISIONS_v2 item 8). Same matcher as the cast with the possessive
+  // rule off (a prop named as somebody's IS the object in frame), matched on
+  // lowercased names exactly as the planner does. Props ride AFTER the faces
+  // and the plate and only into free slots (`panelRefCap`): a face or the
+  // place losing its slot to an object is the wrong trade.
+  const props = ctx.bible.filter((e) => e.kind === "prop");
+  const propByName = new Map(props.map((p) => [p.name.toLowerCase(), p] as const));
+  const propPairs: Pair[] = featuredCast(
+    `${beat.camera ?? ""} ${beat.action ?? ""}`, [...propByName.keys()], false)
+    .map((n) => propByName.get(n.toLowerCase()))
+    .filter((p): p is BibleEntry => Boolean(p))
+    .slice(0, PANEL_PROP_CAP)
+    .map((p) => [{ entry_id: p.id, roles: ["ref"], first: true },
+                 `${p.name} (prop reference)`,
+                 { kind: "prop" as const, name: p.name, identity: p.identity_line }]);
+  const ordered = capAnchors([...placed, ...propPairs], panelRefCap(ctx.imageModel));
   // Completeness is judged on what the SHOT CLAIMS to show, against what
   // ordering kept: a wide drops faces to one deliberately, and claiming "no
   // other people" while the action names three tells the model two
@@ -641,7 +662,44 @@ export function panelSpec(scene: Scene, beat: Beat, ctx: PanelCtx, sceneBeats: B
  *  purpose: the browser holds the catalog id ("h3-image-turbo-local"), the
  *  planner the model_map key ("h3-image-turbo"), and both must agree. */
 export function panelCastCap(modelKey: string | null | undefined): number {
-  return /h3|sensenova/i.test(modelKey ?? "") ? 4 : 2;
+  return tenRefFamily(modelKey) ? 4 : 2;
+}
+
+/** A panel is a shot, not a product catalogue — twin of llm.PANEL_PROP_CAP. */
+export const PANEL_PROP_CAP = 2;
+
+/** How many reference PICTURES a panel's render family takes — twin of
+ *  image_prompt.panel_ref_cap. Faces and the plate are capped elsewhere; this
+ *  is the ceiling the prop sheets fill up to. */
+export function panelRefCap(modelKey: string | null | undefined): number {
+  const k = (modelKey ?? "").toLowerCase();
+  if (tenRefFamily(k)) return 9;
+  if (k.includes("gpt-image") || k.includes("nano-banana")) return 6;
+  if (k.includes("qwen")) return 3;
+  return 4;
+}
+
+/** Cut staged pairs to `cap` pictures — twin of the `max_anchors` step in
+ *  llm.scene_panel_specs. The LOCATION plate is never what gets cut; the rest
+ *  keep their order, so the props (which come after the faces) go first, and
+ *  what survives stays in its staged order because `<Picture N>` is
+ *  positional. */
+export function capAnchors<T extends [unknown, unknown, { kind?: string } | undefined]>(
+  pairs: T[], cap: number,
+): T[] {
+  if (!cap || pairs.length <= cap) return pairs;
+  const keep = pairs.filter((p) => p[2]?.kind === "location");
+  const rest = pairs.filter((p) => p[2]?.kind !== "location");
+  const room = Math.max(0, cap - keep.length);
+  const kept = new Set<T>([...keep, ...rest.slice(0, room)]);
+  return pairs.filter((p) => kept.has(p));
+}
+
+/** H3 (nine references), SenseNova and Qwen Image 2.1 (ten each) — twin of
+ *  image_prompt._ten_ref_family. "qwen-image-2" and not "qwen": Qwen-Image-Edit
+ *  2511 ("qwen-edit") still stops at three. */
+function tenRefFamily(modelKey: string | null | undefined): boolean {
+  return /h3|sensenova|qwen-image-2/i.test(modelKey ?? "");
 }
 
 /** How many faces ride along when the LOCATION leads a wide — twin of
@@ -650,7 +708,7 @@ export function panelCastCap(modelKey: string | null | undefined): number {
  *  drops a character who is still named in the action prose, and the model
  *  draws them from words. */
 export function wideFaceCap(modelKey: string | null | undefined): number {
-  return /h3|sensenova/i.test(modelKey ?? "") ? 4 : 1;
+  return tenRefFamily(modelKey) ? 4 : 1;
 }
 
 /**

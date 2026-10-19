@@ -323,6 +323,10 @@ def test_cap_matching_covers_both_spellings():
     # SenseNova's edit node takes ten images, so the two-face budget Krea 2's
     # four and Qwen's three bought does not apply to it either.
     assert ip.panel_cast_cap("sensenova-u1") == 4
+    # Qwen Image 2.1 takes ten references; Qwen-Image-Edit 2511 still three.
+    assert ip.panel_cast_cap("qwen-image-2.1") == 4
+    assert ip.panel_cast_cap("qwen-image-2.1-local") == 4
+    assert ip.panel_cast_cap("qwen-edit-local") == 2
 
 
 def test_the_envelope_closes_the_set_only_when_complete():

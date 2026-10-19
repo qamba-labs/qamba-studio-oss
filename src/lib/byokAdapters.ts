@@ -1,3 +1,5 @@
+import { atlasBody, atlasCost, atlasMediaCheck } from './atlasVideo.ts';
+import { VIDEO_CAPABILITY_VERSION } from '../../director/video_capabilities.js';
 // Calling a hosted model with the user's own key.
 //
 // ONE CONTRACT, three vendors, mirroring `worker/providers/__init__.py`: an
@@ -18,7 +20,8 @@
 // takes its database by injection.
 import type { ModelCatalogRow } from "./db/types.ts";
 import type { HostedSpec } from "./byokCatalog.ts";
-import { falVideoBody, falEndpoint, type FalShot } from "./falVideo.ts";
+import { falVideoBody, falEndpoint, falPriceUsd, type FalPricing, type FalShot } from "./falVideo.ts";
+import { falImageRequest } from "./falImage.ts";
 import { wanBody, wanInferMode, WAN_PER_SECOND, WAN_STATUS_DONE, WAN_STATUS_BAD,
          wanResolution } from "./wanVideo.ts";
 import { minimaxBody, minimaxInferMode } from "./minimaxVideo.ts";
@@ -278,7 +281,20 @@ export async function falQueue(req: ByokRequest, http: Transport): Promise<ByokO
   const routed = req.spec.fal
     ? falEndpoint(req.spec.fal, req.mode ?? "t2v")
     : null;
-  const endpoint = routed?.endpoint ?? req.spec.endpoint;
+  // An IMAGE model with separate text-to-image and edit endpoints (Seedream 5):
+  // the references decide which one — see falImage.ts.
+  let image: ReturnType<typeof falImageRequest> | null = null;
+  if (!routed && req.spec.falImage) {
+    try {
+      image = falImageRequest(req.spec.falImage, {
+        prompt: req.prompt, mode: req.mode, width: req.width, height: req.height,
+        refs: req.refUrls ?? req.shot?.images ?? [],
+      });
+    } catch (e) {
+      throw new ByokAdapterError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  const endpoint = routed?.endpoint ?? image?.endpoint ?? req.spec.endpoint;
   if (!endpoint) throw new ByokAdapterError("This fal model has no endpoint id.");
   if (routed?.degraded) {
     req.note?.(0, `this model has no ${req.mode} endpoint — rendering ${routed.mode}`);
@@ -304,8 +320,8 @@ export async function falQueue(req: ByokRequest, http: Transport): Promise<ByokO
         seconds: req.seconds, width: req.width, height: req.height,
         seed: req.seed, audio: true,
       })
-    : { prompt: req.prompt };
-  if (!dialect) {
+    : image ? image.body : { prompt: req.prompt };
+  if (!dialect && !image) {
     if (req.negative) body.negative_prompt = req.negative;
     if (req.seed != null) body.seed = req.seed;
     if (req.seconds) body.duration = req.seconds;
@@ -347,12 +363,14 @@ export async function falQueue(req: ByokRequest, http: Transport): Promise<ByokO
   if (!media?.url) throw new ByokAdapterError("fal finished but returned no media url.");
   const kind = res.video ? "video" : "image";
 
-  // Priced from the row, since fal does not report a cost. A video row prices
-  // per second, so the LENGTH matters; an image row prices per image.
-  const price = req.row.pricing as { unit?: string; usd?: number };
-  const cost = price.usd == null ? 0
-    : price.unit === "second" ? price.usd * (req.seconds ?? 6)
-    : price.usd;
+  // Priced from the row, since fal does not report a cost: by the resolution
+  // and length the BODY sends, plus any per-reference surcharge — see
+  // `falPriceUsd`, the twin of `fal_video.price_usd`.
+  const price = req.row.pricing as FalPricing | undefined;
+  const size = body.image_size as { width?: number; height?: number } | undefined;
+  const area = size?.width && size?.height ? size.width * size.height
+    : req.width && req.height ? req.width * req.height : null;
+  const cost = price?.usd == null ? 0 : falPriceUsd(price, body, req.seconds, area);
 
   return {
     kind, url: media.url,
@@ -600,6 +618,31 @@ export async function geminiVideo(req: ByokRequest, http: Transport): Promise<By
   throw new ByokAdapterError("Omni Flash did not finish within 30 minutes.");
 }
 
+export async function atlasVideo(req: ByokRequest, http: Transport): Promise<ByokOutput> {
+  const shot = req.shot ?? {images:req.refUrls ?? []};
+  const body = atlasBody(req.spec.model ?? '', shot, req);
+  // The documented media limits refuse BEFORE the paid submit (COSTU-20).
+  const unmeasured = atlasMediaCheck(String(body.model), shot, req.mode ?? 't2v');
+  if (unmeasured.length) req.note?.(0.05, `unmeasured ${unmeasured.join(', ')} — Atlas checks those`);
+  const submitted = await http<{data?:{id?:string}}>('atlas','/api/v1/model/generateVideo',{method:'POST',body});
+  const id = submitted.data?.id;
+  if(!id) throw new ByokAdapterError('Atlas returned no task ID; do not automatically resubmit');
+  const sleep = req.sleep ?? (ms => new Promise(resolve => setTimeout(resolve,ms)));
+  for(let i=0;i<450;i++) {
+    if(await req.canceled?.()) throw new ByokAdapterError('Canceled locally; Atlas task may still complete: ' + id);
+    const reply = await http<{data?:{status?:string;outputs?:string[];error_code?:number}}>('atlas','/api/v1/model/prediction/'+encodeURIComponent(id));
+    const d = reply.data ?? {}, state = (d.status ?? '').toLowerCase();
+    if(['completed','succeeded'].includes(state)) {
+      if(!d.outputs?.[0]?.startsWith('https://')) throw new ByokAdapterError('Atlas completed without a valid video URL');
+      return {kind:'video',url:d.outputs[0],contentType:'video/mp4',costUsd:atlasCost(body),meta:{task_id:id,api_model:body.model,seconds:body.duration,cost_estimate:true,capability_version:VIDEO_CAPABILITY_VERSION}};
+    }
+    if(['failed','timeout','canceled','cancelled'].includes(state)) throw new ByokAdapterError(`Atlas task ${id} ${state} (code ${d.error_code ?? 'unknown'})`);
+    req.note?.(0.4,'Atlas task ' + id);
+    await sleep(4000);
+  }
+  throw new ByokAdapterError('Atlas timed out locally; reconcile task ' + id);
+}
+
 /* ── the dispatcher ─────────────────────────────────────────────────────── */
 
 /** `async` so an unknown adapter arrives as a REJECTION like every other
@@ -610,6 +653,7 @@ export async function runAdapter(req: ByokRequest, http: Transport): Promise<Byo
     case "openai-image": return openaiImage(req, http);
     case "gemini-image": return geminiImage(req, http);
     case "fal-queue": return falQueue(req, http);
+    case "atlas-video": return atlasVideo(req, http);
     case "wan-queue": return wanQueue(req, http);
     case "minimax-video": return minimaxVideo(req, http);
     case "gemini-video": return geminiVideo(req, http);

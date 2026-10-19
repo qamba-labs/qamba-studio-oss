@@ -1,0 +1,412 @@
+[
+  {
+    "model": "alibaba/wan-3.0",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/wan-3.0/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "seed": 15
+    }
+  },
+  {
+    "model": "alibaba/wan-3.0",
+    "shot": {
+      "start": "https://example.test/first.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/wan-3.0/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "image": "https://example.test/first.png",
+      "seed": 15
+    }
+  },
+  {
+    "model": "alibaba/wan-3.0",
+    "shot": {
+      "start": "https://example.test/first.png",
+      "end": "https://example.test/last.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "flf",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/wan-3.0/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "image": "https://example.test/first.png",
+      "last_image": "https://example.test/last.png",
+      "seed": 15
+    }
+  },
+  {
+    "model": "alibaba/wan-3.0",
+    "shot": {
+      "images": [
+        "https://example.test/ref.png"
+      ],
+      "videos": [
+        "https://example.test/ref.mp4"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/wan-3.0/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "refers": [
+        {
+          "type": "image",
+          "url": "https://example.test/ref.png"
+        },
+        {
+          "type": "video",
+          "url": "https://example.test/ref.mp4"
+        }
+      ],
+      "seed": 15
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.0-mini",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.0-mini/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.0-mini",
+    "shot": {
+      "start": "https://example.test/first.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.0-mini/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "image": "https://example.test/first.png",
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.0-mini",
+    "shot": {
+      "start": "https://example.test/first.png",
+      "end": "https://example.test/last.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "flf",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.0-mini/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "image": "https://example.test/first.png",
+      "last_image": "https://example.test/last.png",
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.0-mini",
+    "shot": {
+      "images": [
+        "https://example.test/ref.png"
+      ],
+      "videos": [
+        "https://example.test/ref.mp4"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.0-mini/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "reference_images": [
+        "https://example.test/ref.png"
+      ],
+      "reference_videos": [
+        "https://example.test/ref.mp4"
+      ],
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.5",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.5/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.5",
+    "shot": {
+      "start": "https://example.test/first.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.5/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "adaptive",
+      "image": "https://example.test/first.png",
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.5",
+    "shot": {
+      "start": "https://example.test/first.png",
+      "end": "https://example.test/last.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "flf",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.5/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "adaptive",
+      "image": "https://example.test/first.png",
+      "last_image": "https://example.test/last.png",
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.5",
+    "shot": {
+      "images": [
+        "https://example.test/ref.png"
+      ],
+      "videos": [
+        "https://example.test/ref.mp4"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.5/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "480p",
+      "ratio": "16:9",
+      "reference_images": [
+        "https://example.test/ref.png"
+      ],
+      "reference_videos": [
+        "https://example.test/ref.mp4"
+      ],
+      "watermark": false
+    }
+  },
+  {
+    "model": "google/gemini-omni-1.1-flash",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "google/gemini-omni-1.1-flash/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "360p",
+      "aspect_ratio": "16:9",
+      "seed": 15
+    }
+  },
+  {
+    "model": "google/gemini-omni-1.1-flash",
+    "shot": {
+      "start": "https://example.test/first.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "google/gemini-omni-1.1-flash/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "360p",
+      "aspect_ratio": "16:9",
+      "image": "https://example.test/first.png",
+      "seed": 15
+    }
+  },
+  {
+    "model": "google/gemini-omni-1.1-flash",
+    "shot": {
+      "start": "https://example.test/first.png",
+      "end": "https://example.test/last.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "flf",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "google/gemini-omni-1.1-flash/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "360p",
+      "aspect_ratio": "16:9",
+      "image": "https://example.test/first.png",
+      "last_image": "https://example.test/last.png",
+      "seed": 15
+    }
+  },
+  {
+    "model": "google/gemini-omni-1.1-flash",
+    "shot": {
+      "images": [
+        "https://example.test/ref.png"
+      ],
+      "videos": [
+        "https://example.test/ref.mp4"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 5,
+      "width": 832,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "google/gemini-omni-1.1-flash/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 5,
+      "resolution": "360p",
+      "aspect_ratio": "16:9",
+      "reference_images": [
+        "https://example.test/ref.png"
+      ],
+      "reference_videos": [
+        "https://example.test/ref.mp4"
+      ],
+      "seed": 15
+    }
+  }
+]

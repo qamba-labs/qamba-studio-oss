@@ -1,0 +1,790 @@
+{
+ "at": "2026-09-24T21:07:14Z",
+ "nodes": {
+  "BasicGuider": {
+   "input": {
+    "required": {
+     "conditioning": [
+      "CONDITIONING",
+      {}
+     ],
+     "model": [
+      "MODEL",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "GUIDER"
+   ]
+  },
+  "BasicScheduler": {
+   "input": {
+    "required": {
+     "denoise": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ],
+     "model": [
+      "MODEL",
+      {}
+     ],
+     "scheduler": [
+      "COMBO",
+      {}
+     ],
+     "steps": [
+      "INT",
+      {
+       "default": 20
+      }
+     ]
+    }
+   },
+   "output": [
+    "SIGMAS"
+   ]
+  },
+  "CLIPLoader": {
+   "input": {
+    "optional": {
+     "device": [
+      [],
+      {}
+     ]
+    },
+    "required": {
+     "clip_name": [
+      [],
+      {}
+     ],
+     "type": [
+      [],
+      {}
+     ]
+    }
+   },
+   "output": [
+    "CLIP"
+   ]
+  },
+  "CreateVideo": {
+   "input": {
+    "optional": {
+     "audio": [
+      "AUDIO",
+      {}
+     ],
+     "bit_depth": [
+      "COMBO",
+      {}
+     ],
+     "codec": [
+      "COMBO",
+      {}
+     ],
+     "color_space": [
+      "COMBO",
+      {}
+     ]
+    },
+    "required": {
+     "fps": [
+      "FLOAT",
+      {
+       "default": 30.0
+      }
+     ],
+     "images": [
+      "IMAGE",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "VIDEO"
+   ]
+  },
+  "GetVideoComponents": {
+   "input": {
+    "required": {
+     "video": [
+      "VIDEO",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "IMAGE",
+    "AUDIO",
+    "FLOAT",
+    "COMBO",
+    "COMBO"
+   ]
+  },
+  "H3FaceStitch": {
+   "input": {
+    "optional": {
+     "feather_scales_with_crop": [
+      "BOOLEAN",
+      {}
+     ],
+     "masks": [
+      "MASK",
+      {}
+     ]
+    },
+    "required": {
+     "base_images": [
+      "IMAGE",
+      {}
+     ],
+     "blend": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ],
+     "colour_match": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ],
+     "feather": [
+      "INT",
+      {
+       "default": 6
+      }
+     ],
+     "mask_dilation": [
+      "INT",
+      {
+       "default": 16
+      }
+     ],
+     "paste_region": [
+      [
+       "face_only",
+       "face_ellipse",
+       "full_crop"
+      ],
+      {
+       "default": "face_only"
+      }
+     ],
+     "refined_crops": [
+      "IMAGE",
+      {}
+     ],
+     "transform": [
+      "H3FACEXFORM",
+      {}
+     ],
+     "undetected_frames": [
+      [
+       "fade_out",
+       "skip",
+       "composite_anyway"
+      ],
+      {
+       "default": "fade_out"
+      }
+     ]
+    }
+   },
+   "output": [
+    "IMAGE"
+   ]
+  },
+  "H3FaceTrackCrop": {
+   "input": {
+    "optional": {
+     "X": [
+      "INT",
+      {}
+     ],
+     "Y": [
+      "INT",
+      {}
+     ],
+     "absent_shots": [
+      [
+       "off",
+       "by_identity"
+      ],
+      {}
+     ],
+     "cut_detection": [
+      [
+       "none",
+       "auto (pyscenedetect)"
+      ],
+      {}
+     ],
+     "cut_threshold": [
+      "FLOAT",
+      {}
+     ],
+     "face_pick": [
+      "H3FACEPICK",
+      {}
+     ],
+     "fallback_detector": [
+      [
+       "none",
+       "face_yolov8m.pt",
+       "bbox/face_yolov8m.pt"
+      ],
+      {}
+     ],
+     "fallback_head_frac": [
+      "FLOAT",
+      {}
+     ],
+     "frame_index": [
+      "INT",
+      {}
+     ],
+     "identity_clip_vision": [
+      "CLIP_VISION",
+      {}
+     ],
+     "identity_model": [
+      [
+       "insightface",
+       "clip_vision",
+       "ccip"
+      ],
+      {}
+     ],
+     "identity_reference": [
+      "IMAGE",
+      {}
+     ],
+     "identity_threshold": [
+      "FLOAT",
+      {}
+     ],
+     "identity_track": [
+      "BOOLEAN",
+      {}
+     ],
+     "select": [
+      [
+       "largest_face",
+       "smallest_face",
+       "left_most",
+       "right_most",
+       "top_most",
+       "bottom_most",
+       "centre_most",
+       "closest_to_xy",
+       "detector_score"
+      ],
+      {}
+     ],
+     "select_index": [
+      "INT",
+      {}
+     ]
+    },
+    "required": {
+     "canvas_height": [
+      "INT",
+      {
+       "default": 768
+      }
+     ],
+     "canvas_mode": [
+      [
+       "manual",
+       "auto_no_downscale",
+       "auto_capped_768"
+      ],
+      {
+       "default": "manual"
+      }
+     ],
+     "canvas_width": [
+      "INT",
+      {
+       "default": 768
+      }
+     ],
+     "confidence": [
+      "FLOAT",
+      {
+       "default": 0.35
+      }
+     ],
+     "crop_factor": [
+      "FLOAT",
+      {
+       "default": 2.5
+      }
+     ],
+     "detector": [
+      [
+       "face_yolov8m.pt",
+       "bbox/face_yolov8m.pt"
+      ],
+      {}
+     ],
+     "images": [
+      "IMAGE",
+      {}
+     ],
+     "size_mode": [
+      [
+       "max_of_clip",
+       "per_frame"
+      ],
+      {
+       "default": "per_frame"
+      }
+     ],
+     "size_smooth_window": [
+      "INT",
+      {
+       "default": 51
+      }
+     ],
+     "smooth_method": [
+      [
+       "gaussian",
+       "savgol",
+       "moving_average"
+      ],
+      {
+       "default": "gaussian"
+      }
+     ],
+     "smooth_window": [
+      "INT",
+      {
+       "default": 21
+      }
+     ]
+    }
+   },
+   "output": [
+    "IMAGE",
+    "H3FACEXFORM",
+    "IMAGE",
+    "STRING",
+    "INT",
+    "INT",
+    "INT"
+   ]
+  },
+  "H3InjectVideoLatent": {
+   "input": {
+    "required": {
+     "av_latent": [
+      "LATENT",
+      {}
+     ],
+     "images": [
+      "IMAGE",
+      {}
+     ],
+     "vae": [
+      "VAE",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "LATENT",
+    "STRING"
+   ]
+  },
+  "H3PerFrameDenoise": {
+   "input": {
+    "required": {
+     "av_latent": [
+      "LATENT",
+      {}
+     ],
+     "denoise_multiplier_large_face": [
+      "FLOAT",
+      {
+       "default": 0.35
+      }
+     ],
+     "denoise_multiplier_small_face": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ],
+     "face_px_large": [
+      "FLOAT",
+      {
+       "default": 120.0
+      }
+     ],
+     "face_px_small": [
+      "FLOAT",
+      {
+       "default": 30.0
+      }
+     ],
+     "gamma": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ],
+     "model": [
+      "MODEL",
+      {}
+     ],
+     "scale_mode": [
+      [
+       "absolute_px",
+       "relative_to_clip"
+      ],
+      {
+       "default": "absolute_px"
+      }
+     ],
+     "smooth_frames": [
+      "INT",
+      {
+       "default": 9
+      }
+     ],
+     "transform": [
+      "H3FACEXFORM",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "LATENT",
+    "STRING",
+    "MODEL"
+   ]
+  },
+  "ImageFromBatch": {
+   "input": {
+    "required": {
+     "batch_index": [
+      "INT",
+      {
+       "default": 0
+      }
+     ],
+     "image": [
+      "IMAGE",
+      {}
+     ],
+     "length": [
+      "INT",
+      {
+       "default": 1
+      }
+     ]
+    }
+   },
+   "output": [
+    "IMAGE"
+   ]
+  },
+  "KSamplerSelect": {
+   "input": {
+    "required": {
+     "sampler_name": [
+      "COMBO",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "SAMPLER"
+   ]
+  },
+  "LoadImage": {
+   "input": {
+    "required": {
+     "image": [
+      [],
+      {}
+     ]
+    }
+   },
+   "output": [
+    "IMAGE",
+    "MASK"
+   ]
+  },
+  "LoadVideo": {
+   "input": {
+    "required": {
+     "file": [
+      "COMBO",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "VIDEO"
+   ]
+  },
+  "LoraLoaderModelOnly": {
+   "input": {
+    "required": {
+     "lora_name": [
+      [],
+      {}
+     ],
+     "model": [
+      "MODEL",
+      {}
+     ],
+     "strength_model": [
+      "FLOAT",
+      {
+       "default": 1.0
+      }
+     ]
+    }
+   },
+   "output": [
+    "MODEL"
+   ]
+  },
+  "ManualSigmas": {
+   "input": {
+    "required": {
+     "sigmas": [
+      "STRING",
+      {
+       "default": "1, 0.5"
+      }
+     ]
+    }
+   },
+   "output": [
+    "SIGMAS"
+   ]
+  },
+  "MiniMaxH3ReferenceToVideo": {
+   "input": {
+    "optional": {
+     "audio_vae": [
+      "VAE",
+      {}
+     ],
+     "ref_audios": [
+      "COMFY_AUTOGROW_V3",
+      {}
+     ],
+     "ref_images": [
+      "COMFY_AUTOGROW_V3",
+      {}
+     ],
+     "ref_video_audios": [
+      "COMFY_AUTOGROW_V3",
+      {}
+     ],
+     "ref_videos": [
+      "COMFY_AUTOGROW_V3",
+      {}
+     ],
+     "vae": [
+      "VAE",
+      {}
+     ]
+    },
+    "required": {
+     "clip": [
+      "CLIP",
+      {}
+     ],
+     "height": [
+      "INT",
+      {
+       "default": 768
+      }
+     ],
+     "length": [
+      "INT",
+      {
+       "default": 124
+      }
+     ],
+     "prompt": [
+      "STRING",
+      {}
+     ],
+     "ref_image_size": [
+      "COMBO",
+      {
+       "default": "match"
+      }
+     ],
+     "width": [
+      "INT",
+      {
+       "default": 1344
+      }
+     ]
+    }
+   },
+   "output": [
+    "CONDITIONING",
+    "LATENT"
+   ]
+  },
+  "RandomNoise": {
+   "input": {
+    "required": {
+     "noise_seed": [
+      "INT",
+      {
+       "default": 0
+      }
+     ]
+    }
+   },
+   "output": [
+    "NOISE"
+   ]
+  },
+  "SamplerCustomAdvanced": {
+   "input": {
+    "required": {
+     "guider": [
+      "GUIDER",
+      {}
+     ],
+     "latent_image": [
+      "LATENT",
+      {}
+     ],
+     "noise": [
+      "NOISE",
+      {}
+     ],
+     "sampler": [
+      "SAMPLER",
+      {}
+     ],
+     "sigmas": [
+      "SIGMAS",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "LATENT",
+    "LATENT"
+   ]
+  },
+  "SaveVideo": {
+   "input": {
+    "optional": {
+     "codec": [
+      "COMFY_DYNAMICCOMBO_V3",
+      {}
+     ]
+    },
+    "required": {
+     "filename_prefix": [
+      "STRING",
+      {
+       "default": "video/ComfyUI"
+      }
+     ],
+     "format": [
+      "COMFY_DYNAMICCOMBO_V3",
+      {}
+     ],
+     "video": [
+      "VIDEO",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "VIDEO"
+   ]
+  },
+  "UNETLoader": {
+   "input": {
+    "required": {
+     "unet_name": [
+      [],
+      {}
+     ],
+     "weight_dtype": [
+      [],
+      {}
+     ]
+    }
+   },
+   "output": [
+    "MODEL"
+   ]
+  },
+  "VAEDecode": {
+   "input": {
+    "required": {
+     "samples": [
+      "LATENT",
+      {}
+     ],
+     "vae": [
+      "VAE",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "IMAGE"
+   ]
+  },
+  "VAELoader": {
+   "input": {
+    "required": {
+     "vae_name": [
+      [],
+      {}
+     ]
+    }
+   },
+   "output": [
+    "VAE"
+   ]
+  },
+  "VRGDG_MiniMaxH3AudioDrive": {
+   "input": {
+    "required": {
+     "audio_vae": [
+      "VAE",
+      {}
+     ],
+     "av_latent": [
+      "LATENT",
+      {}
+     ],
+     "source_audio": [
+      "AUDIO",
+      {}
+     ]
+    }
+   },
+   "output": [
+    "LATENT",
+    "AUDIO"
+   ]
+  }
+ },
+ "note": "file-name combos trimmed: they list the box's files, not the node's contract",
+ "source": "engine/aws/object_info.json as the pod published it"
+}

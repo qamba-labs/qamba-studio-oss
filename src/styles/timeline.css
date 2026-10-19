@@ -95,14 +95,14 @@
 }
 .tl-clip .clip-sub {
   position: absolute; left: 7px; bottom: 3px; z-index: 2;
-  font-family: var(--font-mono); font-size: 9px; color: var(--mid);
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--mid);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
 .tl-clip .clip-ops {
   position: absolute; right: 5px; top: 4px; z-index: 2; display: flex; gap: 3px;
 }
 .tl-clip .clip-ops span {
-  font-size: 8.5px; font-weight: 700; padding: 1px 4px; border-radius: 4px;
+  font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 4px;
   background: var(--amber-dim); color: var(--amber);
 }
 .tl-clip .clip-thumb { position: absolute; inset: 0; opacity: 0.5; background: center/cover no-repeat; }
@@ -246,7 +246,7 @@
 }
 .tl-contextmenu .menu-header .clip-dur {
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--mid, #8b93a7);
 }
 .tl-contextmenu .menu-divider {
@@ -277,7 +277,7 @@
   margin-left: auto;
   padding-left: 10px;
   font-family: var(--font-mono, monospace);
-  font-size: 10px;
+  font-size: 10.5px;
   letter-spacing: 0.04em;
   color: var(--mid, #8b93a7);
   flex-shrink: 0;
@@ -344,7 +344,7 @@
   font: 600 10.5px/1.15 var(--font-mono, monospace);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #5e6678;
+  color: var(--low);
   margin-bottom: 10px;
 }
 .bam-frame-loading {
@@ -392,10 +392,10 @@
    but always present: a wrong frame and a right one look the same. */
 .bam-stamp {
   display: block; font-style: normal;
-  font: 500 10px/1.3 var(--font-mono, monospace);
+  font: 500 10.5px/1.3 var(--font-mono, monospace);
   color: #8fc2ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.bam-stamp span { color: #5e6678; }
+.bam-stamp span { color: var(--low); }
 /* The ops line. Its own row under the timecode — together they overflow a
    320px tile, and this half is the one that is usually absent. */
 .bam-stamp b {
@@ -415,7 +415,7 @@
 .bam-lbl {
   flex: 0 0 92px;
   font: 600 10.5px/1.15 var(--font-mono, monospace);
-  letter-spacing: 0.08em; text-transform: uppercase; color: #5e6678;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--low);
 }
 .bam-sel {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
@@ -449,13 +449,13 @@
 .bam-dur { flex: 0 0 auto; width: 54px; text-align: right; font-size: 12px; color: #eaeef6; }
 .bam-note {
   display: flex; align-items: center; gap: 6px;
-  font: 500 10.5px/1.45 var(--font-mono, monospace); color: #5e6678;
+  font: 500 10.5px/1.45 var(--font-mono, monospace); color: var(--low);
 }
 .bam-note.warn { color: #e8c268; }
 .bam-frame-none {
   display: grid; place-items: center; height: 100px; border-radius: 8px;
   background: rgba(255, 255, 255, 0.03); border: 1px dashed rgba(255, 255, 255, 0.14);
-  font: 500 11px/1.3 var(--font-mono, monospace); color: #5e6678;
+  font: 500 11px/1.3 var(--font-mono, monospace); color: var(--low);
 }
 .bam-dual-frames {
   display: flex;
@@ -469,10 +469,10 @@
   gap: 6px;
 }
 .bam-frame-item span {
-  font: 600 10px/1.15 var(--font-mono, monospace);
+  font: 600 10.5px/1.15 var(--font-mono, monospace);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #5e6678;
+  color: var(--low);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -560,7 +560,7 @@
 .sab-opt[data-on] .sab-ico { color: #5aa2ff; }
 
 .sab-chip {
-  font-size: 9.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
   padding: 2px 6px; border-radius: 999px;
   color: #8b93a7; background: rgba(255, 255, 255, 0.06);
 }

@@ -43,7 +43,7 @@ BED_BELOW_LU = 9.0
 # `normalize_score` invents 3 for any scene the composer skipped, so an
 # unscored scene plays at the level the mix was designed for rather than at
 # an accidental extreme. 0 is out, not quiet: "silence" is a cue.
-INTENSITY_DB = {0: -60.0, 1: -8.0, 2: -4.0, 3: 0.0, 4: 2.0, 5: 4.0}
+INTENSITY_DB = {0: -60.0, 1: -6.0, 2: -3.0, 3: 0.0, 4: 2.0, 5: 4.0}
 
 # A cue change is a ramp, not a step. Music that jumps level on a cut sounds
 # like an edit in the music rather than an edit in the film.

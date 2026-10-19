@@ -65,13 +65,23 @@ pub(crate) fn py_url() -> Result<String, String> {
         "https://github.com/astral-sh/python-build-standalone/releases/download/\
          {PY_TAG}/cpython-{PY_VERSION}%2B{PY_TAG}-{triple}-install_only.tar.gz"))
 }
-const COMFY_URL: &str = "https://github.com/comfyanonymous/ComfyUI/archive/refs/heads/master.tar.gz";
-/// city96/ComfyUI-GGUF provides `UnetLoaderGGUF`. Half the model catalogue is
+const COMFY_URL: &str = "https://github.com/comfyanonymous/ComfyUI/archive/73c9bad4d21e7addbe1d13bc92eee0f1431b017d.tar.gz";
+/// ComfyUI-GGUF provides `UnetLoaderGGUF`. Half the model catalogue is
 /// quantised — a 5B video model is 3.2GB as Q4_K_M against 9.5GB as fp16, which
 /// is the difference between running and not on a laptop — and without this
 /// node every one of those files is invisible to the loader that wants it.
+///
+/// LEEJET'S FORK, NOT city96's REPOSITORY (COSTU-44). Qwen Image 2.1's GGUFs
+/// are stable-diffusion.cpp conversions that carry NO `general.architecture`,
+/// so the loader falls to key detection (`tools/convert.py`), and city96's —
+/// dormant since 2026-01-12 — has no template for `txt_in.text_norm.weight`:
+/// "Unknown model architecture!". The fork is 7 commits ahead of the previous
+/// pin (city96@6ea2651e) and 0 behind, touching `loader.py` and
+/// `tools/convert.py` only; every GGUF rung shipped before this declares its
+/// architecture and stores no quantised 1-D tensor, so the diff is a no-op for
+/// them. Same directory name, so nothing that gates on `ComfyUI-GGUF` moves.
 const GGUF_NODE_URL: &str =
-    "https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.tar.gz";
+    "https://github.com/leejet/ComfyUI-GGUF/archive/373048b8403a7820620065210a691263d4da0a61.tar.gz";
 /// liconstudio/ComfyUI-LTX2.5-MSR provides `ComfyUILTX25MSRMultiReferenceGuide`
 /// and `ComfyUILTX25MSRICLoRALoader` — LTX 2.5's REFERENCE mode, which is the
 /// one an episode block renders in.
@@ -87,7 +97,7 @@ const GGUF_NODE_URL: &str =
 /// file, and the metadata says otherwise. It declares `dependencies = []`, so
 /// unlike the GGUF loader there is nothing to pip-install behind it.
 const MSR_NODE_URL: &str =
-    "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR/archive/refs/heads/main.tar.gz";
+    "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR/archive/edec57259bbca7043cce1a628d7f9452827725d1.tar.gz";
 
 /// kijai/ComfyUI-MMAudio provides `MMAudioModelLoader`,
 /// `MMAudioFeatureUtilsLoader` and `MMAudioSampler` — video → audio, the
@@ -105,7 +115,7 @@ const MSR_NODE_URL: &str =
 /// into `models/mmaudio/nvidia/` on the FIRST render — internet and
 /// `huggingface_hub` are needed once, and the catalogue blurb says so.
 const MMAUDIO_NODE_URL: &str =
-    "https://github.com/kijai/ComfyUI-MMAudio/archive/refs/heads/main.tar.gz";
+    "https://github.com/kijai/ComfyUI-MMAudio/archive/8eaeb72edc3aaf2059b57f2d96a1f6f689f19ae2.tar.gz";
 /// Kosinkadink/ComfyUI-VideoHelperSuite provides `VHS_LoadVideo`, which is the
 /// FIRST node of `graphs.mmaudio_graph` — MMAudio conditions on frames, so
 /// without it the pack above is installed and unusable. Declaring only MMAudio
@@ -115,7 +125,7 @@ const MMAUDIO_NODE_URL: &str =
 /// pack here; nothing is redistributed. Its `requirements.txt` is
 /// opencv-python + imageio-ffmpeg, neither of which touches torch.
 const VHS_NODE_URL: &str =
-    "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite/archive/refs/heads/main.tar.gz";
+    "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite/archive/4d907bee61e92c2e65af3bd6383a4e4d356126d1.tar.gz";
 
 /// Jalen-Brunson/ComfyUI-MiniMax-H3-PDD-Acc provides `MiniMaxH3PDDAccApply` —
 /// MiniMax's OFFICIAL 8-step distillation, and the only one whose reference
@@ -135,7 +145,7 @@ const VHS_NODE_URL: &str =
 /// verified, a 404 — so it is pure Python over the venv's torch and
 /// safetensors and there is nothing for the pinned install to resolve.
 const PDD_NODE_URL: &str =
-    "https://github.com/Jalen-Brunson/ComfyUI-MiniMax-H3-PDD-Acc/archive/refs/heads/main.tar.gz";
+    "https://github.com/Jalen-Brunson/ComfyUI-MiniMax-H3-PDD-Acc/archive/311a65dd53832d8a5f8177a9d5fb923c09e35a90.tar.gz";
 
 /* ── the finishing chain ─────────────────────────────────────────────────
  *
@@ -166,7 +176,7 @@ const PDD_NODE_URL: &str =
 /// GPL-3.0, installed from GitHub onto the user's own machine like every other
 /// pack here; nothing is redistributed.
 const KJNODES_NODE_URL: &str =
-    "https://github.com/kijai/ComfyUI-KJNodes/archive/refs/heads/main.tar.gz";
+    "https://github.com/kijai/ComfyUI-KJNodes/archive/d3cfe21625e5170126ce06fbfcfe1d88108688c3.tar.gz";
 
 /* IMPACT PACK IS DELIBERATELY ABSENT, and it is the one finishing-chain pack
  * that is. `FaceDetailer` is the `facefix` pass, and `facefix` is RETIRED —
@@ -204,7 +214,7 @@ const KJNODES_NODE_URL: &str =
 /// the line most likely to be refused here; the install below says so rather
 /// than letting it pass unremarked. MIT.
 const H3FACE_NODE_URL: &str =
-    "https://github.com/Carasibana/ComfyUI-H3-FaceRefine/archive/refs/heads/main.tar.gz";
+    "https://github.com/Carasibana/ComfyUI-H3-FaceRefine/archive/d8521d14fe0d721d80cd9417fff5a559cbc21aba.tar.gz";
 
 /// Every custom node pack the installer provides, as
 /// `(directory, tarball, step label, why)`.
@@ -304,6 +314,180 @@ pub(crate) fn has_nvidia() -> bool {
 /// whole diagnosis — and `nodes_broken` is what stops it counting.
 const PACK_FAILED: &str = ".qamba-pip-failed";
 
+/// Marker written into a pack's directory after it is unpacked: the archive
+/// URL it came from, which names the locked commit.
+///
+/// A PINNED URL IS ONLY A PIN FOR THE NEXT FRESH INSTALL without this.
+/// `install_node_pack` skipped any pack whose `__init__.py` existed, so moving
+/// the lock (`infra/comfy_lock.json`) changed nothing on a machine that had
+/// ever installed — and COSTU-44 moved ComfyUI-GGUF to a fork whose loader is
+/// the only one that can open Qwen Image 2.1's GGUFs. A pack whose marker is
+/// absent (installed before this existed) or names another archive is
+/// re-fetched by the next install, and `engine_status.nodes_stale` says which.
+const PACK_SRC: &str = ".qamba-pack-src";
+
+/// Marker in OUR ComfyUI directory: the core archive it was unpacked from,
+/// i.e. the locked commit (`COMFY_URL`). `PACK_SRC`'s twin for the core.
+///
+/// THE CORE HAD THE SAME HOLE THE PACKS DID (COSTU-43). The install step only
+/// downloaded ComfyUI when `main.py` was missing, so an engine installed at
+/// v0.33 stayed on v0.33 through every build that pinned something newer —
+/// and Qwen Image 2.1's nodes exist from v0.37.0 only (COSTU-44), so such a
+/// machine could download every weight and still fail at `TextEncodeQwenImage21`.
+/// A core with no marker is an unknown revision and counts as stale: the
+/// update costs one ~30MB source archive, and guessing from
+/// `comfyui_version.py` would call two commits of one version the same.
+const CORE_SRC: &str = ".qamba-core-src";
+
+/// Where an update leaves the core it replaced: one step of rollback. Code
+/// only — the user's directories moved into the new core with it.
+const CORE_PREV: &str = "ComfyUI.prev";
+
+/// Everything in a ComfyUI tree that is the USER'S rather than the code's.
+/// An update MOVES these into the new core (a rename on one filesystem, so a
+/// hundred gigabytes of weights move in no time) and a rollback moves them
+/// back. Anything else in the old tree is code and stays with it.
+const CORE_KEEP: &[&str] = &["models", "custom_nodes", "user", "input", "output"];
+
+fn core_current(comfy: &Path) -> bool {
+    std::fs::read_to_string(comfy.join(CORE_SRC))
+        .map(|s| s.trim() == COMFY_URL)
+        .unwrap_or(false)
+}
+
+/// Move `CORE_KEEP` from `from` into `to`, replacing whatever `to` holds under
+/// those names (in a fresh archive: placeholders). All or nothing: a rename
+/// that fails puts back the ones already moved, so a half-moved models folder
+/// is never the result.
+fn move_user_dirs(from: &Path, to: &Path) -> Result<(), String> {
+    let mut moved: Vec<&str> = Vec::new();
+    for d in CORE_KEEP {
+        let src = from.join(d);
+        if !src.exists() {
+            continue;
+        }
+        let dst = to.join(d);
+        if dst.exists() {
+            let _ = std::fs::remove_dir_all(&dst);
+        }
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            for m in moved.iter().rev() {
+                let _ = std::fs::rename(to.join(m), from.join(m));
+            }
+            return Err(format!("moving {d} into the new ComfyUI failed ({e}) — nothing was changed"));
+        }
+        moved.push(d);
+    }
+    Ok(())
+}
+
+/// Replace the core under `root` with `fresh` (an unpacked, locked archive),
+/// keeping the user's directories and the old core as `CORE_PREV`.
+fn swap_core(root: &Path, fresh: &Path) -> Result<(), String> {
+    let cur = comfy_dir(root);
+    let prev = root.join(CORE_PREV);
+    move_user_dirs(&cur, fresh)?;
+    if prev.exists() {
+        let _ = std::fs::remove_dir_all(&prev);
+    }
+    if let Err(e) = std::fs::rename(&cur, &prev) {
+        let _ = move_user_dirs(fresh, &cur);
+        return Err(format!("could not set the old ComfyUI aside ({e}) — nothing was changed"));
+    }
+    if let Err(e) = std::fs::rename(fresh, &cur) {
+        let _ = std::fs::rename(&prev, &cur);
+        let _ = move_user_dirs(fresh, &cur);
+        return Err(format!("could not put the new ComfyUI in place ({e}) — the old one is back"));
+    }
+    Ok(())
+}
+
+/// The rollback: the core `swap_core` set aside comes back, the user's
+/// directories go with it, and the newer core is deleted. After it the engine
+/// reads as out of date again, which is true.
+fn restore_prev_core(root: &Path) -> Result<(), String> {
+    let cur = comfy_dir(root);
+    let prev = root.join(CORE_PREV);
+    if !prev.join("main.py").is_file() {
+        return Err("there is no previous ComfyUI to go back to".into());
+    }
+    move_user_dirs(&cur, &prev)?;
+    let next = root.join("ComfyUI.next");
+    if next.exists() {
+        let _ = std::fs::remove_dir_all(&next);
+    }
+    std::fs::rename(&cur, &next).map_err(|e| {
+        let _ = move_user_dirs(&prev, &cur);
+        format!("could not set the current ComfyUI aside ({e}) — nothing was changed")
+    })?;
+    if let Err(e) = std::fs::rename(&prev, &cur) {
+        let _ = std::fs::rename(&next, &cur);
+        let _ = move_user_dirs(&prev, &cur);
+        return Err(format!("could not restore the previous ComfyUI ({e}) — nothing was changed"));
+    }
+    let _ = std::fs::remove_dir_all(&next);
+    Ok(())
+}
+
+/// Whether OUR child engine is alive. `try_wait` reaps a crashed one.
+fn ours_running(proc: &EngineProc) -> bool {
+    let mut guard = proc.0.lock().unwrap();
+    match guard.as_mut() {
+        Some(child) => match child.try_wait() {
+            Ok(Some(_)) => {
+                *guard = None;
+                false
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        },
+        None => false,
+    }
+}
+
+/// Undo the last core update. Refused while our engine runs: its Python has
+/// the tree's modules open, and moving the directories out from under it is
+/// how a render dies halfway with an import error.
+#[tauri::command]
+pub fn rollback_engine_core(app: AppHandle, proc: State<EngineProc>) -> Result<EngineStatus, String> {
+    if ours_running(&proc) {
+        return Err("stop the engine before rolling it back".into());
+    }
+    restore_prev_core(&engine_root(&app))?;
+    Ok(engine_status(app.clone(), proc))
+}
+
+/// Whether a pack directory holds the revision this build installs.
+fn pack_current(target: &Path, url: &str) -> bool {
+    std::fs::read_to_string(target.join(PACK_SRC))
+        .map(|s| s.trim() == url)
+        .unwrap_or(false)
+}
+
+/// The architectures a ComfyUI-GGUF checkout's KEY DETECTION recognises, read
+/// off its `tools/convert.py` (`arch = "…"` on each template class).
+///
+/// A GGUF with no `general.architecture` — stable-diffusion.cpp writes none —
+/// is identified from its tensor names by exactly these templates, and a file
+/// none matches fails at load with "Unknown model architecture!". Qwen Image
+/// 2.1 needs `qwen_image21`, which city96's loader never had. Pure, so the two
+/// real sources can be tested without a checkout.
+fn gguf_archs_in(convert_py: &str) -> Vec<String> {
+    let mut out: Vec<String> = convert_py
+        .lines()
+        .filter_map(|l| {
+            let rest = l.trim().strip_prefix("arch")?.trim_start().strip_prefix('=')?.trim();
+            let q = rest.strip_prefix('"').or_else(|| rest.strip_prefix('\''))?;
+            let end = q.find(['"', '\''])?;
+            Some(q[..end].to_string())
+        })
+        // `ModelTemplate`'s own placeholder, not an architecture
+        .filter(|a| !a.is_empty() && a != "invalid")
+        .collect();
+    out.dedup();
+    out
+}
+
 /// Clone one node pack from its GitHub tarball, best effort.
 ///
 /// BEST EFFORT ON PURPOSE: a missing pack costs a capability, not the engine,
@@ -319,7 +503,9 @@ async fn install_node_pack(
     dir: &str, url: &str, label: &str, note: &str, pins: Option<&Path>,
 ) -> Result<(), String> {
     let target = nodes.join(dir);
-    if target.join("__init__.py").is_file() && !target.join(PACK_FAILED).is_file() {
+    if target.join("__init__.py").is_file() && !target.join(PACK_FAILED).is_file()
+        && pack_current(&target, url)
+    {
         return Ok(());
     }
     emit(app, 3, &format!("Installing {label}"), -1.0, note);
@@ -336,7 +522,12 @@ async fn install_node_pack(
     let unpacked = nodes.join(format!("{}-{}", url_repo(url), url_branch(url)));
     if unpacked.is_dir() {
         let _ = std::fs::remove_dir_all(&target);
-        let _ = std::fs::rename(&unpacked, &target);
+        if std::fs::rename(&unpacked, &target).is_ok() {
+            // Written as soon as the CODE is the locked revision — a pack whose
+            // dependencies then fail is marked broken below, which is a
+            // different state from being out of date.
+            let _ = std::fs::write(target.join(PACK_SRC), url);
+        }
     }
     let _ = std::fs::remove_file(target.join(PACK_FAILED));
     let req = target.join("requirements.txt");
@@ -505,6 +696,24 @@ pub struct EngineStatus {
     /// "reinstall the engine" rather than "download it" — the files are
     /// already there and fetching them again fixes nothing.
     pub nodes_broken: Vec<String>,
+    /// Packs OUR engine holds at a revision other than the one this build
+    /// installs (`PACK_SRC` absent or naming another archive). Empty on a
+    /// LINKED ComfyUI: those packs are the user's, and this build never
+    /// replaces them. Re-running the install refreshes exactly these.
+    pub nodes_stale: Vec<String>,
+    /// The architectures the installed ComfyUI-GGUF can recognise BY ITS KEYS
+    /// (`tools/convert.py`'s templates) — what a GGUF that declares no
+    /// `general.architecture` needs, which is every stable-diffusion.cpp
+    /// conversion. Read off the pack's own source, so it is right for a linked
+    /// ComfyUI too. Empty when the pack is absent.
+    pub gguf_archs: Vec<String>,
+    /// OUR engine's ComfyUI core is not the commit this build pins (its
+    /// `CORE_SRC` marker is absent or names another archive). Re-running the
+    /// install updates it in place, keeping models, nodes and outputs.
+    pub core_stale: bool,
+    /// An update left the previous core beside this one, so
+    /// `rollback_engine_core` has something to go back to.
+    pub core_prev: bool,
     /// true when WE started it and the child is still alive
     pub running: bool,
     pub port: u16,
@@ -515,6 +724,11 @@ pub struct EngineStatus {
     pub models_dir: String,
     /// true when `models_dir` is the user's own ComfyUI rather than ours.
     pub models_linked: bool,
+    /// Free MB on the volume `models_dir` is on — where a download will
+    /// actually land. NOT `HardwareProfile.free_disk_mb`, which measures the
+    /// app's own data volume and is wrong for a ComfyUI linked on another drive.
+    /// None = could not measure; the UI then does not gate on disk at all.
+    pub models_free_mb: Option<u64>,
     /// The engine's own Python is on disk — the half of the utilities install
     /// that lets this machine PLAN. Deliberately not the same question as
     /// `installed`, which additionally wants ComfyUI: a machine that took
@@ -536,6 +750,13 @@ pub struct EngineStatus {
 /// uninstall should be able to take it with it, and `~/ComfyUI` is a directory
 /// the user may already own.
 pub fn engine_root(app: &AppHandle) -> PathBuf {
+    // DEBUG BUILDS ONLY: a scratch root, so `dev_engine_action` below can run
+    // the real install on a real machine without touching the engine (or the
+    // linked ComfyUI) its owner actually uses. Compiled out of a release.
+    #[cfg(debug_assertions)]
+    if let Some(p) = std::env::var_os("QAMBA_ENGINE_ROOT") {
+        return PathBuf::from(p);
+    }
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
@@ -696,6 +917,12 @@ pub(crate) fn comfy_home(app: &AppHandle) -> PathBuf {
 }
 
 fn link_file(app: &AppHandle) -> PathBuf {
+    // Debug builds with a scratch engine root keep their link beside it, so a
+    // headless run tests THAT engine rather than the owner's linked ComfyUI.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("QAMBA_ENGINE_ROOT").is_some() {
+        return engine_root(app).join("comfy_link.json");
+    }
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
@@ -891,6 +1118,10 @@ fn list_models_sized(home: &Path, kind: &str) -> Vec<(String, u64)> {
                 })
                 .filter(|(n, _)| {
                     n.ends_with(".safetensors") || n.ends_with(".ckpt") || n.ends_with(".gguf")
+                        // a LoRA pack the hub downloaded, waiting to be
+                        // unpacked (`lorafile::extract_lora_pack`) — listed so
+                        // the reconcile can see it landed; no picker offers it
+                        || (kind == "loras" && n.to_ascii_lowercase().ends_with(".zip"))
                 })
                 .collect()
         })
@@ -917,20 +1148,7 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
     // `try_wait` is what makes this honest: a child that crashed is still in
     // our Option, and reporting it as running would tell the user the engine
     // is up while nothing is listening.
-    let running = {
-        let mut guard = proc.0.lock().unwrap();
-        match guard.as_mut() {
-            Some(child) => match child.try_wait() {
-                Ok(Some(_)) => {
-                    *guard = None;
-                    false
-                }
-                Ok(None) => true,
-                Err(_) => false,
-            },
-            None => false,
-        }
-    };
+    let running = ours_running(&proc);
 
     let file_mb: std::collections::BTreeMap<String, u64> = MODEL_DIRS
         .iter()
@@ -953,6 +1171,14 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         .map(|rd| {
             rd.filter_map(|e| e.ok())
                 .filter(|e| e.path().is_dir())
+                // `__pycache__` (ComfyUI compiles its bundled example nodes)
+                // and dot-directories are not packs — reported as one on a
+                // real Mac, as if `__pycache__` were an installed node pack.
+                .filter(|e| {
+                    let n = e.file_name();
+                    let n = n.to_string_lossy();
+                    !n.starts_with("__") && !n.starts_with('.')
+                })
                 .map(|e| {
                     (e.file_name().to_string_lossy().into_owned(),
                      e.path().join(PACK_FAILED).is_file())
@@ -964,6 +1190,25 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         all_nodes.iter().filter(|(_, bad)| !bad).map(|(n, _)| n.clone()).collect();
     let nodes_broken: Vec<String> =
         all_nodes.iter().filter(|(_, bad)| *bad).map(|(n, _)| n.clone()).collect();
+    // Only OUR packs can be out of date with respect to this build: a linked
+    // ComfyUI's are the user's own, and nothing here replaces them.
+    let nodes_stale: Vec<String> = if linked {
+        Vec::new()
+    } else {
+        NODE_PACKS
+            .iter()
+            .filter(|(dir, url, ..)| {
+                let t = home.join("custom_nodes").join(dir);
+                t.join("__init__.py").is_file() && !pack_current(&t, url)
+            })
+            .map(|(dir, ..)| (*dir).to_string())
+            .collect()
+    };
+    let gguf_archs = std::fs::read_to_string(
+        home.join("custom_nodes").join("ComfyUI-GGUF").join("tools").join("convert.py"),
+    )
+    .map(|s| gguf_archs_in(&s))
+    .unwrap_or_default();
 
     EngineStatus {
         installed,
@@ -975,6 +1220,7 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         root: root.to_string_lossy().into_owned(),
         models_dir: home.to_string_lossy().into_owned(),
         models_linked: linked,
+        models_free_mb: crate::hardware::free_mb_at(&home),
         checkpoints: list_models(&home, "checkpoints"),
         loras: list_models(&home, "loras"),
         files,
@@ -984,6 +1230,10 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         partial_owner,
         nodes,
         nodes_broken,
+        nodes_stale,
+        gguf_archs,
+        core_stale: installed && !core_current(&comfy_dir(&root)),
+        core_prev: root.join(CORE_PREV).join("main.py").is_file(),
         running,
         port: 8188,
     }
@@ -1106,26 +1356,41 @@ pub async fn install_engine(app: AppHandle) -> Result<EngineStatus, String> {
     let ver = run_python(&py, &["-V"], &root)?;
     emit(&app, 1, "Python ready", 1.0, ver.trim());
 
-    // ── 2. ComfyUI
+    // ── 2. ComfyUI — a fresh install, or an UPDATE of a core whose marker
+    // does not name this build's locked commit (see `CORE_SRC`).
     let comfy = comfy_dir(&root);
-    if !comfy.join("main.py").is_file() {
-        emit(&app, 2, "Downloading ComfyUI", -1.0, "");
+    let fresh = !comfy.join("main.py").is_file();
+    if fresh || !core_current(&comfy) {
+        if !fresh && ours_running(&app.state::<EngineProc>()) {
+            return Err("stop the engine before updating it — its Python has this ComfyUI open".into());
+        }
+        let what = if fresh { "Downloading ComfyUI" } else { "Updating ComfyUI" };
+        emit(&app, 2, what, -1.0, "");
         let tgz = root.join("comfy.tar.gz");
-        download_to(&app, COMFY_URL, &tgz, Some(2), "Downloading ComfyUI").await?;
+        download_to(&app, COMFY_URL, &tgz, Some(2), what).await?;
         emit(&app, 2, "Unpacking ComfyUI", -1.0, "");
+        // a source archive unpacks as `ComfyUI-<last URL segment>` — the
+        // locked commit (infra/comfy_lock.json), not a branch
+        let unpacked = root.join(format!("ComfyUI-{}", url_branch(COMFY_URL)));
+        let _ = std::fs::remove_dir_all(&unpacked);
         untar(&tgz, &root)?;
         let _ = std::fs::remove_file(&tgz);
-        // the branch tarball unpacks as ComfyUI-master
-        let unpacked = root.join("ComfyUI-master");
         if unpacked.is_dir() {
-            let _ = std::fs::remove_dir_all(&comfy);
-            std::fs::rename(&unpacked, &comfy).map_err(|e| e.to_string())?;
+            if fresh {
+                let _ = std::fs::remove_dir_all(&comfy);
+                std::fs::rename(&unpacked, &comfy).map_err(|e| e.to_string())?;
+            } else {
+                // models, custom nodes, settings and outputs move across; the
+                // old code stays as ComfyUI.prev for `rollback_engine_core`
+                swap_core(&root, &unpacked)?;
+            }
+            let _ = std::fs::write(comfy.join(CORE_SRC), COMFY_URL);
         }
     }
     if !comfy.join("main.py").is_file() {
         return Err("ComfyUI was downloaded but main.py is missing".into());
     }
-    emit(&app, 2, "ComfyUI ready", 1.0, "");
+    emit(&app, 2, "ComfyUI ready", 1.0, url_branch(COMFY_URL));
 
     // ── 3. dependencies. torch on its own first: it is the big one and the
     // only one whose failure is usually about the platform rather than a
@@ -1359,6 +1624,9 @@ pub fn start_engine(app: AppHandle, proc: State<EngineProc>) -> Result<EngineSta
 
     let log = std::fs::File::create(root.join("comfyui.log")).map_err(|e| e.to_string())?;
     let errlog = log.try_clone().map_err(|e| e.to_string())?;
+    // Memory flags for THIS machine: the revisioned Auto rule, or the
+    // person's own choice (launch_flags.rs).
+    let flags = crate::launch_flags::args(&crate::launch_flags::current(&app));
     let mut cmd = std::process::Command::new(&py);
     cmd.arg("main.py")
         .arg("--port")
@@ -1367,6 +1635,7 @@ pub fn start_engine(app: AppHandle, proc: State<EngineProc>) -> Result<EngineSta
         // would put an unauthenticated render API on the user's network.
         .arg("--listen")
         .arg("127.0.0.1")
+        .args(&flags)
         .current_dir(&comfy)
         // ComfyUI shells out to ffmpeg itself — VideoHelperSuite loads a
         // reference video with it — and it inherits the same GUI-launch PATH
@@ -1381,6 +1650,7 @@ pub fn start_engine(app: AppHandle, proc: State<EngineProc>) -> Result<EngineSta
         .map_err(|e| format!("could not start ComfyUI: {e}"))?;
 
     *proc.0.lock().unwrap() = Some(child);
+    *crate::launch_flags::STARTED_WITH.lock().unwrap() = Some(flags);
     Ok(engine_status(app.clone(), app.state::<EngineProc>()))
 }
 
@@ -1390,6 +1660,7 @@ pub fn stop_engine(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         let _ = child.kill();
         let _ = child.wait();
     }
+    *crate::launch_flags::STARTED_WITH.lock().unwrap() = None;
     engine_status(app.clone(), app.state::<EngineProc>())
 }
 
@@ -1937,9 +2208,9 @@ mod tests {
         for (dir, url, _, _) in NODE_PACKS {
             assert!(!url_repo(url).is_empty(), "{dir}: cannot read a repo out of {url}");
             assert!(url.starts_with("https://github.com/")
-                    && url.contains("/archive/refs/heads/")
+                    && url.contains("/archive/")
                     && url.ends_with(".tar.gz"),
-                    "{dir}: not a GitHub branch tarball: {url}");
+                    "{dir}: not a GitHub source archive: {url}");
             assert!(!url_branch(url).is_empty(), "{dir}: cannot read a branch out of {url}");
         }
         assert_eq!(
@@ -1954,7 +2225,31 @@ mod tests {
         assert_eq!(
             url_branch("https://github.com/ltdrdata/ComfyUI-Impact-Pack/archive/refs/heads/Main.tar.gz"),
             "Main");
-        assert_eq!(url_branch(GGUF_NODE_URL), "main");
+        // a pinned archive's last segment is its commit, not a branch
+        assert_eq!(url_branch(GGUF_NODE_URL).len(), 40);
+    }
+
+    /// EVERY ARCHIVE THE DESKTOP FETCHES NAMES A COMMIT, AND IT IS THE LOCKED
+    /// ONE (COSTU-43). These were `archive/refs/heads/<branch>.tar.gz`, so two
+    /// installs a day apart could get different node code — ComfyUI core
+    /// included — with nothing recording which. A commit archive unpacks as
+    /// `<repo>-<sha>`, which `url_branch` already reads. Regenerate the URLs
+    /// with `node scripts/comfy_lock.mjs --write-desktop` after moving the lock.
+    #[test]
+    fn every_desktop_archive_is_pinned_to_the_lock() {
+        let lock = include_str!("../../infra/comfy_lock.json");
+        let mut urls: Vec<&str> = NODE_PACKS.iter().map(|(_, u, _, _)| *u).collect();
+        urls.push(COMFY_URL);
+        for url in urls {
+            let sha = url_branch(url);
+            assert!(sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+                    "{url} does not name a commit");
+            let repo = url.split("/archive/").next().unwrap();
+            let entry = lock.split("\"repo\": ").find(|chunk| chunk.starts_with(&format!("\"{repo}\"")));
+            let entry = entry.unwrap_or_else(|| panic!("{repo} is not in infra/comfy_lock.json"));
+            assert!(entry.contains(&format!("\"ref\": \"{sha}\"")),
+                    "{repo}: engine.rs fetches {sha} but the lock names another commit");
+        }
     }
 
     /// The packs the FINISHING CHAIN needs, and that each is a distinct
@@ -2075,6 +2370,100 @@ mod tests {
         assert_eq!(ok, vec!["ComfyUI-GGUF".to_string()]);
         assert_eq!(bad, vec!["ComfyUI-MMAudio".to_string()]);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A MOVED LOCK REACHES A MACHINE THAT ALREADY INSTALLED (COSTU-44). The
+    /// marker names the archive a pack came from; a pack with no marker (a
+    /// build before this) or another archive's is stale, and only the exact
+    /// URL this build installs counts as current.
+    #[test]
+    fn a_pack_is_current_only_when_its_marker_names_this_builds_archive() {
+        let tmp = std::env::temp_dir().join(format!("qamba-packsrc-{}", std::process::id()));
+        let pack = tmp.join("ComfyUI-GGUF");
+        std::fs::create_dir_all(&pack).unwrap();
+        assert!(!pack_current(&pack, GGUF_NODE_URL), "no marker is an unknown revision");
+        std::fs::write(pack.join(PACK_SRC),
+            "https://github.com/city96/ComfyUI-GGUF/archive/6ea2651e7df66d7585f6ffee804b20e92fb38b8a.tar.gz")
+            .unwrap();
+        assert!(!pack_current(&pack, GGUF_NODE_URL), "the old pin is stale");
+        std::fs::write(pack.join(PACK_SRC), format!("{GGUF_NODE_URL}\n")).unwrap();
+        assert!(pack_current(&pack, GGUF_NODE_URL), "a trailing newline is not a new revision");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A CORE UPDATE KEEPS WHAT IS THE USER'S (COSTU-43). The old tree's code
+    /// is set aside as ComfyUI.prev, its models / nodes / settings / outputs
+    /// move into the new tree, and a rollback puts both back exactly.
+    #[test]
+    fn a_core_update_moves_the_users_dirs_and_rolls_back_whole() {
+        let root = std::env::temp_dir().join(format!("qamba-coreswap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cur = comfy_dir(&root);
+        let fresh = root.join("ComfyUI-newsha");
+        for (dir, tag) in [(&cur, "old"), (&fresh, "new")] {
+            std::fs::create_dir_all(dir.join("comfy")).unwrap();
+            std::fs::write(dir.join("main.py"), tag).unwrap();
+        }
+        std::fs::create_dir_all(cur.join("models/checkpoints")).unwrap();
+        std::fs::write(cur.join("models/checkpoints/big.safetensors"), "weights").unwrap();
+        std::fs::create_dir_all(cur.join("custom_nodes/ComfyUI-GGUF")).unwrap();
+        std::fs::create_dir_all(cur.join("output")).unwrap();
+        std::fs::write(cur.join(CORE_SRC), "old-archive").unwrap();
+        // the archive's own placeholder must give way to the user's folder
+        std::fs::create_dir_all(fresh.join("models/checkpoints")).unwrap();
+        std::fs::write(fresh.join("models/checkpoints/put_checkpoints_here"), "").unwrap();
+
+        swap_core(&root, &fresh).unwrap();
+        assert_eq!(std::fs::read_to_string(cur.join("main.py")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(cur.join("models/checkpoints/big.safetensors")).unwrap(), "weights");
+        assert!(!cur.join("models/checkpoints/put_checkpoints_here").exists());
+        assert!(cur.join("custom_nodes/ComfyUI-GGUF").is_dir() && cur.join("output").is_dir());
+        let prev = root.join(CORE_PREV);
+        assert_eq!(std::fs::read_to_string(prev.join("main.py")).unwrap(), "old");
+        assert!(!prev.join("models").exists(), "the weights moved, not copied");
+        assert!(!fresh.exists());
+
+        restore_prev_core(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(cur.join("main.py")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(cur.join("models/checkpoints/big.safetensors")).unwrap(), "weights");
+        assert_eq!(std::fs::read_to_string(cur.join(CORE_SRC)).unwrap(), "old-archive");
+        assert!(!prev.exists() && !root.join("ComfyUI.next").exists());
+        assert!(!core_current(&cur), "after a rollback the engine reads as out of date again");
+        assert!(restore_prev_core(&root).is_err(), "nothing left to roll back to");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_core_with_no_marker_or_another_archive_is_stale() {
+        let dir = std::env::temp_dir().join(format!("qamba-coremark-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!core_current(&dir));
+        std::fs::write(dir.join(CORE_SRC), "https://github.com/comfyanonymous/ComfyUI/archive/v0.33.0.tar.gz").unwrap();
+        assert!(!core_current(&dir));
+        std::fs::write(dir.join(CORE_SRC), format!("{COMFY_URL}\n")).unwrap();
+        assert!(core_current(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What `gguf_archs` reports, against the two loaders' REAL template lines
+    /// (city96@6ea2651e and leejet@373048b8, `tools/convert.py`). Qwen Image
+    /// 2.1's stable-diffusion.cpp GGUFs declare no architecture, so this list
+    /// is the whole question of whether one can load.
+    #[test]
+    fn gguf_archs_are_read_off_the_loaders_own_templates() {
+        let city96 = "class ModelTemplate:\n    arch = \"invalid\"  # string describing architecture\n\
+            class ModelFlux(ModelTemplate):\n    arch = \"flux\"\n\
+            class ModelWan(ModelHyVid):\n    arch = \"wan\"\n\
+            class ModelLumina2(ModelTemplate):\n    arch = \"lumina2\"\n";
+        let leejet = format!("{city96}class ModelKrea2(ModelTemplate):\n    arch = \"krea2\"\n\
+            class QwenImage21(ModelTemplate):\n    arch = \"qwen_image21\"\n    keys_detect = [\n\
+                    (\"txt_in.text_norm.weight\",)\n    ]\n");
+        let old = gguf_archs_in(city96);
+        assert_eq!(old, vec!["flux", "wan", "lumina2"]);
+        assert!(!old.iter().any(|a| a == "qwen_image21"));
+        let new = gguf_archs_in(&leejet);
+        assert!(new.iter().any(|a| a == "qwen_image21"), "{new:?}");
+        assert!(gguf_archs_in("").is_empty());
     }
 
     /// The same agreement for the CATALOGUE's own directories, which is where
@@ -2233,4 +2622,46 @@ mod tests {
         // it rather than leaving 90MB behind.
         assert_eq!(tools_dir(Path::new("/root")), Path::new("/root/bin"));
     }
+}
+
+
+/// DEBUG BUILDS ONLY: run one engine command headless and exit (COSTU-43).
+///
+/// WKWebView cannot be driven from outside and a hidden window runs no timers,
+/// so "install the desktop engine on a real Mac and check it" had no route that
+/// exercised the SHIPPING command rather than a copy of it. This is that route:
+///
+///   QAMBA_ENGINE_ROOT=/tmp/eng QAMBA_DEV_ENGINE_ACTION=install \
+///   QAMBA_DEV_ENGINE_OUT=/tmp/eng.json target/debug/qamba-studio-desktop
+///
+/// `install` runs `install_engine`, `rollback` runs `rollback_engine_core`,
+/// `status` runs `engine_status`; the result (or the error) is written as JSON
+/// and the app exits. Returns false when no action was asked for.
+#[cfg(debug_assertions)]
+pub fn dev_engine_action(app: &AppHandle) -> bool {
+    let Some(action) = std::env::var_os("QAMBA_DEV_ENGINE_ACTION") else { return false };
+    let action = action.to_string_lossy().to_string();
+    let out = std::env::var_os("QAMBA_DEV_ENGINE_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| engine_root(app).join("dev-action.json"));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let t0 = std::time::Instant::now();
+        let res: Result<EngineStatus, String> = match action.as_str() {
+            "install" => install_engine(app.clone()).await,
+            "rollback" => rollback_engine_core(app.clone(), app.state::<EngineProc>()),
+            "status" => Ok(engine_status(app.clone(), app.state::<EngineProc>())),
+            other => Err(format!("unknown QAMBA_DEV_ENGINE_ACTION {other}")),
+        };
+        let body = serde_json::json!({
+            "action": action,
+            "secs": t0.elapsed().as_secs_f64(),
+            "ok": res.is_ok(),
+            "status": res.as_ref().ok(),
+            "error": res.as_ref().err(),
+        });
+        let _ = std::fs::write(&out, serde_json::to_string_pretty(&body).unwrap_or_default());
+        app.exit(if res.is_ok() { 0 } else { 1 });
+    });
+    true
 }

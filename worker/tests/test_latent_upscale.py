@@ -59,7 +59,10 @@ def builder(g):
 
 def test_every_h3_row_declares_the_recipe(full):
     for k, m in full["full"]["models"].items():
-        if k.startswith("minimax-h3"):
+        # An `experimental` row is an A/B arm, not a picker row: the recipe is
+        # tuned against the full schedule and a 6-8 step distill is untested
+        # with it (same argument test_h3_refine makes for PDD).
+        if k.startswith("minimax-h3") and not m.get("experimental"):
             assert m.get("latent_upscale"), k
 
 

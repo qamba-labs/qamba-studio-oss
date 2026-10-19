@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   AUDIO_CODECS, describeOutput, encoderOf, isUpscale, normalizeOutput,
-  outputSize, outputWarnings, RENDER_OUTPUT_DEFAULT, RESOLUTIONS, SAMPLE_RATES,
+  outputSize, outputWarnings, RENDER_OUTPUT_DEFAULT, renderCanvas, RESOLUTIONS,
+  SAMPLE_RATES,
   VIDEO_FORMAT, VIDEO_FORMATS, type RenderOutput,
 } from "./renderOutput.ts";
 
@@ -57,6 +58,10 @@ test("container, encoder and quality model agree across the twins", () => {
     assert.equal(Number(pyField(f.id, "q_max")), f.qualityMax, `${f.id} max`);
     const hw = pyField(f.id, "hw_encoder");
     assert.equal(hw === "None" ? undefined : hw, f.hwEncoder, `${f.id} hw_encoder`);
+    // the Mac family too: a switch the browser offers and the worker cannot
+    // map to an encoder is a hardware render that quietly runs in software
+    const apple = pyField(f.id, "hw_apple");
+    assert.equal(apple === "None" ? undefined : apple, f.hwApple, `${f.id} hw_apple`);
   }
 });
 
@@ -138,14 +143,22 @@ test("hardware is refused on a format with no hardware encoder", () => {
   // Otherwise the switch reads as on and the render uses the software path,
   // which is a control that silently does nothing.
   assert.equal(normalizeOutput({ format: "vp9", hardware: true }).hardware, false);
-  assert.equal(normalizeOutput({ format: "prores", hardware: true }).hardware, false);
   assert.equal(normalizeOutput({ format: "h264", hardware: true }).hardware, true);
+  // ProRes has a hardware encoder on a Mac (VideoToolbox) and none on the pod
+  assert.equal(normalizeOutput({ format: "prores", hardware: true }).hardware, true);
 });
 
 test("encoderOf names what will actually run", () => {
   assert.equal(encoderOf(normalizeOutput({ format: "h264" })), "libx264");
   assert.equal(encoderOf(normalizeOutput({ format: "h264", hardware: true })), "h264_nvenc");
   assert.equal(encoderOf(normalizeOutput({ format: "vp9", hardware: true })), "libvpx-vp9");
+  // per family: the encoder the machine actually has, or software
+  const pr = normalizeOutput({ format: "prores", hardware: true });
+  assert.equal(encoderOf(pr, "nvenc"), "prores_ks");
+  assert.equal(encoderOf(pr, "videotoolbox"), "prores_videotoolbox");
+  assert.equal(encoderOf(normalizeOutput({ format: "h265", hardware: true }), "videotoolbox"),
+               "hevc_videotoolbox");
+  assert.equal(encoderOf(normalizeOutput({ format: "h264", hardware: true }), null), "libx264");
 });
 
 test("an out-of-list resolution or fps falls back instead of resizing to nonsense", () => {
@@ -222,6 +235,33 @@ test("upscaling and ProRes size are warned about before the GPU time is spent", 
   const pr = outputWarnings(normalizeOutput({ format: "prores" }), 1920, 1080);
   assert.ok(pr.some((w) => /per minute/.test(w)));
   assert.deepEqual(outputWarnings(normalizeOutput({}), 1280, 704), []);
+});
+
+test("with a restore on, a larger delivery becomes the render canvas — the same cases the worker pins", () => {
+  // worker/tests/test_delivery_canvas.py asserts these exact numbers against
+  // render_output.render_canvas; a disagreement is a dialog that describes a
+  // different render from the one the worker does.
+  const at = (res: number | null, w: number, h: number, restore: boolean) =>
+    renderCanvas(normalizeOutput({ resolution: res }), w, h, restore);
+  assert.deepEqual(at(1080, 1280, 720, true), { w: 1920, h: 1080 });
+  assert.deepEqual(at(1080, 1280, 704, true), { w: 1964, h: 1080 });
+  assert.deepEqual(at(2160, 1280, 704, true), { w: 3928, h: 2160 });
+  assert.deepEqual(at(1080, 720, 1280, true), { w: 1080, h: 1920 });
+  // no restore, no delivery size, or a delivery at/below the cut: the cut's own
+  assert.deepEqual(at(1080, 1280, 720, false), { w: 1280, h: 720 });
+  assert.deepEqual(at(null, 1280, 720, true), { w: 1280, h: 720 });
+  assert.deepEqual(at(720, 1280, 720, true), { w: 1280, h: 720 });
+  assert.deepEqual(at(540, 1280, 720, true), { w: 1280, h: 720 });
+});
+
+test("a restore changes what the upscale warning says, not whether there is one", () => {
+  const o = normalizeOutput({ resolution: 1080 });
+  const plain = outputWarnings(o, 1280, 720);
+  const restored = outputWarnings(o, 1280, 720, true);
+  assert.ok(plain.some((w) => /adds no detail/.test(w)));
+  assert.ok(!restored.some((w) => /adds no detail/.test(w)));
+  assert.ok(restored.some((w) => /rendered at 1920x1080/.test(w) && /2\.3x the pixels/.test(w)));
+  assert.deepEqual(outputWarnings(normalizeOutput({}), 1280, 704, true), []);
 });
 
 /* ── the round trip a stored setting takes ───────────────────────────────── */

@@ -20,7 +20,7 @@
 // Dependency-free on purpose (same reason as realtimeTables.ts): db/types.ts
 // imports PostChain from here, and the worker's twin is worker/post_chain.py.
 
-export type PostOpId = "upscale" | "ltx_refine" | "interpolate" | "facefix"
+export type PostOpId = "lms" | "upscale" | "ltx_refine" | "interpolate" | "facefix"
   | "h3_facefix" | "color_match" | "grain";
 
 /** Only the ops that are ON need a key; absent reads as off. */
@@ -77,38 +77,39 @@ export interface PostOpDef {
   retired?: string;
 }
 
-/** Mastering canon order — restore, refine, then frame rate, then faces, then
- *  grade, then grain. Restore before refine so the generative pass is handed
- *  clean pixels; interpolate after both so the new frames are made from the
- *  final picture rather than being resynthesised out from under it.
- *  Grain last is the point of grain: it must sit on top of everything, or the
- *  upscaler treats it as detail and sharpens the noise. */
-export const POST_ORDER: PostOpId[] = ["upscale", "ltx_refine", "interpolate",
-  "facefix", "h3_facefix", "color_match", "grain"];
+/** Mastering canon order — LMS and the FACES first, at the take's own size and
+ *  rate, then restore, refine, frame rate, grade, grain. Restore before refine
+ *  so the generative pass is handed clean pixels; interpolate after both so
+ *  the new frames are made from the final picture rather than being
+ *  resynthesised out from under it. Grain last is the point of grain: it must
+ *  sit on top of everything, or the upscaler treats it as detail and sharpens
+ *  the noise.
+ *
+ *  The faces moved to the front on 2026-09-25 (twin of POST_ORDER in
+ *  worker/post_chain.py, which carries the full reasoning): after the restore
+ *  the face pass re-decided the detail SeedVR2 had just added, and after
+ *  interpolation H3 — a 24 fps model — was handed a 48 fps crop run whose
+ *  audio covered half its clock. */
+export const POST_ORDER: PostOpId[] = ["lms", "facefix", "h3_facefix", "upscale",
+  "ltx_refine", "interpolate", "color_match", "grain"];
 
 export const POST_OPS: PostOpDef[] = [
   {
-    id: "upscale", label: "Upscale (SeedVR2)", gpu: true, stage: "source",
-    hint: "Restores and re-detects detail before the frame is fitted to the "
-        + "timeline — a restore pass, not just a bigger picture. Preserves the "
-        + "take: use this when the shot is right and only the pixels are soft. "
-        + "~150s for 2s of 1280x704 — it samples in ONE step. 3B by default; "
-        + "7B is the same pass on a bigger checkpoint.",
-  },
-  {
-    id: "ltx_refine", label: "Refine (LTX 2.5)", gpu: true, stage: "source",
-    hint: "Re-samples the shot through LTX 2.5 at low denoise — the second "
-        + "pass of its own pipeline, run over footage. Sharper than a restore "
-        + "and it will move the look, because it regenerates rather than "
-        + "recovers. Keeps the original soundtrack. ~315s for 2s, including "
-        + "LTX's cold load. How far it travels, and at what size, are settings "
-        + "below.",
-  },
-  {
-    id: "interpolate", label: "Interpolate (FILM / RIFE)", gpu: true, stage: "source",
-    hint: "Doubles the frame rate. Only changes the output when the timeline "
-        + "runs faster than the source — at matching fps the extra frames are "
-        + "resampled straight back out. Nearly free: 3-6s for 2s of footage.",
+    // COSTU-24. The adapter's own card calls it a v2v SECOND PASS, and its
+    // bundled workflow feeds the clip to H3 as keyframe guides and re-renders
+    // it at full denoise (graphs.lms_sharpen_graph). First in the chain: it
+    // works at the take's own size, before any restore enlarges it.
+    id: "lms", label: "Sharpen (LMS)", gpu: true, stage: "source",
+    hint: "Re-renders the shot through H3 with the LMS \"A Little More "
+        + "Sharpness\" adapter, the clip itself pinned as guide frames — crisper "
+        + "texture and edges while the take's framing and timing hold. "
+        + "GENERATIVE, not a filter: its author warns it pulls stylised footage "
+        + "toward realism and \"can do more than sharpen\" at high strength, so "
+        + "check faces and identity. Keeps the original soundtrack. An "
+        + "alternative to the LTX refine, not a stack. MEASURED on H3 PDD takes "
+        + "(COSTU-24): no visible sharpening over the source, a talking close-up "
+        + "came back with its MOUTH re-decided (keep it off dialogue shots), and "
+        + "a moving shot came back softer than it went in.",
   },
   {
     id: "facefix", label: "Face Detailer", gpu: true, stage: "source",
@@ -140,6 +141,32 @@ export const POST_OPS: PostOpDef[] = [
         + "2.6x faster than the detailer. An alternative to it, not a stack.",
   },
   {
+    id: "upscale", label: "Upscale (SeedVR2)", gpu: true, stage: "source",
+    hint: "Restores and re-detects detail before the frame is fitted to the "
+        + "timeline — a restore pass, not just a bigger picture. Preserves the "
+        + "take: use this when the shot is right and only the pixels are soft. "
+        + "~150s for 2s of 1280x704 — it samples in ONE step. 3B by default; "
+        + "7B is the same pass on a bigger checkpoint.",
+  },
+  {
+    id: "ltx_refine", label: "Refine (LTX 2.5)", gpu: true, stage: "source",
+    hint: "Re-samples the shot through LTX 2.5 at low denoise — the second "
+        + "pass of its own pipeline, run over footage. Sharper than a restore "
+        + "and it will move the look, because it regenerates rather than "
+        + "recovers. Keeps the original soundtrack. ~315s for 2s, including "
+        + "LTX's cold load. How far it travels, and at what size, are settings "
+        + "below.",
+  },
+  {
+    id: "interpolate", label: "Interpolate (FILM / RIFE)", gpu: true, stage: "source",
+    // Gated since 2026-09-25 (worker/handlers/post.INTERP_CUT_SSIM): a pair
+    // across a hard cut, or a true duplicate, is held rather than blended.
+    hint: "Doubles the frame rate. Only changes the output when the timeline "
+        + "runs faster than the source — at matching fps the extra frames are "
+        + "resampled straight back out. Never blends across a hard cut: those "
+        + "frames are held instead. Nearly free: 3-6s for 2s of footage.",
+  },
+  {
     id: "color_match", label: "Color Match", gpu: true, stage: "finish",
     hint: "Matches this clip's grade to the project's grade reference — the "
         + "shot whose colour the rest of the cut should follow. Pick it right "
@@ -148,8 +175,12 @@ export const POST_OPS: PostOpDef[] = [
   },
   {
     id: "grain", label: "Film Grain", gpu: false, stage: "finish",
+    // Gaussian and luma-led since 2026-09-25 (worker/handlers/post.grain_filter):
+    // it was uniform noise at one strength on every plane, a flat digital fizz
+    // with colour speckle as strong as the brightness grain.
     hint: "Temporal film grain over the finished frame, after it is fitted to "
-        + "the timeline. Needs no models, so it runs anywhere.",
+        + "the timeline — Gaussian, and mostly in the brightness, with colour "
+        + "grain at about half. Needs no models, so it runs anywhere.",
   },
 ];
 
@@ -329,6 +360,38 @@ export const H3_FACE_CANVASES: { id: H3FaceCanvas; label: string; hint: string }
     + "sharpest H3 arm, by a small margin over 768 — a hero-shot setting." },
 ];
 
+/** WHICH face recipe the H3 face pass runs. Twin of graphs.H3_FACE_RECIPES,
+ *  which says what differs and why. "standard" is the measured one and the
+ *  default; "reference" is research/maestro2/finishing.md §3.2's recipe,
+ *  unmeasured on this studio's footage — offered so it can be A/B'd, not
+ *  because it is known to be better. */
+export type H3FaceRecipe = "standard" | "reference";
+export const H3_FACE_RECIPES: { id: H3FaceRecipe; label: string; hint: string }[] = [
+  { id: "standard", label: "Standard", hint:
+    "The measured recipe: H3 re-samples the tracked face crop on its own, "
+    + "from the take's crops alone, with the denoise below." },
+  { id: "reference", label: "Reference", hint:
+    "UNMEASURED — for an A/B. Restores each face toward the character's own "
+    + "face plate (or the sharpest crop of the shot when there is none), with "
+    + "a short schedule that keeps more of the take and a tighter crop. One "
+    + "pass per face, up to five, so it costs more on a crowded shot. The "
+    + "denoise does not apply: the recipe's schedule is its own." },
+];
+
+/** Where the LMS pass renders. Twin of handlers/render.LMS_SIZES. */
+export type LmsSize = "native" | "0.59";
+export const LMS_SIZES: { id: LmsSize; label: string; hint: string }[] = [
+  { id: "native", label: "Clip's own", hint:
+    "The clip's own pixel area, capped at H3's native ~0.92 MP. The pass is a "
+    + "detail pass, so shrinking a take only for the body render to scale it "
+    + "back up would throw away what it adds." },
+  { id: "0.59", label: "0.59 MP", hint:
+    "The adapter author's own setting (ai-toolkit's res-768 bucket, the largest "
+    + "it was trained at). Cheaper, and softer once fitted back to the timeline." },
+];
+export const LMS_STRENGTH_MIN = 0;
+export const LMS_STRENGTH_MAX = 1.5;
+
 export const H3_FACE_DENOISE_MIN = 0.1;
 export const H3_FACE_DENOISE_MAX = 0.9;
 
@@ -347,6 +410,11 @@ export interface PostOptions {
    *  warns that an ordinary detailer's 0.25 lands at an effective sigma of
    *  0.800 and rewrites the frame. 0.4 is the pack author's own base. */
   post_h3face_denoise: number;
+  /** Which face recipe — see H3_FACE_RECIPES. */
+  post_h3face_recipe: H3FaceRecipe;
+  /** The LMS adapter's strength. 1.0 is its author's; 0 is the control re-render. */
+  post_lms_strength: number;
+  post_lms_size: LmsSize;
 }
 
 /** The defaults, which are exactly what every render before these settings
@@ -359,6 +427,9 @@ export const POST_OPTIONS_DEFAULT: PostOptions = {
   post_grade_method: "mkl",
   post_h3face_canvas: "768",
   post_h3face_denoise: 0.4,
+  post_h3face_recipe: "standard",
+  post_lms_strength: 1,
+  post_lms_size: "native",
 };
 
 export const REFINE_CFG_MIN = 1;
@@ -373,6 +444,8 @@ export function normalizePostOptions(v: unknown): PostOptions {
     (ids as readonly string[]).includes(String(st[k])) ? (st[k] as T) : dflt;
   const cfg = Number(st.post_refine_cfg);
   const face = Number(st.post_h3face_denoise);
+  const lms = st.post_lms_strength === null || st.post_lms_strength === undefined
+    ? NaN : Number(st.post_lms_strength);
   return {
     post_refine_size: one("post_refine_size", REFINE_SIZES.map((s) => s.id), "native"),
     post_refine_sigmas: one("post_refine_sigmas", REFINE_SIGMA_PRESETS.map((s) => s.id), ""),
@@ -385,6 +458,11 @@ export function normalizePostOptions(v: unknown): PostOptions {
     post_h3face_denoise: Number.isFinite(face)
       ? Math.min(H3_FACE_DENOISE_MAX, Math.max(H3_FACE_DENOISE_MIN, face))
       : POST_OPTIONS_DEFAULT.post_h3face_denoise,
+    post_h3face_recipe: one("post_h3face_recipe", H3_FACE_RECIPES.map((r) => r.id), "standard"),
+    post_lms_strength: Number.isFinite(lms)
+      ? Math.min(LMS_STRENGTH_MAX, Math.max(LMS_STRENGTH_MIN, lms))
+      : POST_OPTIONS_DEFAULT.post_lms_strength,
+    post_lms_size: one("post_lms_size", LMS_SIZES.map((z) => z.id), "native"),
   };
 }
 
@@ -394,7 +472,7 @@ export function normalizePostOptions(v: unknown): PostOptions {
 export function tunableOps(chain: PostChain | null | undefined): Set<PostOpId> {
   return new Set(activeOps(chain).filter(
     (id) => id === "ltx_refine" || id === "upscale" || id === "h3_facefix"
-         || id === "color_match"));
+         || id === "color_match" || id === "lms"));
 }
 
 const IDS = new Set<string>(POST_ORDER);
@@ -446,6 +524,8 @@ export function offeredOps(chain: PostChain | null | undefined): PostOpDef[] {
 export const EXCLUSIVE: { ops: PostOpId[]; why: string }[] = [
   { ops: ["facefix", "h3_facefix"],
     why: "the two face passes rewrite the same faces — pick one" },
+  { ops: ["lms", "ltx_refine"],
+    why: "LMS and the LTX refine both re-render the whole picture — pick one" },
 ];
 
 /** The reason two active passes cannot run together, or null. */
@@ -488,6 +568,18 @@ export function toggleOp(chain: PostChain, id: PostOpId): PostChain {
  *  genuinely ffmpeg-only. Mirrored in worker/post_chain.py's GPU_OPS. */
 export function chainNeedsGpu(chain: PostChain | null | undefined): boolean {
   return activeOps(chain).some((id) => POST_OP[id].gpu);
+}
+
+/** The passes that restore or refine the picture before it is fitted to the
+ *  frame. When any clip runs one and the delivery is larger than the cut, the
+ *  worker renders the clips at the DELIVERY frame (renderOutput.renderCanvas),
+ *  so the restore does the enlarging and the finished master is never
+ *  resampled up. Twin of RESTORE_OPS in worker/post_chain.py. */
+export const RESTORE_OPS: readonly PostOpId[] = ["upscale", "ltx_refine"];
+
+/** Does any of these chains run a restore pass? */
+export function chainsRestore(chains: (PostChain | null | undefined)[]): boolean {
+  return chains.some((c) => activeOps(c).some((id) => RESTORE_OPS.includes(id)));
 }
 
 export type PostMode = "inherit" | "custom";

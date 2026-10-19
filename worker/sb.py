@@ -192,6 +192,20 @@ def insert(table, body):
     return rows[0] if isinstance(rows, list) else rows
 
 
+def insert_once(table, body, on_conflict="id"):
+    """Insert a row whose key makes it exactly-once: a replay of the same key
+    is IGNORED, never duplicated and never overwritten. Supplier-cost rows use
+    it (worker/supplier_ledger.py) so a retried booking or a second reconciler
+    run cannot count twice. The local plane's PostgREST emulation has no
+    `ignore-duplicates`; there a replay raises a conflict, which the caller's
+    best-effort handler treats the same way — already booked."""
+    h = dict(HEADERS)
+    h["Prefer"] = "return=minimal,resolution=ignore-duplicates"
+    r = requests.post(f"{REST}/{table}?on_conflict={on_conflict}", headers=h,
+                      data=json.dumps(body), timeout=30)
+    r.raise_for_status()
+
+
 def upsert(table, body, on_conflict):
     h = dict(HEADERS)
     h["Prefer"] = "return=representation,resolution=merge-duplicates"
@@ -267,19 +281,61 @@ def fail_dependents(jid, _depth=0):
             pass
 
 
+#: Columns `job_timings` gained for the ETA (migration 20260925120000). Sent
+#: only while the live table has them: a PostgREST insert naming an unknown
+#: column fails WHOLE, and losing the row would lose the legacy columns this
+#: capture now fills for the first time too.
+TIMING_FACT_COLS = ("mode", "mp_frames", "active_seconds", "passes", "submits",
+                    "images_in", "videos_in", "audio_in", "loras", "refine",
+                    "split_pass", "facts_source")
+_timing_facts_off_until = [0.0]
+
+
+def timing_row(job, wall_seconds, *, frames=None, steps=None, cold_load=False,
+               load_seconds=None, gpu=None, facts=None):
+    """The `job_timings` row for a finished job. Pure.
+
+    WHAT RAN outranks WHAT WAS ASKED: `facts` is read off the graph ComfyUI was
+    handed (worker/timing_facts.py), after the model's own size snap and the
+    turbo/PDD step rewrite, so it wins over the payload. The payload is the
+    fallback for a job that drove no graph — a hosted render, say — which is
+    also the only place a size was ever found before."""
+    facts = facts or {}
+    p = job.get("payload") or {}
+    row = {
+        "job_id": job["id"],
+        "model_id": job.get("model_id") or job.get("model"),
+        "kind": job.get("kind"),
+        "width": facts.get("width") or p.get("width") or job.get("width"),
+        "height": facts.get("height") or p.get("height") or job.get("height"),
+        "frames": facts.get("frames") or frames,
+        "steps": facts.get("steps") or steps,
+        "cold_load": bool(cold_load),
+        "load_seconds": facts.get("load_seconds", load_seconds),
+        "wall_seconds": round(float(wall_seconds), 2), "gpu": gpu,
+    }
+    extra = {k: facts[k] for k in TIMING_FACT_COLS if facts.get(k) is not None}
+    if extra:
+        extra["facts_source"] = "graph"
+    return row, extra
+
+
 def record_timing(job, wall_seconds, *, frames=None, steps=None, cold_load=False,
-                  load_seconds=None, gpu=None):
+                  load_seconds=None, gpu=None, facts=None):
+    row, extra = timing_row(job, wall_seconds, frames=frames, steps=steps,
+                            cold_load=cold_load, load_seconds=load_seconds,
+                            gpu=gpu, facts=facts)
+    if extra and time.time() >= _timing_facts_off_until[0]:
+        try:
+            insert("job_timings", {**row, **extra})
+            return
+        except Exception as e:  # noqa: BLE001 — most likely the migration is not applied yet
+            # Stop asking for half an hour rather than paying two requests per
+            # job, and say so once per window rather than once per render.
+            _timing_facts_off_until[0] = time.time() + 1800
+            print("record_timing: fact columns refused, recording the legacy row:", e)
     try:
-        insert("job_timings", {
-            "job_id": job["id"],
-            "model_id": job.get("model_id") or job.get("model"),
-            "kind": job.get("kind"),
-            "width": (job.get("payload") or {}).get("width") or job.get("width"),
-            "height": (job.get("payload") or {}).get("height") or job.get("height"),
-            "frames": frames, "steps": steps,
-            "cold_load": bool(cold_load), "load_seconds": load_seconds,
-            "wall_seconds": round(float(wall_seconds), 2), "gpu": gpu,
-        })
+        insert("job_timings", row)
     except Exception as e:
         print("record_timing failed:", e)
 

@@ -26,6 +26,11 @@ export const RESOLUTIONS = ["480p", "704p", "720p", "1080p"];
  *  `wizard_session.test.mjs`.
  */
 export const AUTO_IDS = ["sheets", "panels", "voices"];
+/** How the episode's dialogue is made — `src/lib/dialogueMode.ts`'s ids,
+ *  DUPLICATED for AUTO_IDS's reason and pinned against it by
+ *  `dialogueMode.test.ts`. Whitelisted: an unknown id off the row must not
+ *  reach the launch as a mode nobody showed. */
+export const DIALOGUE_MODE_IDS = ["locked_fx", "locked", "track", "ref"];
 /** What you can make. Mirrors the MEDIUM blocks in personas.js. */
 export const MEDIA = [
   { id: "film", label: "Film" },
@@ -105,6 +110,12 @@ export function wizardStateFrom(thread) {
       ? w.dialogue_provider : null,
     voicePlane: w.voice_plane === "local" || w.voice_plane === "byok"
       || w.voice_plane === "cloud" ? w.voice_plane : null,
+    // HOW THE DIALOGUE IS MADE (src/lib/dialogueMode.ts). Saved for
+    // `review`'s reason: it is invisible once the episode renders, and a draft
+    // reopened silently back on the default would lock — or un-lock — every
+    // line of an episode against the choice somebody made. Null when absent,
+    // so the caller keeps the project's own setting.
+    dialogueMode: DIALOGUE_MODE_IDS.includes(w.dialogue_mode) ? w.dialogue_mode : null,
     // Saved for the same reason videoModel is: it decides what every sheet,
     // panel and still of this run is drawn by, and a resumed draft that
     // silently reverted to the project default would redraw half a bible on
@@ -149,6 +160,7 @@ export function wizardStateTo(s) {
     dialogue_provider: s.dialogueProvider ?? null,
     voice_plane: s.voicePlane === "local" || s.voicePlane === "byok"
       || s.voicePlane === "cloud" ? s.voicePlane : null,
+    dialogue_mode: DIALOGUE_MODE_IDS.includes(s.dialogueMode) ? s.dialogueMode : null,
     image_model: s.imageModel ?? null,
     audio: s.audio?.id ? { id: s.audio.id, name: s.audio.name ?? "" } : null,
     score: s.score ? {
@@ -263,6 +275,15 @@ What to do here:
   your prose — do the thing and say what you did.`;
 }
 
+/** A block's content ceiling as the storyboard context states it: the
+ *  capability contract's number for the picked model, floored to two decimals
+ *  (local H3 is 14.29 s, not "15 s"). */
+function blockSecondsText(v) {
+  const n = Number(v);
+  const s = Number.isFinite(n) && n > 0 ? n : 14.292;
+  return Number.isInteger(s) ? String(s) : (Math.floor(s * 100) / 100).toFixed(2).replace(/0$/, "");
+}
+
 /**
  * The storyboard as the director needs to see it to change it: ids included,
  * because `update_scene` takes a scene_id and guessing one is not a thing a
@@ -273,7 +294,8 @@ What to do here:
  *          scene_prompt?: string|null, cast?: string[], environment?: string|null,
  *          beats?: {id: string, idx: number, action?: string, camera?: string|null,
  *                   duration_ms?: number, dialogue?: {speaker?: string, line?: string}[]}[]}[],
- *          blocks?: number, totalS?: number, medium?: string|null}} sb
+ *          blocks?: number, totalS?: number, medium?: string|null,
+ *          video?: {label?: string, blockSeconds?: number|null} | null}} sb
  */
 export function storyboardContext(sb = {}) {
   const scenes = (sb.scenes ?? []).map((s) => {
@@ -296,8 +318,9 @@ The plan exists and nothing has rendered. The user is reading the scenes and can
 change any of them — through you or by opening the scene editor.
 
 ${sb.blocks ? `${sb.blocks} generation blocks` : "Blocks"}${
-  sb.totalS ? `, ${sb.totalS.toFixed(1)}s total` : ""}. Each block is one H3 pass of at
-most 15s, chained on its final frame.
+  sb.totalS ? `, ${sb.totalS.toFixed(1)}s total` : ""}. Each block is one ${
+  sb.video?.label || "MiniMax H3"} pass holding at most ${
+  blockSecondsText(sb.video?.blockSeconds)}s of content, chained on its final frame.
 
 Scenes:
 ${scenes}

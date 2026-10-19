@@ -117,7 +117,7 @@ export default function JobPromptDemo() {
           before a single assertion runs. */}
       <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 7 }}>
         <span className="ws-mlabel">Queue rows · /ui/jobprompt</span>
-        <div style={{ fontSize: 11.5, lineHeight: 1.5, color: "#5e6678" }}>
+        <div style={{ fontSize: 11.5, lineHeight: 1.5, color: "#7d869a" }}>
           A pencil means the row holds its own prompt and can be changed. A page means it can
           only be read — either it has already started, or its prompt is compiled from the
           block's beats when the worker picks it up. The last row has neither, so it has no

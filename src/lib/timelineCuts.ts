@@ -43,6 +43,7 @@ export const CLIP_VALUE_COLS = [
   "asset_id", "block_id", "take_id", "t_start_ms", "duration_ms", "in_ms",
   "out_ms", "ops", "transition_in", "gain_db", "label", "audio_detached",
   "audio_fx", "post",
+  "take_states", "disabled", "link_group_id",
 ] as const;
 
 const pick = (row: unknown, cols: readonly string[]): Record<string, unknown> => {

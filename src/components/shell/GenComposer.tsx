@@ -21,13 +21,13 @@ import { createPortal } from "react-dom";
 import {
   AtSign, Ban, Check, ChevronDown, ClipboardPaste, Cloud, Dice5, Globe,
   Image as ImageIcon, Laptop, Layers, Loader2, Music, Palette, Maximize2, Mic2,
-  Play, Plus, Ratio, Sparkles, SlidersHorizontal, Timer, Undo2, Upload, Video, Wand2,
+  Play, Plus, Sparkles, SlidersHorizontal, Timer, Undo2, Upload, Video, Wand2,
   Workflow, X,
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import AssetPickerModal from "../modals/AssetPickerModal";
 import {
-  defaultNegative, LoraStack, styleLoras, takesNegative, takesRefine, validLoras,
+  defaultNegative, LoraStack, styleLoras, takesNegative, takesRefine, takesSplitPass, validLoras,
 } from "../ui/ImageModelPicker";
 import { loadWorkflows } from "../../lib/db/customWorkflows";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
@@ -38,6 +38,7 @@ import { assetUrl, loadAssets, loadAssetsByIds, registerAsset } from "../../lib/
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
 import { enqueueJob, loadJobsByIds, type JobProgress } from "../../lib/db/jobs";
+import type { NewJob } from "../../lib/batchRunner";
 import { jobLabel } from "../../lib/jobMeta";
 import { loadCatalog } from "../../lib/catalog";
 import { uploadMedia } from "../../lib/upload";
@@ -50,18 +51,28 @@ import {
   modelKeyOf, resolveDefaults, saveProjectSettings, STYLE_PRESETS, styleTextFor, withStyle,
   type LoraPick, type ProjectSettings,
 } from "../../lib/projectSettings";
-import { estimateSeconds, fmtEta, loadTimings } from "../../lib/eta";
+import { estimateRender, fmtEstimate, loadTimings } from "../../lib/eta";
+import { localTimingRows } from "../../lib/localTimings";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
+import { useHardware } from "../../hooks/useHardware";
+import { localOwnerId } from "../../lib/localPlane";
+import { preflightLocal, refuses } from "../../lib/renderPreflight";
 import { useByok, useByokRows } from "../../hooks/useByok";
-import { isDesktop } from "../../lib/desktop";
+import { detectHardware, isDesktop } from "../../lib/desktop";
 import { isByokRow } from "../../lib/byokCatalog";
-import { TIER_META, tierOf, qualityTiers,
+import { TIER_META, isLocalId, tierOf, qualityTiers,
          type ModelTier, type Quality } from "../../lib/localModels";
 import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
-import { pad17, msToFramesCeil, framesToMs, FPS, MAX_FRAMES, MIN_FRAMES } from "../../lib/h3timing";
+import AspectGlyph from "../ui/AspectGlyph";
+import { frameGrid, msToFrames, framesToMs as gridMs, snapFrames } from "../../lib/videoGrid";
 import { ASPECTS, fitSize, megapixels, resOptions } from "../../lib/resolution";
 import { isStill } from "../../lib/assetKind";
-import type { Asset, Job, ModelCatalogRow } from "../../lib/db/types";
+import type { Asset, Job, JobLane, ModelCatalogRow } from "../../lib/db/types";
+import { WritingSwitch, rememberedWriting, type Writing } from "./WritingSwitch";
+import BatchPanel from "./BatchPanel";
+import BatchCompare from "./BatchCompare";
+import { useBatchGen } from "../../hooks/useBatchGen";
+import { MAX_OUTPUTS, clampCount, type BatchTag } from "../../lib/batchGen";
 
 interface HoverPreview { id: string; rect: DOMRect; asset: Asset; label: string }
 
@@ -105,7 +116,7 @@ const MODES: Record<string, { label: string; short: string; needs: string; kind:
   t2m: { label: "text → music", short: "from text", needs: "", kind: "music" },
 };
 
-const DURATIONS = [4, 5, 6, 8, 10, 12, 15];
+const DURATIONS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
 /** Song lengths, in seconds. Both models plan structure against the length
  *  they are given, so these are musical durations (a hook, a radio edit, a
  *  full track) rather than a linear ladder. */
@@ -210,6 +221,9 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
   const [aspectId, setAspectId] = useState("16:9");
   const [resId, setResId] = useState<string | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
+  /** How many outputs one Generate asks for (COSTU-23). 1 is today's path,
+   *  unchanged; more is honoured only where `canBatch` is true. */
+  const [outputs, setOutputs] = useState(1);
   const [durSec, setDurSec] = useState(5);
   /** Sampler steps, LOCAL renders only. Null = whatever the recipe declares. */
   const [steps, setSteps] = useState<number | null>(null);
@@ -222,12 +236,18 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
    *  it is extra GPU time on every render, and the quality case for it is
    *  measured per shot rather than assumed. */
   const [refine, setRefine] = useState(false);
+  /** The OTHER second pass (`takesSplitPass`): one schedule, split, with the
+   *  low-sigma tail run at reduced adapter strength. `resolve()` refuses it
+   *  beside `refine`, so the two are one choice here, never both. */
+  const [split, setSplit] = useState(false);
   const [refs, setRefs] = useState<Asset[]>([]);
   const [startAsset, setStartAsset] = useState<Asset | null>(null);
   const [endAsset, setEndAsset] = useState<Asset | null>(null);
   const [useStyle, setUseStyle] = useState(true);
   const [busy, setBusy] = useState(false);
   const [enhancing, setEnhancing] = useState(false);
+  // Faithful / Creative (A11 Change 3). Only an H3 video rewrite reads it.
+  const [writing, setWriting] = useState<Writing>(rememberedWriting);
   /** what the prompt was before the last rewrite, so one click undoes it */
   const [preEnhance, setPreEnhance] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -347,6 +367,44 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
    *  tier, plus a credential — `TIER_META` still describes it correctly. */
   const byok = !!model && isByokRow(model);
   const local = tier === "local";
+  // Several outputs run on this machine's own dispatcher, so only a local
+  // model offers them.
+  const canBatch = !model || local;
+  const nOut = canBatch ? clampCount(outputs) : 1;
+  const batchGen = useBatchGen(localOwnerId(), projectId);
+  const [batchThumbs, setBatchThumbs] = useState<Map<string, string>>(() => new Map());
+  /** The side-by-side view: which batch, and its output assets once loaded. */
+  const [compare, setCompare] = useState<{ batchId: string; assets: Asset[] | null; error: Error | null } | null>(null);
+  const openCompare = () => {
+    const b = batchGen.batch;
+    if (!b) return;
+    const ids = b.items.map((i) => i.outputAssetId).filter(Boolean) as string[];
+    setCompare({ batchId: b.id, assets: null, error: null });
+    loadAssetsByIds(ids)
+      .then((m) => setCompare((c) => (c && c.batchId === b.id ? { ...c, assets: [...m.values()] } : c)))
+      .catch((e) => setCompare((c) => (c && c.batchId === b.id ? { ...c, error: e as Error } : c)));
+  };
+  const batchDoneIds = (batchGen.batch?.items ?? [])
+    .map((i) => i.outputAssetId).filter(Boolean) as string[];
+  const batchDoneKey = batchDoneIds.join(",");
+  useEffect(() => {
+    const want = batchDoneIds.filter((id) => !batchThumbs.has(id));
+    if (!want.length) return;
+    let dead = false;
+    loadAssetsByIds(want).then((rows) => {
+      if (dead) return;
+      setBatchThumbs((m) => {
+        const next = new Map(m);
+        for (const [id, a] of rows) {
+          const url = a.kind === "image" || a.kind === "frame" ? assetUrl(a) : null;
+          if (url) next.set(id, url);
+        }
+        return next;
+      });
+    }).catch(() => { /* thumbs are decoration; the state line still reads */ });
+    return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchDoneKey]);
   /** The user's own definition of this row, when it is one of theirs. Only a
    *  custom fal endpoint has one; a catalog row is resolved by id at run time
    *  because the catalog is shared and cannot go stale under the job. */
@@ -369,6 +427,11 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
   const available = styleLoras(model);
   const negOk = takesNegative(model);
   const refineOk = takesRefine(model);
+  const splitOk = takesSplitPass(model);
+  // Gated on the MODEL as well as the switch, for `refine`'s reason below: the
+  // state survives a model switch and `resolve()` raises on a model with no
+  // recipe. Never both — resolve refuses the pair.
+  const splitOn = splitOk && split && !(refineOk && refine);
   // Default low: measured, the shot is right at every tier and only background
   // detail scales, at 6x the price from low to high.
   const [quality, setQuality] = useState<Quality>("low");
@@ -526,7 +589,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     // a whole 17-frame block more (5.17s in, 5.88s out). Rounding to the
     // nearest frame reconstructs exactly what was rendered.
     if (p.kind === "video" && p.durationMs)
-      setDurSec(pad17(Math.round((p.durationMs * FPS) / 1000)) / FPS);
+      setDurSec(gridMs(frameGrid(m ?? model), msToFrames(frameGrid(m ?? model), p.durationMs)) / 1000);
     // A LoRA the target model doesn't declare is dropped here for the same
     // reason the worker drops it: the adapter isn't installed for this model.
     const stack = validLoras(m, p.loras);
@@ -614,33 +677,47 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     ?? resList[0];
   // A size can cap the pass (H3's 1080p tops out at 81 frames); the ceiling is
   // the model's, not ours, so it wins over the duration slider.
-  const frameCap = Math.min(MAX_FRAMES, size?.maxFrames ?? MAX_FRAMES);
-  // The frame grid is the MODEL's, not H3's. `pad17` and FPS=24 are invariant
-  // #5, and they are right for every row in `model_catalog` — but a local Wan
-  // is 4n+1 at 16 or 24fps, and quoting a duration off the wrong grid means
-  // the dock says 5.0s while the file comes back 4.5s long. Every catalog row
-  // already declares `frame_base` / `frame_rem` / `fps`; nothing read them.
-  const grid = {
-    base: model?.frame_base ?? 17, rem: model?.frame_rem ?? 5, fps: model?.fps ?? FPS,
-  };
-  const onGrid = (n: number) =>
-    Math.max(grid.base + grid.rem, Math.round((n - grid.rem) / grid.base) * grid.base + grid.rem);
-  const frames = model && model.frame_base && model.frame_base !== 17
-    ? Math.min(frameCap, onGrid(Math.round(durSec * grid.fps)))
-    : pad17(Math.max(MIN_FRAMES, Math.min(frameCap, msToFramesCeil(durSec * 1000))));
-  const realMs = model && model.frame_base && model.frame_base !== 17
-    ? Math.round((frames / grid.fps) * 1000)
-    : framesToMs(frames);
+  const grid = frameGrid(model);
+  const frameCap = snapFrames(grid, Math.min(grid.maxFrames, size?.maxFrames ?? grid.maxFrames), "down");
+  const maxSec = frameCap / grid.fps;
+  const minSec = Math.min(maxSec, snapFrames(grid, Math.max(grid.minFrames,
+    (Number(model?.capabilities?.min_seconds) || 4) * grid.fps), "up") / grid.fps);
+  const frames = Math.min(frameCap, msToFrames(grid, Math.max(minSec, durSec) * 1000));
+  const realMs = gridMs(grid, frames);
 
   useEffect(() => {
-    if (kind !== "video" || !model || model.provider !== "local") { setEta(null); return; }
-    loadTimings().then((ts) => {
-      const s = estimateSeconds(ts, {
-        modelId: model.id, width: size.w, height: size.h, frames, steps: 20,
-      });
-      setEta(s ? fmtEta(s) : null);
-    }).catch(() => setEta(null));
+    // Two planes with two histories: the pod's `job_timings` for a catalogue
+    // row the studio renders, and THIS machine's own renders for a `local:`
+    // model — a pod's pace says nothing about a laptop's, so a machine that has
+    // not rendered the model yet says "calibrating" rather than borrowing one.
+    const onDesktop = isLocalId(model?.id);
+    if (kind !== "video" || !model || (!onDesktop && model.provider !== "local")) {
+      setEta(null); return;
+    }
+    let live = true;
+    const q = { kind: "clip_gen", modelId: model.id, width: size.w, height: size.h, frames,
+                plane: onDesktop ? ("desktop" as const) : ("pod" as const) };
+    const rows = onDesktop
+      ? detectHardware().then((hw) => localTimingRows(hw)).catch(() => [])
+      : loadTimings();
+    rows.then((ts) => { if (live) setEta(fmtEstimate(estimateRender(ts, q))); })
+      .catch(() => { if (live) setEta(null); });
+    return () => { live = false; };
   }, [kind, model?.id, size.w, size.h, frames]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // WILL THIS FIT HERE, at THIS size and length? Download-time `fits()` asked
+  // once per model; the same rung that renders a 3-second clip runs out of
+  // memory on a 10-second one. Only a MEASURED family refuses — and the person
+  // can still try — while an estimate only warns. See renderPreflight.ts.
+  const hw = useHardware();
+  const [memOverride, setMemOverride] = useState(false);
+  const pictures = (startAsset ? 1 : 0) + (endAsset ? 1 : 0) + refs.length;
+  const preflight = useMemo(() => (kind === "video" && local && model
+    ? preflightLocal(model.id, { width: size.w, height: size.h, frames, images: pictures }, hw)
+    : null), [kind, local, model?.id, size.w, size.h, frames, pictures, hw]);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setMemOverride(false), [model?.id, size.w, size.h, frames]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const memBlocked = refuses(preflight) && !memOverride ? preflight!.note : null;
+  const memWarn = !!preflight && (preflight.check.verdict === "tight" || preflight.check.verdict === "over");
 
   // A vendor API, whoever pays for it. `byok` is what says whose key.
   const hosted = tier === "byok" || (tier === "cloud" && model?.provider !== "local");
@@ -657,7 +734,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
   // guide, and `exact:false` means we'd be applying general craft instead of a
   // guide this model actually ships.
   const guide = useMemo(
-    () => enhanceGuide({ family: model?.family, kind, mode }),
+    () => enhanceGuide({ family: model?.family, kind, mode, model: model?.id }),
     [model?.family, kind, mode]);
   // Same routing rule as the director dock — the picker's own choice, and the
   // local backend is queued by the browser rather than run through an adapter
@@ -673,7 +750,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     const eff = resolveDefaults(data?.settings);
     const body = {
       prompt: text, kind,
-      family: model?.family ?? null, mode,
+      family: model?.family ?? null, model: model?.id ?? null, mode,
       mode_label: mode ? MODES[mode].label : null,
       model_label: model?.display_name ?? null,
       // Never on music: `go()` does not prepend the style guide there either
@@ -688,12 +765,16 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
       duration_ms: kind === "video" ? realMs : undefined,
       alignment: kind === "video" ? enhanceAlignment(mode, realMs) : undefined,
       project_id: projectId, backend: llmBackend,
+      writing,
     };
     try {
       // No key prompt: the rewrite runs on this machine, and a machine that
       // cannot answer says so in the message the outer catch reports. There is
       // nothing a text box here could supply.
       const res = await enhancePrompt(body);
+      // The rewrite failed its checks twice, or the lines cannot fit the clip:
+      // the prompt stays exactly as written, and the reason is the note.
+      if (res.warning) { say(res.warning); return; }
       setPreEnhance(text);
       setPrompt(res.prompt);
       const how = res.guide.exact
@@ -895,8 +976,14 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
       // strip below the composer shows: the prompt you typed, not the styled
       // one that goes to the pod, and not the bare kind — a queue row that says
       // only "clip_gen" is the regression the label convention exists to stop.
-      const label = `${model!.display_name} · ${prompt.trim().replace(/\s+/g, " ").slice(0, 48)}`;
-      let job: Job;
+      const baseLabel = `${model!.display_name} · ${prompt.trim().replace(/\s+/g, " ").slice(0, 48)}`;
+      // One job, at one seed. A single Generate calls it once with no tag —
+      // the row it writes is byte-for-byte what it always was. A batch calls
+      // it per output with the group tag, which rides the payload (and, on
+      // this machine, the output asset's meta) so the outputs stay grouped.
+      const prepare = (s: number, tag?: BatchTag, jobId: string = crypto.randomUUID()): NewJob & {lane:JobLane} => {
+      const label = tag ? `${baseLabel} · #${tag.index + 1}/${tag.count}` : baseLabel;
+      let job: NewJob & {lane:JobLane};
       if (byok) {
         // ON THE LOCAL LANE, because the KEY is local — not because the GPU
         // is. `lane: "local"` is the queue only this machine claims, so the
@@ -904,12 +991,14 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
         // kind because `localWorker` has to branch on it: there is no ComfyUI
         // in this path, so no graph, no `comfy_prompt_id` and nothing to
         // reattach to.
-        job = await enqueueJob({
+        job = {
+          id: jobId,
           kind: "byok_gen", lane: "local", priority: 10,
           project_id: projectId ?? undefined, model_id: model!.id,
           payload: {
             prompt: text, mode, label,
             width: size.w, height: size.h, seed: s,
+            ...(tag ? { batch: tag } : {}),
             // A user-added fal endpoint lives in this machine's localStorage,
             // and the worker may run this job for a project the user is not
             // looking at — so the definition TRAVELS with the job rather than
@@ -934,13 +1023,14 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
             project_id: projectId,
           },
-        });
+        };
       } else if (local) {
         // ONE row shape for both media, because the local runner branches on
         // the recipe rather than on the job kind — and `lane: "local"` is what
         // keeps the pod's claim query from ever seeing it. No `model_key`:
         // that is a `model_map` key on a box this render never touches.
-        job = await enqueueJob({
+        job = {
+          id: jobId,
           // The KIND still travels even though the local runner branches on
           // the recipe: it is what every queue surface, the library's
           // placeholder card and `jobLabel` read, so a song queued as
@@ -953,6 +1043,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
           payload: {
             prompt: text, mode, label,
             width: size.w, height: size.h, seed: s,
+            ...(tag ? { batch: tag } : {}),
             ...(kind === "video" ? { duration_ms: realMs } : {}),
             // A song's length is its own control, and the words are not the
             // prompt: the caption describes the track, `lyrics` is what gets
@@ -979,9 +1070,10 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
             project_id: projectId,
           },
-        });
+        };
       } else if (kind === "image") {
-        job = await enqueueJob({
+        job = {
+          id: jobId,
           kind: "image_gen", lane: "gpu", priority: 10,
           project_id: projectId ?? undefined, model_id: model!.id,
           payload: {
@@ -991,6 +1083,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             // back a different picture that merely resembled the source.
             prompt: text, mode, model_key: modelKeyOf(model!.id), label,
             width: size.w, height: size.h, seed: s,
+            ...(tag ? { batch: tag } : {}),
             ...(customWfId ? { workflow_id: customWfId } : {}),
             ...(stack.length ? { loras: stack } : {}),
             // Gated on the model, not just on the text: the field is hidden
@@ -1004,9 +1097,10 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             ref_asset_ids: refs.map((r) => r.id),
             // no target: it lands in the library, unattached
           },
-        });
+        };
       } else if (kind === "music") {
-        job = await enqueueJob({
+        job = {
+          id: jobId,
           kind: "music_gen", lane: "gpu", priority: 10,
           project_id: projectId ?? undefined, model_id: model!.id,
           payload: {
@@ -1014,6 +1108,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             // Milliseconds on the wire (invariant #3); the worker converts to
             // the seconds the ComfyUI nodes take.
             duration_ms: Math.round(songLen * 1000), seed: s,
+            ...(tag ? { batch: tag } : {}),
             project_id: projectId,
             instrumental,
             ...(instrumental ? {} : { lyrics: lyrics.trim() }),
@@ -1023,14 +1118,16 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
               ? { bpm, key_scale: keyScale, time_signature: timeSig }
               : {}),
           },
-        });
+        };
       } else {
-        job = await enqueueJob({
+        job = {
+          id: jobId,
           kind: "clip_gen", lane: "gpu", priority: 10,
           project_id: projectId ?? undefined, model_id: model!.id,
           payload: {
             prompt: text, mode, model_key: modelKeyOf(model!.id), label,
             width: size.w, height: size.h, seed: s,
+            ...(tag ? { batch: tag } : {}),
             duration_ms: realMs, project_id: projectId,
             ...(customWfId ? { workflow_id: customWfId } : {}),
             ...(stack.length ? { loras: stack } : {}),
@@ -1040,12 +1137,31 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             // refine — so sending it anyway would fail the job rather than
             // quietly ignore it.
             ...(refineOk && refine ? { refine: true } : {}),
+            ...(splitOn ? { split_pass: true } : {}),
             ref_asset_ids: refs.map((r) => r.id),
             ...(startAsset ? { start_asset_id: startAsset.id } : {}),
             ...(endAsset ? { end_asset_id: endAsset.id } : {}),
           },
-        });
+        };
       }
+      return job;
+      };
+
+      const send = (seed: number, tag?: BatchTag, id?: string) => enqueueJob(prepare(seed,tag,id));
+
+      if (nOut > 1) {
+        const options = {
+          count: nOut, firstSeed: s, prompt: prompt.trim(),
+          modelId: model!.id, modelName: model!.display_name,
+        };
+        const started = await batchGen.start({...options, send});
+        if (!started.ok) { say(started.why ?? "Could not start the batch."); return; }
+        invalidateTables(["jobs"]);
+        say(`${nOut} outputs on this machine, two at a time — progress below. Your prompt stays for a re-run.`, false);
+        setSeed(null);
+        return;
+      }
+      const job = await send(s);
       // Three rows: the strip grows the dock, and the dock takes its height off
       // the grid above it. Past that the queue popover is the backlog surface.
       setSent((s) => [job.id, ...s.filter((id) => id !== job.id)].slice(0, 3));
@@ -1260,7 +1376,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); mention(e.name); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{e.name}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                           {e.kind}
                         </span>
                       </span>
@@ -1287,6 +1403,9 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       onClick={() => { setPrompt(preEnhance); setPreEnhance(null); setNote(null); }}>
                 <Undo2 size={14} />
               </button>
+            )}
+            {kind === "video" && guide.format === "h3" && (
+              <WritingSwitch value={writing} onChange={setWriting} disabled={enhancing} />
             )}
 
             <span className="gd-sep" />
@@ -1363,7 +1482,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); setCustomWfId(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>Model default</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                           the bundled template for this model
                         </span>
                       </span>
@@ -1381,7 +1500,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                                 onClick={() => { if (ok) { close(); setCustomWfId(w.id); } }}>
                           <span style={{ flex: 1, minWidth: 0 }}>
                             <span style={{ display: "block", fontSize: 12.5 }}>{w.name}</span>
-                            <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                            <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                               {ok
                                 ? `${w.status} · ${Object.keys(w.api_graph ?? {}).length} nodes`
                                 : "no prompt slot tagged — tag one on its card first"}
@@ -1406,7 +1525,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); setMode(m); setNote(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{MODES[m].label}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                           {m}{MODES[m].needs ? ` · needs ${MODES[m].needs}` : " · prompt only"}
                         </span>
                       </span>
@@ -1420,7 +1539,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
 
             {/* aspect — a track has no frame */}
             {!isMusic && (
-            <Ctl icon={<Ratio size={12} />} width={220} mono value={aspect.label} title="Aspect ratio">
+            <Ctl icon={<AspectGlyph ratio={aspect.r} size={13} />} width={220} mono value={aspect.label} title="Aspect ratio">
               {(close) => (
                 <>
                   <div className="ws-menu-label">aspect</div>
@@ -1430,8 +1549,9 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                     return (
                       <button key={a.id} className={"ws-menu-row" + (aspectId === a.id ? " on" : "")}
                               onClick={() => { close(); setAspectId(a.id); }}>
+                        <AspectGlyph ratio={a.r} size={18} />
                         <span style={{ flex: 1 }}>{a.label}</span>
-                        <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                           {d ? `${d.w}×${d.h}` : ""}
                         </span>
                         {aspectId === a.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
@@ -1464,7 +1584,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); setResId(s.id); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{s.label}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                           {megapixels(s)} MP
                           {s.maxFrames ? ` · max ${s.maxFrames}f` : ""}
                         </span>
@@ -1500,14 +1620,14 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       </div>
                       <input type="range" min={15} max={songCap} step={5} value={songLen}
                              onChange={(e) => setSongSec(+e.target.value)} style={{ width: "100%" }} />
-                      <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                         {songLen}s · ceiling {Math.round(songCap / 60)}m on {model?.display_name ?? "this model"}
                       </span>
                       {/* Music 3's own planner decides where the song ends. The
                           number above is a maximum, and saying so here is the
                           difference between "it ignored me" and "it finished". */}
                       {caps.promptStyle === "caption" && (
-                        <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", lineHeight: 1.5 }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.5 }}>
                           A ceiling, not a target — the model writes an ending and
                           often stops early.
                         </span>
@@ -1564,7 +1684,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                   <>
                     <div className="ws-menu-label">musical key</div>
                     <div className="gd-pop">
-                      <label className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                      <label className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                         tempo · {bpm} BPM
                       </label>
                       <input type="range" min={40} max={200} step={1} value={bpm}
@@ -1580,7 +1700,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                               style={{ height: 32, fontSize: 12 }}>
                         {KEY_SCALES.map((k) => <option key={k} value={k}>{k}</option>)}
                       </select>
-                      <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", lineHeight: 1.5 }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.5 }}>
                         Guidance, not a guarantee — the model may land near these
                         rather than on them.
                       </span>
@@ -1599,16 +1719,16 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                     <div className="ws-menu-label">length · rendered at {grid.fps}fps</div>
                     <div className="gd-pop">
                       <div className="gd-chips">
-                        {DURATIONS.map((d) => (
+                        {DURATIONS.filter((d) => d >= minSec && d <= maxSec).map((d) => (
                           <button key={d} className={"gd-chip" + (Math.abs(durSec - d) < 0.01 ? " on" : "")}
                                   onClick={() => setDurSec(d)}>{d}s</button>
                         ))}
                       </div>
-                      <input type="range" min={4} max={15} step={0.5} value={durSec}
+                      <input type="range" aria-label="Clip duration" min={minSec} max={maxSec} step={grid.base / grid.fps} value={frames / grid.fps}
                              onChange={(e) => setDurSec(+e.target.value)} style={{ width: "100%" }} />
-                      <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
-                        {frames} frames · {(realMs / 1000).toFixed(2)}s exact
-                        {eta ? ` · ~${eta} in the cloud` : ""}
+                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                        {frames} frames · {(realMs / 1000).toFixed(2)}s{grid.exact ? " exact" : " · rounded by the worker"}
+                        {eta ? ` · ${eta} ${isLocalId(model?.id) ? "on this machine" : "in the cloud"}` : ""}
                       </span>
                       {local && (
                         // The slider tops out at 15s and no local recipe is
@@ -1618,11 +1738,11 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                           Every second is real sampling on your own GPU — start short.
                         </span>
                       )}
-                      {/* the slider goes to 15s; the size may not */}
-                      {frameCap < MAX_FRAMES && msToFramesCeil(durSec * 1000) > frameCap && (
+                      {/* A model switch can lower the selected size's ceiling. */}
+                      {durSec * grid.fps > frameCap && (
                         <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
                           {size.label} caps this pass at {frameCap} frames
-                          ({(framesToMs(frameCap) / 1000).toFixed(1)}s).
+                          ({(gridMs(grid, frameCap) / 1000).toFixed(1)}s).
                         </span>
                       )}
                     </div>
@@ -1653,7 +1773,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                         <button className={"gd-chip" + (steps == null ? " on" : "")}
                                 onClick={() => setSteps(null)}>recipe</button>
                       </div>
-                      <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                         {model?.display_name} is written for {recipeSteps}. Fewer is
                         faster and softer; a distillation you pick sets its own.
                       </span>
@@ -1672,7 +1792,8 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                   <>
                     <div className="ws-menu-label">style loras</div>
                     <div className="gd-pop">
-                      <LoraStack model={model} value={loras} onChange={setLoras} compact />
+                      <LoraStack model={model} value={loras} onChange={setLoras} compact
+                                 tail={splitOn && !local} />
                     </div>
                   </>
                 )}
@@ -1685,28 +1806,51 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                 Deliberately NOT its own model row — refinement composes with
                 checkpoint, style and turbo alike, so twinning each of the six
                 H3 entries would be twelve near-identical picks. */}
-            {refineOk && !local && (
-              <Ctl icon={<Sparkles size={12} />} width={320} on={refine}
-                   value={refine ? "2-pass" : "1-pass"}
-                   title="Refinement — a second, higher-resolution pass">
+            {(refineOk || splitOk) && !local && (
+              <Ctl icon={<Sparkles size={12} />} width={320} on={(refineOk && refine) || splitOn}
+                   value={refineOk && refine ? "2-pass" : splitOn ? "split tail" : "1-pass"}
+                   title="Second pass — refine the picture, or split the schedule">
                 {() => (
                   <>
-                    <div className="ws-menu-label">refinement</div>
-                    <label style={{ display: "flex", alignItems: "center", gap: 8,
-                                    padding: "4px 9px 8px", fontSize: 12.5,
-                                    color: "#c8cfdb", cursor: "pointer" }}>
-                      <input type="checkbox" checked={refine}
-                             onChange={(e) => setRefine(e.target.checked)} />
-                      Add a second pass
-                    </label>
-                    <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.55,
-                                                            textAlign: "left", padding: "2px 9px 8px" }}>
-                      Renders as usual, then upscales the result 1.25x and
-                      samples it again for 4 steps at low denoise — detail
-                      without re-deciding the shot. The soundtrack is carried
-                      across untouched, so only the picture changes. Costs the
-                      extra pass in GPU time.
-                    </div>
+                    <div className="ws-menu-label">second pass</div>
+                    {refineOk && (
+                      <>
+                        <label style={{ display: "flex", alignItems: "center", gap: 8,
+                                        padding: "4px 9px 8px", fontSize: 12.5,
+                                        color: "#c8cfdb", cursor: "pointer" }}>
+                          <input type="checkbox" checked={refine}
+                                 onChange={(e) => { setRefine(e.target.checked); if (e.target.checked) setSplit(false); }} />
+                          Add a second pass
+                        </label>
+                        <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.55,
+                                                                textAlign: "left", padding: "2px 9px 8px" }}>
+                          Renders as usual, then upscales the result 1.25x and
+                          samples it again for 4 steps at low denoise — detail
+                          without re-deciding the shot. The soundtrack is carried
+                          across untouched, so only the picture changes. Costs the
+                          extra pass in GPU time.
+                        </div>
+                      </>
+                    )}
+                    {splitOk && (
+                      <>
+                        <label style={{ display: "flex", alignItems: "center", gap: 8,
+                                        padding: "4px 9px 8px", fontSize: 12.5,
+                                        color: "#c8cfdb", cursor: "pointer" }}>
+                          <input type="checkbox" checked={split}
+                                 onChange={(e) => { setSplit(e.target.checked); if (e.target.checked) setRefine(false); }} />
+                          Split the schedule
+                        </label>
+                        <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.55,
+                                                                textAlign: "left", padding: "2px 9px 8px" }}>
+                          One render, sampled in two halves: the LoRAs decide the
+                          motion at full strength, then finish the low-sigma tail
+                          turned down so they stop smearing detail. Each LoRA's
+                          tail strength is set under it in the LoRA menu. About
+                          +15% sampling. Not with the second pass above.
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
               </Ctl>
@@ -1785,6 +1929,35 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                 </>
               )}
             </Ctl>
+
+            {/* outputs — several renders from one request, grouped below.
+                Offered only where the model can take them (`canBatch`). A
+                count is one choice among equals, so it is a row of equal
+                cells: the selected one is filled, never stretched, and
+                picking one closes the menu. */}
+            {canBatch && (
+            <Ctl icon={<Layers size={12} />} width={272} mono on={nOut > 1}
+                 value={`${nOut}×`}
+                 title="Outputs — each renders at its own seed">
+              {(close) => (
+                <>
+                  <div className="ws-menu-label">outputs</div>
+                  <div className="gd-pop">
+                    <div className="gd-count" role="group" aria-label="Outputs">
+                      {Array.from({ length: MAX_OUTPUTS }, (_, k) => k + 1).map((n) => (
+                        <button key={n} type="button" className={"gd-chip" + (nOut === n ? " on" : "")}
+                                aria-pressed={nOut === n}
+                                aria-label={`${n} output${n === 1 ? "" : "s"}`}
+                                onClick={() => { setOutputs(n); close(); }}>
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </Ctl>
+            )}
 
             {/* Project style: what it will put in front of the prompt, and
                 the means to change it. This was a bare on/off pill labelled
@@ -1866,7 +2039,8 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             </Ctl>
             )}
 
-            <button className="gd-go" disabled={busy} onClick={() => void go()}>
+            <button className="gd-go" disabled={busy || !!memBlocked}
+                    onClick={() => void go()} title={memBlocked ?? undefined}>
               {busy ? <Loader2 size={14} className="ns-spin" /> : <Sparkles size={14} />}
               Generate
             </button>
@@ -1879,6 +2053,25 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
           below on purpose: that one is cleared by the next keystroke, and the
           prompt now survives the click, so the first thing you do after
           pressing Generate is usually to edit it. */}
+      {batchGen.batch && (
+        <BatchPanel batch={batchGen.batch}
+                    thumbFor={(id) => batchThumbs.get(id) ?? null}
+                    owner={batchGen.owner}
+                    notice={batchGen.notice}
+                    onResume={() => { void batchGen.resume(); }}
+                    onCancel={() => { void batchGen.cancel(); }}
+                    onRetry={() => { void batchGen.retry(); }}
+                    onDismiss={batchGen.dismiss}
+                    onCompare={openCompare} />
+      )}
+      {compare && (
+        <BatchCompare batchId={compare.batchId}
+                      assets={compare.assets ?? []}
+                      loading={!compare.assets && !compare.error}
+                      loadError={compare.error}
+                      urlFor={(a) => assetUrl(a)}
+                      onClose={() => setCompare(null)} />
+      )}
       {!!inFlight.length && (
         <div className="gd-live">
           {inFlight.map((j) => {
@@ -1919,8 +2112,21 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
         </div>
       )}
 
-      <div className={"gd-hint" + (note && warn ? " warn" : "") + (note && !warn ? " ok" : "")}>
-        {note ?? (kind === "video"
+      <div className={"gd-hint" + ((note && warn) || (!note && memWarn) ? " warn" : "")
+                        + (note && !warn ? " ok" : "")}
+           data-memory={preflight?.check.verdict}>
+        {/* A render that merely STREAMS weights is the ordinary case on a
+            laptop, so only a tight or refused one takes the hint line over. */}
+        {!note && memWarn && preflight?.note ? (
+          <>
+            {preflight.note}
+            {memBlocked && (
+              <button type="button" className="gd-hint-act" onClick={() => setMemOverride(true)}>
+                try anyway
+              </button>
+            )}
+          </>
+        ) : note ?? (kind === "video"
           ? `${size.w}×${size.h} · ${frames}f @24fps${eta ? ` · ~${eta}` : ""}`
             + `${attached ? ` · ${attached} image${attached === 1 ? "" : "s"}` : ""} · ⌘↵ to queue`
           : `${size.w}×${size.h}${attached ? ` · ${attached} reference${attached === 1 ? "" : "s"}` : ""}`

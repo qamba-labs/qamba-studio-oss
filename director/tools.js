@@ -23,9 +23,16 @@ import {
   blockRef, sceneRef, shotRef, blockRefToIdx, sceneRefToIdx, shotRefToIdx,
 } from "./refs.js";
 import { guideFor } from "./prompt_guides.js";
+import { dialogueMs } from "./speech_time.js";
 import { catalogIdOf, modelKeyOf } from "./model_keys.js";
 import { blockKindOf, isClipBornBlock, kindLabel } from "./block_kind.js";
+import { isPictureAsset } from "./asset_kind.js";
+import { blockLimits as capBlockLimits, gridLimits as capGridLimits, planRender as capPlanRender,
+  videoLimits as capVideoLimits, unboundReferenceTags as capUnboundRefs, VIDEO_CAPABILITY_VERSION }
+  from "./video_capabilities.js";
 import { journalOpen, noteChange, selectPath, tableOf, withJournal } from "./changes.js";
+import { LOCAL_ONLY_BACKENDS, applyCuePatch, renderCandidates, upsertTheme, withCue }
+  from "./cue_patch.js";
 import VOICE_DOC from "./voices.json" with { type: "json" };
 import {
   SEARCH_LORE_DESC, SEARCH_LORE_SCHEMA, SET_LORE_TIMING_DESC, SET_LORE_TIMING_SCHEMA,
@@ -193,7 +200,9 @@ const TOOLS = [
       "that exists along with every edit made to it. When a storyboard is already on screen " +
       "and the user wants it different — even very different — change it here with " +
       "add_scene / update_scene / delete_scene instead; you have the whole thing in context. " +
-      "tier 1 = full auto (ref sheets + render); tier 2 = stops for review. Confirm before tier 1.",
+      "tier 2 = stops for review (the default, and the only tier a paid account may use: its storyboard " +
+      "is approved before any video is quoted); tier 1 = full auto (ref sheets + render), studio accounts " +
+      "only. Confirm before tier 1.",
     input_schema: {
       type: "object",
       properties: {
@@ -209,12 +218,15 @@ const TOOLS = [
   },
   {
     name: "launch_render",
-    description: "Plan generation blocks for an approved storyboard and queue the full render DAG in the studio cloud. Spends real GPU time — confirm with the user first.",
+    description: "Plan generation blocks for an approved storyboard and queue the full render DAG in the studio cloud. Spends real GPU time — confirm with the user first. A launch REPLACES any previous plan and its takes. For a PILOT, pass render_scenes: every block is planned but only those scenes render; resume: true later queues the rest without re-planning or deleting anything.",
     input_schema: {
       type: "object",
       properties: {
         storyboard_id: { type: "string" },
         width: { type: "integer" }, height: { type: "integer" },
+        render_scenes: { type: "array", items: { type: "string" }, description: "PILOT: scene slugs or ids to render now; the rest stays planned" },
+        resume: { type: "boolean", description: "queue the blocks a pilot left planned — never re-plans, never deletes a take" },
+        sparse_attention: { type: "boolean", description: "render every block with block-sparse attention: 1.5-1.8x faster on H3 PDD blocks, an APPROXIMATION. In a 4-block A/B it moved neither the reviewer's ghosting flags nor the motion-warp residual past the render-to-render floor; still off by default, as PDD's reference implementation keeps it — use only when the user asks for speed" },
       },
       required: ["storyboard_id"],
     },
@@ -474,6 +486,108 @@ const TOOLS = [
     },
   },
   {
+    name: "render_animatic",
+    description:
+      "Queue an ANIMATIC of a storyboard: every shot's panel (or its still, the " +
+      "location plate, or a card with its action) timed to the plan, with the " +
+      "recorded dialogue spine as sound and SRT + WebVTT captions beside it. CPU " +
+      "only — no GPU time — so it is how to WATCH a long episode's pacing, voices " +
+      "and story before the render is launched. Renders silent, and says so, when " +
+      "a speaker is uncast or no voice engine answers.",
+    input_schema: {
+      type: "object",
+      properties: {
+        storyboard_id: { type: "string",
+                         description: "defaults to the open episode's current storyboard" },
+        captions: { type: "string", enum: ["auto", "sidecar", "burn", "off"],
+                    description: "auto burns them in only where the renderer's ffmpeg " +
+                                 "can; the SRT/VTT sidecars are written unless off" },
+      },
+      required: [],
+    },
+  },
+  // THE CUE SHEET (COSTU-59): the soundtrack plan the cue-sheet screen edits.
+  // Reading it, editing one cue or the theme, and running its four operations.
+  {
+    name: "cue_sheet",
+    description:
+      "Read the episode's CUE SHEET — the soundtrack plan, timed against the cut: music cues " +
+      "(which theme each restates, intensity 0-5, the backend that renders it, its status), " +
+      "ambience and effects cues, and intentional silence. Without `cue_id` it lists the music " +
+      "and silence cues and COUNTS the ambience/effects ones (there are usually hundreds — pass " +
+      "`kind` to list them). With `cue_id` it returns that cue in full, its render job, and the " +
+      "YuE2 SCORE it renders from or last rendered: the text to revise with edit_cue.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cue_id: { type: "string", description: "one cue in full, e.g. mu-CANAL_CHASE" },
+        kind: { type: "string", enum: ["music", "ambience", "sfx", "silence"],
+                description: "list only this kind" },
+        storyboard_id: { type: "string",
+                         description: "defaults to the open episode's current storyboard" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "edit_cue",
+    description:
+      "Edit ONE cue of the cue sheet, or the THEME its music is composed from. A cue's `patch` " +
+      "takes: intensity (0 = silence), purpose, prompt (the style caption or tags), backend " +
+      "(ace-step | music3 | stable-audio | mmaudio | yue2 | import), fade_in_ms, fade_out_ms, " +
+      "transition (cut | crossfade | ring_out), duck, native_audio_policy (ambience/sfx: keep | " +
+      "sweeten | replace), locked, start_ms, end_ms, reviewed, and `abc` — a YuE2 score of the " +
+      "cue's OWN that replaces the one composed from its theme. To revise a score, start from " +
+      "the one cue_sheet returns, change only what was asked, keep every note of the Ins " +
+      "(theme) voice and every Vocal bar a rest; it is checked in YuE2's own dialect before " +
+      "any render, and the render records whether the theme survived. `theme` ({id, key, bpm, " +
+      "motif_abc, motif_chords, instrumentation, name, description}) changes what every music " +
+      "cue without a score of its own restates — they follow on their next render. Saved at " +
+      "once; NOTHING renders until run_cue_sheet render. An edited cue becomes the director's, " +
+      "so re-deriving the sheet keeps it.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cue_id: { type: "string" },
+        patch: { type: "object", description: "the cue fields to change" },
+        theme: { type: "object",
+                 description: "change a theme instead: {id, key?, bpm?, motif_abc?, " +
+                              "motif_chords?, instrumentation?, name?, description?}" },
+        storyboard_id: { type: "string" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "run_cue_sheet",
+    description:
+      "Run one of the cue sheet's operations as a job. `derive`: build or refresh the sheet " +
+      "from the score (re-timed onto a cut when timeline_id is given; edited and locked cues " +
+      "are kept). `render`: render the cues that need audio — or exactly the named cue_ids, " +
+      "re-rendering them; every cue becomes its own GPU render, so it ASKS FIRST: call once " +
+      "without confirm to see the list, then again with confirm:true. `place`: put rendered " +
+      "cues on the cut's Music / Ambience / SFX lanes with fades, ducked under dialogue " +
+      "(needs timeline_id). `check`: the mix report — doubled sound, levels against dialogue, " +
+      "clipping, unscored gaps (needs timeline_id; read the report with get_job). YuE2 cues " +
+      "render only in the desktop app; the studio cloud skips them and says so.",
+    input_schema: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["derive", "render", "place", "check"] },
+        timeline_id: { type: "string",
+                       description: "the cut: required for place and check; derive re-times to it" },
+        cue_ids: { type: "array", items: { type: "string" },
+                   description: "render / place only these cues" },
+        confirm: { type: "boolean", description: "render: required to queue" },
+        duck: { type: "boolean", description: "place: duck music under dialogue" },
+        detach_dialogue: { type: "boolean",
+                           description: "place: move each block's sound to a Dialogue lane first" },
+        storyboard_id: { type: "string" },
+      },
+      required: ["op"],
+    },
+  },
+  {
     name: "add_outfit_variant",
     description:
       "Create an outfit variant of an existing character: the SAME face and body " +
@@ -693,6 +807,10 @@ const TOOLS = [
         prompt: { type: "string" },
         mode: { type: "string", enum: ["t2v", "i2v", "flf", "r2v"] },
         ref_asset_ids: { type: "array", items: { type: "string" } },
+        width: { type: "integer", minimum: 1 },
+        height: { type: "integer", minimum: 1 },
+        ref_video_asset_ids: { type: "array", items: { type: "string" } },
+        ref_audio_asset_ids: { type: "array", items: { type: "string" } },
         start_asset_id: { type: "string" },
         end_asset_id: { type: "string" },
         model_key: { type: "string" },
@@ -720,7 +838,15 @@ const TOOLS = [
       "- minimax-music3 (default) sings written lyrics almost verbatim. " +
       "`prompt` is a CAPTION: " + guideFor({ family: "minimax-music3", kind: "music" }).rules +
       "\n- acestep-1.5 is ~4x faster and better for beds. `prompt` is TAGS: " +
-      guideFor({ family: "acestep", kind: "music" }).rules,
+      guideFor({ family: "acestep", kind: "music" }).rules +
+      "\n- yue2-3b renders a written SCORE (`abc`: the native two-voice ABC — chords " +
+      "sit on the Vocal voice, and a Vocal line of rests makes it instrumental). " +
+      "To REVISE a YuE2 track, start from the score stored on its asset " +
+      "(meta.abc), change only what was asked, pass the new score as `abc` and " +
+      "the old track's asset id as `revision_of`; the render records whether the " +
+      "theme survived. YuE2 is LOCAL-ONLY: it renders in the desktop app, on the " +
+      "user's own machine, and the studio cloud refuses it (its weights are " +
+      "CC BY-NC; the studio holds no commercial licence).",
     input_schema: {
       type: "object",
       properties: {
@@ -732,7 +858,17 @@ const TOOLS = [
         duration_ms: { type: "integer", description: "up to 360000 on music3, 300000 on acestep" },
         model_key: { type: "string",
                      enum: ["minimax-music3", "acestep-1.5", "acestep-1.5-xl",
-                            "acestep-1.5-xl-sft"] },
+                            "acestep-1.5-xl-sft", "yue2-3b", "yue2-3b-bf16"] },
+        // YuE2 only. The score IS the plan: the worker validates it in the
+        // native dialect before a GPU is asked for anything.
+        abc: { type: "string",
+               description: "yue2 only: the native two-voice ABC score to render" },
+        revision_of: { type: "string",
+                       description: "yue2 only: the asset id of the track this score revises" },
+        revision_note: { type: "string",
+                         description: "yue2 only: what the revision was asked to change" },
+        mode: { type: "string", enum: ["full", "melody"],
+                description: "yue2 only: full = melody and chords, melody = melody alone" },
         // ACE-Step only: real typed encoder inputs there, and nothing at all on
         // Music 3 — where tempo and key belong in the caption prose instead.
         bpm: { type: "integer", description: "acestep only; also becomes the beat grid when attached" },
@@ -1238,6 +1374,57 @@ function planBlock(contentMs) {
   return { warmupF, cooldownF, renderF, trimMs: Math.trunc(contentMs) };
 }
 
+/** The capability contract's verdict on a standalone clip's length
+ *  (COSTU-20), as a tool error, or null. Over the model's single-pass ceiling
+ *  is refused with the split it needs; under a hosted endpoint's minimum is
+ *  refused rather than silently padded; a local frame grid rounds a short
+ *  request up onto its grid, which is what clip_gen renders. Twin of
+ *  director_tools._clip_duration_refusal. */
+export function clipDurationRefusal(model, mode, duration) {
+  if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0)
+    return { error: "Duration is outside the selected model's limits." };
+  let cap;
+  try { cap = capVideoLimits(model, mode); } catch (e) { return { error: e.message }; }
+  const name = model.display_name || model.id;
+  const s = (ms) => String(Number((ms / 1000).toFixed(3)));
+  const span = cap.max_ms != null ? `${s(cap.min_ms ?? 0)}–${s(cap.max_ms)}s` : "";
+  if (cap.max_ms != null && duration > cap.max_ms) {
+    return { error: `Duration is outside the selected model's limits: ${name} renders ${span} `
+      + "in one pass. Split the clip or re-plan it.",
+      needs_replan: true, max_ms: cap.max_ms, capability_version: VIDEO_CAPABILITY_VERSION };
+  }
+  if (cap.source !== "grid" && cap.min_ms && duration < cap.min_ms) {
+    return { error: `Duration is outside the selected model's limits: ${name} renders ${span}.`,
+      min_ms: cap.min_ms, capability_version: VIDEO_CAPABILITY_VERSION };
+  }
+  return null;
+}
+
+/** The model a NEW shot renders on, resolved the way addBlock stamps it:
+ *  inherited from its neighbour, an explicit pick, or the project default. */
+function addBlockModel(prev, input, settings, catalog) {
+  const params = inheritParams(prev);
+  if (input.model_key) params.model_key = modelKeyOf(input.model_key);
+  return renderParams(params, null, settings, catalog).model_key;
+}
+
+/** The capability contract's block limits for a model_map key, read off its
+ *  catalog row's own frame grid; plain H3's when the row is unknown (the
+ *  worker's own default). */
+function blockLimitsFor(modelKey, catalog) {
+  const row = modelKey
+    ? (catalog ?? []).find((m) => m.provider === "local" && modelKeyOf(m.id) === modelKey)
+    : null;
+  return capBlockLimits(row ?? null) ?? capGridLimits("h3");
+}
+
+/** h3_timing.plan_block on LTX 2.5's own 8n+1 grid (the contract's planRender),
+ *  in this file's field names. */
+function ltxPlan(contentMs) {
+  const p = capPlanRender("ltx", contentMs);
+  return { warmupF: p.warmup_f, cooldownF: p.cooldown_f, renderF: p.render_f, trimMs: p.trim_ms };
+}
+
 // --------------------------------------------------------- re-rendering ---
 /**
  * The master_pass payload for a chat-driven re-render.
@@ -1297,6 +1484,30 @@ async function blockShots(block) {
   } catch {
     return [];
   }
+}
+
+/** A re-render on a DIFFERENT model must fit that model's block ceiling
+ *  (COSTU-20) — a 14.3 s H3 block cannot be handed to LTX 2.5's 9.125 s pass.
+ *  Refused before anything is queued or quoted, with the re-plan it needs; the
+ *  worker refuses the same block at render time as the backstop. Null when it
+ *  fits, or when the model is unknown here. Twin of
+ *  director_tools._rerender_refusal. */
+async function rerenderRefusal(block, input, ctx) {
+  const catalog = await catalogFor(ctx);
+  const want = input.model_key ? { model_key: modelKeyOf(input.model_key) } : {};
+  const modelKey = renderParams(block.params, want, ctx.settings, catalog).model_key;
+  if (!modelKey) return null;
+  const row = catalog.find((m) => m.provider === "local" && modelKeyOf(m.id) === modelKey);
+  const lim = row ? capBlockLimits(row, { extended: !!block.params?.extended_duration }) : null;
+  const span = Number(block.t_end_ms || 0) - Number(block.t_start_ms || 0);
+  if (!lim || span <= lim.block_max_ms) return null;
+  return {
+    error: `${blockLabel(block)} is ${(span / 1000).toFixed(2)}s and ${modelKey} renders at most `
+      + `${(lim.block_max_ms / 1000).toFixed(3)}s per block. Re-plan the episode for this model `
+      + "(launch_render) or keep the block's own model.",
+    needs_replan: true, max_ms: lim.block_max_ms, block_ms: span,
+    capability_version: VIDEO_CAPABILITY_VERSION,
+  };
 }
 
 async function queueRerender(block, input, ctx, { dependsOn = null, suffix = "" } = {}) {
@@ -1362,7 +1573,10 @@ async function catalogFor(ctx) {
   const key = ctx?.projectId ?? "";
   const hit = catalogMemo.get(key);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.rows;
-  const rows = await sbGet("model_catalog_visible?select=id,kind,provider,enabled")
+  // The frame grid columns and the display name feed the capability contract
+  // (COSTU-20): a local row is recognised by its own fps/frame_base/frame_rem.
+  const rows = await sbGet("model_catalog_visible?select=id,kind,provider,enabled,modes,max_seconds,"
+    + "capabilities,fps,frame_base,frame_rem,display_name")
     .then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
   catalogMemo.set(key, { at: Date.now(), rows });
   return rows;
@@ -1448,6 +1662,9 @@ function inheritParams(prev) {
  *
  * Ids that name nothing are reported, never dropped: a model that pasted a
  * filename where an id belongs would otherwise stage nothing and say nothing.
+ * So are ids that name something other than a picture (`not_pictures`): the
+ * worker stages every pinned entry as an IMAGE, so an audio or video id here
+ * is a render that dies in ComfyUI's image loader after it has been claimed.
  */
 async function applyUserRefs(block, input) {
   const looks = [...new Set((Array.isArray(input.ref_asset_ids) ? input.ref_asset_ids : [])
@@ -1455,11 +1672,13 @@ async function applyUserRefs(block, input) {
   const start = input.start_frame_asset_id ? String(input.start_frame_asset_id).trim() : null;
   if (!looks.length && !start) return null;
   const ids = [...new Set([...looks, ...(start ? [start] : [])])];
-  const rows = await sbGet(`assets?id=in.(${ids.join(",")})&select=id,kind,b2_key`);
+  const rows = await sbGet(`assets?id=in.(${ids.join(",")})&select=id,kind,b2_key,content_type`);
   const known = new Map((rows || []).map((r) => [r.id, r]));
-  const out = { staged: [], not_found: ids.filter((id) => !known.has(id)) };
-  const usable = looks.filter((id) => known.has(id));
-  const startOk = start && known.has(start) ? start : null;
+  const out = { staged: [], not_found: ids.filter((id) => !known.has(id)),
+                not_pictures: notPictures(ids, known) };
+  const picture = (id) => known.has(id) && isPictureAsset(known.get(id));
+  const usable = looks.filter(picture);
+  const startOk = start && picture(start) ? start : null;
   if (!usable.length && !startOk) return out;
 
   const firstBeatId = (block.beat_ids || [])[0];
@@ -1497,6 +1716,13 @@ async function applyUserRefs(block, input) {
   await sbUpd(`generation_blocks?id=eq.${block.id}`, { ref_plan: plan });
   block.ref_plan = plan;
   return out;
+}
+
+/** The ids in `ids` that resolved to an asset which is not a picture, with
+ *  its kind — reported beside `not_found`, never staged. */
+function notPictures(ids, known) {
+  return ids.filter((id) => known.has(id) && !isPictureAsset(known.get(id)))
+    .map((id) => ({ asset_id: id, kind: known.get(id).kind ?? null }));
 }
 
 /**
@@ -1540,22 +1766,6 @@ async function addBlock(input, ctx, after = null, before = null) {
   const blocks = await sbGet(
     `generation_blocks?storyboard_id=eq.${sbId}&order=idx` +
     `&select=id,idx,t_start_ms,t_end_ms,active_take_id,params,scene_ids,beat_ids`);
-  const requestedMs = Number(input.duration_ms) || 6000;
-  // A LINE HAS A MEASURED SPEAKING TIME AND THE SHOT HAS TO CLEAR IT. That is
-  // storyplan.shot_floor_ms's rule, applied by the planner to every dialogue
-  // shot it writes and by nothing at all to a shot added by hand: the 6s
-  // default takes a twenty-word line and delivers DIALOGUE_CUTOFF. The floor
-  // RAISES an explicit duration_ms rather than yielding to it — a shot that
-  // cuts off its own line is not what was asked for — and says so in the
-  // result. It has to happen HERE, before the followers are shifted by
-  // durationMs, or the block and the blocks after it disagree about where the
-  // episode's clock is.
-  const wantLines = (Array.isArray(input.dialogue) ? input.dialogue : [])
-    .filter((d) => d && typeof d === "object");
-  const speechMs = dialogueMs(wantLines);
-  const durationMs = Math.max(2000,
-    Math.min(Math.max(requestedMs, speechMs), MAX_CONTENT_MS));
-  const plan = planBlock(durationMs);
 
   // INSERTING AT THE START WAS INEXPRESSIBLE: after_block was the only
   // positional argument and atIdx reached 0 solely on an EMPTY storyboard, so
@@ -1573,6 +1783,31 @@ async function addBlock(input, ctx, after = null, before = null) {
     atIdx = prev ? prev.idx + 1 : 0;
     startMs = prev ? Number(prev.t_end_ms) : 0;
   }
+  const requestedMs = Number(input.duration_ms) || 6000;
+  // A LINE HAS A MEASURED SPEAKING TIME AND THE SHOT HAS TO CLEAR IT. That is
+  // storyplan.shot_floor_ms's rule, applied by the planner to every dialogue
+  // shot it writes and by nothing at all to a shot added by hand: the 6s
+  // default takes a twenty-word line and delivers DIALOGUE_CUTOFF. The floor
+  // RAISES an explicit duration_ms rather than yielding to it — a shot that
+  // cuts off its own line is not what was asked for — and says so in the
+  // result. It has to happen HERE, before the followers are shifted by
+  // durationMs, or the block and the blocks after it disagree about where the
+  // episode's clock is.
+  const wantLines = (Array.isArray(input.dialogue) ? input.dialogue : [])
+    .filter((d) => d && typeof d === "object");
+  const speechMs = dialogueMs(wantLines);
+  // THE BLOCK'S CEILING IS ITS MODEL'S (COSTU-20): the model this shot will
+  // render on — the neighbour's, an explicit pick, or the project default,
+  // resolved the same way as the params below — and the capability contract's
+  // block limit for it. H3 keeps its 14.292 s; an LTX 2.5 episode's shot stops
+  // at 9.125 s instead of being planned past the model's range.
+  const lim = blockLimitsFor(addBlockModel(prev, input, ctx.settings, await catalogFor(ctx)),
+    await catalogFor(ctx));
+  const capMs = lim.block_max_ms;
+  const durationMs = Math.max(2000,
+    Math.min(Math.max(requestedMs, speechMs), capMs));
+  const plan = lim.grid === "ltx" ? ltxPlan(durationMs) : planBlock(durationMs);
+
   // Inserting in the middle: shift the followers back-to-front, because the
   // (storyboard_id, idx) pair is unique and a forward shift collides with the
   // row it is about to move. Same rule as add_scene.
@@ -1735,17 +1970,21 @@ async function addBlock(input, ctx, after = null, before = null) {
   // Pictures the caller handed over: the first look on the beat itself (the
   // key every worker build stages), and all of them pinned into the plan
   // below. Verified against the registry so a pasted filename is reported
-  // rather than staged as nothing.
+  // rather than staged as nothing, and an audio or video id is reported
+  // rather than staged as a picture the render cannot load.
   const wantLooks = [...new Set((Array.isArray(input.ref_asset_ids) ? input.ref_asset_ids : [])
     .map((x) => String(x || "").trim()).filter(Boolean))];
   const wantStart = input.start_frame_asset_id ? String(input.start_frame_asset_id).trim() : null;
   const refIds = [...new Set([...wantLooks, ...(wantStart ? [wantStart] : [])])];
   const knownRefs = refIds.length
-    ? new Set((await sbGet(`assets?id=in.(${refIds.join(",")})&select=id`)).map((r) => r.id))
-    : new Set();
-  const looks = wantLooks.filter((id) => knownRefs.has(id));
-  const startFrame = wantStart && knownRefs.has(wantStart) ? wantStart : null;
+    ? new Map((await sbGet(`assets?id=in.(${refIds.join(",")})&select=id,kind,b2_key,content_type`))
+        .map((r) => [r.id, r]))
+    : new Map();
+  const isRefPicture = (id) => knownRefs.has(id) && isPictureAsset(knownRefs.get(id));
+  const looks = wantLooks.filter(isRefPicture);
+  const startFrame = wantStart && isRefPicture(wantStart) ? wantStart : null;
   const refsNotFound = refIds.filter((id) => !knownRefs.has(id));
+  const refsNotPictures = notPictures(refIds, knownRefs);
 
   const beatMeta = {};
   // `ref_plan_for` reads the BEAT's cast for video blocks.
@@ -1829,9 +2068,9 @@ async function addBlock(input, ctx, after = null, before = null) {
     // The one case the floor cannot fix: a block has a ceiling, so past it the
     // line is cut off however long the shot is asked to be. Say it here rather
     // than let it turn up as DIALOGUE_CUTOFF in a review.
-    if (speechMs > MAX_CONTENT_MS) {
+    if (speechMs > capMs) {
       warnings.push(`these lines need about ${(speechMs / 1000).toFixed(1)}s and a block ` +
-                    `maxes at ${(MAX_CONTENT_MS / 1000).toFixed(1)}s — the last line will ` +
+                    `maxes at ${(capMs / 1000).toFixed(1)}s — the last line will ` +
                     "be cut off. Split them across two shots.");
     }
     if (warnings.length) out.warnings = warnings;
@@ -1842,6 +2081,7 @@ async function addBlock(input, ctx, after = null, before = null) {
                         .map((id) => ({ asset_id: id, purpose: "look" }))];
   }
   if (refsNotFound.length) out.refs_not_found = refsNotFound;
+  if (refsNotPictures.length) out.refs_not_pictures = refsNotPictures;
   if (unknown.length) out.not_in_bible = unknown;
   if (!hasRefs) {
     out.warning = "nothing to stage — no cast and no location, so this renders as "
@@ -1868,14 +2108,9 @@ async function addBlock(input, ctx, after = null, before = null) {
 }
 
 // ------------------------------------------------------------- dialogue ---
-// Speaking time for a shot's lines — worker/storyplan.py's WORDS_PER_SEC 2.0
-// and LINE_PAD_MS 1200. This is the floor a shot's duration must clear; a
-// 12-word line in a 2-second shot is exactly the "cut off at the end" bug.
-const wordCount = (t) => (String(t ?? "").match(/[\w'’-]+/g) || []).length;
-const dialogueMs = (lines) => (lines || []).reduce((total, d) => {
-  const w = wordCount(d?.line);
-  return w ? total + Math.trunc((w / 2.0) * 1000) + 1200 : total;
-}, 0);
+// Speaking time for a shot's lines lives in ./speech_time.js (dialogueMs):
+// the floor a shot's duration must clear; a 12-word line in a 2-second shot is
+// exactly the "cut off at the end" bug.
 
 /**
  * Unpin a beat from a recorded conversation its lines no longer match.
@@ -2018,6 +2253,27 @@ function pipelineBackendId(id) {
  * behaviour — nothing is recorded and nothing is read that would not have
  * been.
  */
+/** The storyboard a cue tool acts on, with its audio_meta and cue sheet. */
+async function cueBoard(input, ctx) {
+  const sbId = input.storyboard_id || await currentStoryboardId(ctx);
+  if (!sbId) return noStoryboard(ctx);
+  const row = (await sbGet(`storyboards?id=eq.${sbId}&select=id,episode_id,audio_meta`))[0];
+  if (!row) return { error: `no storyboard ${sbId}` };
+  const meta = row.audio_meta || {};
+  return { id: row.id, episode_id: row.episode_id, meta, sheet: meta.cue_sheet || null };
+}
+
+/** One cue as a list row — what a model needs to choose, not the whole record. */
+const cueRow = (c) => ({
+  id: c.id, kind: c.kind, scene: c.scene_slug ?? null,
+  start_s: Math.round((Number(c.start_ms) || 0) / 100) / 10,
+  end_s: Math.round((Number(c.end_ms) || 0) / 100) / 10,
+  intensity: c.intensity ?? null, theme: c.theme_id ?? null, backend: c.backend ?? null,
+  status: c.status, attempts: c.attempts ?? 0, has_score: !!c.abc,
+  purpose: String(c.purpose || "").slice(0, 140) || null,
+  needs_review: c.needs_review || null, locked: !!c.locked,
+});
+
 async function runTool(name, input, ctx) {
   const ops = Array.isArray(ctx?.journal) ? ctx.journal : null;
   return ops
@@ -2160,15 +2416,24 @@ async function runToolInner(name, input, ctx) {
                  : "queued — runs when the studio cloud is up" };
     }
     case "launch_render": {
+      const scenes = Array.isArray(input.render_scenes) ? input.render_scenes.filter(Boolean) : [];
       const job = await sbIns("jobs", {
         kind: "launch_render", lane: "cpu", status: "queued", priority: 30,
         project_id: projectId, episode_id: episodeId || null,
         payload: {
           storyboard_id: input.storyboard_id,
           dims: input.width ? { w: input.width, h: input.height } : {},
+          ...(scenes.length ? { render_scenes: scenes } : {}),
+          ...(input.resume ? { resume: true } : {}),
+          // A top-level block flag: launch_render lifts it onto every block it
+          // plans (_block_params), so a pilot and its resume render alike.
+          ...(typeof input.sparse_attention === "boolean" ? { sparse_attention: input.sparse_attention } : {}),
         },
       });
-      return { job_id: job.id };
+      return { job_id: job.id,
+               ...(input.resume ? { note: "queues the planned blocks a pilot held; nothing is re-planned" }
+                   : scenes.length ? { note: `pilot: only ${scenes.join(", ")} render; resume: true queues the rest` }
+                   : {}) };
     }
     case "retake_block": {
       const [block] = await sbGet(`generation_blocks?id=eq.${input.block_id}&select=id,idx`);
@@ -2299,6 +2564,14 @@ async function runToolInner(name, input, ctx) {
         patch.dialogue = lines;
       }
       if (!Object.keys(patch).length) return { error: "nothing to change" };
+      // A3: a written end state describes the shot as it WAS; an edited action
+      // or cast makes it stale, and the compiler then falls back to the
+      // positions rather than handing a wrong state across a cut.
+      if (("action" in patch || "meta" in patch)
+          && (patch.meta || beat.meta || {}).state_after) {
+        const { state_after: _stale, ...rest } = patch.meta || beat.meta || {};
+        patch.meta = rest;
+      }
       await sbUpd(`beats?id=eq.${beat.id}`, patch);
       // Against the duration this call is SETTING, not the old one.
       const warnings = patch.dialogue
@@ -2574,6 +2847,195 @@ async function runToolInner(name, input, ctx) {
       });
       return { job_id: job.id, rendering: want.name };
     }
+    case "render_animatic": {
+      // NO GPU, so the director can offer it freely before a launch. Where
+      // this build carries the pipeline Python it runs HERE — `plannerHere`,
+      // the rule `redraw_panels` already follows — so a preview never waits on
+      // a pod that may be asleep.
+      const sbId = input.storyboard_id || await currentStoryboardId(ctx);
+      if (!sbId) return noStoryboard(ctx);
+      const board = (await sbGet(`storyboards?id=eq.${sbId}&select=id,episode_id`))[0];
+      if (!board) return { error: `no storyboard ${sbId}` };
+      const scenes = await sbGet(`scenes?storyboard_id=eq.${sbId}&select=id,duration_ms`);
+      if (!scenes.length) return { error: "this storyboard has no scenes to preview" };
+      const captions = ["auto", "sidecar", "burn", "off"].includes(input.captions)
+        ? input.captions : "auto";
+      const job = await sbIns("jobs", {
+        kind: "animatic_render", lane: ctx.plannerHere ? "local" : "cpu",
+        status: "queued", priority: USER_PRIORITY,
+        project_id: projectId, episode_id: board.episode_id || episodeId || null,
+        payload: { storyboard_id: sbId, captions, label: "Animatic" },
+      });
+      const ms = scenes.reduce((a, s) => a + (Number(s.duration_ms) || 0), 0);
+      return { job_id: job.id, storyboard_id: sbId, scenes: scenes.length,
+               seconds: Math.round(ms / 1000),
+               ran: ctx.plannerHere ? "this machine" : "the studio cloud",
+               note: "queued — no GPU. It lands in the library tagged 'animatic' with " +
+                     "SRT and WebVTT captions; a shot with no panel shows the location " +
+                     "plate or a card with its action. If a speaker is uncast or no " +
+                     "voice engine answers it renders SILENT and says so." };
+    }
+    case "cue_sheet": {
+      const board = await cueBoard(input, ctx);
+      if (board.error) return board;
+      const sheet = board.sheet;
+      if (!sheet?.cues?.length) {
+        return { storyboard_id: board.id, cues: [],
+                 note: "no cue sheet yet — run_cue_sheet derive builds one from the score" };
+      }
+      const themes = (sheet.themes || []).map((t) => ({
+        id: t.id, name: t.name, key: t.key, bpm: t.bpm, motif_abc: t.motif_abc ?? null,
+        motif_chords: t.motif_chords ?? null, instrumentation: t.instrumentation ?? [] }));
+      if (input.cue_id) {
+        const cue = sheet.cues.find((c) => c.id === input.cue_id);
+        if (!cue) {
+          return { error: `no cue ${input.cue_id} on this sheet`,
+                   music_cues: sheet.cues.filter((c) => c.kind === "music").map((c) => c.id) };
+        }
+        // The score it RENDERS FROM: the cue's own, as written; otherwise the one
+        // its current render actually played (a YuE2 asset stores it) — the text a
+        // revision starts from. A cue with neither composes one from the theme.
+        let score = cue.abc || null;
+        let scoreFrom = cue.abc ? "the cue's own score — renders as written" : null;
+        if (!score && cue.asset_id) {
+          const a = await assetById(cue.asset_id);
+          if (a?.meta?.abc) {
+            score = a.meta.abc;
+            scoreFrom = `the score its current render (asset ${a.id}) played`;
+          }
+        }
+        if (!score && cue.backend === "yue2") {
+          scoreFrom = "none yet — composed from the theme at render time; give the cue its " +
+                      "own with edit_cue, or change the theme";
+        }
+        const job = cue.job_id ? (await sbGet(
+          `jobs?id=eq.${cue.job_id}&select=id,status,error_msg,progress`))[0] ?? null : null;
+        const { history, ...rest } = cue;
+        return { storyboard_id: board.id,
+                 cue: { ...rest, history: (history || []).slice(-4) },
+                 score, score_from: scoreFrom, job,
+                 theme: themes.find((t) => t.id === (cue.theme_id || "main")) ?? null };
+      }
+      const kinds = input.kind ? [input.kind] : ["music", "silence"];
+      const counts = {};
+      for (const c of sheet.cues) {
+        counts[c.kind] = counts[c.kind] || {};
+        counts[c.kind][c.status] = (counts[c.kind][c.status] || 0) + 1;
+      }
+      const cues = sheet.cues.filter((c) => kinds.includes(c.kind)).map(cueRow);
+      return { storyboard_id: board.id, themes, cues, counts,
+               note: input.kind ? undefined
+                 : "ambience and effects cues are counted, not listed — pass kind to list them" };
+    }
+    case "edit_cue": {
+      const board = await cueBoard(input, ctx);
+      if (board.error) return board;
+      const sheet = board.sheet;
+      if (!sheet?.cues?.length) return { error: "no cue sheet yet — run_cue_sheet derive builds one" };
+      // The WHOLE audio_meta is written back (the sheet lives inside it), read
+      // just now so a render that landed meanwhile is not overwritten. The
+      // journal keeps the column as it was, so the dock's Revert puts the sheet
+      // back — and with it any cue render that landed after this edit.
+      if (input.theme) {
+        const [themes, err] = upsertTheme(sheet.themes || [], input.theme, { by: "director" });
+        if (err) return { error: err };
+        const tid = String(input.theme.id).trim();
+        await sbUpd(`storyboards?id=eq.${board.id}`,
+                    { audio_meta: { ...board.meta, cue_sheet: { ...sheet, themes } } });
+        const follow = sheet.cues.filter((c) => c.kind === "music" && !c.abc &&
+                                                (c.theme_id || "main") === tid).map((c) => c.id);
+        return { theme: themes.find((t) => t.id === tid), follows: follow,
+                 note: `saved — ${follow.length} music cue(s) without a score of their own ` +
+                       "restate this theme on their next render (run_cue_sheet render with " +
+                       "their cue_ids re-renders them)" };
+      }
+      if (!input.cue_id) return { error: "name a cue_id, or pass `theme`" };
+      const cue = sheet.cues.find((c) => c.id === input.cue_id);
+      if (!cue) {
+        return { error: `no cue ${input.cue_id} on this sheet`,
+                 music_cues: sheet.cues.filter((c) => c.kind === "music").map((c) => c.id) };
+      }
+      const [next, errors] = applyCuePatch(cue, input.patch || {},
+                                           { by: "director", now: new Date().toISOString() });
+      if (errors.length) return { error: errors.join("; ") };
+      const changed = (next.history || []).length > (cue.history || []).length
+        ? next.history.at(-1).changed : [];
+      if (!changed.length) return { cue: cueRow(next), changed: [], note: "nothing to change" };
+      await sbUpd(`storyboards?id=eq.${board.id}`,
+                  { audio_meta: { ...board.meta, cue_sheet: withCue(sheet, next) } });
+      return { cue: cueRow(next), changed,
+               note: "saved — nothing renders until run_cue_sheet render" +
+                     (changed.includes("abc") ? " (the score is checked in YuE2's own dialect " +
+                       "then, before any GPU time)" : "") };
+    }
+    case "run_cue_sheet": {
+      const op = input.op;
+      if (!["derive", "render", "place", "check"].includes(op)) {
+        return { error: "op must be derive, render, place or check" };
+      }
+      const board = await cueBoard(input, ctx);
+      if (board.error) return board;
+      const sheet = board.sheet;
+      if (op !== "derive" && !sheet?.cues?.length) {
+        return { error: "no cue sheet yet — run_cue_sheet derive builds one first" };
+      }
+      const ep = board.episode_id || episodeId || null;
+      // VALIDATED like render_timeline: a job naming a cut that is not there
+      // queues cleanly and dies on the worker. The error names the real cuts.
+      if (input.timeline_id || op === "place" || op === "check") {
+        const cuts = await listCuts(projectId, ep);
+        if (!input.timeline_id) {
+          return { error: `${op} needs the cut — pass timeline_id`, timelines: cuts };
+        }
+        if (!cuts.some((t) => t.id === input.timeline_id)) {
+          return { error: `no cut ${input.timeline_id} on this episode`, timelines: cuts };
+        }
+      }
+      const ids = Array.isArray(input.cue_ids) ? input.cue_ids.map(String).filter(Boolean) : null;
+      if (ids?.length) {
+        const unknown = ids.filter((id) => !sheet?.cues?.some((c) => c.id === id));
+        if (unknown.length) return { error: `no such cue(s): ${unknown.join(", ")}` };
+      }
+      if (op === "render") {
+        // A FAN-OUT ASKS PERMISSION IN THE TOOL — rerender_stale's rule. The list
+        // is render_plan's own selection (golden-pinned twin); the job decides
+        // again, and reports every skip with its reason.
+        const plan = renderCandidates(sheet, ids, { localOk: !!ctx.plannerHere });
+        const held = !ctx.plannerHere ? sheet.cues.filter((c) =>
+          LOCAL_ONLY_BACKENDS.includes(c.backend) && (ids ? ids.includes(c.id)
+            : !["rendered", "placed", "silent", "native"].includes(c.status))).map((c) => c.id) : [];
+        if (!plan.todo.length) {
+          return { would_render: [], skipped: plan.skipped, local_only_skipped: held,
+                   note: "nothing to render — name cue_ids to re-render rendered cues" +
+                         (held.length ? "; YuE2 cues render only in the desktop app" : "") };
+        }
+        if (input.confirm !== true) {
+          return { would_render: plan.todo, skipped: plan.skipped, local_only_skipped: held,
+                   confirm_required: true,
+                   note: `${plan.todo.length} cue(s), each its own GPU render — call again ` +
+                         "with confirm:true to queue them" +
+                         (held.length ? `. ${held.length} YuE2 cue(s) are left out: YuE2 ` +
+                          "renders only in the desktop app (CC BY-NC weights the user " +
+                          "downloads)" : "") };
+        }
+      }
+      const job = await sbIns("jobs", {
+        kind: "cue_sheet", lane: ctx.plannerHere ? "local" : "cpu", status: "queued",
+        priority: USER_PRIORITY, project_id: projectId, episode_id: ep,
+        payload: dropNulls({
+          op, storyboard_id: board.id, timeline_id: input.timeline_id,
+          cue_ids: ids?.length ? ids : null,
+          duck: op === "place" ? input.duck : null,
+          detach_dialogue: op === "place" ? input.detach_dialogue : null,
+          label: `cue sheet · ${op}`,
+        }),
+      });
+      return { job_id: job.id, op, ran: ctx.plannerHere ? "this machine" : "the studio cloud",
+               note: op === "render"
+                 ? "queued — each cue becomes its own render job and lands on its cue"
+                 : op === "check" ? "queued — read the mix report with get_job when it is done"
+                 : "queued" };
+    }
     case "add_outfit_variant": {
       const cname = String(input.character || "").trim();
       const parents = await sbGet(
@@ -2784,6 +3246,8 @@ async function runToolInner(name, input, ctx) {
       // Pictures handed over for THIS shot are staged before the job is
       // written, and they force a recompute — a plan that is not rebuilt is a
       // plan the attachment never reached.
+      const refusal = await rerenderRefusal(found.block, input, ctx);
+      if (refusal) return refusal;
       const refs = await applyUserRefs(found.block, input);
       const args = refs && refs.staged.length ? { ...input, recompute_refs: true } : input;
       const { job, renders_on, instead_of } = await queueRerender(
@@ -2806,6 +3270,7 @@ async function runToolInner(name, input, ctx) {
       if (refs) {
         out.references = refs.staged;
         if (refs.not_found.length) out.refs_not_found = refs.not_found;
+        if (refs.not_pictures.length) out.refs_not_pictures = refs.not_pictures;
       }
       if (dep) out.after = "waits for the queued re-render of the block it chains "
                          + "from, so it opens on the NEW final frame";
@@ -2828,6 +3293,15 @@ async function runToolInner(name, input, ctx) {
       }
       const listing = blocks.map((b) => ({ ref: blockLabel(b), seconds: blockSeconds(b) }));
       const totalS = listing.reduce((t, x) => t + x.seconds, 0);
+      // Every block must fit the model it would render on BEFORE any is
+      // queued: a fan-out that stops halfway is worse than one refused.
+      const misfits = (await Promise.all(blocks.map((b) => rerenderRefusal(b, input, ctx)))).filter(Boolean);
+      if (misfits.length) {
+        return { error: `${misfits.length} block(s) are longer than the model renders per block — `
+          + "re-plan the episode for this model first.",
+          needs_replan: true, blocks: misfits.map((m) => m.error),
+          capability_version: VIDEO_CAPABILITY_VERSION };
+      }
       // A dry run by default. This is the one tool that can spend real money at
       // scale, and a model that has just been told "fix it" will otherwise
       // re-render an episode on its own initiative.
@@ -2867,24 +3341,56 @@ async function runToolInner(name, input, ctx) {
       return addBlock(input, ctx, after, before);
     }
     case "generate_clip": {
+      const catalog = await catalogFor(ctx);
+      const key = modelKeyOf(input.model_key || settings.video_model || "h3-local");
+      const model = catalog.find((m) => modelKeyOf(m.id) === key);
+      if (!model || model.enabled === false || model.kind !== "video")
+        return { error: "Selected video model is unavailable; choose an enabled catalog model." };
+      const hosted = model.provider !== "local";
+      const mode = input.mode || (input.ref_asset_ids?.length || input.ref_video_asset_ids?.length
+        || input.ref_audio_asset_ids?.length ? "r2v" : "t2v");
+      if (model.modes?.length && !model.modes.includes(mode))
+        return { error: "Selected model does not support this input mode." };
+      const duration = input.duration_ms ?? 5000;
+      const refusal = clipDurationRefusal(model, mode, duration);
+      if (refusal) return refusal;
+      // A WRITTEN TAG IS NOT A BOUND REFERENCE (COSTU-20): `<Video_1>` with no
+      // video attached reaches the provider as words, and the model invents
+      // whatever the tag was meant to carry.
+      const unbound = capUnboundRefs(input.prompt, {
+        images: input.ref_asset_ids?.length ?? 0, videos: input.ref_video_asset_ids?.length ?? 0,
+        audio: input.ref_audio_asset_ids?.length ?? 0,
+        frames: (input.start_asset_id ? 1 : 0) + (input.end_asset_id ? 1 : 0) });
+      if (unbound.length) {
+        return { error: `The prompt names ${unbound.join(", ")}, which is not attached. Attach that `
+          + "media (ref_asset_ids, ref_video_asset_ids, ref_audio_asset_ids, start/end frames) or "
+          + "describe it in words — a written tag is not a bound continuation." };
+      }
+      if (hosted && input.loras?.length)
+        return { error: "Hosted video does not support this LoRA stack." };
       const job = await sbIns("jobs", {
-        kind: "clip_gen", lane: "gpu", status: "queued",
+        kind: hosted ? "api_generate" : "clip_gen", lane: hosted ? "api" : "gpu", status: "queued",
         priority: USER_PRIORITY, project_id: projectId, episode_id: episodeId || null,
-        model_id: "h3-local",
+        model_id: model.id,
         payload: dropNulls({
           prompt: input.prompt,
           // `?.length`, not the array itself: an empty ref list is no
           // references, and JS would call `[]` truthy and route it to r2v.
-          mode: input.mode || (input.ref_asset_ids?.length ? "r2v" : "t2v"),
-          model_key: modelKeyOf(input.model_key),
+          mode,
+          model_key: key,
+          width: input.width, height: input.height,
+          ref_video_asset_ids: input.ref_video_asset_ids,
+          ref_audio_asset_ids: input.ref_audio_asset_ids,
           loras: input.loras,
           ref_asset_ids: input.ref_asset_ids,
           start_asset_id: input.start_asset_id,
           end_asset_id: input.end_asset_id,
-          duration_ms: input.duration_ms,
+          duration_ms: duration,
           seed: input.seed,
           project_id: projectId,
           label: `clip · ${String(input.prompt).slice(0, 48)}`,
+          // the limits this request was checked against (COSTU-20)
+          capability_version: VIDEO_CAPABILITY_VERSION,
         }),
       });
       return { job_id: job.id, note: "a standalone clip — it lands in the library" };
@@ -2892,6 +3398,17 @@ async function runToolInner(name, input, ctx) {
     case "generate_music": {
       const key = input.model_key || "minimax-music3";
       const ace = key.startsWith("acestep");
+      const yue = key.startsWith("yue2");
+      // YuE2 IS LOCAL-ONLY: the studio's worker refuses it (CC BY-NC weights, no
+      // commercial licence) and nothing a chat sends can carry the owner's
+      // override. Where this build has the pipeline Python (`plannerHere`), the
+      // user's own machine claims the job; anywhere else it could only be
+      // refused several minutes later, so it is refused here.
+      if (yue && !ctx.plannerHere) {
+        return { error: "YuE2 renders only in the desktop app, on the user's own machine — " +
+                        "each user downloads its CC BY-NC weights, and the studio cloud does " +
+                        "not run it. Use acestep-1.5 or minimax-music3 here." };
+      }
       let target = null;
       if (input.attach) {
         const sbId = await currentStoryboardId(ctx);
@@ -2899,7 +3416,7 @@ async function runToolInner(name, input, ctx) {
         target = { storyboard_id: sbId };
       }
       const job = await sbIns("jobs", {
-        kind: "music_gen", lane: "gpu", status: "queued",
+        kind: "music_gen", lane: yue ? "local" : "gpu", status: "queued",
         priority: USER_PRIORITY, project_id: ctx.projectId, episode_id: episodeId || null,
         model_id: `${key}-local`,
         payload: dropNulls({
@@ -2917,6 +3434,13 @@ async function runToolInner(name, input, ctx) {
           bpm: ace ? input.bpm : null,
           key_scale: ace ? input.key_scale : null,
           time_signature: ace ? input.time_signature : null,
+          // A score, its lineage and its mode reach only the model that reads
+          // them; anywhere else they are keys nothing would look at.
+          abc: yue ? input.abc : null,
+          abc_source: yue && input.abc ? "director" : null,
+          revision_of: yue ? input.revision_of : null,
+          revision_note: yue ? input.revision_note : null,
+          mode: yue ? input.mode : null,
           seed: input.seed,
           target,
           project_id: ctx.projectId,
@@ -2932,6 +3456,9 @@ async function runToolInner(name, input, ctx) {
         ...(!ace && (input.bpm || input.key_scale)
           ? { warning: "MiniMax Music 3 has no BPM or key inputs — put the tempo and "
                        + "key in the caption prose instead. They were dropped." }
+          : {}),
+        ...(!yue && (input.abc || input.revision_of)
+          ? { warning: "only yue2-3b renders a score — `abc` and `revision_of` were dropped" }
           : {}),
       };
     }
@@ -3257,4 +3784,9 @@ export {
   // Exported for the tests, and re-exported by chat.js so its own suite keeps
   // reaching them: these are the pieces whose failure modes are silent.
   resolveBlock, rerenderPayload, planBlock, castVoice, dialogueMs,
+  // The MCP server (mcp/lib/director.mjs) pins pictures onto a block's ref
+  // plan WITHOUT rendering it. A second spelling of this write there would be
+  // one more place the pinned-entry shape could drift from what a current
+  // worker carries across `recompute_refs`.
+  applyUserRefs,
 };

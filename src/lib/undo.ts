@@ -17,7 +17,7 @@
 //
 // Pure and unit-tested (undo.test.ts). The store owns applying a step, because
 // that reaches Supabase.
-import type { Clip, Track } from "./db/types";
+import type { Clip, TimelineMarker, Track } from "./db/types";
 
 /** How many steps ⌘Z can walk back. Steps are small (a patch is two partial
  *  rows; a delete is one full row), so the cap is about keeping the session
@@ -31,6 +31,7 @@ export const CLIP_KEYS = [
   "track_id", "asset_id", "block_id", "take_id", "t_start_ms", "duration_ms",
   "in_ms", "out_ms", "ops", "transition_in", "gain_db", "label",
   "linked_clip_id", "audio_detached", "audio_fx", "post",
+  "take_states", "disabled", "link_group_id",
 ] as const;
 
 export const TRACK_KEYS = [
@@ -38,12 +39,18 @@ export const TRACK_KEYS = [
   "automation", "audio_fx", "duck_under_track_id",
 ] as const;
 
+/** A marker's editable fields. `created_by` is who placed it, not an edit. */
+export const MARKER_KEYS = ["t_ms", "label", "color", "note"] as const;
+
 export type ClipKey = (typeof CLIP_KEYS)[number];
 export type TrackKey = (typeof TRACK_KEYS)[number];
 
 export interface Snapshot {
   clips: readonly Clip[];
   tracks: readonly Track[];
+  /** Optional so every caller written before markers keeps working: a
+   *  snapshot that does not carry them diffs no marker ops. */
+  markers?: readonly TimelineMarker[];
 }
 
 /** One reversible fact about a step. `add`/`del` carry the WHOLE row, because
@@ -56,7 +63,10 @@ export type UndoOp =
   | { t: "track.patch"; id: string; before: Partial<Track>; after: Partial<Track> }
   | { t: "clip.add"; clip: Clip }
   | { t: "clip.del"; clip: Clip }
-  | { t: "clip.patch"; id: string; before: Partial<Clip>; after: Partial<Clip> };
+  | { t: "clip.patch"; id: string; before: Partial<Clip>; after: Partial<Clip> }
+  | { t: "marker.add"; marker: TimelineMarker }
+  | { t: "marker.del"; marker: TimelineMarker }
+  | { t: "marker.patch"; id: string; before: Partial<TimelineMarker>; after: Partial<TimelineMarker> };
 
 export interface UndoStep {
   /** What the user did, for the tooltip on the undo button: "Delete clip". */
@@ -162,6 +172,18 @@ export function diffSnapshots(before: Snapshot, after: Snapshot): UndoOp[] {
     const d = diffRow(was, c, CLIP_KEYS);
     if (d) ops.push({ t: "clip.patch", id: c.id, before: d.before, after: d.after });
   }
+
+  if (before.markers && after.markers) {
+    const mBefore = new Map(before.markers.map((m) => [m.id, m]));
+    const mAfter = new Map(after.markers.map((m) => [m.id, m]));
+    for (const m of before.markers) if (!mAfter.has(m.id)) ops.push({ t: "marker.del", marker: m });
+    for (const m of after.markers) {
+      const was = mBefore.get(m.id);
+      if (!was) { ops.push({ t: "marker.add", marker: m }); continue; }
+      const d = diffRow(was, m, MARKER_KEYS);
+      if (d) ops.push({ t: "marker.patch", id: m.id, before: d.before, after: d.after });
+    }
+  }
   return ops;
 }
 
@@ -180,6 +202,11 @@ export interface Phases {
   patchClips: { id: string; patch: Partial<Clip> }[];
   delClips: string[];
   delTracks: string[];
+  /** Markers hang off the timeline alone — no FK among them or to a clip —
+   *  so their order against the rest does not matter. */
+  addMarkers: TimelineMarker[];
+  patchMarkers: { id: string; patch: Partial<TimelineMarker> }[];
+  delMarkers: string[];
 }
 
 export function phases(step: UndoStep, dir: "undo" | "redo"): Phases {
@@ -187,6 +214,7 @@ export function phases(step: UndoStep, dir: "undo" | "redo"): Phases {
   const p: Phases = {
     addTracks: [], addClips: [], patchTracks: [], patchClips: [],
     delClips: [], delTracks: [],
+    addMarkers: [], patchMarkers: [], delMarkers: [],
   };
   for (const op of step.ops) {
     switch (op.t) {
@@ -208,6 +236,15 @@ export function phases(step: UndoStep, dir: "undo" | "redo"): Phases {
       case "track.patch":
         p.patchTracks.push({ id: op.id, patch: undoing ? op.before : op.after });
         break;
+      case "marker.add":
+        if (undoing) p.delMarkers.push(op.marker.id); else p.addMarkers.push(op.marker);
+        break;
+      case "marker.del":
+        if (undoing) p.addMarkers.push(op.marker); else p.delMarkers.push(op.marker.id);
+        break;
+      case "marker.patch":
+        p.patchMarkers.push({ id: op.id, patch: undoing ? op.before : op.after });
+        break;
     }
   }
   return p;
@@ -220,13 +257,13 @@ export function phases(step: UndoStep, dir: "undo" | "redo"): Phases {
 function mergeOps(top: UndoOp[], next: UndoOp[]): UndoOp[] {
   const out = [...top];
   const keyOf = (o: UndoOp) =>
-    o.t === "clip.patch" || o.t === "track.patch" ? `${o.t}:${o.id}` : null;
+    o.t === "clip.patch" || o.t === "track.patch" || o.t === "marker.patch" ? `${o.t}:${o.id}` : null;
   for (const op of next) {
     const k = keyOf(op);
     const i = k == null ? -1 : out.findIndex((o) => keyOf(o) === k);
     if (i < 0) { out.push(op); continue; }
-    const was = out[i] as Extract<UndoOp, { t: "clip.patch" | "track.patch" }>;
-    const now = op as Extract<UndoOp, { t: "clip.patch" | "track.patch" }>;
+    const was = out[i] as Extract<UndoOp, { t: "clip.patch" | "track.patch" | "marker.patch" }>;
+    const now = op as Extract<UndoOp, { t: "clip.patch" | "track.patch" | "marker.patch" }>;
     out[i] = {
       ...was,
       // Keys the earlier step did not touch join with THEIR own before —
@@ -280,6 +317,16 @@ export function touchedTrackIds(step: UndoStep): string[] {
   for (const op of step.ops) {
     if (op.t === "track.add" || op.t === "track.del") ids.add(op.track.id);
     else if (op.t === "track.patch") ids.add(op.id);
+  }
+  return [...ids];
+}
+
+/** Which markers a step touches — the marker twin of `touchedClipIds`. */
+export function touchedMarkerIds(step: UndoStep): string[] {
+  const ids = new Set<string>();
+  for (const op of step.ops) {
+    if (op.t === "marker.add" || op.t === "marker.del") ids.add(op.marker.id);
+    else if (op.t === "marker.patch") ids.add(op.id);
   }
   return [...ids];
 }

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import {
   LOCAL_LLMS, blockedReason, daemonAction, daemonBlocked, fitBlocked, fmtGb,
-  hasModel, installOllama, llmBudgetGb, ollamaActive, ollamaPull, ollamaRemove,
+  hasModel, installOllama, llmBudgetGb, offloadNote, ollamaActive, ollamaPull, ollamaRemove,
   ollamaStatus, onOllamaProgress, startOllama, stopOllama, updateOllama,
   versionNote,
   type LocalLlm, type OllamaProgress, type OllamaStatus,
@@ -28,7 +28,7 @@ import {
 import { openExternal } from "../../lib/desktop";
 
 const INK = "#c7cddb";
-const MUTE = "#5e6678";
+const MUTE = "#7d869a";
 const OK = "#6fd08c";
 const WARN = "#e8a13a";
 const ACCENT = "#5aa2ff";
@@ -54,7 +54,7 @@ function Bar({ pct }: { pct: number }) {
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
       color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
     }}>{children}</span>
   );
@@ -195,7 +195,7 @@ export default function OllamaSection() {
         {busy === "daemon" && prog[""] && (
           <div style={{ marginTop: 8 }}>
             <Bar pct={prog[""].pct} />
-            <div className="mono" style={{ fontSize: 10, color: MUTE, marginTop: 4 }}>
+            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
               {prog[""].label} {prog[""].detail}
             </div>
           </div>
@@ -208,6 +208,18 @@ export default function OllamaSection() {
           }}>
             <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
             <span>{running && !status?.version_ok ? versionNote(status) : daemonBlocked(status)}</span>
+          </div>
+        )}
+
+        {/* A model that did not fit on the GPU still answers, at a crawl — which
+            reads as a hung director unless it is said (LLM-8). */}
+        {offloadNote(status) && (
+          <div style={{
+            display: "flex", gap: 7, alignItems: "flex-start", marginTop: 8,
+            fontSize: 11, color: WARN, lineHeight: 1.5,
+          }}>
+            <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
+            <span>{offloadNote(status)}</span>
           </div>
         )}
 
@@ -266,7 +278,7 @@ export default function OllamaSection() {
               {pulling && p && (
                 <div style={{ marginTop: 7 }}>
                   <Bar pct={p.pct} />
-                  <div className="mono" style={{ fontSize: 10, color: MUTE, marginTop: 4 }}>
+                  <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
                     {p.label} {p.detail}
                   </div>
                 </div>

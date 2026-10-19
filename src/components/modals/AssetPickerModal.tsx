@@ -425,7 +425,7 @@ export default function AssetPickerModal({
         {/* search + sources + upload */}
         <div style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ position: "relative", flex: 1, minWidth: 210 }}>
-            <Search size={13} style={{ position: "absolute", left: 12, top: 11, color: "#5e6678" }} />
+            <Search size={13} style={{ position: "absolute", left: 12, top: 11, color: "#7d869a" }} />
             <input className="ws-input" autoFocus value={search}
                    placeholder="Search names, prompts, tags, filenames…"
                    onChange={(e) => setSearch(e.target.value)}
@@ -553,7 +553,7 @@ export default function AssetPickerModal({
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 8,
-                color: "#5e6678",
+                color: "#7d869a",
                 fontSize: 12,
                 padding: "10px 0",
               }}

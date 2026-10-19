@@ -401,3 +401,45 @@ def test_a_pronoun_second_party_survives_via_its_own_beat(monkeypatch):
     block["beat_ids"] = ["bt1", "bt2"]
     chars = [e for e in B.ref_plan_for(block, ctx) if e["purpose"] == "character"]
     assert {e["name"] for e in chars} == {"Aki", "Haru"}
+
+
+def _two_cast():
+    entries = [
+        {"id": "sato", "name": "Director Helene Sato", "kind": "character", "doc": {}},
+        {"id": "rui", "name": "Rui Moreno", "kind": "character", "doc": {}},
+        {"id": "env1", "name": "Tideworks Control", "kind": "environment", "doc": {}},
+    ]
+    assets = [_asset("sato", "turnaround"), _asset("rui", "turnaround"), _asset("env1", "master")]
+    return entries, assets
+
+
+def test_an_explicit_empty_cast_stages_nobody(monkeypatch):
+    """Undertow b11: an INSERT pushing in on Mira's personnel photo, cast [].
+    The empty list fell back to the scene's cast, staged Sato and Rui, and the
+    render drew an invented Sato. An explicit empty cast is "nobody in frame"."""
+    entries, assets = _two_cast()
+    beat = _beat("bt1", [])
+    beat["action"] = "Mira's engineer photo fills the screen beside the failing pylon diagram"
+    block, ctx = _fixture(monkeypatch, cast_ids=["sato", "rui"], entries=entries,
+                          assets=assets, beats=[beat])
+    plan = B.ref_plan_for(block, ctx)
+    assert [e for e in plan if e["purpose"] == "character"] == []
+    assert [e for e in plan if e["purpose"] == "environment"]
+
+
+def test_a_legacy_beat_without_a_cast_key_keeps_the_scene_fallback(monkeypatch):
+    entries, assets = _two_cast()
+    beat = {"id": "bt1", "scene_id": "sc1", "idx": 0, "action": "they wait",
+            "dialogue": [], "meta": {}}
+    block, ctx = _fixture(monkeypatch, cast_ids=["sato", "rui"], entries=entries,
+                          assets=assets, beats=[beat])
+    names = [e.get("label") for e in B.ref_plan_for(block, ctx) if e["purpose"] == "character"]
+    assert names == ["Director Helene Sato", "Rui Moreno"]
+
+
+def test_an_on_screen_line_is_never_nobody(monkeypatch):
+    entries, assets = _two_cast()
+    beat = _beat("bt1", [], dialogue=[{"speaker": "Rui Moreno", "line": "Copy."}])
+    block, ctx = _fixture(monkeypatch, cast_ids=["sato", "rui"], entries=entries,
+                          assets=assets, beats=[beat])
+    assert [e for e in B.ref_plan_for(block, ctx) if e["purpose"] == "character"]

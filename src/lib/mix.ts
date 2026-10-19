@@ -108,8 +108,44 @@ export function trackGainDbAt(track: MixTrack | undefined, ms: number): number {
  *  the clip's own trim, or silence if its lane isn't in the mix. A video
  *  clip whose audio has been detached is silent on the video lane — its audio
  *  is a separate clip on an audio lane now, and playing both doubles it. */
+/** An AUDIO clip's `{op: "fade", in_ms, out_ms}` op, clamped so the two
+ *  ramps never overlap past the clip's length. Twin of worker/mix.clip_fade. */
+export function clipFade(clip: { duration_ms?: number | null; ops?: unknown }): [number, number] {
+  let fi = 0, fo = 0;
+  for (const op of (Array.isArray(clip.ops) ? clip.ops : []) as Record<string, unknown>[]) {
+    if (op && op.op === "fade") {
+      fi = Math.max(0, Math.trunc(Number(op.in_ms) || 0));
+      fo = Math.max(0, Math.trunc(Number(op.out_ms) || 0));
+    }
+  }
+  const dur = Math.max(0, Math.trunc(Number(clip.duration_ms) || 0));
+  if (dur && fi + fo > dur) {
+    const k = dur / (fi + fo);
+    fi = Math.trunc(fi * k); fo = Math.trunc(fo * k);
+  }
+  return [fi, fo];
+}
+
+/** The fade's LINEAR multiplier at timeline `ms` — ffmpeg afade's default
+ *  (tri) curve, so the preview hears the ramp the render bakes in. Twin of
+ *  worker/mix.fade_gain_at; 1 when the clip has no fade. */
+export function fadeGainAt(
+  clip: { t_start_ms: number; duration_ms?: number | null; ops?: unknown }, ms: number,
+): number {
+  const [fi, fo] = clipFade(clip);
+  if (!fi && !fo) return 1;
+  const dur = Math.max(0, Math.trunc(Number(clip.duration_ms) || 0));
+  const x = ms - clip.t_start_ms;
+  if (x < 0 || (dur && x > dur)) return 0;
+  let g = 1;
+  if (fi > 0 && x < fi) g = Math.min(g, x / fi);
+  if (fo > 0 && dur && x > dur - fo) g = Math.min(g, Math.max(0, (dur - x) / fo));
+  return g;
+}
+
 export function clipVolume(
-  clip: Pick<Clip, "gain_db" | "track_id"> & { audio_detached?: boolean | null },
+  clip: Pick<Clip, "gain_db" | "track_id"> & { audio_detached?: boolean | null;
+    t_start_ms?: number; duration_ms?: number | null; ops?: unknown },
   tracks: MixTrack[],
   ms: number,
   /** Pre-resolved lane, for callers in a per-frame loop — the find below is an
@@ -119,7 +155,8 @@ export function clipVolume(
   track ??= tracks.find((t) => t.id === clip.track_id);
   if (!isAudible(track, tracks)) return 0;
   if (clip.audio_detached && track?.kind === "video") return 0;
-  return elementVolume(trackGainDbAt(track, ms) + (Number(clip.gain_db) || 0));
+  const v = elementVolume(trackGainDbAt(track, ms) + (Number(clip.gain_db) || 0));
+  return "t_start_ms" in clip ? v * fadeGainAt(clip as { t_start_ms: number }, ms) : v;
 }
 
 // ------------------------------------------------------- automation editing --

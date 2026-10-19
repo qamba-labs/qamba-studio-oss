@@ -16,6 +16,7 @@ import { frameAtPlayhead } from "../lib/playheadFrame";
 import { captureVideoFrame } from "../lib/frameExtractor";
 import { rasterPlan } from "../lib/clipRaster";
 import type { Asset, Clip, Timeline as TL, Track } from "../lib/db/types";
+import PatchRangeModal from "../components/timeline/PatchRangeModal";
 import "../styles/workspace.css";
 // The block context menu lives here. Without it the harness renders the menu
 // as correct markup with no design at all — which reads as a broken menu.
@@ -37,7 +38,18 @@ const mk = (id: string, dur: number, url: string, peaks = false): Asset => ({
   id, project_id: null, kind: peaks ? "audio" : "video", b2_key: url,
   content_type: null, bytes: null, width: 640, height: 352, duration_ms: dur, fps: 24,
   origin: "generated", source_job_id: null, tags: [],
-  meta: peaks ? { peaks: Array.from({ length: 120 }, (_, i) => Math.abs(Math.sin(i / 6)) * 0.8 + 0.1) } : {},
+  // Shaped like an ingest's output: 1600 buckets across the file with the
+  // bucket length beside them. A hit on every second and one loud swell at
+  // 20s, so a clip cut from the middle shows WHERE in the file it sits.
+  meta: peaks ? {
+    peaks: Array.from({ length: 1600 }, (_, i) => {
+      const ms = i * (dur / 1600);
+      const hit = ms % 1000 < 60 ? 0.55 : 0;
+      const swell = Math.max(0, 1 - Math.abs(ms - 20000) / 1500) * 0.9;
+      return Math.min(1, 0.12 + 0.08 * Math.abs(Math.sin(ms / 700)) + hit + swell);
+    }),
+    peaks_ms: dur / 1600,
+  } : {},
   created_at: now,
 });
 const LABELS = ["rooftop wide", "rue drops in", "ward corridor", "hanan close"];
@@ -47,17 +59,44 @@ const clips: Clip[] = LABELS.map((label, i) => ({
   ops: i === 2 ? [{ op: "flip", dir: "h" } as never] : [],
   transition_in: i === 3 ? { type: "xfade", dur_ms: 800, style: "fade" } : null,
   post: null, linked_clip_id: null, audio_detached: false, audio_fx: [], gain_db: 0, label, updated_at: now,
+  // The columns a migrated database carries, so shift-E and ⌘G work here.
+  disabled: false, link_group_id: null,
 }));
+// ?overlay=1 puts a layer on V2 — shrunk, moved and see-through, fading in and
+// out — so the lane compositing (ED-1 stage B), the fades (ED-4) and the
+// position gizmo (ED-11) can be looked at against a render of the same cut.
+if (typeof location !== "undefined" && new URLSearchParams(location.search).get("overlay")) {
+  clips.push({ id: "ov", track_id: "v2", asset_id: "as1", block_id: null, take_id: null,
+    t_start_ms: 1000, duration_ms: 4000, in_ms: 0, out_ms: 4000,
+    ops: [{ op: "transform", scale: 0.45, tx: 300, ty: -150, opacity: 0.85 } as never,
+          { op: "fade", in_ms: 600, out_ms: 600 } as never],
+    transition_in: null, post: null, linked_clip_id: null, audio_detached: false, audio_fx: [],
+    gain_db: 0, label: "picture in picture", updated_at: now });
+}
 clips.push({ id: "mus", track_id: "a1", asset_id: "mus", block_id: null, take_id: null, t_start_ms: 0,
   duration_ms: 24000, in_ms: 0, out_ms: 24000, ops: [], transition_in: null, post: null, linked_clip_id: null, audio_detached: false, audio_fx: [], gain_db: 0,
   label: "shattered_skies", updated_at: now });
+// The same file cut from its middle (18s..22s): its waveform must be the
+// swell at 20s, centred, not the head of the file.
+clips.push({ id: "mus2", track_id: "a2", asset_id: "mus", block_id: null, take_id: null, t_start_ms: 8000,
+  duration_ms: 4000, in_ms: 18000, out_ms: 22000, ops: [], transition_in: null, post: null, linked_clip_id: null, audio_detached: false, audio_fx: [], gain_db: 0,
+  label: "skies (middle)", updated_at: now });
 // ?xorigin=1 serves the same media from a second origin that sends NO
 // Access-Control-Allow-Origin — exactly how the B2 CDN behaves — so the
 // player can be tested against real-world CORS conditions.
 const BASE = typeof location !== "undefined" && new URLSearchParams(location.search).get("xorigin")
   ? "http://localhost:8899" : `${location.origin}/demo`;
+// ?strips=1 gives the four shots the filmstrip sprite ingest would have
+// written (public/demo/strip-b<i>.jpg — make them with worker/media.py's own
+// `filmstrip()`), so the lane draws real frames windowed to each trim. Off by
+// default: without the files the tiles would be blank, not the placeholder.
+const STRIPS = typeof location !== "undefined" && new URLSearchParams(location.search).has("strips");
 const assets = new Map<string, Asset>([
-  ...LABELS.map((_, i) => [`as${i}`, mk(`as${i}`, 6000, `${BASE}/b${i}.webm`)] as [string, Asset]),
+  ...LABELS.map((_, i) => {
+    const a = mk(`as${i}`, 6000, `${BASE}/b${i}.webm`);
+    if (STRIPS) a.meta = { ...a.meta, filmstrip: { key: `${BASE}/strip-b${i}.jpg`, count: 6, interval_ms: 1000, w: 160, h: 90 } };
+    return [`as${i}`, a] as [string, Asset];
+  }),
   ["mus", mk("mus", 30000, `${BASE}/music.webm`, true)],
 ]);
 
@@ -68,6 +107,11 @@ export default function WorkspaceDemo() {
   const onTick = usePlaybackStore((s) => s.onTick);
   const [tc, setTc] = useState(0);
   const [camOpen, setCamOpen] = useState(false);
+  // ?patch=1 opens the FLF patch's range picker on "rue drops in" — the block
+  // query behind the inspector's Actions has nothing to read here. It cannot
+  // queue: `enqueueJob` needs a session this page does not have.
+  const [patchOpen, setPatchOpen] = useState(
+    () => typeof location !== "undefined" && new URLSearchParams(location.search).has("patch"));
   // The grab-frame button's own result, shown beside the stage so a
   // SCREENSHOT can answer the only question that matters about this feature:
   // does the saved picture match the frame on the stage? Nothing about that is
@@ -88,6 +132,13 @@ export default function WorkspaceDemo() {
     useTimelineStore.setState({
       timeline: tl, tracks, clips, assets,
       beatsMs: Array.from({ length: 60 }, (_, i) => i * 432),
+      // Two markers, and the table treated as present so M and the ruler's
+      // double-click work here (their writes fail harmlessly with no session).
+      markers: [
+        { id: "mk1", timeline_id: "d", t_ms: 4500, label: "line lands", color: "amber", note: null, created_by: null },
+        { id: "mk2", timeline_id: "d", t_ms: 15000, label: "music hit", color: "blue", note: "push the grade warmer from here", created_by: null },
+      ],
+      markersReady: true,
       // BOTH selection fields. They are two halves of one thing — a primary
       // with an empty set is a clip the inspector is about and a group drag
       // cannot see — and this raw setState is the one place in the app that
@@ -188,6 +239,11 @@ export default function WorkspaceDemo() {
       {camOpen && (
         <CameraPicker current="close-up, static" context="S2 · beat 2" prevMove="tracking"
                       onApply={() => setCamOpen(false)} onClose={() => setCamOpen(false)} />
+      )}
+      {patchOpen && (
+        <PatchRangeModal blockId="blk1" takeId="take1" onClose={() => setPatchOpen(false)}
+                         clip={{ ...clips[1], in_ms: 1500, duration_ms: 3500 }}
+                         asset={assets.get("as1")} />
       )}
     </div>
   );

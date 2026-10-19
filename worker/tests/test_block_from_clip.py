@@ -486,7 +486,7 @@ def test_a_recipeless_clip_recovers_one_from_the_job_that_made_it(promo):
     # the promotion produces a block that can never be retaken.
     promo["asset"]["meta"] = {}
     promo["asset"]["source_job_id"] = "j-old"
-    promo["rows"]["jobs?id=eq.j-old&select=kind,payload"] = [
+    promo["rows"]["jobs?id=eq.j-old&select=kind,payload,model_id"] = [
         {"kind": "clip_gen", "payload": {"prompt": "the bridge", "mode": "flf",
                                          "model_key": "minimax-h3",
                                          "start_asset_id": "f1", "end_asset_id": "f2",
@@ -506,6 +506,16 @@ def test_a_clip_with_no_job_behind_it_is_still_promotable(promo):
     promote(promo)
     p = new_block(promo)["params"]
     assert "clip_gen" not in p and p["clip_kind"] == "shot"
+
+
+def test_hosted_promotion_recovers_the_actual_api_model(promo):
+    promo['asset']['meta'] = {}
+    promo['asset']['source_job_id'] = 'api-old'
+    promo['rows']['jobs?id=eq.api-old&select=kind,payload,model_id'] = [{
+        'kind':'api_generate','model_id':'atlas-wan3',
+        'payload':{'prompt':'continue','mode':'i2v','start_asset_id':'frame','duration_ms':4000}}]
+    promote(promo)
+    assert new_block(promo)['params']['clip_gen']['model_key'] == 'atlas-wan3'
 
 
 def test_the_new_block_is_excluded_from_the_episode_s_other_cuts(promo):

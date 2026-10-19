@@ -102,6 +102,13 @@ export interface ClipSeed {
   audio_detached: boolean;
   audio_fx: Clip["audio_fx"];
   post: Clip["post"];
+  /** Per-take in-points travel with the takes they describe. */
+  take_states?: Clip["take_states"];
+  /** A copy of a disabled clip is disabled — it is what was copied. */
+  disabled?: boolean;
+  /** Set by the paste (`remapGroups`), never copied: a copy must not join
+   *  its source's group. */
+  link_group_id?: string | null;
 }
 
 /**
@@ -146,6 +153,10 @@ export function seedFrom(
     audio_detached: clip.audio_detached ?? false,
     audio_fx: clip.audio_fx ?? [],
     post: clip.post ?? null,
+    // Only when the row has the column, or the insert fails on a database the
+    // migration has not reached.
+    ...(clip.take_states !== undefined ? { take_states: clip.take_states } : {}),
+    ...(clip.disabled !== undefined ? { disabled: clip.disabled } : {}),
   };
 }
 
@@ -234,4 +245,105 @@ export function pasteTarget(
       + "add an unlocked audio lane, or re-attach its audio first." };
   }
   return { main, partner };
+}
+
+/* ── several clips at once ──────────────────────────────────────────────── */
+
+/**
+ * What ⌘C holds: every copied clip (with its linked half), and the earliest
+ * start among them. A paste lands the group so that clip sits at the playhead
+ * and every other one keeps its offset from it — the shape of the selection,
+ * lanes and gaps included, is what gets pasted.
+ */
+export interface ClipboardGroup {
+  entries: ClipboardEntry[];
+  anchorMs: number;
+}
+
+/**
+ * The selection as clipboard entries: one per clip, or per linked PAIR when
+ * both halves were taken (a marquee over a detached shot catches the picture
+ * and its sound, and two entries for one pair would paste it twice). Clips
+ * not on a lane are dropped. Null when nothing copyable was selected.
+ */
+export function groupOf(
+  clips: readonly Clip[], tracks: readonly Pick<Track, "id" | "kind">[], ids: readonly string[],
+): ClipboardGroup | null {
+  const byId = new Map(clips.map((c) => [c.id, c]));
+  const kindOf = new Map(tracks.map((t) => [t.id, t.kind]));
+  const seen = new Set<string>();
+  const entries: ClipboardEntry[] = [];
+  for (const id of ids) {
+    const c = byId.get(id);
+    if (!c || seen.has(c.id)) continue;
+    const kind = kindOf.get(c.track_id);
+    if (kind !== "video" && kind !== "audio") continue;
+    const partner = c.linked_clip_id ? byId.get(c.linked_clip_id) ?? null : null;
+    seen.add(c.id);
+    if (partner) seen.add(partner.id);
+    entries.push(pairOf(c, partner, kind));
+  }
+  if (!entries.length) return null;
+  entries.sort((a, b) => a.clip.t_start_ms - b.clip.t_start_ms);
+  return { entries, anchorMs: Math.min(...entries.map((e) => e.clip.t_start_ms)) };
+}
+
+/** The lanes each entry of a group lands on, or why the paste cannot run. */
+export function groupTargets(
+  group: ClipboardGroup, tracks: Track[], preferredTrackId: string | null,
+): PasteTarget[] | { error: string } {
+  // One clip: the single-clip rule, exactly as before.
+  if (group.entries.length === 1) {
+    const t = pasteTarget(group.entries[0], tracks, preferredTrackId);
+    return "error" in t ? t : [t];
+  }
+  // Several from ONE lane, aimed at another lane of that kind: they go there
+  // together. Otherwise each goes back to the lane it came from, which is
+  // what keeps a picture above its own sound and a music bed on its bed.
+  const lanes = new Set(group.entries.map((e) => e.clip.track_id));
+  const pick = tracks.find((t) => t.id === preferredTrackId);
+  const oneLane = lanes.size === 1 && pick && pick.kind === group.entries[0].kind && !pick.locked;
+  const out: PasteTarget[] = [];
+  for (const e of group.entries) {
+    const t = pasteTarget(e, tracks, oneLane ? pick!.id : laneOrNull(tracks, e));
+    if ("error" in t) return t;
+    out.push(t);
+  }
+  return out;
+}
+
+/** The entry's own lane when it can still take it, else null ("choose"). */
+function laneOrNull(tracks: Track[], e: ClipboardEntry): string | null {
+  const t = tracks.find((x) => x.id === e.clip.track_id);
+  return t && t.kind === e.kind && !t.locked ? t.id : null;
+}
+
+/**
+ * The first `at` ≥ `wantMs` at which EVERY slot of a group fits — slot i sits
+ * at `at + offset` for `dur` on each of its lanes. The whole group is pushed
+ * forward together, so its shape survives: sliding clips one at a time would
+ * scatter a selection across the lane.
+ */
+export function firstFreeGroupAt(
+  slots: readonly { offset: number; dur: number; lanes: Pick<Clip, "t_start_ms" | "duration_ms">[][] }[],
+  wantMs: number,
+): number {
+  let at = Math.max(0, Math.round(wantMs));
+  for (let i = 0; i < MAX_PROBES; i++) {
+    let pushed = false;
+    for (const s of slots) {
+      const a = at + s.offset;
+      const dur = Math.max(1, Math.round(s.dur));
+      for (const lane of s.lanes) {
+        for (const c of lane) {
+          if (overlaps(c, a, a + dur)) {
+            at = Math.max(at, c.t_start_ms + c.duration_ms - s.offset);
+            pushed = true;
+          }
+        }
+      }
+    }
+    if (!pushed) return at;
+  }
+  return at;
 }

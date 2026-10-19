@@ -52,6 +52,15 @@ BLOCK_COST = 1.0
 # to the trim. This used to be a hard flush; as a cost the packer can pay it
 # when the alternative is worse, which is what "she was cut off" needed.
 TALKY_BOUNDARY_COST = 0.35
+# AN EXTENDED PASS CARRIES AT MOST THREE LINES (OWNER_DECISIONS_v2 item 13).
+# Ref2VA stages three audio references, so four or more lines go as ONE
+# recorded conversation — and a 9.9 s conversation could not be placed so every
+# line landed in its planned shot across a 27.4 s pass: the block fell back,
+# and H3 performed the lines itself, one ~8 s late and one cut off. So a block
+# longer than a standard pass (the extended 30 s mode) may only span a
+# wordless stretch or at most this many lines; a talkier stretch keeps the
+# standard ceiling.
+EXTENDED_MAX_LINES = 3
 
 
 def _talk_ms(beat):
@@ -68,7 +77,21 @@ def _talk_ms(beat):
     return total
 
 
-def _flatten(scenes):
+def _n_lines(beat):
+    """How many spoken lines a beat carries."""
+    return sum(1 for d in (beat.get("dialogue") or []) if str(d.get("line") or "").strip())
+
+
+def _fits(seg_ms, n_lines, max_content_ms):
+    """Whether a candidate block of `seg_ms` carrying `n_lines` lines may be
+    one pass: within the ceiling, and past the STANDARD ceiling only when it
+    is wordless or nearly so (`EXTENDED_MAX_LINES`)."""
+    if seg_ms > max_content_ms:
+        return False
+    return seg_ms <= MAX_CONTENT_MS or n_lines <= EXTENDED_MAX_LINES
+
+
+def _flatten(scenes, max_content_ms=MAX_CONTENT_MS):
     """scenes: ordered [{id, environment_id, beats: [{id, duration_ms, ...}]}]
     -> beat dicts with absolute t0 and scene metadata, oversize beats split."""
     out = []
@@ -76,7 +99,7 @@ def _flatten(scenes):
     for sc in scenes:
         for b in sc["beats"]:
             dur = int(b["duration_ms"])
-            n_parts = max(1, -(-dur // MAX_CONTENT_MS))
+            n_parts = max(1, -(-dur // max_content_ms))
             # Splitting is a pressure valve for a beat too long to render, and
             # it is only SAFE on a silent one: every part keeps the same
             # beat_id, so each resulting block loads the beat's WHOLE dialogue
@@ -95,6 +118,8 @@ def _flatten(scenes):
                     "environment_id": sc.get("environment_id"),
                     "t0": t, "duration_ms": d,
                     "talk_ms": _talk_ms(b) if n_parts == 1 else 0,
+                    # every part of a split beat loads its whole dialogue
+                    "lines": _n_lines(b),
                     "split_part": i if n_parts > 1 else None,
                     "split_dialogue": bool(n_parts > 1 and (b.get("dialogue") or [])),
                 })
@@ -126,7 +151,7 @@ def _runs(flat, is_mv):
     return out
 
 
-def _pack_dp(run, forbid_talky_end):
+def _pack_dp(run, forbid_talky_end, max_content_ms=MAX_CONTENT_MS):
     """Exact min-cost partition of one run into legal blocks -> [(i, j), …],
     or None when the constraints admit none.
 
@@ -144,7 +169,7 @@ def _pack_dp(run, forbid_talky_end):
             if best[i] is None:
                 continue
             ms = sum(b["duration_ms"] for b in run[i:j])
-            if ms > MAX_CONTENT_MS:
+            if not _fits(ms, sum(b.get("lines", 0) for b in run[i:j]), max_content_ms):
                 continue
             # Undersized blocks are refused outright — except when the whole
             # run is that short, where there is nothing to merge them into.
@@ -159,7 +184,7 @@ def _pack_dp(run, forbid_talky_end):
     return best[n][1] if best[n] is not None else None
 
 
-def _pack(run):
+def _pack(run, max_content_ms=MAX_CONTENT_MS):
     """Partition one run, preferring never to END a block on a beat that
     carries dialogue — trims eat late line tails, and "she was cut off
     mid-sentence" was always a talky shot touching a boundary.
@@ -173,7 +198,7 @@ def _pack(run):
     blocks the measurements above indict.
     """
     for forbid in (True, False):
-        spans = _pack_dp(run, forbid_talky_end=forbid)
+        spans = _pack_dp(run, forbid_talky_end=forbid, max_content_ms=max_content_ms)
         if spans is not None:
             return spans
     # No legal partition even unconstrained (a run whose beats cannot satisfy
@@ -195,18 +220,20 @@ def _snap_to_music_beat(cut_ms, beats_ms, lo_ms):
     return best if best is not None else cut_ms
 
 
-def plan_blocks(scenes, *, medium, beats_ms=None):
+def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS):
     """-> ordered block dicts:
     {idx, scene_ids, beat_ids, t_start_ms, t_end_ms, chain: bool}
-    `chain` means: use the previous block's last frame as Picture 1."""
-    flat = _flatten(scenes)
+    `chain` means: use the previous block's last frame as Picture 1.
+    `max_content_ms` is the single-pass ceiling — `h3_timing.max_content_ms
+    (extended)` lifts it to the experimental 30 s pass."""
+    flat = _flatten(scenes, max_content_ms)
     if not flat:
         return []
     is_mv = medium == "music_video"
 
     blocks = []
     for run in _runs(flat, is_mv):
-        for i, j in _pack(run):
+        for i, j in _pack(run, max_content_ms):
             seg = run[i:j]
             blocks.append({
                 "scene_ids": list(dict.fromkeys(b["scene_id"] for b in seg)),
@@ -215,6 +242,7 @@ def plan_blocks(scenes, *, medium, beats_ms=None):
                 "t_end_ms": seg[-1]["t0"] + seg[-1]["duration_ms"],
                 "env": seg[-1]["environment_id"],
                 "start_env": seg[0]["environment_id"],
+                "lines": sum(b.get("lines", 0) for b in seg),
             })
 
     # MV: snap block boundaries onto the music grid by trading beats between
@@ -228,7 +256,7 @@ def plan_blocks(scenes, *, medium, beats_ms=None):
             lo = b["t_start_ms"] + MIN_CONTENT_MS
             snapped = _snap_to_music_beat(b["t_end_ms"], beats_ms, lo)
             shift = b["t_end_ms"] - snapped
-            if shift and nxt["t_end_ms"] - snapped <= MAX_CONTENT_MS:
+            if shift and nxt["t_end_ms"] - snapped <= max_content_ms:
                 b["t_end_ms"] = snapped
                 nxt["t_start_ms"] = snapped
 
@@ -240,9 +268,11 @@ def plan_blocks(scenes, *, medium, beats_ms=None):
         b = blocks[i]
         if b["t_end_ms"] - b["t_start_ms"] < MIN_CONTENT_MS and i > 0:
             prev = blocks[i - 1]
-            if b["t_end_ms"] - prev["t_start_ms"] <= MAX_CONTENT_MS and \
+            if _fits(b["t_end_ms"] - prev["t_start_ms"], prev.get("lines", 0) + b.get("lines", 0),
+                     max_content_ms) and \
                     (is_mv or prev["env"] == b.get("start_env", b["env"])):
                 prev["t_end_ms"] = b["t_end_ms"]
+                prev["lines"] = prev.get("lines", 0) + b.get("lines", 0)
                 prev["scene_ids"] = list(dict.fromkeys(prev["scene_ids"] + b["scene_ids"]))
                 prev["beat_ids"] = list(dict.fromkeys(prev["beat_ids"] + b["beat_ids"]))
                 prev["env"] = b["env"]

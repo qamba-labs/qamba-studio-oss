@@ -37,10 +37,15 @@ import time
 
 import requests
 
+import enhance_contract as EC
 import image_prompt
+import abortable
 import byok
+import ollama_runtime as OR
+import plan_memo
 import sb
 import score_prompt
+import stage_schemas
 from status import log
 
 # `or` rather than a get() default: /etc/neon-worker.env is generated from a
@@ -53,7 +58,12 @@ def _env(key, default):
 ANTHROPIC_URL = _env("ANTHROPIC_URL", "https://api.anthropic.com/v1/messages")
 ANTHROPIC_MODEL = _env("ANTHROPIC_MODEL", "claude-opus-5")
 OPENAI_BASE = _env("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-5.6-terra")
+# What an OpenAI call with no model of its own sends: `revise_block`, a
+# fallback hop from another provider (see `hop_model`), the pod's director
+# turns. GPT-5.6 Luna — the pod's own env already said so, and it is the
+# hosted Director's default; the code said Terra ($2/$12), which only a
+# machine WITHOUT that env (the desktop planner) ever paid.
+OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-5.6-luna")
 OLLAMA_URL = _env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 # The default local director. 27.3B Q4_K_M, ~18GB, 256K context, Apache 2.0 —
 # and it declares TOOLS, which the director loop below needs: a model without
@@ -67,7 +77,10 @@ OLLAMA_URL = _env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = _env("OLLAMA_MODEL", "qwen3.8:27b")
 EMBED_MODEL = "text-embedding-3-small"
 
-# $/MTok (input, output) for ledger estimates; unknown models book 0.
+# $/MTok (input, output) for ledger estimates. An unknown model is NOT free:
+# `_price` still answers (0, 0) so the arithmetic below stays total, but
+# `_complete_once` books that model's usage as an explicit UNPRICED estimate
+# row (COSTU-36) instead of letting it vanish as a silent $0.
 #
 # PREFIX-MATCHED IN INSERTION ORDER (see `_price`), so a shorter id written
 # above a longer one captures it — `claude-fable-5-1` must stay ABOVE any
@@ -92,11 +105,16 @@ PRICES = {
     # the openai path below sends NO tools, so the planner can spend it where
     # the director's tool loop cannot (see api/director/_backends.js).
     "gpt-6-astra": (10.0, 50.0),
+    # GPT-6 Sol / Luna (2026-09-22) and the GPT-5.6 rows re-read off OpenAI's
+    # pricing page 2026-09-23. Terra stood here at Luna's (0.20, 1.20) as an
+    # "estimate" and is published at $2/$12 — every plan was booked at a
+    # tenth of its cost — and there was NO gpt-5.6-sol row, so a Sol plan
+    # booked $0. GPT-5.6 Sol's $4/$20 is promotional through >= 2026-11-21.
+    "gpt-6-sol": (2.0, 10.0),
+    "gpt-6-luna": (0.10, 0.50),
     "gpt-5.6-luna": (0.20, 1.20),
-    # terra: the writing/planning model since 2026-09-01; list price not
-    # yet published on the account page, so luna's rate stands in as the
-    # ESTIMATE until the ledger sees a real usage block.
-    "gpt-5.6-terra": (0.20, 1.20),
+    "gpt-5.6-sol": (4.0, 20.0),
+    "gpt-5.6-terra": (2.0, 12.0),
 }
 
 # What a CACHED input token costs, as a multiple of the model's input rate.
@@ -110,14 +128,29 @@ PRICES = {
 #     cache entry costs MORE than a plain token (you are paying to store it);
 #     reading one costs a tenth.
 #   * OpenAI reports `prompt_tokens` INCLUDING the cached part, with
-#     `prompt_tokens_details.cached_tokens` as a subset of it. Nothing is
-#     charged to write one — its caching is automatic.
+#     `prompt_tokens_details.cached_tokens` as a subset of it — and, since the
+#     GPT-5.6 generation, `cache_write_tokens` as another subset. Both are
+#     priced off the input rate: a read at 0.10x, a write at 1.25x (published
+#     on the pricing page, re-read 2026-09-23). This used to say "nothing is
+#     charged to write one" and read at 0.50x, which was the GPT-4o-era rule:
+#     cached reads were over-booked 5x and explicit-breakpoint writes (which
+#     `openai_system` sends) were booked as plain input.
 #
 # Subtract on one and not the other, and a cache hit is booked as more
 # expensive than a miss.
 ANTHROPIC_CACHE_WRITE = 1.25
 ANTHROPIC_CACHE_READ = 0.10
-OPENAI_CACHE_READ = 0.50
+OPENAI_CACHE_READ = 0.10
+OPENAI_CACHE_WRITE = 1.25
+
+
+def openai_cost(pin, pout, tin, tout, cread=0, cwrite=0):
+    """USD for one OpenAI call from its usage block. `tin` INCLUDES the cached
+    and the written tokens (OpenAI's convention), so both are subtracted from
+    the fresh count before their own multipliers apply. Pure."""
+    fresh = max(0, tin - cread - cwrite)
+    return (fresh * pin + cread * pin * OPENAI_CACHE_READ
+            + cwrite * pin * OPENAI_CACHE_WRITE + tout * pout) / 1e6
 
 # …EXCEPT WHERE ANTHROPIC PRICES IT DIFFERENTLY, and Fable 5.1 is the first
 # model here that does: its cache reads are 2.5% of the base input rate rather
@@ -271,6 +304,29 @@ def backend_chain(requested, job=None):
     return chain
 
 
+#: Which vendor a backend id speaks for. A model id belongs to ONE of these.
+_PROVIDER_OF = {"claude-oauth": "anthropic", "claude-api": "anthropic",
+                "openai-compat": "openai", "ollama-local": "ollama"}
+
+
+def hop_model(requested, backend, model):
+    """The model to send to `backend` when the chain was asked for `requested`.
+
+    A MODEL ID BELONGS TO ITS PROVIDER, and `complete()` used to hand the same
+    one to every hop: a plan on `openai-compat` that met a 429 fell to Claude
+    carrying `gpt-5.6-terra`, Anthropic answered 404, and a 404 is not
+    transient — so the fallback that exists to save the plan ended it, on the
+    one hop that would have worked. Same in reverse for the reviewer's Haiku
+    id reaching OpenAI. A hop to another provider sends no model, which means
+    that provider's own configured default (ANTHROPIC_MODEL / OPENAI_MODEL /
+    OLLAMA_MODEL); the two Claude ids share a provider, so a model survives
+    that hop."""
+    if not model or backend == requested:
+        return model
+    prov = _PROVIDER_OF.get(backend)
+    return model if prov and prov == _PROVIDER_OF.get(requested) else None
+
+
 _TRANSIENT = re.compile(r"\b(408|409|429|5\d\d)\b|rate.?limit|overload|capacity|"
                         r"timed? ?out|timeout|unreachable|connection", re.I)
 
@@ -335,6 +391,40 @@ def _price(model):
     return (0.0, 0.0)
 
 
+def _priced(model):
+    """True when PRICES knows this model (same prefix rule as `_price`)."""
+    m = str(model or "")
+    return any(m.startswith(prefix) for prefix in PRICES)
+
+
+# Backends whose $0 is real: a subscription token and the studio's own GPU.
+_FREE_BACKENDS = ("claude-oauth", "ollama-local")
+# One counter per job attempt: every unpriced CALL is its own supplier usage,
+# so each gets its own row; a re-claimed job is a new attempt and new keys.
+_UNPRICED_CALLS = {}
+
+
+def _flag_unpriced(meta, backend, job=None):
+    """An unknown model's usage is booked, never dropped (COSTU-36).
+
+    Every booking site sums `cost_usd` and writes a row only when it is
+    non-zero, so a model missing from PRICES used to leave NO ledger row at
+    all — the call happened, the supplier billed it, and nothing said so. The
+    row written here has amount 0, `estimate` true and the model and tokens in
+    its note, so a reconciliation can find and price it. Exactly once per job
+    attempt and model."""
+    if not isinstance(meta, dict) or backend in _FREE_BACKENDS:
+        return meta
+    model = str(meta.get("model") or "")
+    if not model or _priced(model):
+        return meta
+    meta["unpriced"] = model
+    meta["estimated"] = True
+    log(f"UNPRICED model {model} on {backend}: {meta.get('tokens_in', 0)} in / "
+        f"{meta.get('tokens_out', 0)} out — booked as an unpriced estimate")
+    return meta
+
+
 # The shortest block worth marking cacheable.
 #
 # Anthropic will not cache a block under ~1024 tokens and says nothing about
@@ -367,6 +457,17 @@ def _tally(meta, stage_id, m):
     meta["cache_write"] += m.get("cache_write", 0) or 0
     if m.get("estimated"):
         meta["estimated"] = True
+    # How the stage's answers ENDED (LLM-5), next to what they cost: a
+    # truncation, a constraint the provider dropped and the reasoning spend
+    # are what explain a stage that came back thin or needed a second call.
+    if m.get("truncated"):
+        st["truncated"] = st.get("truncated", 0) + 1
+    if m.get("reasoning_tokens"):
+        st["reasoning"] = st.get("reasoning", 0) + m["reasoning_tokens"]
+    if m.get("constraint"):
+        st["constraint"] = m["constraint"]
+    if m.get("constraint_dropped"):
+        st["constraint_dropped"] = m["constraint_dropped"]
 
 
 def system_blocks(system):
@@ -461,8 +562,10 @@ def _post_retrying(url, *, headers, body, timeout, cancel_check=None, label="llm
     """
     delay = 2
     for attempt in range(max_retries + 1):
-        r = requests.post(url, headers=headers, data=json.dumps(body),
-                          stream=True, timeout=timeout)
+        # `poster()` is the abortable session a cancellable call installed on
+        # this thread (LLM-9), or plain `requests`.
+        r = abortable.poster().post(url, headers=headers, data=json.dumps(body),
+                                    stream=True, timeout=timeout)
         if r.status_code == 200 or r.status_code not in RETRY_STATUS or attempt == max_retries:
             return r
         wait = delay
@@ -482,9 +585,120 @@ def _post_retrying(url, *, headers, body, timeout, cancel_check=None, label="llm
     return r                                   # unreachable; keeps linters calm
 
 
+def _post_degrading(url, *, headers, body, optional, label, **kw):
+    """`_post_retrying`, and on a 400 that carries OPTIONAL fields (an output
+    constraint, a reasoning effort) the same request again without them ->
+    (response, what was dropped or None).
+
+    A 400 is not transient, so `complete()` would end the chain on it — a plan
+    lost to a schema the provider did not like, which is worse than the plan
+    the constraint was meant to improve. Degrading HERE, inside the one
+    backend, keeps "a constraint never makes planning worse than before it
+    existed" true — the only safe rule while a compatible endpoint's support
+    is unknown."""
+    r = _post_retrying(url, headers=headers, body=body, label=label, **kw)
+    sent = [k for k in optional if k in body]
+    if r.status_code != 400 or not sent:
+        return r, None
+    detail = (r.text or "")[:200].replace("\n", " ")
+    r.close()
+    log(f"{label} 400 with {'/'.join(sent)} — resending without: {detail}")
+    bare = {k: v for k, v in body.items() if k not in sent}
+    return (_post_retrying(url, headers=headers, body=bare, label=label, **kw),
+            f"{'/'.join(sent)} rejected: {detail[:120]}")
+
+
+#: What each provider's stop signal means, in one vocabulary. `length` is the
+#: one that matters: an answer cut off at the cap looks exactly like one that
+#: is malformed, and the two want opposite remedies — more room on the same
+#: model, versus another model (`complete_stage`).
+_ANTHROPIC_FINISH = {"end_turn": "stop", "stop_sequence": "stop", "tool_use": "stop",
+                     "max_tokens": "length", "refusal": "refusal",
+                     "pause_turn": "pause"}
+_OPENAI_FINISH = {"stop": "stop", "length": "length", "tool_calls": "stop",
+                  "function_call": "stop", "content_filter": "refusal"}
+
+#: Anthropic's adaptive thinking spends from the SAME `max_tokens` as the
+#: answer, so a stage sized for its answer could run out mid-object after a
+#: long think. The allowance rides on top of every Claude call's own cap. It
+#: is a ceiling, not a spend: tokens not generated are not billed.
+ANTHROPIC_REASONING_ALLOWANCE = int(_env("ANTHROPIC_REASONING_ALLOWANCE", "8000"))
+
+#: Effort values every effort-capable model on both vendors accepts. `xhigh`
+#: and `max` exist on some and not others, and `none` is refused by GPT-6
+#: Astra outright — an effort the model rejects is a 400 per stage.
+EFFORTS = ("low", "medium", "high")
+
+
+def _openai_native():
+    """Whether this endpoint is OpenAI's own, and so takes `response_format`
+    json_schema and `reasoning_effort` — same host rule, same reason, as
+    `_openai_cache_ok`: `openai-compat` names a dialect, and a compatible
+    server can reject a field it does not declare. `QAMBA_OPENAI_STRUCTURED=1`
+    forces it on for a proxy that supports both, `0` off."""
+    flag = os.environ.get("QAMBA_OPENAI_STRUCTURED", "").strip()
+    if flag:
+        return flag not in ("0", "false", "no")
+    return OPENAI_BASE.startswith("https://api.openai.com")
+
+
+def _openai_effort(model, effort):
+    """`reasoning_effort` for a reasoning model, else None (a non-reasoning
+    model answers `reasoning_effort` with a 400)."""
+    if effort not in EFFORTS or not _openai_native():
+        return None
+    return effort if str(model or "").startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")) else None
+
+
+def _finish_meta(finish, applied=None, dropped=None):
+    """The telemetry every backend's meta carries (LLM-5): how the answer
+    ended, whether that was the cap, which output constraint actually reached
+    the provider, and what a 400 made us drop."""
+    m = {"finish": finish or "stop", "truncated": finish == "length"}
+    if applied:
+        m["constraint"] = applied
+    if dropped:
+        m["constraint_dropped"] = dropped
+    return m
+
+
+def _gpu_wait_logger(label="ollama"):
+    """on_wait for the GPU lease: a line in the log a minute at a time, so a
+    local call queued behind a render reads as waiting rather than hung."""
+    last = [0.0]
+
+    def note(waited):
+        if waited - last[0] >= 60 or not last[0]:
+            last[0] = waited or 0.001
+            log(f"{label}: waiting for the GPU — a render holds it ({int(waited)}s)")
+    return note
+
+
+def _anthropic_effort(model, effort):
+    """`output_config.effort`, except on models documented to refuse it."""
+    if effort not in EFFORTS:
+        return None
+    if str(model or "").startswith(("claude-haiku", "claude-sonnet-4-5", "claude-3")):
+        return None
+    return effort
+
+
 def _iter_sse(resp):
-    """'data: {...}' lines -> parsed events (Anthropic + OpenAI share this)."""
-    for raw in resp.iter_lines(decode_unicode=True):
+    """'data: {...}' lines -> parsed events (Anthropic + OpenAI share this).
+
+    SPLIT THE BYTES, THEN DECODE EACH LINE AS UTF-8. `iter_lines(decode_unicode=
+    True)` loses text two ways, both reproduced: `requests` decodes a
+    `text/event-stream` with no charset as Latin-1, so UTF-8's continuation byte
+    0x85 (in most Arabic letters) becomes NEL; and `str.splitlines()` then
+    breaks the event on NEL, U+2028 and U+2029, which are CONTENT inside a JSON
+    string, not event boundaries. Either way the event fails to parse and is
+    skipped in silence — an openai-compat server that omits the charset (a local
+    vLLM) returned '' for 'مرحبا'. `bytes.splitlines()` splits on \r and \n
+    only. The fix is Maestro's (llm_service.py, SSE is UTF-8 regardless of the
+    Latin-1 default); a str line (a test double) passes through unchanged."""
+    for raw in resp.iter_lines(decode_unicode=False):
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="replace")
         if not raw or not raw.startswith("data:"):
             continue
         data = raw[5:].strip()
@@ -516,7 +730,7 @@ def _throttle(cancel_check, interval=2.0):
 
 def complete(system, messages, *, backend, max_tokens=8192, on_delta=None,
              cancel_check=None, images=None, model=None, on_fallback=None,
-             job=None):
+             job=None, constraint=None, effort=None):
     """One completion, falling forward through the configured backends.
 
     Every pipeline task funnels through here, so a rate-limited subscription
@@ -527,6 +741,11 @@ def complete(system, messages, *, backend, max_tokens=8192, on_delta=None,
 
     `on_fallback(from, to, reason)` is called before each hop so callers can say
     so on the job (`plan_storyboard` writes it into progress_note).
+
+    `constraint` ({level, name, schema} from `stage_schemas.for_stage`) and
+    `effort` (low/medium/high) ride every hop; each backend translates what it
+    supports and ignores the rest. The returned meta carries `finish`
+    (stop/length/refusal/...) and `truncated` on every backend.
     """
     chain = backend_chain(backend, job)
     last = None
@@ -537,7 +756,8 @@ def complete(system, messages, *, backend, max_tokens=8192, on_delta=None,
             # plan took a minute to fail instead of seconds to succeed.
             return _complete_once(system, messages, backend=b, max_tokens=max_tokens,
                                   on_delta=on_delta, cancel_check=cancel_check,
-                                  images=images, model=model, job=job,
+                                  images=images, model=hop_model(backend, b, model),
+                                  job=job, constraint=constraint, effort=effort,
                                   retries=RETRY_MAX if i == len(chain) - 1 else 1)
         except (InterruptedError, KeyboardInterrupt):
             raise                       # a cancel is not a provider failure
@@ -557,7 +777,7 @@ def complete(system, messages, *, backend, max_tokens=8192, on_delta=None,
 
 def _complete_once(system, messages, *, backend, max_tokens=8192, on_delta=None,
                    cancel_check=None, images=None, model=None, retries=RETRY_MAX,
-                   job=None):
+                   job=None, constraint=None, effort=None):
     """One completion against one backend. `messages` = [{role, content:str}].
     `images` = optional [(media_type, b64), ...] attached to the last user
     message (Claude backends only). Returns (text, meta{model,in,out,cost}).
@@ -578,17 +798,22 @@ def _complete_once(system, messages, *, backend, max_tokens=8192, on_delta=None,
         return e
 
     try:
-        return _complete_backend(system, messages, backend=backend, max_tokens=max_tokens,
-                                 on_delta=emit, cancel_check=cancel_check,
-                                 images=images, model=model, retries=retries, job=job)
+        out = _complete_backend(system, messages, backend=backend, max_tokens=max_tokens,
+                                on_delta=emit, cancel_check=cancel_check,
+                                images=images, model=model, retries=retries, job=job,
+                                constraint=constraint, effort=effort)
     except (InterruptedError, KeyboardInterrupt):
         raise
     except Exception as e:              # noqa: BLE001 — re-raised immediately
         raise tag(e)
+    if isinstance(out, tuple) and len(out) == 2:
+        _flag_unpriced(out[1], backend, job)
+    return out
 
 
 def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
-                      cancel_check, images, model, retries=RETRY_MAX, job=None):
+                      cancel_check, images, model, retries=RETRY_MAX, job=None,
+                      constraint=None, effort=None):
     # `job` is what byok.key_for reads the owner's shared key off. It rode
     # complete() since the BYOK work and stopped one call short: neither
     # inner function took it, so the first openai-compat plan after that
@@ -618,7 +843,8 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
             # `model` used to be an openai-compat-only knob; the Claude branch
             # honors it now so cheap vision work (the take reviewer) can run on
             # Haiku instead of whatever ANTHROPIC_MODEL is set to.
-            "model": model or ANTHROPIC_MODEL, "max_tokens": max_tokens, "stream": True,
+            "model": model or ANTHROPIC_MODEL,
+            "max_tokens": max_tokens + ANTHROPIC_REASONING_ALLOWANCE, "stream": True,
             "thinking": {"type": "adaptive"},
             # A single block is still sent as a LIST rather than a bare string.
             # Both are legal and the list is what carries cache_control, so
@@ -626,13 +852,27 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
             "system": sys_field,
             "messages": [*messages[:-1], {"role": messages[-1]["role"], "content": content}],
         }
-        r = _post_retrying(ANTHROPIC_URL, headers=_anthropic_headers(backend, job),
-                           body=body, timeout=(10, 900), max_retries=retries,
-                           cancel_check=cancel_check, label="anthropic")
+        # Structured outputs, never a forced tool (Fable 5.1 refuses one while
+        # its thinking is always on); documented to work with thinking.
+        oc = {}
+        fmt = stage_schemas.anthropic_output_format(constraint, body["model"])
+        if fmt:
+            oc["format"] = fmt
+        eff = _anthropic_effort(body["model"], effort)
+        if eff:
+            oc["effort"] = eff
+        if oc:
+            body["output_config"] = oc
+        sess = abortable.AbortableSession()
+        r, dropped = abortable.run(lambda: _post_degrading(
+            ANTHROPIC_URL, headers=_anthropic_headers(backend, job),
+            body=body, optional=("output_config",), timeout=(10, 900),
+            max_retries=retries, cancel_check=cancel_check, label="anthropic"),
+            cancel_check, session=sess)
         if r.status_code != 200:
             raise LLMError(f"anthropic {r.status_code}: {r.text[:300]}")
-        text, tin, tout, cwrite, cread = [], 0, 0, 0, 0
-        for ev in _iter_sse(r):
+        text, tin, tout, cwrite, cread, stop = [], 0, 0, 0, 0, None
+        for ev in abortable.iterate(_iter_sse(r), cancel_check, sess.abort):
             if cancel_check and cancel_check():
                 r.close()
                 raise InterruptedError("llm canceled")
@@ -652,8 +892,10 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
                         on_delta(d["text"])
             elif t == "message_delta":
                 tout = (ev.get("usage") or {}).get("output_tokens", tout)
+                stop = (ev.get("delta") or {}).get("stop_reason") or stop
             elif t == "error":
                 raise LLMError(f"anthropic stream error: {ev}")
+        sess.close()
         mdl = model or ANTHROPIC_MODEL
         pin, pout = _price(mdl)
         cost = 0.0 if backend == "claude-oauth" else (
@@ -668,7 +910,10 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
                                # fields rather than folded in.
                                "tokens_in": tin, "tokens_out": tout,
                                "cache_write": cwrite, "cache_read": cread,
-                               "cost_usd": cost}
+                               "cost_usd": cost,
+                               **_finish_meta(_ANTHROPIC_FINISH.get(stop, stop),
+                                              constraint["level"] if fmt and not dropped
+                                              else None, dropped)}
 
     if backend == "openai-compat":
         # THE SYSTEM PROMPT GOES FIRST because caching keys on the longest
@@ -687,16 +932,33 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
                 "messages": [{"role": "system", "content": sys_content}, *messages]}
         if cache_key:
             body["prompt_cache_key"] = cache_key
-        r = _post_retrying(f"{OPENAI_BASE}/chat/completions",
-                           headers={"authorization":
-                                        f"Bearer {_key('OPENAI_API_KEY', 'openai', job)}",
-                                    "content-type": "application/json"},
-                           body=body, timeout=(10, 900), max_retries=retries,
-                           cancel_check=cancel_check, label="openai")
+        # A compatible endpoint gets the syntax-only mode at most: a schema it
+        # does not know is a 400 at best and silently ignored at worst.
+        rf = stage_schemas.openai_response_format(constraint)
+        if rf and rf["type"] != "json_object" and not _openai_native():
+            rf = {"type": "json_object"}
+        if rf:
+            body["response_format"] = rf
+        eff = _openai_effort(body["model"], effort)
+        if eff:
+            body["reasoning_effort"] = eff
+        sess = abortable.AbortableSession()
+        r, dropped = abortable.run(lambda: _post_degrading(
+            f"{OPENAI_BASE}/chat/completions",
+            headers={"authorization": f"Bearer {_key('OPENAI_API_KEY', 'openai', job)}",
+                     "content-type": "application/json"},
+            body=body, optional=("response_format", "reasoning_effort"),
+            timeout=(10, 900), max_retries=retries,
+            cancel_check=cancel_check, label="openai"),
+            cancel_check, session=sess)
         if r.status_code != 200:
             raise LLMError(f"openai {r.status_code}: {r.text[:300]}")
-        text, usage = [], None
-        for ev in _iter_sse(r):
+        applied = ("schema" if rf["type"] == "json_schema" else "json") \
+            if rf and not dropped else None
+        text, usage, fin = [], None, None
+        # A reasoning model can think for minutes before its first chunk; the
+        # reader thread is what lets a cancel land in that silence.
+        for ev in abortable.iterate(_iter_sse(r), cancel_check, sess.abort):
             if cancel_check and cancel_check():
                 r.close()
                 raise InterruptedError("llm canceled")
@@ -705,26 +967,32 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
             if ev.get("usage"):
                 usage = ev["usage"]
             for ch in ev.get("choices", []):
+                fin = ch.get("finish_reason") or fin
                 piece = (ch.get("delta") or {}).get("content")
                 if piece:
                     text.append(piece)
                     if on_delta:
                         on_delta(piece)
+        sess.close()
         out = "".join(text)
         mdl = model or OPENAI_MODEL
         pin, pout = _price(mdl)
+        fm = _finish_meta(_OPENAI_FINISH.get(fin, fin), applied, dropped)
         if usage:
             # `prompt_tokens` INCLUDES the cached part here (the opposite of
             # Anthropic), so the cached count is subtracted before the full
             # rate is applied.
             tin = usage.get("prompt_tokens", 0)
             tout = usage.get("completion_tokens", 0)
-            cread = ((usage.get("prompt_tokens_details") or {})
-                     .get("cached_tokens", 0)) or 0
-            fresh = max(0, tin - cread)
-            cost = (fresh * pin + cread * pin * OPENAI_CACHE_READ + tout * pout) / 1e6
+            det = usage.get("prompt_tokens_details") or {}
+            cread = det.get("cached_tokens", 0) or 0
+            cwrite = det.get("cache_write_tokens", 0) or 0
+            cost = openai_cost(pin, pout, tin, tout, cread, cwrite)
+            rt = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
             return out, {"model": mdl, "backend": backend, "tokens_in": tin,
-                         "tokens_out": tout, "cache_read": cread, "cost_usd": cost}
+                         "tokens_out": tout, "cache_read": cread,
+                         "cache_write": cwrite, "cost_usd": cost,
+                         **({"reasoning_tokens": rt} if rt else {}), **fm}
         # No usage came back — an endpoint that ignores `stream_options`. Fall
         # back to ~4 chars/token, and COUNT THE SYSTEM PROMPT: it was left out
         # of this estimate for the whole life of the openai path, and it is the
@@ -736,7 +1004,7 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
         tout = len(out) // 4
         return out, {"model": mdl, "backend": backend, "tokens_in": tin,
                      "tokens_out": tout, "estimated": True,
-                     "cost_usd": (tin * pin + tout * pout) / 1e6}
+                     "cost_usd": (tin * pin + tout * pout) / 1e6, **fm}
 
     # ollama
     # think=False, the same flag and the same reason as worker/vlm.py: qwen3.8
@@ -744,48 +1012,85 @@ def _complete_backend(system, messages, *, backend, max_tokens, on_delta,
     # separate `thinking` field, leaving `content` EMPTY. There it read as "no
     # JSON object in ''"; here it reads as a director that answered with a
     # blank message, which is the failure that does not announce itself.
-    body = {"model": OLLAMA_MODEL, "stream": True, "think": False,
-            "messages": [{"role": "system", "content": system_text(system)}, *messages]}
-    try:
-        r = requests.post(f"{OLLAMA_URL}/api/chat", data=json.dumps(body),
-                          stream=True, timeout=(10, 1800))
-    except requests.ConnectionError as e:
-        raise LLMError(f"Ollama unreachable at {OLLAMA_URL} — run the engine window's Local LLM tab "
-                       f"on the pod ({e})")
-    if r.status_code != 200:
-        raise LLMError(f"ollama {r.status_code}: {r.text[:300]}")
-    text, thought, tin, tout = [], [], 0, 0
-    for raw in r.iter_lines(decode_unicode=True):
-        if cancel_check and cancel_check():
-            r.close()
-            raise InterruptedError("llm canceled")
-        if not raw:
-            continue
+    # The window, the lease and the overflow rules are ollama_runtime's
+    # (LLM-2/3): a request that cannot fit is refused BEFORE it is sent,
+    # because the daemon would drop the front of it and answer anyway.
+    msgs = [{"role": "system", "content": system_text(system)}, *messages]
+    over = OR.preflight(msgs)
+    if over:
+        raise LLMError(over)
+    fmt = stage_schemas.ollama_format(constraint)
+    text, thought, tin, tout, done_reason, dropped = [], [], 0, 0, None, None
+    with OR.lease(OLLAMA_MODEL, OLLAMA_URL, cancel_check=cancel_check,
+                  on_wait=_gpu_wait_logger()) as keep:
+        body = {"model": OLLAMA_MODEL, "stream": True, "think": False,
+                "options": OR.options(), "messages": msgs}
+        if keep:
+            body["keep_alive"] = keep
+        if fmt:
+            # A grammar from the first token. `think: False` above is what keeps
+            # it safe: a thinking model under a grammar can only emit
+            # schema-JSON and never the token that closes its thinking.
+            body["format"] = fmt
+        sess = abortable.AbortableSession()
         try:
-            ev = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        m = ev.get("message") or {}
-        piece = m.get("content")
-        if piece:
-            text.append(piece)
-            if on_delta:
-                on_delta(piece)
-        elif m.get("thinking"):
-            thought.append(m["thinking"])
-        if ev.get("done"):
-            tin = ev.get("prompt_eval_count", 0)
-            tout = ev.get("eval_count", 0)
+            # A cancel shuts the socket, and the daemon stops generating when
+            # its client goes — abandoning the read alone would leave the
+            # model working on the card after this call released its lease.
+            r, dropped = abortable.run(lambda: _post_degrading(
+                f"{OLLAMA_URL}/api/chat", headers={"content-type": "application/json"},
+                body=body, optional=("format",), timeout=(10, 1800), max_retries=0,
+                cancel_check=cancel_check, label="ollama"),
+                cancel_check, session=sess)
+        except requests.ConnectionError as e:
+            raise LLMError(f"Ollama unreachable at {OLLAMA_URL} — run the engine window's Local LLM tab "
+                           f"on the pod ({e})")
+        if r.status_code != 200:
+            raise LLMError(OR.explain_status(r.status_code, r.text))
+        # NDJSON, split as BYTES for the reason `_iter_sse` gives.
+        for raw in abortable.iterate(r.iter_lines(decode_unicode=False),
+                                     cancel_check, sess.abort):
+            if cancel_check and cancel_check():
+                r.close()
+                raise InterruptedError("llm canceled")
+            if not raw:
+                continue
+            try:
+                ev = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            m = ev.get("message") or {}
+            piece = m.get("content")
+            if piece:
+                text.append(piece)
+                if on_delta:
+                    on_delta(piece)
+            elif m.get("thinking"):
+                thought.append(m["thinking"])
+            if ev.get("done"):
+                tin = ev.get("prompt_eval_count", 0)
+                tout = ev.get("eval_count", 0)
+                done_reason = ev.get("done_reason")
+        sess.close()
+    bad = OR.postflight(tin, tout, done_reason)
+    if bad:
+        raise LLMError(bad)
     out = "".join(text)
-    if not out.strip() and thought:
+    if not out.strip() and thought and not constraint:
         # The flag above should make this unreachable; a build that ignores it
         # streams the whole reply into `thinking`. The reasoning is a worse
-        # answer than the answer and a much better one than nothing.
+        # answer than the answer and a much better one than nothing — for
+        # PROSE. A JSON stage gets nothing instead (LLM-5): reasoning handed to
+        # json_repair can parse into the wrong object, where an empty answer is
+        # one the stage re-asks.
         out = "".join(thought)
         if on_delta:
             on_delta(out)
     return out, {"model": OLLAMA_MODEL, "backend": "ollama-local",
-                 "tokens_in": tin, "tokens_out": tout, "cost_usd": 0.0}
+                 "tokens_in": tin, "tokens_out": tout, "cost_usd": 0.0,
+                 **_finish_meta(OR.finish_of(done_reason),
+                                constraint["level"] if fmt and not dropped else None,
+                                dropped)}
 
 
 # ------------------------------------------------------------- tool loop ---
@@ -807,20 +1112,37 @@ def _ollama_turn(system, messages, tools, cancel_check=None):
     anyway, so there is no browser waiting on tokens, and a whole message is
     far easier to get tool_calls out of reliably than a token stream.
     """
-    body = {"model": OLLAMA_MODEL, "stream": False, "think": False,
-            "messages": [{"role": "system", "content": system_text(system)}, *messages]}
-    if tools:
-        body["tools"] = tools
-    try:
-        r = _post_retrying(f"{OLLAMA_URL}/api/chat", headers={"content-type": "application/json"},
-                           body=body, timeout=(10, 1800),
-                           cancel_check=cancel_check, label="ollama")
-    except requests.ConnectionError as e:
-        raise LLMError(f"Ollama unreachable at {OLLAMA_URL} — run the engine window's Local LLM tab "
-                       f"on the pod ({e})")
-    if r.status_code != 200:
-        raise LLMError(f"ollama {r.status_code}: {r.text[:300]}")
-    ev = r.json()
+    msgs = [{"role": "system", "content": system_text(system)}, *messages]
+    over = OR.preflight(msgs, tools)
+    if over:
+        raise LLMError(over)
+    # A raw check would be a database round trip per poll, while waiting for
+    # the card and while waiting for the reply alike.
+    gated = _throttle(cancel_check)
+    with OR.lease(OLLAMA_MODEL, OLLAMA_URL, cancel_check=gated,
+                  on_wait=_gpu_wait_logger()) as keep:
+        body = {"model": OLLAMA_MODEL, "stream": False, "think": False,
+                "options": OR.options(), "messages": msgs}
+        if keep:
+            body["keep_alive"] = keep
+        if tools:
+            body["tools"] = tools
+        sess = abortable.AbortableSession()
+        try:
+            r = abortable.run(lambda: _post_retrying(
+                f"{OLLAMA_URL}/api/chat", headers={"content-type": "application/json"},
+                body=body, timeout=(10, 1800), cancel_check=gated, label="ollama"),
+                gated, session=sess)
+        except requests.ConnectionError as e:
+            raise LLMError(f"Ollama unreachable at {OLLAMA_URL} — run the engine window's Local LLM tab "
+                           f"on the pod ({e})")
+        if r.status_code != 200:
+            raise LLMError(OR.explain_status(r.status_code, r.text))
+        ev = r.json()
+    bad = OR.postflight(ev.get("prompt_eval_count", 0), ev.get("eval_count", 0),
+                        ev.get("done_reason"))
+    if bad:
+        raise LLMError(bad)
     msg = ev.get("message") or {}
     return msg, ev.get("prompt_eval_count", 0), ev.get("eval_count", 0)
 
@@ -979,6 +1301,34 @@ def _read_knowledge(name):
             return f.read()
     except OSError:
         return ""
+
+
+# The active video model's prompt guide for a Director CHAT turn. The browser
+# and the hosted route build the header (director/modelGuide.js) and send the
+# vendor docs by NAME; this appends the files off the pod's checkout, bounded
+# and delimited exactly as the JS does it (modelGuide.test.mjs pins the
+# strings and the cap). A missing file weakens the turn, never fails it.
+GUIDE_CAP = 32000
+GUIDE_DOCS_OPEN = "--- vendor prompt guide (verbatim) ---"
+GUIDE_DOCS_CLOSE = "--- end of vendor prompt guide ---"
+GUIDE_TRUNCATED = "[\u2026 the rest of this guide is not included here \u2026]"
+
+
+def director_guide_block(payload):
+    """'' without a guide; bounded vendor text, then current Studio rules.
+    Matches modelGuideBlock so examples cannot override the writing budget."""
+    head = str((payload or {}).get("guide_head") or "").strip()[:6000]
+    names = [d for d in ((payload or {}).get("guide_docs") or []) if _SAFE_DOC.match(str(d))][:6]
+    text = "\n\n".join(t for t in (_read_knowledge(d) for d in names) if t).strip()
+    if len(text) > GUIDE_CAP:
+        cut = text[:GUIDE_CAP]
+        at = max(cut.rfind("\n\n"), cut.rfind("\n"))
+        text = (cut[:at] if at > GUIDE_CAP / 2 else cut).rstrip() + "\n" + GUIDE_TRUNCATED
+    if not head and not text:
+        return ""
+    if not text:
+        return head
+    return f"{GUIDE_DOCS_OPEN}\n{text}\n{GUIDE_DOCS_CLOSE}\n\n{head}".strip()
 
 
 # Who is in the room, what they decide, and what they bring to read. The ids
@@ -2140,7 +2490,151 @@ def _sheet_prompt(entry, style):
     return image_prompt.compose(_sheet_spec(entry, style))
 
 
-DEFAULT_PIPELINE_MODEL = _env("PIPELINE_LLM_MODEL", "gpt-5.6-terra")
+# THE PIPELINE'S DEFAULT IS GPT-6 LUNA, WITH GPT-5.6 LUNA AS ITS ESCALATION
+# (COSTU-60, 2026-09-23). Measured, not taken off a model card:
+#   - the planner on a real script import (scripts/bench_planner_models.py):
+#     gpt-6-luna $0.049 against gpt-5.6-luna $0.105 for the same plan, both
+#     structurally complete; gpt-6-sol $0.823 and one stage came back as JSON
+#     nothing could read;
+#   - the whole 23-scene "Undertow" episode then planned end to end on it —
+#     228 shots, every stage parsed, cast and blocking intact.
+# It is HALF the price of GPT-5.6 Luna and a twentieth of GPT-5.6 Terra, which
+# this constant named until now at $2/$12. The one failure mode seen in the
+# family is an answer that is not JSON at all, so `complete_stage` below
+# re-runs such a stage ONCE on the escalation model instead of spending the
+# stage's own repair turn (or, on an advisory stage, silently skipping it).
+# The Director's interactive default is a SEPARATE decision and stays on GPT-5.6
+# Luna — see api/director/_backends.js: on chat completions GPT-6 Luna ran out
+# of tool rounds on the multi-step edits GPT-5.6 Luna finished.
+DEFAULT_PIPELINE_MODEL = _env("PIPELINE_LLM_MODEL", "gpt-6-luna")
+ESCALATION_MODEL = _env("PIPELINE_ESCALATION_MODEL", "gpt-5.6-luna")
+
+
+def readable_json(text):
+    """Would `json_repair` get an object out of this? The stage's own
+    validators still decide whether it is the RIGHT object."""
+    try:
+        json_repair(text)
+        return True
+    except Exception:  # noqa: BLE001 — any failure is "not readable"
+        return False
+
+
+def escalation_for(meta, payload=None):
+    """The model to re-run an unreadable stage on, or None.
+
+    Only when the answer came from `openai-compat`: the escalation is an
+    OpenAI model id, and an answer that fell back to Claude or the pod's
+    Ollama is a different provider's failure to fix. `payload.escalation_model`
+    overrides the default, and an EMPTY one turns escalation off — a caller
+    comparing models wants the first answer, unreadable or not. Never the
+    model that just failed: re-asking it is the stage's own repair turn."""
+    if (meta or {}).get("backend") != "openai-compat":
+        return None
+    esc = (payload or {}).get("escalation_model")
+    esc = str(ESCALATION_MODEL if esc is None else esc).strip()
+    if not esc or esc == (meta or {}).get("model"):
+        return None
+    return esc
+
+
+#: The most room a truncated stage is re-asked with. Every Claude model the
+#: planner runs on streams well past this; it bounds what one retry can cost.
+STAGE_ROOM_MAX = 64000
+
+#: Per-stage reasoning effort (LLM-5), `low`/`medium`/`high`. EMPTY BY DEFAULT,
+#: and that is a decision rather than an omission: every stage here writes
+#: something a person reads — even the completeness re-asks write identity
+#: lines — so there is no purely mechanical stage to turn down, and raising a
+#: stage above the provider's default (OpenAI's is `medium`) spends money on a
+#: quality claim nobody has measured. The mechanism is here so a measurement
+#: can act: `payload.stage_effort` ({"blocking": "low", ...}) per plan, or
+#: PLANNER_STAGE_EFFORT (the same JSON) on the worker. What a stage ran at is
+#: in the plan's stage accounting.
+STAGE_EFFORT = {}
+
+
+def stage_effort(stage_id, payload=None):
+    """The effort to ask `stage_id` at, or None for the provider's default."""
+    want = (payload or {}).get("stage_effort")
+    want = want if isinstance(want, dict) else {}
+    try:
+        env = json.loads(os.environ.get("PLANNER_STAGE_EFFORT") or "{}")
+    except ValueError:
+        env = {}
+    env = env if isinstance(env, dict) else {}
+    v = want.get(stage_id) or env.get(stage_id) or STAGE_EFFORT.get(stage_id)
+    return v if v in EFFORTS else None
+
+
+def more_room(meta, max_tokens):
+    """A larger cap to re-ask a TRUNCATED answer with, or None. Pure.
+
+    Only where OUR cap is what ended it: the Claude branch sends `max_tokens`,
+    so a `length` there is the cap, and more room is the fix. The OpenAI
+    branch sends no cap (a `length` there is the model's own maximum) and the
+    local model's cap is its context window — re-asking either with a bigger
+    number changes nothing, so those go straight on to escalation."""
+    if not (meta or {}).get("truncated"):
+        return None
+    if (meta or {}).get("backend") not in ("claude-oauth", "claude-api"):
+        return None
+    room = min(int(max_tokens) * 2, STAGE_ROOM_MAX)
+    return room if room > int(max_tokens) else None
+
+
+def complete_stage(system, messages, *, backend, max_tokens, payload=None,
+                   job=None, cancel_check=None, on_fallback=None,
+                   on_escalate=None, constraint=None, effort=None):
+    """One planner stage: the pipeline model, and ONE re-run on the escalation
+    model when its answer is not readable JSON.
+
+    Returns (text, calls) where `calls` is every completion's meta in order —
+    the caller books ALL of them, since an escalation costs the unreadable
+    answer as well as the retry. The retry goes to `openai-compat` by name
+    (that is where the escalation model lives), through `complete()` so a
+    transient failure still falls forward."""
+    payload = payload or {}
+    text, m = complete(system, messages, backend=backend, max_tokens=max_tokens,
+                       cancel_check=cancel_check,
+                       model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
+                       on_fallback=on_fallback, job=job,
+                       constraint=constraint, effort=effort)
+    calls = [m]
+    if readable_json(text):
+        return text, calls
+    # A TRUNCATED ANSWER IS NOT A BAD ONE (LLM-5). Cut off at the cap it reads
+    # exactly like unparseable JSON, and escalating it hands the stage to a
+    # DIFFERENT model when the same one only needed room to finish. So: more
+    # room on the same backend and model first, then the escalation below.
+    room = more_room(m, max_tokens)
+    if room:
+        log(f"{m.get('model')} ran out of room at {max_tokens} tokens — "
+            f"re-asking the same model with {room}")
+        text, m2 = complete(system, messages, backend=m.get("backend") or backend,
+                            max_tokens=room, cancel_check=cancel_check,
+                            model=m.get("model"), on_fallback=on_fallback, job=job,
+                            constraint=constraint, effort=effort)
+        m = {**m2, "retried_for": "truncation"}
+        calls.append(m)
+        if readable_json(text):
+            return text, calls
+    esc = escalation_for(m, payload)
+    if not esc:
+        return text, calls
+    log(f"{m.get('model')} answered with no readable JSON — escalating to {esc}")
+    if on_escalate:
+        try:
+            on_escalate(m.get("model"), esc)
+        except Exception:  # noqa: BLE001 — a note is not the stage
+            pass
+    text2, m2 = complete(system, messages, backend="openai-compat",
+                         max_tokens=max_tokens, cancel_check=cancel_check,
+                         model=esc, on_fallback=on_fallback, job=job,
+                         constraint=constraint, effort=effort)
+    m2 = {**m2, "escalated_from": m.get("model")}
+    calls.append(m2)
+    return text2, calls
 
 # The longest a single beat may be: what one H3 master pass can render. A beat
 # is indivisible as far as dialogue goes — planner._flatten will cut a longer
@@ -2197,6 +2691,25 @@ def _character_anchor(entry):
 
 
 PANEL_PROP_CAP = 2          # a panel is a shot, not a product catalogue
+
+
+def panel_prop_rows(project_id):
+    """The project's PROP entries, for `scene_panel_specs(prop_rows=…)`.
+
+    Neither caller passed any until 2026-09-25, so the prop branch below was
+    dead code and no panel ever staged a prop sheet: Undertow EP01 v2's orange
+    skiff came back a fan hovercraft in some panels and a sleek speedboat in
+    others, and each block copied its own panel over the prop sheet it was
+    also handed (OWNER_DECISIONS_v2 item 8). A prop only rides where its
+    shot's text names it; one with no sheet yet is pruned at compose time like
+    any unresolved anchor. Never raises — a panel without its prop is today's
+    behaviour, not a failure."""
+    try:
+        return sb.get(f"bible_entries?project_id=eq.{project_id}&kind=eq.prop"
+                      f"&select=id,name,identity_line") or []
+    except Exception as e:  # noqa: BLE001
+        log(f"panel props unavailable: {e}")
+        return []
 
 
 def scene_panel_specs(shots, cast_rows, env_row, *, style, world=None,
@@ -2304,8 +2817,8 @@ def scene_panel_specs(shots, cast_rows, env_row, *, style, world=None,
         # envelope's "no other people" close-out is only true when it didn't.
         if (sh.get("meta") or {}).get("breath"):
             # A breath beat is a held pause on the staging just seen. Its
-            # action is our own filler ("no one speaks and nothing new enters
-            # the frame") and gives the model no composition, so staged
+            # action is our own filler (storyplan.BREATH_ACTION, "a held pause
+            # on the space just left") and gives the model no composition, so staged
             # identity sheets become the strongest signal in the job and the
             # panel comes back AS a sheet — measured on ASTRONAUT_CAPTURE b7,
             # grey ground and all. What these beats show is the PLACE.
@@ -2658,6 +3171,217 @@ def job_lane(payload, kind):
     return want or LANE_DEFAULTS[kind]
 
 
+# EXAMPLES ARE FORMAT ONLY (A20), said once for every planning department:
+# CINE_CONTRACT, CHOREOGRAPHER_CONTRACT and three other contracts carry worked
+# examples with subjects, props and settings of their own, and the writer is
+# shown the vendor's H3 guide, whose examples do too.
+EXAMPLES_FORMAT_ONLY = ("\n\nThe examples in these instructions show format only. Take "
+                        "every subject, object, name, sound and setting from the story "
+                        "you are given, never from an example.")
+
+
+def stage_systems(persona, craft, room, fmt_ref):
+    """Each planning department's system prompt -> {stage_id: text}.
+
+    Module-level so what the planner sends can be reused verbatim by the
+    model benchmark (scripts/bench_planner_models.py) and by tests; it was
+    built inline in plan_storyboard. Which department reads which grounding
+    is documented on each entry. Pure.
+    """
+    return {k: v + EXAMPLES_FORMAT_ONLY for k, v in _stage_systems(
+        persona, craft, room, fmt_ref).items()}
+
+
+def _stage_systems(persona, craft, room, fmt_ref):
+    return {
+        "writer": persona + craft + room +
+                  "\n\n# Task\nYou are running the WRITERS' ROOM pass. Story only — no cameras.",
+        "editor": persona + room +
+                  "\n\n# Task\nYou are the STORY EDITOR. Drama only — no new lore, no cameras.",
+        "voice": persona + room +
+                 "\n\n# Task\nYou are the DIALOGUE POLISH. Voice only — same events, "
+                 "same speakers, same intent per line; you change how it is SAID.",
+        # One pass voicing everyone averages toward one voice in four hats
+        # (measured: E2 differentiated only on line LENGTH). This stage sees
+        # ONE character. Registering it matters as much as writing it — an
+        # unknown stage id used to KeyError inside an advisory try/except and
+        # log "skipped", which is how the voice pass never ran before E1.
+        "character": persona + room +
+                     "\n\n# Task\nYou are voicing ONE character. Every other "
+                     "line in the script is immutable context. Make this one "
+                     "person unmistakable on the page.",
+        # The comedy specialist, and the LAST dialogue stage. Gets `craft` the
+        # way the choreographer does — comedy timing is a camera-adjacent
+        # craft ("set up in a wide, pay off in a cut") — but rewrites lines
+        # only. Registering it is not optional: see the note on
+        # "choreographer" below, and the parity test that enforces it.
+        "punchup": persona + craft + room +
+                   "\n\n# Task\nYou are the PUNCH-UP. The story, the scenes and "
+                   "who speaks are locked. You rewrite LINES so they play: the "
+                   "joke lands at the end, every scene ends on its hardest "
+                   "line, and no line could have been said by anyone else.",
+        "blocking": persona + room +
+                    "\n\n# Task\nYou are the CONTINUITY DIRECTOR. Geography only — "
+                    "where every body is and faces, every beat. No story, no cameras.",
+        # The fight specialist. Gets `craft` (it is a camera-adjacent craft
+        # question) but NOT fmt_ref — it writes beat prose, never the H3
+        # envelope, and showing it the vendor format is how `[Shot N]` leaks
+        # into an action line. Registering it is not optional: an id
+        # storyplan asks for that is missing here KeyErrors inside an advisory
+        # try/except and logs "skipped", which is how the dialogue polish
+        # silently never ran for its whole life.
+        "choreographer": persona + craft + room +
+                  "\n\n# Task\nYou are the FIGHT CHOREOGRAPHER. The story, the "
+                  "shots and the camera are locked. You rewrite ONE field — "
+                  "each action shot's action prose — into a chain of physical "
+                  "cause and effect.",
+        "cinematographer": persona + craft + fmt_ref + room +
+                  "\n\n# Task\nYou are the CINEMATOGRAPHER. The story is locked; you decide "
+                  "how each beat is SHOWN.",
+        # The COMPOSER. `craft` is deliberately absent — those guides are about
+        # pictures, and a composer handed shot-composition doctrine writes a
+        # caption full of framing and light, which is how a score prompt turns
+        # into a description of a photograph.
+        "composer": persona + room +
+                    "\n\n# Task\nYou are the COMPOSER. The film is locked; you decide "
+                    "what it SOUNDS like underneath. Music only — no pictures, no "
+                    "cameras, no lyrics.",
+    }
+
+
+def meta_with(row, **extra):
+    """A saved row's OWN `meta` plus `extra`. Pure. PostgREST replaces a jsonb
+    column wholesale on PATCH, so a stamp has to carry everything already
+    there — and it has to read it off the ROW, which is the only thing that
+    knows what the insert wrote."""
+    return {**(((row or {}).get("meta")) or {}), **extra}
+
+
+# ---- resumable planning (A15) ---------------------------------------------
+# plan_storyboard is ONE job running every stage in sequence, so a failure in
+# the cinematographer or in the storyboard writes used to re-run the writer's
+# room on retry. Two checkpoints: the finished story (before blocking) and the
+# whole planner output (before the rows are written). Each is a JSON object in
+# the media store keyed by job and stage — NOT the job payload, which realtime
+# re-broadcasts whole on every progress note — and the payload carries only
+# {fingerprint, stage, key}. A retry copies the payload (retryJob), so it finds
+# the key; the fingerprint is what stops a changed brief resuming an old plan.
+# Unregistered on purpose: gc_sweep collects these once the plan is long done.
+PLAN_STAGES = ("story", "planned")
+
+
+def plan_fingerprint(*parts):
+    """SHA-256 over everything a plan's content depends on."""
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False,
+                                     default=str).encode("utf-8")).hexdigest()
+
+
+def save_plan_checkpoint(jid, payload, stage, fingerprint, obj):
+    """Write `obj` to the media store and record it on the job's payload.
+    Mutates `payload`, so the job's later payload patches keep the pointer."""
+    import tempfile
+    import media
+    key = f"plans/checkpoints/{jid}/{stage}.json"
+    fd, tmp = tempfile.mkstemp(suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        media.b2_put(tmp, key, content_type="application/json")
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    payload["checkpoint"] = {"fingerprint": fingerprint, "stage": stage, "key": key}
+    sb.job_patch(jid, {"payload": payload})
+    return key
+
+
+def load_plan_checkpoint(cp, fingerprint):
+    """(stage, obj) when `cp` points at a readable checkpoint of THIS plan, else
+    None. A missing, foreign or unreadable checkpoint plans from scratch."""
+    if not isinstance(cp, dict) or cp.get("stage") not in PLAN_STAGES or not cp.get("key"):
+        return None
+    if cp.get("fingerprint") != fingerprint:
+        log(f"plan checkpoint {cp.get('key')} is for different inputs — planning from scratch")
+        return None
+    import tempfile
+    import media
+    fd, tmp = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        media.b2_get(cp["key"], tmp)
+        with open(tmp, encoding="utf-8") as f:
+            obj = json.load(f)
+        if not isinstance(obj, dict) or not isinstance(obj.get("story"), dict):
+            raise ValueError("not a plan checkpoint")
+        return cp["stage"], obj
+    except Exception as e:  # noqa: BLE001 — a lost checkpoint costs time, not the plan
+        log(f"plan checkpoint {cp.get('key')} unreadable ({e}) — planning from scratch")
+        return None
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _put_json(key, obj):
+    """One JSON object into the media store (all three store modes)."""
+    import tempfile
+    import media
+    fd, tmp = tempfile.mkstemp(suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        media.b2_put(tmp, key, content_type="application/json")
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def _get_json(key):
+    """One JSON object out of the media store; raises when it is not there."""
+    import tempfile
+    import media
+    fd, tmp = tempfile.mkstemp(suffix=".json")
+    os.close(fd)
+    try:
+        media.b2_get(key, tmp)
+        with open(tmp, encoding="utf-8") as f:
+            return json.load(f)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+def plan_stage_memo(jid, payload, plan_fp):
+    """This plan lineage's stage memo (LLM-7), and its pointer on the payload.
+
+    A retry copies the payload (retryJob), so the pointer is how it finds the
+    answers the failed attempt paid for; the fingerprint is what stops a
+    changed request reading them. A lineage keeps ONE prefix, so a second
+    retry finds what both earlier attempts saved."""
+    ptr = payload.get("stage_memo")
+    reuse = (isinstance(ptr, dict) and ptr.get("fingerprint") == plan_fp
+             and bool(ptr.get("prefix")))
+    prefix = ptr["prefix"] if reuse else f"plans/checkpoints/{jid}/memo"
+    payload["stage_memo"] = {"fingerprint": plan_fp, "prefix": prefix}
+    return plan_memo.StageMemo(
+        prefix, put=_put_json, get=_get_json, reuse=reuse, log=log,
+        on_first_save=lambda: sb.job_patch(jid, {"payload": payload}))
+
+
+def _reused(meta, stage_id):
+    st = meta["stages"].setdefault(
+        stage_id, {"calls": 0, "in": 0, "out": 0, "cached": 0, "cost": 0.0})
+    st["reused"] = st.get("reused", 0) + 1
+
+
 def plan_storyboard(job):
     """The staged studio: writer → story editor → cinematographer (see
     worker/storyplan.py), then deterministic packing and the one-shot DAG."""
@@ -2744,60 +3468,7 @@ def plan_storyboard(job):
     # Which department reads which grounding. The writer never needs the H3
     # camera vendor guide; the cinematographer needs nothing about story craft
     # as much as it needs the camera grammar it will be judged against.
-    stage_system = {
-        "writer": persona + craft + room +
-                  "\n\n# Task\nYou are running the WRITERS' ROOM pass. Story only — no cameras.",
-        "editor": persona + room +
-                  "\n\n# Task\nYou are the STORY EDITOR. Drama only — no new lore, no cameras.",
-        "voice": persona + room +
-                 "\n\n# Task\nYou are the DIALOGUE POLISH. Voice only — same events, "
-                 "same speakers, same intent per line; you change how it is SAID.",
-        # One pass voicing everyone averages toward one voice in four hats
-        # (measured: E2 differentiated only on line LENGTH). This stage sees
-        # ONE character. Registering it matters as much as writing it — an
-        # unknown stage id used to KeyError inside an advisory try/except and
-        # log "skipped", which is how the voice pass never ran before E1.
-        "character": persona + room +
-                     "\n\n# Task\nYou are voicing ONE character. Every other "
-                     "line in the script is immutable context. Make this one "
-                     "person unmistakable on the page.",
-        # The comedy specialist, and the LAST dialogue stage. Gets `craft` the
-        # way the choreographer does — comedy timing is a camera-adjacent
-        # craft ("set up in a wide, pay off in a cut") — but rewrites lines
-        # only. Registering it is not optional: see the note on
-        # "choreographer" below, and the parity test that enforces it.
-        "punchup": persona + craft + room +
-                   "\n\n# Task\nYou are the PUNCH-UP. The story, the scenes and "
-                   "who speaks are locked. You rewrite LINES so they play: the "
-                   "joke lands at the end, every scene ends on its hardest "
-                   "line, and no line could have been said by anyone else.",
-        "blocking": persona + room +
-                    "\n\n# Task\nYou are the CONTINUITY DIRECTOR. Geography only — "
-                    "where every body is and faces, every beat. No story, no cameras.",
-        # The fight specialist. Gets `craft` (it is a camera-adjacent craft
-        # question) but NOT fmt_ref — it writes beat prose, never the H3
-        # envelope, and showing it the vendor format is how `[Shot N]` leaks
-        # into an action line. Registering it is not optional: an id
-        # storyplan asks for that is missing here KeyErrors inside an advisory
-        # try/except and logs "skipped", which is how the dialogue polish
-        # silently never ran for its whole life.
-        "choreographer": persona + craft + room +
-                  "\n\n# Task\nYou are the FIGHT CHOREOGRAPHER. The story, the "
-                  "shots and the camera are locked. You rewrite ONE field — "
-                  "each action shot's action prose — into a chain of physical "
-                  "cause and effect.",
-        "cinematographer": persona + craft + fmt_ref + room +
-                  "\n\n# Task\nYou are the CINEMATOGRAPHER. The story is locked; you decide "
-                  "how each beat is SHOWN.",
-        # The COMPOSER. `craft` is deliberately absent — those guides are about
-        # pictures, and a composer handed shot-composition doctrine writes a
-        # caption full of framing and light, which is how a score prompt turns
-        # into a description of a photograph.
-        "composer": persona + room +
-                    "\n\n# Task\nYou are the COMPOSER. The film is locked; you decide "
-                    "what it SOUNDS like underneath. Music only — no pictures, no "
-                    "cameras, no lyrics.",
-    }
+    stage_system = stage_systems(persona, craft, room, fmt_ref)
 
     brief_json = json.dumps({
         "medium": medium, "style": project.get("style"),
@@ -2923,58 +3594,145 @@ def plan_storyboard(job):
         # persona, not KeyError inside the stage's try/except — that is how
         # the dialogue-polish pass silently never ran (its 'voice' id was
         # missing here and every run logged "skipped ('voice')").
-        text, m = complete(
-            split_system((stage_system.get(stage_id) or (persona + room))
-                         + "\n\n# Output contract\n" + contract),
+        def note_escalation(frm, to):
+            meta.setdefault("escalations", []).append(
+                {"stage": stage_id, "from": frm, "to": to})
+            sb.job_progress(jid, progress.get(stage_id),
+                            note=f"{stage_id}: {frm} returned no readable JSON — "
+                                 f"re-running on {to}")
+
+        # The pipeline has moved past the previous answer, so it is safe to
+        # keep (LLM-7) — and this request, if a failed attempt already paid for
+        # it, is answered from the memo.
+        memo.commit()
+        system_now = split_system((stage_system.get(stage_id) or (persona + room))
+                                  + "\n\n# Output contract\n" + contract)
+        constraint = stage_schemas.for_stage(stage_id, contract)
+        m_key = plan_memo.entry_key(plan_fp, stage_id, system_now, messages, max_tokens,
+                                    (constraint or {}).get("level"))
+        hit = memo.lookup(m_key)
+        if hit is not None:
+            _reused(meta, stage_id)
+            sb.job_progress(jid, progress.get(stage_id),
+                            note=f"{stage_id}: reusing the answer the failed attempt "
+                                 f"paid for")
+            return hit
+        text, calls = complete_stage(
+            system_now,
             messages, backend=backend, max_tokens=max_tokens, cancel_check=cancel,
-            model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
-            on_fallback=note_fallback, job=job)
-        meta.update(model=m["model"])
-        meta["cost_usd"] += m.get("cost_usd", 0)
-        _tally(meta, stage_id, m)
+            payload=payload, on_fallback=note_fallback, job=job,
+            on_escalate=note_escalation,
+            # The answer's shape, derived from the contract this call carries
+            # (LLM-1), and the stage's effort when one is configured (LLM-5).
+            constraint=constraint,
+            effort=stage_effort(stage_id, payload))
+        for m in calls:
+            meta.update(model=m["model"])
+            meta["cost_usd"] += m.get("cost_usd", 0)
+            _tally(meta, stage_id, m)
+        # Only a usable answer is kept: an unreadable one degraded this
+        # attempt, and a retry should ask again rather than degrade the same way.
+        if readable_json(text):
+            memo.remember(m_key, text)
         return text
 
     # ---- stage 0: the treatment (prose, the writer thinking out loud) -------
     treatment = ""
-    if payload.get("two_stage", True):
+    # A SCRIPT IMPORT (`payload.story`) arrives already written: the treatment
+    # and the writer are the two calls it replaces, so neither runs. Anything
+    # that is not a dict is ignored rather than trusted — a string here would
+    # otherwise reach normalize_story and fail minutes into the plan.
+    imported_story = payload.get("story") if isinstance(payload.get("story"), dict) else None
+    # A RETRY RESUMES (A15). The fingerprint is the REQUEST — the job payload
+    # (retryJob copies it verbatim) less the worker's own `checkpoint` and
+    # `result`, plus the backend it resolved to — and deliberately not
+    # `brief_json`: that embeds the live bible, and a failed attempt that had
+    # already written its draft entries would change it and defeat the
+    # resume in exactly the case it exists for.
+    plan_fp = plan_fingerprint({k: v for k, v in payload.items()
+                                if k not in ("checkpoint", "result", "stage_memo")},
+                               backend)
+    resume = load_plan_checkpoint(payload.get("checkpoint"), plan_fp)
+    memo = plan_stage_memo(jid, payload, plan_fp)
+    resumed_notes = None
+    if resume and resume[0] == "story":
+        imported_story = resume[1]["story"]
+        resumed_notes = resume[1].get("editor_notes") or []
+        sb.job_progress(jid, 0.40, note="Resuming from the story checkpoint")
+    if resume and resume[0] == "planned":
+        sb.job_progress(jid, 0.56, note="Resuming from the planner checkpoint")
+    elif imported_story is None and payload.get("two_stage", True):
         stage[0] = "treatment"
         sb.job_progress(jid, 0.08, note=f"Writer: treatment via {backend}")
-        treatment, m1 = complete(
-            split_system(stage_system["writer"] + "\n\n# Task\n" + treatment_hint(medium)),
-            [{"role": "user", "content": brief_json}],
-            backend=backend, max_tokens=4000, cancel_check=cancel,
-            model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
-            on_fallback=note_fallback, job=job)
-        meta.update(model=m1["model"])
-        meta["cost_usd"] += m1.get("cost_usd", 0)
-        # The treatment does not go through `ask` (it has no output contract),
-        # so its tokens have to be booked by hand or the plan's totals silently
-        # omit the writer's first and longest call.
-        _tally(meta, "treatment", m1)
+        t_system = split_system(stage_system["writer"] + "\n\n# Task\n"
+                                + treatment_hint(medium))
+        t_msgs = [{"role": "user", "content": brief_json}]
+        t_key = plan_memo.entry_key(plan_fp, "treatment", t_system, t_msgs, 4000, None)
+        treatment = memo.lookup(t_key)
+        if treatment is not None:
+            _reused(meta, "treatment")
+            sb.job_progress(jid, 0.12, note="Writer: reusing the treatment the "
+                                            "failed attempt paid for")
+        else:
+            treatment, m1 = complete(
+                t_system, t_msgs,
+                backend=backend, max_tokens=4000, cancel_check=cancel,
+                model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
+                on_fallback=note_fallback, job=job)
+            meta.update(model=m1["model"])
+            meta["cost_usd"] += m1.get("cost_usd", 0)
+            # The treatment does not go through `ask` (it has no output
+            # contract), so its tokens have to be booked by hand or the plan's
+            # totals silently omit the writer's first and longest call.
+            _tally(meta, "treatment", m1)
+            memo.remember(t_key, treatment)
 
     # ---- stages 1-3: writer → editor → cinematographer ----------------------
-    data, shots_by_slug, editor_notes = storyplan.run_pipeline(
-        brief_json=brief_json, treatment=treatment, ask=ask,
-        note=lambda label: sb.job_progress(
-            jid, progress.get(stage[0]), note=label),
-        target_ms=target_ms,
-        skip_editor=not payload.get("two_stage", True) or bool(payload.get("skip_editor")),
-        # The DP needs it too — see cine_messages. The writer gets it in
-        # brief_json and is forbidden camera language, so a note's shot
-        # instructions die there unless they also reach this stage.
-        revision_note=revision_note,
-        medium=medium,
-        # No score being generated means no caption to compile, so the stage
-        # is a paid call whose only output nothing reads. It still runs for a
-        # music video: `brief.music.generate` is false there when the user
-        # brought their own track, and a score bible for a track that exists
-        # is writing nobody reads either — hence the `generate` test and not
-        # merely "is this a film".
-        want_score=bool((brief.get("music") or {}).get("generate")),
-        # Comedy gets a punch-up stage. Decided from the BRIEF rather than the
-        # delivered script: the writer has to have been told it is a comedy
-        # for there to be anything to sharpen.
-        comedy=storyplan.is_comedy(brief))
+    def _checkpoint(stage_name, obj):
+        memo.commit()
+        save_plan_checkpoint(jid, payload, stage_name, plan_fp, obj)
+
+    if resume and resume[0] == "planned":
+        data = resume[1]["story"]
+        shots_by_slug = resume[1].get("shots_by_slug") or {}
+        editor_notes = resume[1].get("editor_notes") or []
+    else:
+        data, shots_by_slug, editor_notes = storyplan.run_pipeline(
+            brief_json=brief_json, treatment=treatment, ask=ask,
+            note=lambda label: sb.job_progress(
+                jid, progress.get(stage[0]), note=label),
+            target_ms=target_ms,
+            skip_editor=not payload.get("two_stage", True) or bool(payload.get("skip_editor")),
+            # The DP needs it too — see cine_messages. The writer gets it in
+            # brief_json and is forbidden camera language, so a note's shot
+            # instructions die there unless they also reach this stage.
+            revision_note=revision_note,
+            medium=medium,
+            # No score being generated means no caption to compile, so the stage
+            # is a paid call whose only output nothing reads. It still runs for a
+            # music video: `brief.music.generate` is false there when the user
+            # brought their own track, and a score bible for a track that exists
+            # is writing nobody reads either — hence the `generate` test and not
+            # merely "is this a film".
+            want_score=bool((brief.get("music") or {}).get("generate")),
+            # Comedy gets a punch-up stage. Decided from the BRIEF rather than the
+            # delivered script: the writer has to have been told it is a comedy
+            # for there to be anything to sharpen.
+            comedy=storyplan.is_comedy(brief),
+            story=imported_story,
+            # An imported script's lines are final unless the caller says
+            # otherwise — rewriting a hand-written script is the opposite of why
+            # it was imported.
+            keep_dialogue=bool(resumed_notes is not None or (
+                imported_story is not None and payload.get("keep_dialogue", True))),
+            checkpoint=_checkpoint, resumed=resumed_notes is not None)
+        if resumed_notes is not None:
+            editor_notes = resumed_notes
+        try:
+            _checkpoint("planned", {"story": data, "shots_by_slug": shots_by_slug,
+                                    "editor_notes": editor_notes})
+        except Exception as e:  # noqa: BLE001 — a checkpoint never costs a plan
+            log(f"plan checkpoint skipped ({e})")
     world = data.get("world") or {}
 
     sb.job_progress(jid, 0.58, note="Continuity: writing storyboard")
@@ -3069,7 +3827,7 @@ def plan_storyboard(job):
     try:
         import dialogue_synth as DS
         want = payload.get("dialogue_provider")
-        provider, why = DS.resolve_provider(want)
+        provider, why = DS.resolve_provider(want, log=log)
         if why:
             log(f"dialogue provider: {why}")
         if provider:
@@ -3238,7 +3996,8 @@ def plan_storyboard(job):
                             continue
                         durs = DS.measure_lines(items, project["id"])
                         floor = DS.shot_floor_from_measured(
-                            [durs.get(it["order"]) for it in items])
+                            [durs.get(it["order"]) for it in items],
+                            action_ms=storyplan.action_lead_ms(sh))
                         if floor > int(sh.get("duration_ms") or 0):
                             grown += floor - int(sh.get("duration_ms") or 0)
                             sh["duration_ms"] = floor
@@ -3281,14 +4040,22 @@ def plan_storyboard(job):
             "duration_ms": s.get("duration_ms") or sum(sh["duration_ms"] for sh in shots),
             "environment_id": env_id, "cast_ids": cast_ids,
             "scene_prompt": s.get("purpose") or s.get("scene_prompt"),
-            "meta": {k: v for k, v in (
+            "meta": {**{k: v for k, v in (
                 ("purpose", s.get("purpose")), ("conflict", s.get("conflict")),
                 ("emotion_in", s.get("emotion_in")), ("emotion_out", s.get("emotion_out")),
                 ("type", s.get("type")), ("time", s.get("time")),
                 ("entrances", s.get("entrances")),
                 ("ending", s.get("ending")), ("beats", s.get("beats")),
                 ("blocking", s.get("blocking")),
-                ("vfx", s.get("vfx_ref"))) if v},
+                ("vfx", s.get("vfx_ref")),
+                # Per-scene production controls (storyplan.normalize_scene_
+                # loras / is_fight_scene). `loras` is the scene's adapter
+                # plan, applied to its blocks at launch_render.
+                ("loras", s.get("loras"))) if v},
+                # `fight` is a boolean and FALSE is the meaningful value (an
+                # action scene that is not a fight), so it cannot ride the
+                # truthiness filter above.
+                **({"fight": s["fight"]} if isinstance(s.get("fight"), bool) else {})},
             "status": "approved" if tier == 1 else "draft"})
         scene_rows.append((scene, s))
         for j, sh in enumerate(shots):
@@ -3314,6 +4081,15 @@ def plan_storyboard(job):
                          # a deliberate pause from a beat that lost its lines.
                          **({"breath": True}
                             if (sh.get("meta") or {}).get("breath") else {}),
+                         # A13: the DP's "same setup, no cut" — what makes a
+                         # block that opens on this shot open on its
+                         # predecessor's frame instead of cutting.
+                         **({"continues": True} if sh.get("continues") else {}),
+                         # A3: what is visible when the shot ends — the seam
+                         # state a following block opens on. Another name
+                         # this whitelist has to carry or it dies here.
+                         **({"state_after": sh["state_after"]}
+                            if sh.get("state_after") else {}),
                          "beat": {"idx": sh.get("beat_idx", 0),
                                   "label": sh.get("beat_label")}}})
             beat_rows_by_scene.setdefault(scene["id"], []).append((brow, sh))
@@ -3669,6 +4445,7 @@ def plan_storyboard(job):
             # and two twins that disagree about which plate a panel staged is
             # worse than a re-establish. Same reasoning as `params.fight`.
             plate_turn_by_env = {}
+            panel_props = panel_prop_rows(project["id"])
             for scene, s in scene_rows:
                 brs = beat_rows_by_scene.get(scene["id"]) or []
                 if not brs:
@@ -3687,6 +4464,8 @@ def plan_storyboard(job):
                     world=world, time_of_day=s.get("time"),
                     cast_cap=image_prompt.panel_cast_cap(payload.get("image_model")),
                     wide_faces=image_prompt.wide_face_cap(payload.get("image_model")),
+                    prop_rows=panel_props,
+                    max_anchors=image_prompt.panel_ref_cap(payload.get("image_model")),
                     plate_turn=start_turn)
                 # Advance by the shots that actually ROTATED, which is what
                 # `plate_plan` counts — advancing by beat count instead puts
@@ -3698,9 +4477,16 @@ def plan_storyboard(job):
                 plate_turn_by_env[env_key] = start_turn + sum(
                     1 for r in _plates if r and r[0] in image_prompt.PLATE_RING)
                 try:
-                    _sm = dict(s.get("meta") or {})
-                    _sm["plate_turn"] = start_turn
-                    sb.patch(f"scenes?id=eq.{scene['id']}", {"meta": _sm})
+                    # THE ROW'S meta, not the story dict's: `s` is the planner's
+                    # scene, which carries type/purpose/fight/blocking as top-
+                    # level keys and has no `meta` at all — so this PATCH used
+                    # to replace the row's whole meta with {"plate_turn": n},
+                    # wiping every field the insert above wrote (type, fight,
+                    # loras, blocking, beats…) on every plan since 2026-08-29.
+                    # launch_render then saw no fight scene and no scene LoRA
+                    # plan, silently.
+                    sb.patch(f"scenes?id=eq.{scene['id']}",
+                             {"meta": meta_with(scene, plate_turn=start_turn)})
                 except Exception as e:      # noqa: BLE001 — advisory
                     log(f"scene {scene['id']}: plate_turn not stamped ({e})")
                 for (brow, sh), (anchors, pspec) in zip(brs, built):
@@ -3937,7 +4723,8 @@ def plan_storyboard(job):
                             # blocks exist only once launch_render has planned
                             # them — so the flag rides to it (handlers.blocks
                             # queues one sheet_compose per block).
-                            **({"block_sheets": True} if payload.get("block_sheets") else {}),
+                            **({"block_sheets": bool(payload["block_sheets"])}
+                               if payload.get("block_sheets") is not None else {}),
                             "priority": payload.get("priority")}})
             log(f"one-shot DAG: {len(ref_jobs)} sheet/voice/panel job(s) "
                 f"-> launch {launch['id']}")
@@ -4055,18 +4842,19 @@ def extract_lore(job):
             "text": window,
         }, ensure_ascii=False)
         try:
-            text, meta = complete(
+            # complete_stage, not complete: a window whose answer is not JSON
+            # is re-run once on the escalation model rather than dropped below.
+            text, calls = complete_stage(
                 "You maintain a story bible.\n\n# Output contract\n" + EXTRACT_CONTRACT,
                 [{"role": "user", "content": user}],
-                backend=backend, max_tokens=6000,
-                model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
+                backend=backend, max_tokens=6000, payload=payload,
                 cancel_check=lambda: sb.cancel_requested(jid), job=job)
         except Exception as e:                       # noqa: BLE001
             # One bad window must not cost the other eleven — same reasoning as
             # parsing blocking scene-by-scene rather than all-or-nothing.
             log(f"extract_lore: window {i + 1} failed ({e}); continuing")
             continue
-        cost += meta.get("cost_usd", 0) or 0
+        cost += sum(m.get("cost_usd", 0) or 0 for m in calls)
         try:
             parsed = json_repair(text) or {}
         except Exception as e:                       # noqa: BLE001
@@ -4216,6 +5004,9 @@ def _clean_prompt(text):
     return t
 
 
+ENHANCE_MAX_TOKENS = 2400      # twin of api/director/enhance.js MAX_OUT
+
+
 def enhance_prompt(job):
     """Rewrite one generation prompt against the model's prompt guide.
 
@@ -4254,18 +5045,60 @@ def enhance_prompt(job):
     # payload written before the field behaves identically.
     line = (p.get("user_line") or "").strip() \
         or f"Rewrite this {kind} prompt for {label}:"
-    text, meta = complete(
-        system,
-        [{"role": "user", "content": f"{line}\n\n{prompt}"}],
-        backend=backend, max_tokens=900,
-        cancel_check=lambda: sb.cancel_requested(jid), job=job)
-    out = _clean_prompt(text)
+    # AN H3 PROMPT REWRITE IS CHECKED (enhance_contract, A11): the browser sends
+    # `check` only for those. Absent, this is the unchecked rewrite it always was.
+    check = p.get("check") if isinstance(p.get("check"), dict) else None
+    opts = {"mode": (check or {}).get("mode"), "alignment": (check or {}).get("alignment"),
+            "writing": (check or {}).get("writing"),
+            "duration_ms": (check or {}).get("duration_ms") or 0}
+    if check:
+        too_long = EC.script_too_long(prompt, opts["duration_ms"])
+        if too_long:
+            _enhance_result(jid, p, prompt, backend, None, warning=too_long)
+            return
+
+    def ask(sys):
+        text, meta = complete(
+            sys,
+            [{"role": "user", "content": f"{line}\n\n{prompt}"}],
+            # ENHANCE_MAX_TOKENS, not 900: H3's six-field reference rewrite ran
+            # past 900 and came back cut off mid-field, which nothing noticed. The
+            # hosted route (api/director/enhance.js MAX_OUT) was raised for exactly
+            # this; the pod path never was (director-prompting.md A11).
+            backend=backend, max_tokens=ENHANCE_MAX_TOKENS,
+            cancel_check=lambda: sb.cancel_requested(jid), job=job)
+        out = _clean_prompt(text)
+        return (EC.repair_h3_rewrite(prompt, out, **opts) if check and out else out), meta
+
+    out, meta = ask(system)
     if not out:
         raise LLMError("the model returned nothing to use")
-    sb.job_patch(jid, {"payload": {**p, "result": {
-        "prompt": out, "backend": backend, "tokens_out": meta.get("tokens_out")}}})
+    warning = None
+    if check:
+        problems = EC.check_h3_rewrite(prompt, out, **opts)
+        if problems:
+            # ONE retry, same backend, with the problems named.
+            log(f"enhance_prompt: rewrite failed its checks ({'; '.join(problems)}) — retrying once")
+            again, meta2 = ask(system + EC.retry_note(problems))
+            left = EC.check_h3_rewrite(prompt, again, **opts) if again else ["the model returned nothing to use"]
+            if not left:
+                out, meta = again, meta2
+            else:
+                # The user's own prompt is a safe answer; a synthesised one is not.
+                warning = EC.fallback_warning(left)
+                out = prompt
+                log(f"enhance_prompt: the retry failed too — returning the prompt unchanged ({warning})")
+    _enhance_result(jid, p, out, backend, meta.get("tokens_out"), warning=warning)
+
+
+def _enhance_result(jid, p, out, backend, tokens_out, *, warning=None):
+    """Land an enhance answer on the job row, where the browser is polling."""
+    result = {"prompt": out, "backend": backend, "tokens_out": tokens_out}
+    if warning:
+        result["warning"] = warning
+    sb.job_patch(jid, {"payload": {**p, "result": result}})
     sb.job_done(jid)
-    log(f"JOB DONE enhance_prompt ({backend}, {len(out)} chars)")
+    log(f"JOB DONE enhance_prompt ({backend}, {len(out)} chars{', unchanged: ' + warning if warning else ''})")
 
 
 # ---------------------------------------------------------- revise a block ---
@@ -4429,17 +5262,18 @@ def revise_block(job):
     from director_tools import _block_ref
     sb.job_progress(jid, 0.15,
                     note=f"Director: revising {_block_ref(block.get('idx') or 0)} via {backend}")
+    rsystem = ((p.get("persona") or "You are a candid, experienced creative director.")
+               + "\n\n# Output contract\n" + SP.REVISE_CONTRACT)
+    rmessages = [{"role": "user", "content": json.dumps({
+        "director_note": brief,
+        "scene": {"slug": scene.get("slug"), "prompt": scene.get("scene_prompt")},
+        "block_duration_ms": block_ms,
+        "castable_characters": [c["name"] for c in cast],
+        "staged_references": staged,
+        "shots": shots,
+    }, ensure_ascii=False)}]
     text, meta = complete(
-        (p.get("persona") or "You are a candid, experienced creative director.")
-        + "\n\n# Output contract\n" + SP.REVISE_CONTRACT,
-        [{"role": "user", "content": json.dumps({
-            "director_note": brief,
-            "scene": {"slug": scene.get("slug"), "prompt": scene.get("scene_prompt")},
-            "block_duration_ms": block_ms,
-            "castable_characters": [c["name"] for c in cast],
-            "staged_references": staged,
-            "shots": shots,
-        }, ensure_ascii=False)}],
+        rsystem, rmessages,
         backend=backend, max_tokens=3000,
         # Deliberately NOT `or DEFAULT_PIPELINE_MODEL`: that constant is an
         # OPENAI name, `pick_backend` independently prefers claude-oauth
@@ -4459,6 +5293,51 @@ def revise_block(job):
     drop_ids, drop_warnings = SP.dropped_beats(beats, revision)
     patches, warnings = SP.revise_beats(beats, revision, block_ms, dropped=drop_ids)
     warnings = drop_warnings + warnings
+
+    # DID THE BRIEF LAND? (A19) Checked before anything is written, so a miss
+    # can be re-asked once without patching twice. Removal and one-shot asks
+    # are checked mechanically; the rest by a judge that must quote the
+    # revised text verbatim, or the ask counts as not done. Still unverified
+    # after the re-ask, the revision lands anyway (it is still a legitimate
+    # plan) and the asks are recorded on the job beside the warnings: failing
+    # here would take the dependent master pass down with it.
+    import revise_check as RC
+    requests = [str(r).strip() for r in (revision.get("requests") or [])
+                if str(r).strip()] or [brief]
+    n_of = {b["id"]: i + 1 for i, b in enumerate(beats)}
+
+    def _judge(system, user, n):
+        jtext, _ = complete(system, [{"role": "user", "content": user}],
+                            backend=backend, max_tokens=min(1500, 200 + 250 * n),
+                            model=p.get("llm_model"),
+                            cancel_check=lambda: sb.cancel_requested(jid), job=job)
+        return json_repair(jtext)
+
+    def _unverified(rev, drops):
+        return RC.check(requests, RC.apply_revision(shots, rev, {n_of[d] for d in drops
+                                                                  if d in n_of}), _judge)
+
+    unverified = _unverified(revision, drop_ids)
+    if any(u["retry"] for u in unverified):
+        missed = "; ".join(f"{u['request']} ({u['why']})" for u in unverified if u["retry"])
+        log(f"revise_block {_block_ref(block.get('idx') or 0)}: not landed — {missed[:200]}")
+        sb.job_progress(jid, 0.6, note="Director: a requested change did not land — revising again")
+        text2, _ = complete(
+            rsystem, rmessages + [
+                {"role": "assistant", "content": text},
+                {"role": "user", "content":
+                    f"These requested changes are not visible in your shots: {missed}. "
+                    f"Return the complete revision again."}],
+            backend=backend, max_tokens=3000, model=p.get("llm_model"),
+            cancel_check=lambda: sb.cancel_requested(jid), job=job)
+        rev2 = json_repair(text2)
+        if isinstance(rev2, dict) and (rev2.get("shots") or rev2.get("drop_shots")):
+            revision = rev2
+            drop_ids, drop_warnings = SP.dropped_beats(beats, revision)
+            patches, warnings = SP.revise_beats(beats, revision, block_ms, dropped=drop_ids)
+            warnings = drop_warnings + warnings
+            unverified = _unverified(revision, drop_ids)
+    unverified_requests = [f"{u['request']} — {u['why']}" for u in unverified]
     if not patches and not drop_ids:
         # NOT an error: "nothing needed changing" is a legitimate answer, and
         # failing the job would take the master_pass down with it (its dep).
@@ -4506,13 +5385,16 @@ def revise_block(job):
         "changed_beats": len(patches), "dropped_shots": len(drop_ids),
         "summary": summary,
         "warnings": warnings, "backend": backend,
+        "unverified_requests": unverified_requests,
         "tokens_out": meta.get("tokens_out")}}})
     sb.job_done(jid)
     log(f"JOB DONE revise_block {_block_ref(block.get('idx') or 0)}: "
         f"{len(patches)} beat(s) changed"
         + (f", {len(drop_ids)} shot(s) merged away" if drop_ids else "")
         + (f", dialogue rewritten" if changed_lines else "")
-        + (f" — {'; '.join(warnings)}" if warnings else ""))
+        + (f" — {'; '.join(warnings)}" if warnings else "")
+        + (f" — unverified: {'; '.join(unverified_requests)[:200]}"
+           if unverified_requests else ""))
 
 
 # ----------------------------------------------------------- redraw panels ---
@@ -4632,6 +5514,7 @@ def redraw_panels(job):
         raise LLMError("none of those scenes exist any more")
 
     queued, per_scene = 0, []
+    panel_props = panel_prop_rows(project["id"])
     for scene in scenes:
         beats = sb.get(f"beats?scene_id=eq.{scene['id']}&order=idx"
                        f"&select=id,idx,camera,action,dialogue,meta")
@@ -4666,6 +5549,8 @@ def redraw_panels(job):
             time_of_day=(scene.get("meta") or {}).get("time"),
             cast_cap=image_prompt.panel_cast_cap(model_key),
             wide_faces=image_prompt.wide_face_cap(model_key),
+            prop_rows=panel_props,
+            max_anchors=image_prompt.panel_ref_cap(model_key),
             # WHERE THE PLATE RING PICKED UP for this scene, read back off the
             # stamp tier 1 wrote. Recomputing it is not available here — the
             # count is over the scenes BEFORE this one in the same location —
@@ -4759,6 +5644,9 @@ def chat(job):
         raise LLMError("thread has no trailing user message")
 
     system = payload.get("persona") or "You are a candid, experienced creative director."
+    guide = director_guide_block(payload)
+    if guide:
+        system += "\n\n" + guide
     # Tools need a project to act on; the thread carries it when the caller
     # queued the turn straight from the browser.
     thread_rows = sb.get(f"chat_threads?id=eq.{thread_id}&select=project_id,episode_id")
@@ -4812,6 +5700,22 @@ def chat(job):
                 cancel_check=lambda: sb.cancel_requested(jid))
         finally:
             journal = sb.journal_end()
+        # THE COPYABLE-PROMPT CHECK the browser runs on every turn it answers
+        # itself, on this transport too (COSTU-20/28): a draft that drops a
+        # requested line, invents a frame rate or ignores the vendor's native
+        # fields gets ONE corrective call on the same backend, checked again;
+        # a second miss is refused rather than certified. The guide facts ride
+        # the job as `prompt_contract` (the browser's guideFor), so ordinary
+        # conversation and turns without a contract are untouched.
+        contract = payload.get("prompt_contract")
+        if contract and text:
+            import prompt_draft
+            source = str(payload.get("prompt_source") or history[-1]["content"])
+            text = prompt_draft.finish_prompt_draft(
+                text, source, contract,
+                lambda request: complete(system, [{"role": "user", "content": request}],
+                                         backend=backend, job=job,
+                                         cancel_check=lambda: sb.cancel_requested(jid))[0])
     except BaseException as e:
         # The reason lives on the job row, which nobody reading the chat can
         # see. A bare "(generation failed)" sent people asking what broke when

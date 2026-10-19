@@ -1,15 +1,23 @@
 // Timeline editor state: clips/tracks in memory, optimistic edits with a
 // bounded undo stack, debounced write-through to Supabase, snapping math.
 import { create } from "zustand";
-import type { Asset, Clip, ClipOp, Timeline, Track } from "../lib/db/types";
+import type { Asset, Clip, ClipOp, Timeline, TimelineMarker, Track } from "../lib/db/types";
 import type { AutoPoint } from "../lib/mix";
 import { canDetach, detachedClipFrom, pickAudioLane } from "../lib/avlink";
 import {
-  copyLabel, firstFreeAt, pairOf, pasteTarget, seedFrom, type ClipboardEntry,
+  copyLabel, firstFreeAt, firstFreeGroupAt, groupOf, groupTargets, pairOf, pasteTarget, seedFrom,
+  type ClipboardEntry, type ClipboardGroup, type PasteTarget,
 } from "../lib/clipClipboard";
 import * as db from "../lib/db/timeline";
 import { ensureAssetDuration, loadAssetsByIds } from "../lib/db/assets";
 import { exclusionsAfterStep } from "../lib/blockExclusions";
+import { takeSwapPatch } from "../lib/blockSync";
+import { snapPosition, snapTargets } from "../lib/snapping";
+import { timelineFps } from "../lib/timecode";
+import * as dbm from "../lib/db/markers";
+import { markerNear, nextMarkerLabel } from "../lib/markers";
+import { expandToGroups, remapGroups } from "../lib/linkGroups";
+import { planeIsLocal } from "../lib/planeRouter";
 import { splitGeometry, type SplitGeometry } from "../lib/clipFrames";
 import { mergeSelection, type SelectMode } from "../lib/marquee";
 import { rippleShifts } from "../lib/rippleDelete";
@@ -24,7 +32,8 @@ const SNAP_PX = 8;
 
 type ClipPatch = Partial<Pick<Clip, "t_start_ms" | "duration_ms" | "in_ms" | "out_ms" |
   "ops" | "transition_in" | "gain_db" | "asset_id" | "take_id" | "track_id" | "label" |
-  "post" | "linked_clip_id" | "audio_detached" | "audio_fx">>;
+  "post" | "linked_clip_id" | "audio_detached" | "audio_fx" | "take_states" |
+  "disabled" | "link_group_id">>;
 
 /** The geometry a linked partner mirrors. A detached audio clip is the same
  *  window of the same media as its video half, so the whole shape travels —
@@ -37,6 +46,12 @@ interface TimelineState {
   clips: Clip[];
   assets: Map<string, Asset>;
   beatsMs: number[];
+  /** The cut's markers, by time. Part of the undo snapshot like clips and
+   *  lanes, so ⌘Z takes back an added, renamed or removed marker. */
+  markers: TimelineMarker[];
+  /** A markers read has succeeded for this timeline — i.e. the table exists.
+   *  The realtime channel is bound to it only then (Workspace). */
+  markersReady: boolean;
   selectedClipId: string | null;
   /** EVERY clip in the selection, in the order it was taken; `selectedClipId`
    *  is the last of them. A marquee on empty lane, or a shift-click, makes one
@@ -63,11 +78,18 @@ interface TimelineState {
    *  `Snapshot` is clips and tracks, and copying edits neither. Rows, not ids:
    *  a clipboard of ids is empty the moment the clip it names is deleted,
    *  which is exactly when someone reaches for paste. */
-  clipboard: ClipboardEntry | null;
+  clipboard: ClipboardGroup | null;
 
   load(timelineId: string): Promise<void>;
+  /** A marker at `tMs` (a frame already carrying one is reported, not
+   *  doubled). Resolves to a sentence for the timeline note. */
+  addMarker(tMs: number): Promise<string>;
+  patchMarker(id: string, patch: Partial<Pick<TimelineMarker, "t_ms" | "label" | "color" | "note">>): void;
+  removeMarker(id: string): void;
   reconcile(): Promise<void>;
   ensureAssets(ids: string[]): Promise<void>;
+  /** Re-read the asset rows the cut plays; keep only what changed by value. */
+  refreshAssets(): Promise<void>;
   addTrack(kind: "video" | "audio"): Promise<Track | null>;
   removeTrack(trackId: string): Promise<void>;
   setTrackMuted(trackId: string, muted: boolean): void;
@@ -133,6 +155,19 @@ interface TimelineState {
   replaceEverywhere(oldAssetId: string, newAsset: Asset): Promise<number>;
   /** Put a clip (and its linked half) on the clipboard. Edits nothing. */
   copyClip(clipId: string): boolean;
+  /** Put the whole selection on the clipboard, pairs kept together. */
+  copyClips(clipIds: readonly string[]): boolean;
+  /** Copy, then delete — ONE undo step. `ripple` closes the gaps, as
+   *  shift-Delete does. Resolves to the sentence for the timeline note. */
+  cutClips(clipIds: readonly string[], ripple: boolean): Promise<string>;
+  /** Copies of the selection right after its own end, on the same lanes. */
+  duplicateClips(clipIds: readonly string[]): Promise<string | null>;
+  /** Turn clips off (they stay on the cut and do not play) or back on — one
+   *  undo step, linked halves included. Resolves to the note to show. */
+  setClipsDisabled(clipIds: readonly string[], disabled: boolean): string;
+  /** Put clips in one link group (they select as one), or take them out. */
+  groupClips(clipIds: readonly string[]): string;
+  ungroupClips(clipIds: readonly string[]): string;
   /** Paste the clipboard at `atMs` on `trackId`'s lane. Resolves to what
    *  happened, in a sentence the caller can show — a paste that silently does
    *  nothing is indistinguishable from a menu item that is broken. */
@@ -145,7 +180,13 @@ interface TimelineState {
    *  nothing — a control that cannot act must say so rather than look armed. */
   undoLabel(): string | null;
   redoLabel(): string | null;
-  snap(ms: number, opts?: { excludeClipId?: string }): number;
+  /** Where a drag lands with snap on — see lib/snapping.ts. `span` is a
+   *  moving clip's length (its end may catch too); `pxPerMs` is the lane's
+   *  real scale at the current zoom, which the tolerance is measured in. */
+  snap(ms: number, opts?: {
+    excludeClipId?: string; excludeIds?: readonly string[]; span?: number;
+    pxPerMs?: number; playheadMs?: number | null;
+  }): number;
   autoAlignTrack(trackId: string): void;
   autoAlignAllTracks(): void;
   reorderClipOnTrack(clipId: string, targetTrackId: string, insertIndex: number): void;
@@ -399,10 +440,24 @@ function cancelTrackWrite(id: string) {
   if (t) { clearTimeout(t); trackWriteTimers.delete(id); }
 }
 
+/** The markers' share of the pending-write ledger — whole-list rather than per
+ *  row, because markers are few and change rarely: while any marker write is
+ *  on the wire, or settled after a reconcile's read began, that reconcile
+ *  keeps the local list rather than putting back a read that predates it. */
+let markerWritesInFlight = 0;
+let lastMarkerWrite = 0;
+async function markerWrite(fn: () => Promise<void>): Promise<void> {
+  markerWritesInFlight++;
+  try { await fn(); } finally {
+    markerWritesInFlight--;
+    lastMarkerWrite = performance.now();
+  }
+}
+
 function beginTx(label: string, get: () => TimelineState, coalesceKey?: string) {
   if (txDepth++ > 0) return;
   const s = get();
-  txBefore = { clips: s.clips, tracks: s.tracks };
+  txBefore = { clips: s.clips, tracks: s.tracks, markers: s.markers };
   txLabel = label;
   txSelected = s.selectedClipId;
   txCoalesce = coalesceKey;
@@ -438,7 +493,7 @@ function endTx(set: SetState, get: () => TimelineState) {
   txBefore = null;
   if (!before) return;
   const s = get();
-  const ops = diffSnapshots(before, { clips: s.clips, tracks: s.tracks });
+  const ops = diffSnapshots(before, { clips: s.clips, tracks: s.tracks, markers: s.markers });
   if (!ops.length) return;
   const step: UndoStep = {
     label: txLabel, ops, selected: txSelected,
@@ -508,6 +563,9 @@ async function applyStep(step: UndoStep, dir: "undo" | "redo",
   const patchC = new Map(p.patchClips.map((x) => [x.id, x.patch]));
   const patchT = new Map(p.patchTracks.map((x) => [x.id, x.patch]));
   const structural = p.addClips.length || p.addTracks.length || delC.size || delT.size;
+  const delM = new Set(p.delMarkers);
+  const patchM = new Map(p.patchMarkers.map((x) => [x.id, x.patch]));
+  const markersMoved = p.addMarkers.length || delM.size || patchM.size;
 
   applying = true;
   try {
@@ -534,9 +592,18 @@ async function applyStep(step: UndoStep, dir: "undo" | "redo",
       // them. `step.selected` is only the primary, so it is folded in on top.
       const kept = s.selectedClipIds.filter((id) => alive(id));
       if (alive(step.selected) && !kept.includes(step.selected!)) kept.push(step.selected!);
+      const haveM = new Set(s.markers.map((m) => m.id));
+      const markers = markersMoved
+        ? [
+            ...s.markers.filter((m) => !delM.has(m.id))
+              .map((m) => (patchM.has(m.id) ? { ...m, ...patchM.get(m.id) } : m)),
+            ...p.addMarkers.filter((m) => !haveM.has(m.id)),
+          ].sort((a, b) => a.t_ms - b.t_ms)
+        : s.markers;
       return {
         tracks,
         clips,
+        markers,
         dirty: true,
         ...selectionOf(kept, alive(step.selected) ? step.selected : s.selectedClipId),
       };
@@ -578,6 +645,12 @@ async function applyStep(step: UndoStep, dir: "undo" | "redo",
       // order would take rows this step never recorded.
       for (const id of p.delClips) await twClip(id, () => db.deleteClip(id));
       for (const id of p.delTracks) await twTrack(id, () => db.deleteTrack(id));
+      // Markers hang off the timeline alone, so they need no phase of their own.
+      if (markersMoved) {
+        await markerWrite(() => dbm.restoreMarkers(p.addMarkers));
+        for (const { id, patch } of p.patchMarkers) await markerWrite(() => dbm.updateMarker(id, patch));
+        for (const id of p.delMarkers) await markerWrite(() => dbm.deleteMarker(id));
+      }
     } catch (err) {
       console.error("undo: write failed", err);
     }
@@ -789,6 +862,60 @@ async function placeCopy(
 }
 
 /**
+ * Write copies of a whole clipboard group, its shape kept: every entry at its
+ * own offset from the group's earliest clip, on the lane `targets` gave it,
+ * the group pushed forward TOGETHER until nothing on any of those lanes is in
+ * the way (`firstFreeGroupAt`). Pairs are relinked to each other with their
+ * fresh ids — never to the originals.
+ */
+async function placeGroup(
+  group: ClipboardGroup,
+  targets: PasteTarget[],
+  wantMs: number,
+  verb: "Pasted" | "Duplicated",
+  set: SetState,
+  get: () => TimelineState,
+): Promise<string | null> {
+  const { clips, timeline } = get();
+  const laneClips = (id: string | null) => (id ? clips.filter((c) => c.track_id === id) : []);
+  const slots = group.entries.map((e, i) => ({
+    offset: e.clip.t_start_ms - group.anchorMs,
+    dur: e.clip.duration_ms,
+    lanes: [laneClips(targets[i].main.id), ...(e.partner && targets[i].partner ? [laneClips(targets[i].partner!.id)] : [])],
+  }));
+  const at = firstFreeGroupAt(slots, wantMs);
+  const made: Clip[] = [];
+  const pairs: [string, string][] = [];
+  // Members copied TOGETHER are grouped together again under a fresh id; a
+  // copy never joins its source's group (lib/linkGroups `remapGroups`).
+  const groupIds = remapGroups(group.entries.map((e) => e.clip.link_group_id), () => crypto.randomUUID());
+  for (const [i, e] of group.entries.entries()) {
+    const t0 = at + slots[i].offset;
+    const label = copyLabel(e.clip.label);
+    const seed = seedFrom(e.clip, { trackId: targets[i].main.id, tStartMs: t0, label });
+    if (groupIds[i]) seed.link_group_id = groupIds[i];
+    const main = await twInsertClip(() => db.insertClip(seed));
+    made.push(main);
+    if (e.partner && targets[i].partner) {
+      const partner = await twInsertClip(() => db.insertClip(seedFrom(e.partner!, {
+        trackId: targets[i].partner!.id, tStartMs: t0, label: `${label} · audio` })));
+      made.push(partner);
+      pairs.push([main.id, partner.id]);
+    }
+  }
+  const mains = made.filter((c) => !pairs.some(([, p]) => p === c.id)).map((c) => c.id);
+  set((s) => ({
+    clips: [...s.clips, ...made].sort((a, b) => a.t_start_ms - b.t_start_ms),
+    ...selectionOf(mains),
+  }));
+  for (const [m, p] of pairs) await linkPair(m, p, set);
+  if (timeline) twTimeline(() => db.markStale(timeline.id)).catch(() => {});
+  const n = group.entries.length;
+  const moved = Math.abs(at - Math.max(0, Math.round(wantMs))) > 1;
+  return `${verb} ${n} clips${moved ? ` at ${(at / 1000).toFixed(1)}s — the spot they were aimed at was busy` : ""}.`;
+}
+
+/**
  * Write a duplicate of a clip (and its linked partner) immediately NEXT to it,
  * rippling / reordering the lane so the duplicate sits right after the original
  * block instead of being pushed past all subsequent clips to the end of the timeline.
@@ -850,6 +977,8 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
   clips: [],
   assets: new Map(),
   beatsMs: [],
+  markers: [],
+  markersReady: false,
   selectedClipId: null,
   selectedClipIds: [],
   selectedTrackId: null,
@@ -880,7 +1009,54 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       selectedTrackId: data.tracks.some((t) => t.id === s.selectedTrackId) ? s.selectedTrackId : null,
       undoStack: [],
       redoStack: [],
+      // Another cut's markers must not show on this one while this one's are
+      // read; a failed read (no table yet) leaves the editor without markers.
+      ...(s.timeline?.id === timelineId ? {} : { markers: [], markersReady: false }),
     }));
+    // Separately and tolerantly — see db/markers.ts: the table is optional.
+    const markers = await dbm.loadMarkers(timelineId);
+    if (gen !== loadGen) return;
+    set({ markers: markers ?? [], markersReady: markers !== null });
+  },
+
+  async addMarker(tMs) {
+    const { timeline, markers } = get();
+    if (!timeline) return "Open a cut to add a marker.";
+    if (!get().markersReady) return "Markers need a database update this studio has not had yet.";
+    const at = Math.max(0, Math.round(tMs));
+    const near = markerNear(markers, at, timelineFps(timeline));
+    if (near) return `“${near.label || "Marker"}” is already on this frame.`;
+    const marker: TimelineMarker = {
+      id: crypto.randomUUID(), timeline_id: timeline.id, t_ms: at,
+      label: nextMarkerLabel(markers), color: "amber", note: null,
+      created_by: await dbm.markerAuthor(),
+    };
+    tx("Add marker", set, get, () => {
+      set((s) => ({ markers: [...s.markers, marker].sort((a, b) => a.t_ms - b.t_ms) }));
+    });
+    void markerWrite(() => dbm.restoreMarkers([marker])).catch(console.error);
+    return `Added “${marker.label}” — double-click it to rename, right-click to remove.`;
+  },
+
+  patchMarker(id, patch) {
+    const m = get().markers.find((x) => x.id === id);
+    if (!m) return;
+    const clean = { ...patch, ...(patch.t_ms != null ? { t_ms: Math.max(0, Math.round(patch.t_ms)) } : {}) };
+    tx("Edit marker", set, get, () => {
+      set((s) => ({
+        markers: s.markers.map((x) => (x.id === id ? { ...x, ...clean } : x))
+          .sort((a, b) => a.t_ms - b.t_ms),
+      }));
+    });
+    void markerWrite(() => dbm.updateMarker(id, clean)).catch(console.error);
+  },
+
+  removeMarker(id) {
+    if (!get().markers.some((x) => x.id === id)) return;
+    tx("Remove marker", set, get, () => {
+      set((s) => ({ markers: s.markers.filter((x) => x.id !== id) }));
+    });
+    void markerWrite(() => dbm.deleteMarker(id)).catch(console.error);
   },
 
   /** Merge the server's version of this timeline over ours.
@@ -909,7 +1085,7 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     // beat" flicker. A superseded read is discarded.
     const gen = ++reconcileGen;
     const readStart = performance.now();
-    const data = await db.loadTimeline(id);
+    const [data, serverMarkers] = await Promise.all([db.loadTimeline(id), dbm.loadMarkers(id)]);
     if (gen !== reconcileGen) return;      // a newer reconcile started
     const cur = get();
     if (cur.timeline?.id !== id) return;   // switched timelines mid-flight
@@ -973,7 +1149,13 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       const have = cur.assets.get(a.id);
       return !have || JSON.stringify(have) !== JSON.stringify(a);
     });
-    if (!clipsChanged && !tracksChanged && !tlChanged && !newAssets.length) return;
+    // Markers: the whole list is kept local while a marker write is pending
+    // (see markerWrite); a failed read changes nothing.
+    const markersPending = markerWritesInFlight > 0 || lastMarkerWrite >= readStart;
+    const markers = serverMarkers && !markersPending ? serverMarkers : cur.markers;
+    const markersChanged = JSON.stringify(markers) !== JSON.stringify(cur.markers)
+      || (serverMarkers !== null && !cur.markersReady);
+    if (!clipsChanged && !tracksChanged && !tlChanged && !newAssets.length && !markersChanged) return;
 
     const assets = newAssets.length ? new Map(cur.assets) : cur.assets;
     for (const a of newAssets) assets.set(a.id, a);
@@ -981,6 +1163,7 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       timeline: tlChanged ? timeline : cur.timeline,
       tracks: tracksChanged ? tracks : cur.tracks,
       clips: clipsChanged ? clips : cur.clips,
+      ...(markersChanged ? { markers, markersReady: cur.markersReady || serverMarkers !== null } : {}),
       assets,
       ...pruneSelection(cur, (id) => clips.some((c) => c.id === id)),
       selectedTrackId: tracks.some((t) => t.id === cur.selectedTrackId) ? cur.selectedTrackId : null,
@@ -1005,6 +1188,35 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     set((s) => {
       const next = new Map(s.assets);
       for (const [id, a] of rows) next.set(id, a);
+      return { assets: next };
+    });
+  },
+
+  /** Ingest writes an upload's length, its filmstrip and its preview proxy
+   *  onto the ROW, minutes after the clip landed on the cut — and reconcile
+   *  runs on the timeline's own tables only, so without this the editor went
+   *  on playing the 4K original and drawing the placeholder strip until a
+   *  reload. One query for every asset the cut plays; best effort. */
+  async refreshAssets() {
+    const ids = [...new Set(get().clips.map((c) => c.asset_id).filter(Boolean))];
+    if (!ids.length) return;
+    let rows: Map<string, Asset>;
+    try {
+      rows = await loadAssetsByIds(ids);
+    } catch {
+      return;
+    }
+    const cur = get().assets;
+    // By value, like reconcile: a fresh object per read must not re-render
+    // the player on a refresh that carried nothing.
+    const changed = [...rows.values()].filter((a) => {
+      const have = cur.get(a.id);
+      return !have || JSON.stringify(have) !== JSON.stringify(a);
+    });
+    if (!changed.length) return;
+    set((s) => {
+      const next = new Map(s.assets);
+      for (const a of changed) next.set(a.id, a);
       return { assets: next };
     });
   },
@@ -1122,13 +1334,17 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
     // two are alternatives rather than a hierarchy. Deselecting leaves the
     // other alone — `set` merges, and naming a key with `undefined` would
     // write undefined rather than skip it.
-    set((s) => ({ ...selectionOf(clipId ? [clipId] : []),
+    // A LINK GROUP selects as one (lib/linkGroups.ts): the clicked clip stays
+    // the primary, its group comes with it.
+    set((s) => ({ ...selectionOf(clipId ? expandToGroups(s.clips, [clipId]) : [], clipId ?? undefined),
                   selectedTrackId: clipId ? null : s.selectedTrackId }));
   },
 
   selectMany(ids, opts = {}) {
     set((s) => {
-      const next = mergeSelection(s.selectedClipIds, ids, opts.mode ?? "replace");
+      // Widened to whole groups BEFORE the merge, so a shift-click toggles a
+      // group in or out as one and a marquee that caught one member takes all.
+      const next = mergeSelection(s.selectedClipIds, expandToGroups(s.clips, ids), opts.mode ?? "replace");
       return { ...selectionOf(next, opts.primary),
                selectedTrackId: next.length ? null : s.selectedTrackId };
     });
@@ -1160,6 +1376,17 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
       return tx(labelForPatch(patch), set, get,
                 () => get().patchClip(clipId, patch, { ...opts, undoable: false }),
                 opts.coalesceKey);
+    }
+    // PICKING ANOTHER TAKE remembers the window of the one being left and
+    // restores the one being picked (`takeStates` in lib/blockSync.ts) — the
+    // block sync's own rule, so a take chosen here and one the sync moved to
+    // agree, clamp included. A caller that states the window itself (a render
+    // landing through `clipAttach`) is taken at its word.
+    if (patch.asset_id && patch.asset_id !== clip.asset_id && !("in_ms" in patch)) {
+      const media = get().assets.get(patch.asset_id)?.duration_ms;
+      const swap = takeSwapPatch(clip, patch.asset_id, media,
+        clip.take_states !== undefined || planeIsLocal());
+      patch = { ...swap, ...patch };
     }
     set((s) => ({
       clips: s.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
@@ -1396,26 +1623,109 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
   },
 
   copyClip(clipId) {
-    const { clips, tracks } = get();
-    const clip = clips.find((c) => c.id === clipId);
-    if (!clip) return false;
-    const kind = tracks.find((t) => t.id === clip.track_id)?.kind;
-    if (kind !== "video" && kind !== "audio") return false;
-    // The PICTURE is always the main half, whichever one was right-clicked —
+    return get().copyClips([clipId]);
+  },
+
+  copyClips(clipIds) {
+    // The PICTURE is always an entry's main half, whichever one was selected —
     // see `pairOf`, which is where that rule is stated and tested.
-    const partner = clip.linked_clip_id
-      ? clips.find((c) => c.id === clip.linked_clip_id) ?? null : null;
-    set({ clipboard: pairOf(clip, partner, kind) });
+    const group = groupOf(get().clips, get().tracks, clipIds);
+    if (!group) return false;
+    set({ clipboard: group });
     return true;
   },
 
+  async cutClips(clipIds, ripple) {
+    const ids = [...new Set(clipIds)];
+    if (!ids.length) return "Select a clip to cut.";
+    const n = groupOf(get().clips, get().tracks, ids)?.entries.length ?? 0;
+    if (!n || !get().copyClips(ids)) return "Couldn't cut that.";
+    // One step: the delete inside joins it, so ⌘Z brings the clips back and
+    // leaves the clipboard holding them — which is how a cut is undone.
+    await txAsync(ripple ? "Ripple cut" : "Cut", set, get, () => get().removeClips(ids, ripple));
+    return `Cut ${n === 1 ? "1 clip" : `${n} clips`}${ripple ? " and closed the gap" : ""} — ⌘V pastes at the playhead.`;
+  },
+
   async pasteClip(trackId, atMs) {
-    const entry = get().clipboard;
-    if (!entry) return "Nothing has been copied yet.";
-    const target = pasteTarget(entry, get().tracks, trackId);
-    if ("error" in target) return target.error;
-    return txAsync("Paste clip", set, get, () =>
-      placeCopy(entry, target.main.id, target.partner?.id ?? null, atMs, set, get));
+    const group = get().clipboard;
+    if (!group) return "Nothing has been copied yet.";
+    const targets = groupTargets(group, get().tracks, trackId);
+    if ("error" in targets) return targets.error;
+    if (group.entries.length === 1) {
+      const [entry] = group.entries;
+      const [target] = targets;
+      return txAsync("Paste clip", set, get, () =>
+        placeCopy(entry, target.main.id, target.partner?.id ?? null, atMs, set, get));
+    }
+    return txAsync("Paste clips", set, get, () => placeGroup(group, targets, atMs, "Pasted", set, get));
+  },
+
+  setClipsDisabled(clipIds, disabled) {
+    const { clips } = get();
+    // A linked half goes with its partner: a disabled picture whose detached
+    // sound still plays is the silent-picture-loud-audio state nobody asked for.
+    const ids = new Set<string>();
+    for (const id of clipIds) {
+      const c = clips.find((x) => x.id === id);
+      if (!c) continue;
+      ids.add(c.id);
+      if (c.linked_clip_id) ids.add(c.linked_clip_id);
+    }
+    const rows = clips.filter((c) => ids.has(c.id));
+    if (!rows.length) return "Select a clip first.";
+    // Only on rows that carry the column — see the migration: writing it to a
+    // database without it would fail the whole update.
+    if (!rows.every((c) => c.disabled !== undefined) && !planeIsLocal()) {
+      return "Turning clips off needs a database update this studio has not had yet.";
+    }
+    const change = rows.filter((c) => !!c.disabled !== disabled);
+    if (!change.length) return disabled ? "Already off." : "Already on.";
+    tx(disabled ? "Turn clip off" : "Turn clip on", set, get, () => {
+      for (const c of change) get().patchClip(c.id, { disabled }, { undoable: false, linked: false });
+    });
+    const n = change.length;
+    return disabled
+      ? `Turned ${n === 1 ? "1 clip" : `${n} clips`} off — ${n === 1 ? "it stays" : "they stay"} on the cut and do${n === 1 ? "es" : ""} not play. Shift-E turns ${n === 1 ? "it" : "them"} back on.`
+      : `Turned ${n === 1 ? "1 clip" : `${n} clips`} back on.`;
+  },
+
+  groupClips(clipIds) {
+    const { clips } = get();
+    const rows = clips.filter((c) => clipIds.includes(c.id));
+    if (rows.length < 2) return "Select two or more clips to group them.";
+    if (!rows.every((c) => c.link_group_id !== undefined) && !planeIsLocal()) {
+      return "Grouping clips needs a database update this studio has not had yet.";
+    }
+    const gid = crypto.randomUUID();
+    tx("Group clips", set, get, () => {
+      for (const c of rows) get().patchClip(c.id, { link_group_id: gid }, { undoable: false, linked: false });
+    });
+    return `Grouped ${rows.length} clips — pressing any of them selects them all. ⌘⇧G ungroups.`;
+  },
+
+  ungroupClips(clipIds) {
+    const rows = get().clips.filter((c) => clipIds.includes(c.id) && c.link_group_id);
+    if (!rows.length) return "Nothing selected is grouped.";
+    tx("Ungroup clips", set, get, () => {
+      for (const c of rows) get().patchClip(c.id, { link_group_id: null }, { undoable: false, linked: false });
+    });
+    return `Ungrouped ${rows.length} clip${rows.length === 1 ? "" : "s"}.`;
+  },
+
+  async duplicateClips(clipIds) {
+    const group = groupOf(get().clips, get().tracks, clipIds);
+    if (!group) return "That clip is gone.";
+    if (group.entries.length === 1) return get().duplicateClip(group.entries[0].clip.id);
+    // Every entry back onto the lanes it is on — they exist by definition —
+    // right after the selection's own end.
+    const tracks = get().tracks;
+    const targets: PasteTarget[] = group.entries.map((e) => ({
+      main: tracks.find((t) => t.id === e.clip.track_id)!,
+      partner: e.partner ? tracks.find((t) => t.id === e.partner!.track_id) ?? null : null,
+    }));
+    if (targets.some((t) => !t.main)) return "A clip in the selection is not on a lane.";
+    const end = Math.max(...group.entries.map((e) => e.clip.t_start_ms + e.clip.duration_ms));
+    return txAsync("Duplicate clips", set, get, () => placeGroup(group, targets, end, "Duplicated", set, get));
   },
 
   async duplicateClip(clipId) {
@@ -1481,26 +1791,19 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
   },
 
   snap(ms, opts = {}) {
-    const { clips, beatsMs, pxPerMs } = get();
-    const tol = SNAP_PX / pxPerMs;
-    const targets: number[] = [0];
-    for (const c of clips) {
-      if (c.id === opts.excludeClipId) continue;
-      targets.push(c.t_start_ms, c.t_start_ms + c.duration_ms);
-    }
-    for (const b of beatsMs) targets.push(b);
-    const sec = Math.round(ms / 1000) * 1000;
-    targets.push(sec);
-    let best = ms;
-    let bestD = tol;
-    for (const t of targets) {
-      const d = Math.abs(t - ms);
-      if (d < bestD) {
-        best = t;
-        bestD = d;
-      }
-    }
-    return best;
+    const { clips, beatsMs, pxPerMs, timeline } = get();
+    const scale = opts.pxPerMs && opts.pxPerMs > 0 ? opts.pxPerMs : pxPerMs;
+    const exclude = new Set<string>(opts.excludeIds ?? []);
+    if (opts.excludeClipId) exclude.add(opts.excludeClipId);
+    const targets = snapTargets({
+      clips, exclude, beatsMs,
+      markersMs: get().markers.map((m) => m.t_ms),
+      playheadMs: opts.playheadMs,
+    });
+    return snapPosition(ms, {
+      targets, tolMs: SNAP_PX / scale, span: opts.span,
+      fps: timelineFps(timeline), seconds: true,
+    });
   },
 
   autoAlignTrack(trackId) {

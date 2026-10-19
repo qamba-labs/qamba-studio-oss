@@ -23,6 +23,7 @@ import "../styles/workspace.css";
 const EngineModal = React.lazy(() => import("../components/modals/EngineModal"));
 const FirstRunSetupModal = React.lazy(() => import("../components/modals/FirstRunSetupModal"));
 const CivitaiImportModal = React.lazy(() => import("../components/modals/CivitaiImportModal"));
+const LoraStackDemo = React.lazy(() => import("../components/ui/LoraStackDemo"));
 const CompatDemo = React.lazy(() => import("../components/modals/CompatDemo"));
 const ReplanDemo = React.lazy(() => import("../components/modals/ReplanDemo"));
 const BlockAudioDemo = React.lazy(() => import("../components/modals/BlockAudioDemo"));
@@ -31,43 +32,45 @@ const TakeAssemblyDemo = React.lazy(() => import("../components/modals/TakeAssem
 const NewProjectDemo = React.lazy(() => import("../components/modals/NewProjectDemo"));
 const CastWorldRefsDemo = React.lazy(() => import("../components/modals/CastWorldRefsDemo"));
 const WizardModelsDemo = React.lazy(() => import("../components/modals/WizardModelsDemo"));
+const DialogueModeDemo = React.lazy(() => import("../components/ui/DialogueModeDemo"));
+const RenderTimeDemo = React.lazy(() => import("../components/ui/RenderTimeDemo"));
+const PreflightDemo = React.lazy(() => import("../components/ui/PreflightDemo"));
+const OomDemo = React.lazy(() => import("../components/shell/OomDemo"));
 const NestedEntryDemo = React.lazy(() => import("../components/modals/NestedEntryDemo"));
 const BibleVoiceDemo = React.lazy(() => import("../components/modals/BibleVoiceDemo"));
 const LocalPlaneDemo = React.lazy(() => import("../components/modals/LocalPlaneDemo"));
 const QueuePopover = React.lazy(() => import("../components/shell/QueuePopover"));
 const WorkflowRepairPanel = React.lazy(() => import("../components/shell/WorkflowRepairPanel"));
+// The UI redesign surfaces (COSTU-47..56), rendered against a seeded LOCAL
+// fixture project. See components/harness/RedesignHarness.tsx for what this can
+// and cannot stand in for. `?fixture=dense|empty|missing`.
+const RedesignHarness = () => import("../components/harness/RedesignHarness");
+const StoryboardHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.StoryboardHarness })));
+const SceneEditorHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.SceneEditorHarness })));
+const ContextPanelHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ContextPanelHarness })));
+const WizardHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.WizardHarness })));
+const ProjectsHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ProjectsHarness })));
+const LibraryHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.LibraryHarness })));
+const BibleHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.BibleHarness })));
+// Darryl's batch panel over fixture state / a fake job table (COSTU-23); `?fixture=live|running|partial|failed`.
+const BatchPanelDemo = React.lazy(() => import("../components/shell/BatchPanelDemo"));
+const RenderStepHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.RenderStepHarness })));
+const harnessFixture = (): "dense" | "empty" | "missing" => {
+  const f = new URLSearchParams(location.search).get("fixture");
+  return f === "empty" || f === "missing" ? f : "dense";
+};
 const DirectorChromeDemo = React.lazy(() => import("../components/shell/DirectorChromeDemo"));
 const JobPromptDemo = React.lazy(() => import("../components/shell/JobPromptDemo"));
 const RenderSettingsDemo = React.lazy(() => import("../components/modals/RenderSettingsDemo"));
+const WritingSwitchDemo = React.lazy(() => import("../components/shell/WritingSwitchDemo"));
 const WorkflowsBody = React.lazy(() =>
   import("../components/shell/WorkflowsView").then((m) => ({ default: m.WorkflowsBody })));
 import { primeCatalog } from "../lib/catalog";
-import type { ModelCatalogRow } from "../lib/db/types";
+import RefModsDemo from "../components/modals/RefModsDemo";
+import CueSheetDemo from "../components/modals/CueSheetDemo";
+import { HARNESS_CATALOG } from "../components/harness/harnessCatalog";
 
-/** The hosted rows the API-keys tab lights up, primed so `/ui/engine` can show
- *  a model list with no session. `model_catalog_visible` answers with nothing
- *  when signed out — a real state, and not the one you want to review a
- *  key-dependent layout in. Same escape hatch, and same reason, as
- *  `/ui/panel`'s. Ids and providers match `gen_model_catalog.py`;
- *  `byokCatalog.test.ts` is what keeps that true. */
-const HOSTED_FIXTURE: ModelCatalogRow[] = ([
-  ["gpt-image-2", "openai", "GPT Image 2", "image", 0.06],
-  ["gpt-image-1.5", "openai", "GPT Image 1.5", "image", 0.07],
-  ["nano-banana-2", "google", "Nano Banana 2", "image", 0.067],
-  ["nano-banana-2-lite", "google", "Nano Banana 2 Lite", "image", 0.0336],
-  ["nano-banana-pro", "google", "Nano Banana Pro", "image", 0.134],
-  ["fal-h3-2k", "fal", "MiniMax H3 via fal · 2K", "video", 0.26],
-  ["seedream-5-pro", "fal", "Seedream 5.0 Pro", "image", 0.075],
-] as const).map(([id, provider, display_name, kind, usd]) => ({
-  id, family: "demo", display_name, kind: kind as "image" | "video", provider,
-  modes: kind === "video" ? ["t2v", "i2v"] : ["t2i", "edit"],
-  sizes: null, max_seconds: kind === "video" ? 15 : null,
-  fps: kind === "video" ? 24 : null,
-  frame_base: null, frame_rem: null, dim_step: null,
-  pricing: { unit: kind === "video" ? "second" : "image", usd },
-  capabilities: {}, enabled: false, sort: 1,
-}));
-primeCatalog(HOSTED_FIXTURE);
+primeCatalog(HARNESS_CATALOG);
 
 /** Render functions rather than component references: the three screens do not
  *  share a prop shape, and casting them to one is how a harness starts lying
@@ -76,6 +79,9 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   engine: () => <EngineModal />,
   firstrun: () => <FirstRunSetupModal />,
   civitai: () => <CivitaiImportModal projectId={null} />,
+  // The LoRA stack editor: the author's range band, the split pass's tail
+  // sliders and who adds a trigger — claims only a picture can check.
+  lorastack: () => <LoraStackDemo />,
   // The compatibility check reads the MACHINE, so its answer cannot be
   // reviewed on the one machine this repo is developed on. Switching
   // `?desktop=` runs the same code against a 4090 or a headless box.
@@ -100,6 +106,12 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // the block that has never rendered. It cannot queue: a review screen must
   // not be able to spend GPU time by being opened.
   blockaudio: () => <BlockAudioDemo />,
+  // The reference-module flow on a bible sheet (COSTU-25), against fixtures.
+  // `?fixture=empty|running|failed`. Cannot queue and writes nothing.
+  refmods: () => <RefModsDemo />,
+  // The cue sheet editor (COSTU-59) over a REAL `cue_sheet.derive` of the
+  // stress-test episode's first eight scenes. Cannot queue and writes nothing.
+  cuesheet: () => <CueSheetDemo />,
   // Also not a desktop screen, and here for the same reason as `replan` plus
   // one of its own: this modal is two intents in one layout, and "the position,
   // size and order of every element are identical between them" is a claim only
@@ -129,6 +141,19 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // and "the query landed on the local store" is only observable by making one
   // and reading it back. It signs nothing in and reaches no network.
   local: () => <LocalPlaneDemo />,
+  // UI redesign harness (DEV only, seeded local fixture project, nothing queued):
+  storyboard: () => <StoryboardHarness fixture={harnessFixture()} />,
+  sceneeditor: () => <SceneEditorHarness fixture={harnessFixture()} />,
+  settings: () => <ContextPanelHarness fixture={harnessFixture()} panel="models" />,
+  shots: () => <ContextPanelHarness fixture={harnessFixture()} panel="shots" />,
+  wizbrief: () => <WizardHarness fixture={harnessFixture()} />,
+  renderstep: () => <RenderStepHarness fixture={harnessFixture()} />,
+  projects: () => <ProjectsHarness fixture={harnessFixture()} />,
+  library: () => <LibraryHarness fixture={harnessFixture()} />,
+  // The Bible view and the generation-settings modal it opens. `?shell=1`
+  // adds the icon rail and side panel that squeeze its header in the app.
+  bible: () => <BibleHarness fixture={harnessFixture()} />,
+  batch: () => <BatchPanelDemo />,
   // The director panel's chrome, at its design width. Not a desktop screen —
   // here for the same reason `replan` and `panel` are, plus one of its own:
   // the handoff it implements calls its colours, type sizes, spacing, radii
@@ -180,6 +205,20 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // two places at a glance" is a claim only a picture can check. It queues
   // nothing and reads nothing.
   wizmodels: () => <WizardModelsDemo />,
+  // The dialogue-mode picker Project Settings and the wizard share, at both
+  // widths it renders at, with the block flags each pick stamps. Both real
+  // surfaces are behind a sign-in; see the demo's own header.
+  dialogue: () => <DialogueModeDemo />,
+  // The wizard's render-time card in each state it may be in: a learned
+  // estimate with its range and clock, "calibrating" with no history, and a
+  // desktop that has not rendered the model yet (no number at all).
+  eta: () => <RenderTimeDemo />,
+  // The composer's memory line on four machines: a measured refusal with its
+  // "try anyway", a near-the-ceiling warning, and silence when it only streams.
+  preflight: () => <PreflightDemo />,
+  // A local render that ran out of memory, in each kind: the remedies this
+  // machine gets, and nothing at all under an ordinary failure.
+  oom: () => <OomDemo />,
   // The "new bible entry" modal as the wizard opens it — nested, portalled and
   // lifted. Here because "it opens OVER the wizard rather than behind or inside
   // it" is a claim no assertion about state can make, and this repo has shipped
@@ -191,6 +230,9 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // character cast on the second read as uncast and was offered a re-record of
   // a voice that already existed. It queues nothing: see the file's header.
   biblevoice: () => <BibleVoiceDemo />,
+  // The Faithful/Creative switch beside the enhance button (A11 Change 3), in
+  // both bars it sits in. Its only risk is layout, which only a picture shows.
+  writing: () => <WritingSwitchDemo />,
 };
 
 /** A workflow broken three ways at once: a checkpoint that is not installed, a
@@ -264,5 +306,9 @@ export default function DesktopPreview() {
   }
   // `key` is what makes this a real unmount rather than a re-render: the
   // screen's state, effects and event subscriptions all go and come back.
-  return <React.Suspense fallback={null}><div key={remounts}>{render()}</div></React.Suspense>;
+  // `.ws-harness` gives the screen the shell's base (face, size, colour, the
+  // button reset) that `.ws` gives it in the app. Without it every screen here
+  // rendered in the browser's default serif — the harness looked unlike the
+  // product, which defeats reviewing one.
+  return <React.Suspense fallback={null}><div className="ws-harness" key={remounts}>{render()}</div></React.Suspense>;
 }

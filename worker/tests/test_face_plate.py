@@ -144,6 +144,8 @@ def test_an_age_clause_survives_the_face_trim():
 def test_a_ten_slot_family_keeps_its_faces_on_a_wide():
     assert ip.wide_face_cap("sensenova-u1") == 4
     assert ip.wide_face_cap("h3-image-turbo") == 4
+    assert ip.wide_face_cap("qwen-image-2.1") == 4
+    assert ip.wide_face_cap("qwen-image-2.1-local") == 4
 
 
 def test_a_four_image_family_still_drops_to_one():
@@ -224,3 +226,15 @@ def test_the_advance_counts_rotating_shots_not_beats():
     import inspect, llm
     src = inspect.getsource(llm.plan_storyboard)
     assert "image_prompt.PLATE_RING" in src
+
+
+def test_a_forearm_accessory_does_not_reach_a_face_plate():
+    """H3 raised a hand into all 12 face plates of the A21 test (2026-09-26) to show "a battered black wrist console
+    strapped to her left forearm" — the clause survived the trim. The body below the neck is on the list now."""
+    line = ("Early thirties, a Black woman with close-cropped natural black hair, dark brown eyes, a small silver hoop "
+            "in her right ear, and a battered black wrist console strapped to her left forearm.")
+    out = ip.face_identity(line)
+    assert "console" not in out and "forearm" not in out
+    assert "silver hoop" in out and "dark brown eyes" in out
+    for w in ("hand", "arm", "leg", "knee"):
+        assert ip.face_identity(f"amber eyes, a scar across one {w}") == "amber eyes"

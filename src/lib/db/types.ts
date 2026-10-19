@@ -232,7 +232,11 @@ export interface GenerationBlock {
   frames: number;
   trim: { warmup_f: number; cooldown_f: number; out_ms: number };
   mode: "r2v" | "flf" | "i2v" | "t2v";
-  compiled_prompt: { description: string; soundscape: string; music: string; fmt_version: number } | null;
+  compiled_prompt: { description: string; soundscape: string; music: string; fmt_version: number;
+                    /** the worker's pre-GPU contract findings (h3_contract.py), report-only */
+                    contract?: string[];
+                    /** heuristic size of the text sent (h3_contract.token_estimate); a record, not a gate */
+                    tokens?: number } | null;
   ref_plan: RefSlot[];
   /** Staged dialogue truth, written by the worker at master-pass time:
    *  which clips were placed, whose lines, measured offsets. */
@@ -284,6 +288,23 @@ export interface Timeline {
   placed_audio_asset_ids?: string[];
 }
 
+/** A named point on a cut, in timeline time (`timeline_markers`). Not
+ *  render-affecting: the ruler, snapping and jump-to-edit read it, nothing on
+ *  the worker does. */
+export interface TimelineMarker {
+  id: string;
+  timeline_id: string;
+  t_ms: number;
+  label: string;
+  /** One of `MARKER_COLORS` (lib/markers.ts); anything else draws as amber. */
+  color: string;
+  /** A review note of any length. */
+  note: string | null;
+  created_by: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Track {
   id: string;
   timeline_id: string;
@@ -308,7 +329,14 @@ export interface Track {
 
 export type ClipOp =
   | { op: "flip"; dir: "h" | "v" }
-  | { op: "transform"; rotate?: number; scale?: number; tx?: number; ty?: number }
+  /** `tx`/`ty` are TIMELINE pixels (the stage converts: lib/layerGeometry);
+   *  `opacity` 0..1 is real alpha above the base lane and a darkening on it,
+   *  where the stage underneath is black (lib/layerLook). */
+  | { op: "transform"; rotate?: number; scale?: number; tx?: number; ty?: number; opacity?: number }
+  /** The clip's fade — picture and sound together, on the clip's own clock,
+   *  clamped by `mix.clipFade`. `kind` is what the picture fades to: whatever
+   *  is below (alpha, the default) or black. See lib/layerLook. */
+  | { op: "fade"; in_ms?: number; out_ms?: number; kind?: "alpha" | "black" }
   | { op: "crop"; x: number; y: number; w: number; h: number }
   | { op: "speed"; rate: number }
   | { op: "reverse" }
@@ -355,6 +383,16 @@ export interface Clip {
    *  chain; an object overrides it, `{}` included. Applied by tl_render — the
    *  toggles never queue anything on their own. See lib/postChain.ts. */
   post: PostChain | null;
+  /** The in-point each take of this clip was last cut to, keyed by asset —
+   *  restored when the clip comes back to that take. See
+   *  lib/blockSync.ts `takeStates`. Absent on a database without the column. */
+  take_states?: Record<string, { in_ms: number }>;
+  /** Stays on the cut and does not play — skipped by the preview, a gap in
+   *  the render. Absent on a database without the column. */
+  disabled?: boolean;
+  /** Clips sharing one select as one (lib/linkGroups.ts). Beside, not
+   *  instead of, `linked_clip_id`. Absent on a database without the column. */
+  link_group_id?: string | null;
   updated_at: string;
 }
 

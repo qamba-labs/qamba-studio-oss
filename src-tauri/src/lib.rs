@@ -20,7 +20,9 @@ pub mod datadir;
 pub mod dbproxy;
 pub mod engine;
 pub mod hardware;
+pub mod launch_flags;
 pub mod localstore;
+pub mod lorafile;
 pub mod mediaserver;
 pub mod ollama;
 pub mod planner;
@@ -34,7 +36,9 @@ use tokio::io::AsyncWriteExt;
 
 #[tauri::command]
 fn detect_hardware() -> hardware::HardwareProfile {
-    hardware::detect()
+    let h = hardware::detect();
+    launch_flags::prime(&h);
+    h
 }
 
 #[tauri::command]
@@ -78,7 +82,16 @@ pub struct DlEntry {
     /// every row in the family at once and lit all of them up as
     /// "downloading". `None` for a download nobody claimed.
     pub owner: Option<String>,
+    /// Set by `cancel_download`. Checked between chunks, so a cancel lands
+    /// within one read of the socket; never serialised to the webview.
+    #[serde(skip)]
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// The sentence a cancelled download ends with. The browser matches on it to
+/// tell "the user pressed Stop" from a failure — a stop is not an error, and
+/// reporting it in red would read as the download having broken.
+pub const CANCELED_MSG: &str = "canceled — the part already fetched is kept; Resume picks it up";
 
 /// Removes the registry entry however the download ends — `?`, panic or
 /// success. Written as a guard rather than a cleanup at the bottom because
@@ -118,6 +131,18 @@ fn active_downloads(app: AppHandle) -> Vec<DlEntry> {
     app.try_state::<Downloads>()
         .and_then(|s| s.0.lock().ok().map(|m| m.values().cloned().collect()))
         .unwrap_or_default()
+}
+
+/// Ask an in-flight download to stop. True when one was found. The download
+/// itself returns `CANCELED_MSG` at its next chunk and leaves its `.part` on
+/// disk, so the same Get button resumes it.
+#[tauri::command]
+fn cancel_download(app: AppHandle, id: String) -> bool {
+    app.try_state::<Downloads>()
+        .and_then(|s| s.0.lock().ok().and_then(|m| m.get(&id).map(|e| {
+            e.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        })))
+        .is_some()
 }
 
 /// Stream a file to disk, reporting progress on `download://progress`.
@@ -217,6 +242,7 @@ pub(crate) async fn download_one(
             map.insert(id.clone(), DlEntry {
                 id: id.clone(), received: 0, total: 0,
                 dest: dest.to_string_lossy().into_owned(), owner: owner.clone(),
+                cancel: Default::default(),
             });
         }
         Some(ActiveGuard { app: app.clone(), id: id.clone() })
@@ -312,6 +338,10 @@ pub(crate) async fn download_one(
     }
     let mut last_emit: u64 = 0;
     let mut res = res;
+    // The flag of THIS download's registry entry — inside a SET that is the
+    // set's entry, so one Stop halts the whole install rather than one file.
+    let cancel = app.try_state::<Downloads>()
+        .and_then(|s| s.0.lock().ok().and_then(|m| m.get(&id).map(|e| e.cancel.clone())));
     if resuming {
         let _ = app.emit("download://progress",
             DownloadProgress { id: id.clone(), received, total, done: false });
@@ -323,11 +353,36 @@ pub(crate) async fn download_one(
     // to flip one feature risks two TLS stacks in one binary. This reads the
     // body incrementally just the same, which is the only thing that matters
     // for a file too big to hold in memory.
-    while let Some(chunk) = res
-        .chunk()
-        .await
-        .map_err(|e| format!("transfer failed after {received} bytes: {e}"))?
-    {
+    let stopped = || cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    loop {
+        // STOP IS HEARD EVEN WHEN NOTHING ARRIVES. Checking the flag only
+        // between chunks meant a stalled socket — exactly when someone presses
+        // Stop — ignored it until the connection died on its own. The read is
+        // polled in 500ms slices; the SAME future is resumed each time, so a
+        // chunk that is half-received is never dropped.
+        let next = {
+            let mut fut = Box::pin(res.chunk());
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_millis(500), &mut fut).await {
+                    Ok(r) => break r,
+                    Err(_) if stopped() => {
+                        drop(fut);
+                        let _ = file.flush().await;
+                        return Err(CANCELED_MSG.into());
+                    }
+                    Err(_) => continue,
+                }
+            }
+        };
+        let Some(chunk) = next.map_err(|e| format!("transfer failed after {received} bytes: {e}"))?
+        else { break };
+        // STOP KEEPS THE BYTES. What has arrived is a valid prefix (HTTP
+        // delivers in order), so the `.part` stays for the Range resume to
+        // finish — cancelling a 20GB fetch at 18GB must not cost the 18GB.
+        if stopped() {
+            let _ = file.flush().await;
+            return Err(CANCELED_MSG.into());
+        }
         hasher.update(&chunk);
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
         received += chunk.len() as u64;
@@ -489,6 +544,7 @@ pub(crate) async fn fetch_file_set(
         map.insert(id.clone(), DlEntry {
             id: id.clone(), received: 0, total: grand,
             dest: root.to_string_lossy().into_owned(), owner: owner.clone(),
+            cancel: Default::default(),
         });
     }
     let _guard = ActiveGuard { app: app.clone(), id: id.clone() };
@@ -526,6 +582,10 @@ pub fn run() {
             if let Some(from) = datadir::migrate(app.handle()) {
                 println!("[datadir] adopted {} from the previous build", from.display());
             }
+            // Debug builds only: a headless engine install/rollback for
+            // checking the real command on real hardware (engine.rs).
+            #[cfg(debug_assertions)]
+            engine::dev_engine_action(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
@@ -561,13 +621,20 @@ pub fn run() {
             qwen::qwen_park,
             qwen::qwen_ensure_up,
             active_downloads,
+            cancel_download,
             engine::engine_status,
             engine::install_engine,
+            engine::rollback_engine_core,
             engine::install_utilities,
             engine::start_engine,
             engine::stop_engine,
+            launch_flags::engine_launch_settings,
+            launch_flags::set_engine_launch,
             engine::engine_log,
             engine::engine_model_path,
+            lorafile::lora_header,
+            lorafile::extract_lora_pack,
+            lorafile::lora_adaln_fit,
             engine::set_linked_comfy,
             engine::pick_comfy_dir,
             engine::open_comfy_window,
@@ -594,6 +661,7 @@ pub fn run() {
             ollama::ollama_pull,
             ollama::ollama_remove,
             ollama::ollama_chat,
+            ollama::ollama_evict,
             secrets::byok_status,
             secrets::byok_set,
             secrets::byok_delete,

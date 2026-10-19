@@ -54,15 +54,34 @@
   display: flex; flex-direction: column; isolation: isolate;
 }
 .ws * { box-sizing: border-box; }
-.ws button, .ws input, .ws textarea, .ws select { font-family: inherit; }
-/* :where() keeps this reset at zero specificity for the type selector, so a
-   component class (.ws-round, .ws-actbtn, …) wins on source order. With a
-   plain `.ws button` the reset was (0,1,1) and silently flattened every
-   button border in the app — the design's outlined buttons rendered flat. */
-.ws :where(button) { border: none; background: none; color: inherit; cursor: pointer; padding: 0; }
+/* Zero specificity, like the resets below — and this one did not merely TIE a
+   class. As `.ws button, .ws input, …` it was (0,1,1), which BEAT every
+   single-class rule in every build: a class that asks a control for the mono
+   face (.rs-chip, .sb-chip, .wz-fix, .ws-pillbtn … 26 of them) rendered in
+   the UI face on a <button>, while the same class on a <span> rendered mono. */
+:where(.ws) :where(button, input, textarea, select) { font-family: inherit; }
+/* ZERO specificity, the whole selector — not just the type. With a plain
+   `.ws button` the reset was (0,1,1) and silently flattened every button
+   border in the app. `.ws :where(button)` fixed that for classes in THIS
+   file and no other: it is still (0,1,0), so it TIES a single-class rule and
+   the file that loads LATER wins — which is not the same file in every build.
+   Under the dev server Vite injects CSS in module order, and Workspace.tsx
+   reaches this import after ContextPanel (redesign.css) and BatchCompare
+   (batch.css), so the storyboard's Retake / Edit scene, the shot rail's row
+   actions and a project card's Share/Delete all rendered flat. The production
+   preload list happens to load this file first, so those were fine there —
+   but auth.css comes in with the entry at startup in BOTH, so the share
+   dialog's buttons were flat everywhere. The /ui harness imports this file
+   first too, so it showed everything as designed. At (0,0,0) any class wins
+   in any order, in any build. */
+:where(.ws button) { border: none; background: none; color: inherit; cursor: pointer; padding: 0; }
 .ws button:focus-visible { outline: 2px solid #5aa2ff; outline-offset: 2px; }
 .ws .mono { font-family: var(--font-mono); }
-.ws a { color: #5aa2ff; text-decoration: none; }
+/* Zero specificity, like the button reset above: as `.ws a` (0,1,1) it beat
+   every single-class rule, so a link styled as a button (`.ws-primary`,
+   `.ws-actbtn`, `.dir-cta`) got blue text — on `.ws-primary` and a hovered
+   `.dir-cta`, blue on its own blue fill, i.e. invisible. */
+:where(.ws a) { color: #5aa2ff; text-decoration: none; }
 
 /* ---------------------------------------------------- portalled surfaces ---
    Modals, menus, hovercards and the lightbox mount on <body>: a `position:
@@ -71,19 +90,28 @@
    AssetPickerModal, ui/Dropdown, PodPopover, the Lightbox. Outside .ws they
    also fall outside every rule above, and the shell's base is not optional:
    the reference picker rendered in the browser's default *serif*, with
-   content-box inputs and UA-padded buttons. Repeat the base here, at the same
-   specificity and the same place in source order, so component classes below
-   still win. */
-.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox { font-family: var(--font-ui); font-size: 14px; color: #eaeef6; }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) * { box-sizing: border-box; }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) :where(button) {
+   content-box inputs and UA-padded buttons. Repeat the base here, and at the
+   base's ZERO specificity for the same reason as above: `:is()` takes its
+   argument's (0,1,0), which ties every single-class button rule, so a modal
+   button styled in a stylesheet that loaded earlier (auth.css always;
+   redesign.css under the dev server) rendered flat. The font reset's
+   `:is(button, …)` made it (0,1,1), which beat those classes outright. */
+.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness { font-family: var(--font-ui); font-size: 14px; color: #eaeef6; }
+:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) * { box-sizing: border-box; }
+:where(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) :where(button) {
   border: none; background: none; color: inherit; cursor: pointer; padding: 0;
 }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) :is(button, input, textarea, select) { font-family: inherit; }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) button:focus-visible { outline: 2px solid #5aa2ff; outline-offset: 2px; }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) .mono { font-family: var(--font-mono); }
-:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox) a { color: #5aa2ff; text-decoration: none; }
+:where(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) :where(button, input, textarea, select) { font-family: inherit; }
+:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) button:focus-visible { outline: 2px solid #5aa2ff; outline-offset: 2px; }
+:is(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) .mono { font-family: var(--font-mono); }
+:where(.ws-scrim, .ws-menu, .ws-hover, .ws-lightbox, .ws-harness) :where(a) { color: #5aa2ff; text-decoration: none; }
 .ws-body { flex: 1; min-height: 0; display: flex; }
+/* Announced, never seen: live-region text and labels a sighted user gets from
+   the picture. Global because portalled surfaces need it too. */
+.ws-sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 .ws-vdiv { width: 1px; height: 22px; background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.1), transparent); }
 .ws-hdiv { height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.09) 48px, rgba(255, 255, 255, 0.09) calc(100% - 48px), transparent); }
 
@@ -206,23 +234,28 @@ nav.ws-nav button.on .lbl {
 .ws-pod.warn { border-color: rgba(255, 180, 84, 0.55); background: rgba(255, 180, 84, 0.1); color: #ffb454; }
 .ws-pod .n {
   min-width: 16px; height: 16px; padding: 0 4px; border-radius: 5px; background: #ffb454;
-  color: #07090e; font: 700 9.5px/16px var(--font-mono); text-align: center;
+  color: #07090e; font: 700 10.5px/16px var(--font-mono); text-align: center;
 }
 .ws-pod i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+/* The Queue button. Neutral, not blue: it opens a status view, it is not the
+   next action, and the header already carried three accent colours at once.
+   The count badge keeps the accent — that number IS the status. */
 .ws-btn-blue {
   position: relative; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px;
-  border-radius: 12px; border: 1px solid rgba(90, 162, 255, 0.4); background: rgba(90, 162, 255, 0.11);
-  color: #5aa2ff; font-weight: 600; font-size: 13.5px;
+  border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(17, 21, 30, 0.7);
+  color: #c8cfdb; font-weight: 600; font-size: 13px;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
-.ws-btn-blue:hover { background: rgba(90, 162, 255, 0.2); }
+.ws-btn-blue:hover { color: #eaeef6; border-color: rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); }
 .ws-btn-blue .n {
   min-width: 17px; height: 17px; padding: 0 4px; border-radius: 5px; background: #5aa2ff;
-  color: #07090e; font: 700 10px/17px var(--font-mono); text-align: center;
+  color: #07090e; font: 700 10.5px/17px var(--font-mono); text-align: center;
 }
 .ws-btn-purple {
   display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px;
   border-radius: 12px; border: 1px solid rgba(201, 122, 255, 0.4); background: rgba(201, 122, 255, 0.1);
-  color: #c97aff; font-weight: 600; font-size: 13.5px;
+  color: #d9a8ff; font-weight: 600; font-size: 13px;
+  transition: background-color var(--dur-fast) ease;
 }
 .ws-btn-purple:hover { background: rgba(201, 122, 255, 0.19); }
 .ws-icobtn {
@@ -243,7 +276,7 @@ nav.ws-nav button.on .lbl {
 }
 .ws-rail button {
   width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center;
-  border: 1px solid transparent; color: #5e6678;
+  border: 1px solid transparent; color: var(--low);
 }
 .ws-rail button:hover { color: #eaeef6; background: rgba(255, 255, 255, 0.05); }
 .ws-rail button.on {
@@ -263,7 +296,7 @@ nav.ws-nav button.on .lbl {
   border-bottom: 1px solid rgba(255, 255, 255, 0.06); position: sticky; top: 0; z-index: 2;
   background: rgba(11, 14, 20, 0.92); backdrop-filter: blur(14px);
 }
-.ws-panel-head button { width: 22px; height: 22px; border-radius: 8px; display: grid; place-items: center; color: #5e6678; }
+.ws-panel-head button { width: 22px; height: 22px; border-radius: 8px; display: grid; place-items: center; color: var(--low); }
 .ws-panel-head button:hover { color: #eaeef6; }
 .ws-mlabel {
   font: 600 11px/1.15 var(--font-mono); letter-spacing: 0.16em;
@@ -288,16 +321,21 @@ nav.ws-nav button.on .lbl {
   display: block; font-size: 13px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ws-shot .mt { display: block; font: 400 11px/1.4 var(--font-mono); color: #5e6678; }
+.ws-shot .mt { display: block; font: 400 11px/1.4 var(--font-mono); color: var(--low); }
 .ws-shot .act {
   width: 20px; height: 20px; border-radius: 8px; display: grid; place-items: center;
   border: 1px solid #222a39; background: #11151e; flex: 0 0 auto;
 }
+/* 10px a side by default. The 4px left edge exists for a leading AVATAR (the
+   cast chips' round face), which sits in the pill's own curve — so it is
+   applied only when one is there. Every text-only pill ("+ add", a look tag,
+   "Draft it") used to start 4px from its border. */
 .ws-pill {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px 4px 4px;
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
   border-radius: 999px; background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.07); font-size: 12px;
 }
+.ws-pill:has(> i:first-child), .ws-pill:has(> img:first-child) { padding-left: 4px; }
 .ws-pill i { width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(140deg, #2b3550, #131a28); overflow: hidden; }
 .ws-pill i img { width: 100%; height: 100%; object-fit: cover; }
 /* panel-level feedback note (transient, click to dismiss) */
@@ -315,7 +353,7 @@ nav.ws-nav button.on .lbl {
 
 /* cast & reference palette — redesigned v2 */
 .ws-refs-intro {
-  font-size: 11px; line-height: 1.55; color: #5e6678; padding: 2px 0 4px;
+  font-size: 11px; line-height: 1.55; color: var(--low); padding: 2px 0 4px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04); margin-bottom: 2px;
 }
 .ws-refs-group {
@@ -327,12 +365,12 @@ nav.ws-nav button.on .lbl {
 }
 .ws-refs-group-head:hover .ws-mlabel { color: #c8cfdb; }
 .ws-refs-group-head .ws-refs-chevron {
-  color: #5e6678; transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
+  color: var(--low); transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .ws-refs-group-head .ws-refs-chevron.open { transform: rotate(0deg); }
 .ws-refs-group-head .ws-refs-chevron.closed { transform: rotate(-90deg); }
 .ws-refs-count {
-  font: 600 9.5px/1 var(--font-mono); color: #5e6678;
+  font: 600 10.5px/1 var(--font-mono); color: var(--low);
   background: rgba(255, 255, 255, 0.05); border-radius: 6px;
   padding: 3px 6px; letter-spacing: 0.04em; margin-left: auto;
 }
@@ -379,11 +417,11 @@ nav.ws-nav button.on .lbl {
   letter-spacing: -0.01em;
 }
 .ws-refcard-info .mt {
-  display: block; font: 400 10px/1.4 var(--font-mono); color: #5e6678;
+  display: block; font: 400 10.5px/1.4 var(--font-mono); color: var(--low);
   margin-top: 1px;
 }
 .ws-refcard-status {
-  font: 600 8.5px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
   padding: 3px 7px; border-radius: 6px; flex-shrink: 0;
   background: rgba(111, 208, 140, 0.12); color: #6fd08c;
   border: 1px solid rgba(111, 208, 140, 0.25);
@@ -401,7 +439,8 @@ nav.ws-nav button.on .lbl {
   width: 26px; height: 26px; border-radius: 9px; flex-shrink: 0;
   display: grid; place-items: center;
   background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #5e6678; transition: all 0.15s ease;
+  color: var(--low);
+  transition: color 150ms ease, border-color 150ms ease, background-color 150ms ease;
 }
 .ws-refcard:hover .ws-refcard-open {
   color: #5aa2ff; border-color: rgba(90, 162, 255, 0.4);
@@ -453,7 +492,7 @@ nav.ws-nav button.on .lbl {
   height: 42px; border-radius: 14px;
   border: 1.5px dashed rgba(90, 162, 255, 0.3);
   background: rgba(90, 162, 255, 0.04);
-  color: #5e6678; font-size: 12.5px; font-weight: 600;
+  color: var(--low); font-size: 12.5px; font-weight: 600;
   cursor: pointer; transition: all 0.2s ease;
 }
 .ws-refs-cta:hover {
@@ -463,7 +502,7 @@ nav.ws-nav button.on .lbl {
 }
 .ws-refs-link {
   display: flex; align-items: center; gap: 5px;
-  font-size: 11px; font-weight: 600; color: #5e6678;
+  font-size: 11px; font-weight: 600; color: var(--low);
   padding: 5px 0; cursor: pointer; transition: color 0.15s ease;
 }
 .ws-refs-link:hover { color: #5aa2ff; }
@@ -493,33 +532,38 @@ nav.ws-nav button.on .lbl {
   height: 76px;
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   background: #0d1119;
   cursor: pointer;
   padding: 0;
   text-align: left;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  /* Named properties only: `all` also animated the layout it inherited. */
+  transition: border-color 160ms ease, box-shadow 160ms ease,
+              transform 140ms var(--ease-out);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   outline: none;
 }
 
-.ws-preset-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(90, 162, 255, 0.5);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+.ws-preset-card:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+
+@media (hover: hover) {
+  .ws-preset-card:hover:not(:disabled) { border-color: rgba(90, 162, 255, 0.55); }
 }
 
 .ws-preset-card.on {
   border-color: #5aa2ff;
-  box-shadow: 0 0 0 1px #5aa2ff, 0 6px 20px rgba(90, 162, 255, 0.3);
+  box-shadow: 0 0 0 1px #5aa2ff;
 }
 
 .ws-preset-card:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ws-preset-card:active:not(:disabled) { transform: scale(0.97); }
 }
 
 .ws-preset-card-img {
@@ -528,11 +572,11 @@ nav.ws-nav button.on .lbl {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 300ms var(--ease-out);
 }
 
-.ws-preset-card:hover .ws-preset-card-img {
-  transform: scale(1.08);
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ws-preset-card:hover:not(:disabled) .ws-preset-card-img { transform: scale(1.04); }
 }
 
 .ws-preset-card-overlay {
@@ -571,19 +615,22 @@ nav.ws-nav button.on .lbl {
   text-overflow: ellipsis;
 }
 
+/* The selected preset's marker: its own corner, so the name keeps the whole
+   row. Blue, like every other selection in the app, and a word beside the
+   check so it does not rest on colour. */
 .ws-preset-card-badge {
-  font-size: 8.5px;
-  font-weight: 700;
-  color: #6fd08c;
-  background: rgba(111, 208, 140, 0.18);
-  border: 1px solid rgba(111, 208, 140, 0.4);
-  backdrop-filter: blur(4px);
-  padding: 1px 4px;
-  border-radius: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  flex-shrink: 0;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 700 10px/1 var(--font-ui);
+  color: var(--on-blue);
+  background: var(--blue);
+  padding: 3px 6px 3px 5px;
+  border-radius: 999px;
 }
 
 /* Sidebar model dropdown button */
@@ -705,7 +752,7 @@ nav.ws-nav button.on .lbl {
 }
 .ws-card { padding: 13px; border-radius: 18px; background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.07); }
 .ws-card-t { font-size: 13px; font-weight: 600; }
-.ws-card-s { font-size: 11.5px; color: #5e6678; }
+.ws-card-s { font-size: 11.5px; color: var(--low); }
 .ws-grid3btn { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
 .ws-tool {
   height: 44px; border-radius: 15px; display: grid; place-items: center;
@@ -727,7 +774,7 @@ nav.ws-nav button.on .lbl {
   padding: 0 6px 0 13px; border-radius: 19px;
   background: rgba(7, 9, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.07);
 }
-.ws-retime button { padding: 5px 9px; border-radius: 12px; font: 600 11px/1.15 var(--font-mono); color: #5e6678; }
+.ws-retime button { padding: 5px 9px; border-radius: 12px; font: 600 11px/1.15 var(--font-mono); color: var(--low); }
 .ws-retime button.on { background: rgba(90, 162, 255, 0.18); color: #5aa2ff; }
 .ws-post {
   display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 13px;
@@ -793,7 +840,7 @@ nav.ws-nav button.on .lbl {
 .ws-cutpick:hover, .ws-cutpick.on { background: rgba(255, 255, 255, 0.06); }
 .ws-cutpick .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-cutpick .n {
-  flex: 0 0 auto; font: 600 9.5px/1.15 var(--font-mono); color: #9aa4b6;
+  flex: 0 0 auto; font: 600 10.5px/1.15 var(--font-mono); color: #9aa4b6;
   padding: 2px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.07);
 }
 
@@ -826,12 +873,19 @@ nav.ws-nav button.on .lbl {
 .ws-zoom button { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #9aa4b6; }
 .ws-zoom button:hover { color: #eaeef6; background: rgba(255, 255, 255, 0.08); }
 .ws-zoom span { font: 600 11.5px/1.15 var(--font-mono); color: #9aa4b6; min-width: 32px; text-align: center; }
+/* Render / launch: the surface's one primary action, so it IS the primary
+   button. It was an amber outline with an amber glow — amber is this app's
+   warning and "generating" colour, so the biggest commit on the page read as
+   a caution. */
 .ws-render {
-  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 17px;
-  border: 1px solid rgba(255, 180, 84, 0.5); background: rgba(255, 180, 84, 0.13); color: #ffb454;
-  font-size: 13px; font-weight: 600; flex: 0 0 auto; box-shadow: 0 0 20px -8px rgba(255, 180, 84, 0.8);
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 15px; border-radius: 12px;
+  border: 1px solid transparent; background: var(--blue); color: var(--on-blue);
+  font-size: 13px; font-weight: 600; flex: 0 0 auto; white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
 }
-.ws-render:hover:not(:disabled) { background: rgba(255, 180, 84, 0.22); }
+.ws-render:hover:not(:disabled) { background: var(--blue-hover); }
+.ws-render:focus-visible { outline: 2px solid #cfe3ff; outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) { .ws-render:active:not(:disabled) { transform: scale(0.97); } }
 /* A disabled Render has to LOOK disabled. It is `disabled` whenever the chain
    cannot be satisfied (Color Match with no grade reference) — and a button
    that refuses a click while still glowing and showing a pointer reads as the
@@ -859,10 +913,13 @@ nav.ws-nav button.on .lbl {
 }
 .ws-ruler .ws-lanelabel {
   z-index: 3; background: rgba(11, 15, 22, 0.9);
-  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.14em; color: #5e6678;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.14em; color: var(--low);
 }
-.ws-lanelabel .k { font: 700 11px/1.15 var(--font-mono); letter-spacing: 0.1em; }
-.ws-lanelabel .d { flex: 1; min-width: 0; font-size: 11.5px; color: #5e6678;
+/* A long lane name ellipsises rather than pushing the lane buttons out of the
+   120px column. */
+.ws-lanelabel .k { font: 700 11px/1.15 var(--font-mono); letter-spacing: 0.1em;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.ws-lanelabel .d { flex: 1; min-width: 0; font-size: 11.5px; color: var(--low);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-lane { display: flex; user-select: none; -webkit-user-select: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.09); }
@@ -924,6 +981,10 @@ nav.ws-nav button.on .lbl {
 .ws-clip .body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .ws-clip .strip { position: absolute; inset: 0; display: flex; opacity: 0.55; }
 .ws-clip .strip span { flex: 1; border-right: 1px solid rgba(0, 0, 0, 0.45); background-size: cover; background-position: center; }
+/* real frames (ClipFilmstrip): brighter than the placeholder, and the inline
+   size/position is the window onto the sprite — never `cover`. */
+.ws-clip .strip.film { opacity: 0.7; }
+.ws-clip .strip.film span { background-repeat: no-repeat; min-width: 0; }
 .ws-clip .lbl {
   position: absolute; left: 9px; top: 6px; right: 9px;
   font: 600 12px/1.4 var(--font-ui); color: #eaeef6;
@@ -936,7 +997,7 @@ nav.ws-nav button.on .lbl {
 .ws-clip .takes { flex: 0 0 auto; height: 20px; display: flex; gap: 2px; padding: 0 5px 5px; align-items: flex-end; }
 .ws-clip .takes span { flex: 1; border-radius: 4px; }
 .ws-clip .cont {
-  position: absolute; right: 7px; top: 6px; font: 700 9px/1.15 var(--font-mono);
+  position: absolute; right: 7px; top: 6px; font: 700 10.5px/1.15 var(--font-mono);
   letter-spacing: 0.08em; padding: 2px 5px; border-radius: 5px;
   background: rgba(255, 180, 84, 0.16); color: #ffb454;
 }
@@ -983,7 +1044,7 @@ nav.ws-nav button.on .lbl {
    one, so it is in view either way. */
 .ws-marquee b {
   position: absolute; right: 2px; top: 2px; padding: 1px 6px; border-radius: 5px;
-  font: 600 10px/1.5 var(--font-mono); letter-spacing: 0.04em;
+  font: 600 10.5px/1.5 var(--font-mono); letter-spacing: 0.04em;
   background: #5aa2ff; color: #08101f; white-space: nowrap;
 }
 .ws-aclip .lbl {
@@ -1029,7 +1090,7 @@ nav.ws-nav button.on .lbl {
   transform: translateX(-50%);
   background: #ffb454;
   color: #0b0f16;
-  font: 700 9.5px/1 var(--font-mono);
+  font: 700 10.5px/1 var(--font-mono);
   padding: 3px 6px;
   border-radius: 4px;
   white-space: nowrap;
@@ -1042,6 +1103,111 @@ nav.ws-nav button.on .lbl {
 .ws-playhead i { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #eaeef6; box-shadow: 0 0 12px rgba(234, 238, 246, 0.8); }
 .ws-playhead b { position: absolute; top: 0; left: -7px; width: 15px; height: 13px; background: #eaeef6; clip-path: polygon(0 0, 100% 0, 50% 100%); border-radius: 3px 3px 0 0; }
 .ws-beatline { position: absolute; top: 0; bottom: 0; width: 1px; background: #ffb454; opacity: 0.6; }
+
+/* a clip turned OFF (shift-E): on the cut, not played — hatched and dimmed so
+   it reads as absent from the programme rather than as selected or muted. */
+.ws-clip.off, .ws-aclip.off { opacity: 0.45; filter: saturate(0.2); }
+.ws-clip.off::after, .ws-aclip.off::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: repeating-linear-gradient(135deg, rgba(11, 15, 22, 0.55) 0 5px, transparent 5px 10px);
+}
+/* a link-group member (⌘G): a small chain notch on its top-left corner */
+.ws-clip[data-group]::before, .ws-aclip[data-group]::before {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 7px; height: 7px; z-index: 3;
+  border-radius: 2px; background: #b08cff; box-shadow: 0 0 0 1.5px rgba(11, 15, 22, 0.85);
+  pointer-events: none;
+}
+
+/* the J/L shuttle's speed, beside the dock timecode */
+.ws-shuttle {
+  margin-left: 8px; padding: 1px 6px; border-radius: 5px; font: 600 10.5px/1.4 var(--font-mono);
+  color: #f2b84b; background: rgba(242, 184, 75, 0.12); border: 1px solid rgba(242, 184, 75, 0.35);
+}
+
+/* the FLF patch's range picker (PatchRangeModal) */
+.prm { display: flex; flex-direction: column; gap: 12px; }
+.prm-lede, .prm-note, .prm-none { margin: 0; font-size: 12.5px; line-height: 1.45; color: #9aa4b6; }
+.prm-note { color: #f2b84b; }
+.prm-err { margin: 0; font-size: 12.5px; color: #ef6b6b; }
+.prm-frames { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.prm-frame { margin: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.prm-frame video {
+  width: 100%; aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px;
+  background: #05070b; border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.prm-frame figcaption { display: flex; justify-content: space-between; font-size: 11px; color: #8b93a7; }
+.prm-frame figcaption b { font-weight: 500; color: #c9d1e0; }
+.prm-track {
+  position: relative; height: 40px; border-radius: 9px; cursor: pointer; touch-action: none;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.prm-cut { position: absolute; top: 0; bottom: 0; background: rgba(111, 208, 140, 0.1);
+  border-left: 1px dashed rgba(111, 208, 140, 0.45); border-right: 1px dashed rgba(111, 208, 140, 0.45); }
+.prm-regen { position: absolute; top: 4px; bottom: 4px; border-radius: 6px;
+  background: repeating-linear-gradient(135deg, rgba(242, 184, 75, 0.16) 0 6px, transparent 6px 12px); }
+.prm-sel {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 7px; cursor: grab;
+  background: rgba(90, 162, 255, 0.2); border: 1.5px solid #5aa2ff; box-sizing: border-box; min-width: 6px;
+}
+.prm-h {
+  position: absolute; top: -2px; bottom: -2px; width: 10px; padding: 0; border: 0; cursor: ew-resize;
+  background: #5aa2ff; border-radius: 4px;
+}
+.prm-h.l { left: -6px; }
+.prm-h.r { right: -6px; }
+.prm-h:focus-visible { outline: 2px solid #eaeef6; outline-offset: 1px; }
+.prm-scale { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--low); }
+.prm-cutlbl { color: #6fd08c; opacity: 0.8; }
+
+/* markers — a diamond on the ruler (a button: click goes there, double-click
+   edits, right-click removes) and a hairline through every lane. `--mk` is the
+   marker's colour. */
+.ws-marker {
+  position: absolute; top: 13px; height: 14px; transform: translateX(-5px);
+  display: flex; align-items: center; gap: 4px; padding: 0; margin: 0;
+  background: none; border: 0; cursor: pointer; z-index: 2; max-width: 150px;
+}
+.ws-marker i {
+  flex: 0 0 auto; width: 9px; height: 9px; transform: rotate(45deg);
+  background: var(--mk); border-radius: 2px; box-shadow: 0 0 0 1.5px rgba(11, 15, 22, 0.9);
+}
+.ws-marker span {
+  font: 500 10.5px/1 var(--font-mono); color: var(--mk); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; padding: 1px 4px; border-radius: 4px;
+  background: rgba(11, 15, 22, 0.85);
+}
+.ws-marker:hover i { box-shadow: 0 0 0 1.5px rgba(11, 15, 22, 0.9), 0 0 8px var(--mk); }
+.ws-markerline {
+  position: absolute; top: 0; bottom: 0; width: 1px; background: var(--mk); opacity: 0.45;
+  pointer-events: none;
+}
+.ws-markered {
+  position: fixed; z-index: 120; display: flex; flex-direction: column; gap: 8px; padding: 10px;
+  border-radius: 12px; background: rgba(17, 21, 30, 0.97); border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+.ws-markered-head { display: flex; align-items: center; justify-content: space-between; color: #8b93a7; font-size: 11px; }
+.ws-markered-del {
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px;
+  background: none; border: 1px solid transparent; color: #8b93a7; cursor: pointer;
+}
+.ws-markered-del:hover { color: #ef6b6b; border-color: rgba(239, 107, 107, 0.35); }
+.ws-markered-name, .ws-markered-note {
+  width: 100%; box-sizing: border-box; border-radius: 8px; padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #eaeef6; font: 400 12.5px/1.35 var(--font-ui); resize: vertical;
+}
+.ws-markered-name:focus, .ws-markered-note:focus { outline: none; border-color: rgba(90, 162, 255, 0.5); }
+.ws-markered-colors { display: flex; gap: 7px; }
+.ws-markered-colors button {
+  width: 18px; height: 18px; border-radius: 50%; border: 0; cursor: pointer; padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.ws-markered-colors button.on { box-shadow: 0 0 0 2px rgba(17, 21, 30, 1), 0 0 0 3.5px #eaeef6; }
+.ws-markered-foot { display: flex; justify-content: flex-end; gap: 6px; }
+/* Portalled to <body>, so nothing above it sets the face: say it here. */
+.ws-markered button { font-family: var(--font-ui); }
+.ws-markered-foot .ws-microbtn, .ws-markered-foot .ws-microbtn.accent { flex: 0 0 auto; padding: 0 12px; }
 
 /* hover take preview */
 .ws-hover {
@@ -1157,7 +1323,7 @@ nav.ws-nav button.on .lbl {
 .ws-mchip.image:not(:disabled):hover { border-color: rgba(167, 139, 250, 0.45); }
 .ws-mchip:disabled { opacity: 0.45; pointer-events: none; }
 .ws-mchip .lb {
-  flex: 0 0 auto; font-size: 9.5px; letter-spacing: 0.07em; text-transform: uppercase;
+  flex: 0 0 auto; font-size: 10.5px; letter-spacing: 0.07em; text-transform: uppercase;
   color: var(--dk-mute);
 }
 /* The spacer shrinks before the value does, so a long model name eats the gap
@@ -1178,8 +1344,8 @@ nav.ws-nav button.on .lbl {
 .ws-threadbtn:disabled { opacity: 0.45; pointer-events: none; }
 .ws-threadbtn .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .ws-threadbtn .n {
-  flex: 0 0 auto; font-size: 9.5px; padding: 1px 5px; border-radius: 5px;
-  background: rgba(255, 255, 255, 0.06); color: #5e6678;
+  flex: 0 0 auto; font-size: 10.5px; padding: 1px 5px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06); color: var(--low);
 }
 
 .ws-threadrow { display: flex; align-items: center; gap: 4px; padding: 0 4px; border-radius: 10px; }
@@ -1190,10 +1356,10 @@ nav.ws-nav button.on .lbl {
   padding: 8px 7px; text-align: left; color: inherit;
 }
 .ws-threadrow .body .t { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-threadrow .body .s { font-size: 10px; color: #5e6678; }
+.ws-threadrow .body .s { font-size: 10.5px; color: var(--low); }
 .ws-threadrow .act {
   flex: 0 0 auto; width: 24px; height: 24px; border-radius: 8px; display: grid;
-  place-items: center; color: #5e6678; opacity: 0;
+  place-items: center; color: var(--low); opacity: 0;
 }
 .ws-threadrow:hover .act { opacity: 1; }
 .ws-threadrow .act:hover { color: #eaeef6; background: rgba(255, 255, 255, 0.07); }
@@ -1226,21 +1392,61 @@ nav.ws-nav button.on .lbl {
   font: 400 12px/1.4 var(--font-mono); color: var(--dk-green); padding: 8px 12px; border-radius: 8px;
   background: rgba(74, 222, 128, 0.07); border: 1px solid rgba(74, 222, 128, 0.25);
 }
+/* Paid work a pod reply PROPOSED instead of queueing (COSTU-28/58). The one
+   card in the thread that spends money, so it reads as a decision and not as
+   a receipt: amber, with the price behind a button rather than a promise. */
+.ws-proposal {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(240, 168, 72, 0.06); border: 1px solid rgba(240, 168, 72, 0.3);
+}
+.ws-proposal .hd {
+  display: flex; align-items: center; gap: 7px;
+  font: 500 12.5px/1.3 var(--font-ui); color: #f6d39c;
+}
+.ws-proposal .hd .n { margin-left: auto; font-size: 11px; color: #c4a674; }
+.ws-proposal .items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.ws-proposal .items li {
+  font-size: 11.5px; line-height: 1.4; color: var(--dk-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-proposal .items li.more { color: #9aa2b4; }
+.ws-proposal .ft { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ws-proposal-go {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 8px;
+  font: 500 12px/1 var(--font-ui); color: #1c1306; background: var(--dk-amber);
+  border: 1px solid var(--dk-amber); cursor: pointer;
+}
+.ws-proposal-go:hover:not(:disabled) { background: #f6bb68; border-color: #f6bb68; }
+.ws-proposal-go:focus-visible { outline: 2px solid #ffd79b; outline-offset: 2px; }
+.ws-proposal-go:disabled { opacity: 0.72; cursor: progress; }
+.ws-proposal .why { flex: 1 1 180px; font: 400 11px/1.45 var(--font-ui); color: #aab1c0; }
+.ws-proposal .why.bad { color: #ff9f9f; }
+/* Approved: a receipt now, so it stops asking for attention. */
+.ws-proposal.done { background: var(--dk-raise); border-color: var(--dk-line); }
+.ws-proposal.done .hd { color: var(--dk-text); }
+.ws-proposal.done .hd .n { color: var(--dk-mute); }
 /* Per-reply actions: copy the prose, revert what the turn wrote. Quiet until
    the reply is hovered — a row of buttons under every message is the thing
    that stops anyone reading them. */
-.ws-msg-acts { display: flex; gap: 6px; margin-top: -2px; opacity: 0.55; transition: opacity 120ms; }
+/* Quiet, not faint: these are the only way to edit or undo a turn, and at
+   the old 55% opacity their labels fell to ~3:1 against the thread. */
+.ws-msg-acts { display: flex; gap: 6px; margin-top: -2px; }
 /* Under a user turn, which is right-aligned (`.ws-umsg` is align-self:end). */
 .ws-msg-acts.end { justify-content: flex-end; }
-.ws-thread > *:hover + .ws-msg-acts, .ws-msg-acts:hover, .ws-msg-acts:focus-within { opacity: 1; }
 .ws-msg-act {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
-  border-radius: 6px; border: 1px solid var(--dk-line); background: transparent;
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border-radius: 6px; border: 1px solid var(--dk-line-hi); background: transparent;
   font: 500 10.5px/1 var(--font-mono); color: #8b93a7; cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-msg-act:active { transform: scale(0.97); }
+}
+@media (pointer: coarse) { .ws-msg-act { height: 44px; padding: 0 12px; } }
 .ws-msg-act:hover { color: var(--dk-text); border-color: var(--dk-line-hi); background: var(--dk-raise); }
 .ws-msg-act.ok { color: var(--dk-green); }
 .ws-msg-act.danger:hover { color: #ff8080; border-color: rgba(255, 90, 90, 0.35); }
+.ws-msg-act:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
 /* ── stale-blocks notice ────────────────────────────────────────────────── */
 .ws-dock-notice {
@@ -1307,18 +1513,18 @@ nav.ws-nav button.on .lbl {
   font-size: 12.5px; color: #c8cfdb; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.ws-stalerow .hd .mt { font-size: 11px; color: #5e6678; flex: 0 0 auto; }
+.ws-stalerow .hd .mt { font-size: 11px; color: var(--low); flex: 0 0 auto; }
 .ws-stalerow .pv {
   font-size: 11.5px; line-height: 1.5; color: #8b93a7;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ws-stalerow .shots { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .ws-stalerow .shot { display: flex; align-items: flex-start; gap: 8px; }
-.ws-stalerow .shot .n { flex: 0 0 auto; width: 15px; font-size: 10.5px; color: #5e6678; padding-top: 1px; }
+.ws-stalerow .shot .n { flex: 0 0 auto; width: 15px; font-size: 10.5px; color: var(--low); padding-top: 1px; }
 .ws-stalerow .shot .tx { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.55; color: #9aa4b6; }
-.ws-stalerow .shot .tx em { display: block; font-style: normal; font-size: 10.5px; color: #5e6678; margin-top: 2px; }
+.ws-stalerow .shot .tx em { display: block; font-style: normal; font-size: 10.5px; color: var(--low); margin-top: 2px; }
 .ws-stalerow .shot .ln {
-  flex: 0 0 auto; font-size: 10px; padding: 1px 5px; border-radius: 5px;
+  flex: 0 0 auto; font-size: 10.5px; padding: 1px 5px; border-radius: 5px;
   color: #8fc2ff; background: rgba(90, 162, 255, 0.1); border: 1px solid rgba(90, 162, 255, 0.22);
 }
 
@@ -1350,7 +1556,7 @@ nav.ws-nav button.on .lbl {
 /* in a rendered message: the same thumbs, read-only */
 .ws-attach-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ws-attach-row.in-msg { margin-top: 8px; }
-.ws-attach-more { font-size: 10.5px; color: #5e6678; }
+.ws-attach-more { font-size: 10.5px; color: var(--low); }
 .ws-attach-thumb {
   flex: 0 0 auto; border-radius: 11px; overflow: hidden; background: #0b0e14;
   border: 1px solid rgba(255, 255, 255, 0.1); display: grid; place-items: center; color: #8b93a7;
@@ -1402,7 +1608,7 @@ nav.ws-nav button.on .lbl {
   border-color: rgba(90, 162, 255, 0.35);
 }
 .ws-wizard-doc-tag {
-  font: 700 9.5px/1 var(--font-mono);
+  font: 700 10.5px/1 var(--font-mono);
   padding: 3px 5px;
   border-radius: 5px;
   text-transform: uppercase;
@@ -1424,7 +1630,7 @@ nav.ws-nav button.on .lbl {
   white-space: nowrap;
 }
 .ws-wizard-doc-size {
-  font-size: 10px;
+  font-size: 10.5px;
   color: #758399;
   font-family: var(--font-mono);
 }
@@ -1720,7 +1926,7 @@ nav.ws-nav button.on .lbl {
 
 .ws-vert {
   writing-mode: vertical-rl; font: 600 10.5px/1.15 var(--font-mono);
-  letter-spacing: 0.2em; text-transform: uppercase; color: #5e6678;
+  letter-spacing: 0.2em; text-transform: uppercase; color: var(--low);
 }
 
 /* ------------------------------------------------------------ popovers ---- */
@@ -1736,7 +1942,7 @@ nav.ws-nav button.on .lbl {
 .ws-jobrow.run { background: rgba(90, 162, 255, 0.07); border-color: rgba(90, 162, 255, 0.22); }
 .ws-jobhead { display: flex; align-items: center; gap: 11px; }
 .ws-jobrow .k { font-size: 13px; font-weight: 600; }
-.ws-jobrow .m { font: 400 10.5px/1.4 var(--font-mono); color: #5e6678; }
+.ws-jobrow .m { font: 400 10.5px/1.4 var(--font-mono); color: var(--low); }
 /* NOT `.bar` — legacy.css owns that at global scope with `padding:16px 18px
    14px`, and this rule never set padding, so a 4px progress bar rendered as a
    ~34px empty slab (plus legacy's display:flex, which flattened the fill).
@@ -1788,7 +1994,7 @@ nav.ws-nav button.on .lbl {
 .ws-jobprev-bar i { display: block; height: 100%; background: #5aa2ff; transition: width .3s ease; }
 .ws-jobprev-tag {
   position: absolute; top: 6px; right: 7px; padding: 2px 6px; border-radius: 6px;
-  font-size: 10px; color: #cfe0f7; background: rgba(4, 6, 10, 0.68);
+  font-size: 10.5px; color: #cfe0f7; background: rgba(4, 6, 10, 0.68);
 }
 
 /* ------------------------------------------------------------- modals ----- */
@@ -1825,12 +2031,17 @@ nav.ws-nav button.on .lbl {
      freeze it — a stopped spinner reads as a hang. Slower as the concession. */
   .ns-spin { animation: ns-spin 1.6s linear infinite !important; }
 }
-.ws-modal { border-radius: 28px; display: flex; flex-direction: column; max-height: 100%; min-height: 0; overflow: hidden; }
+.ws-modal { border-radius: 24px; display: flex; flex-direction: column; max-height: 100%; min-height: 0; overflow: hidden; }
+/* The dialog itself takes focus on open (ModalShell) so the keyboard starts
+   inside it; that is an anchor, not a control, and gets no ring. */
+.ws-modal:focus { outline: none; }
 .ws-modal-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.ws-modal-titles { flex: 1; min-width: 0; }
+.ws-modal-hacts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .ws-modal-ico { width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center;
   background: rgba(90, 162, 255, 0.14); border: 1px solid rgba(90, 162, 255, 0.4); color: #5aa2ff; }
 .ws-modal-t { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
-.ws-modal-c { font: 400 11px/1.4 var(--font-mono); color: #5e6678; }
+.ws-modal-c { font: 400 11px/1.4 var(--font-mono); color: var(--low); }
 .ws-modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px; }
 .ws-modal-foot {
   display: flex; align-items: center; gap: 10px; padding: 14px 22px 18px;
@@ -1838,18 +2049,38 @@ nav.ws-nav button.on .lbl {
   background: rgba(11, 15, 22, 0.95); backdrop-filter: blur(16px);
   position: relative; z-index: 10;
 }
-.ws-modal-foot .sum { flex: 1; font: 400 11.5px/1.4 var(--font-mono); color: #5e6678; }
+.ws-modal-foot .sum { flex: 1; font: 400 11.5px/1.4 var(--font-mono); color: var(--low); }
+/* A phone-width modal is a sheet: the frame keeps its gutter, the head's
+   state and actions drop under the title rather than squeezing it to one
+   word per line, and the footer wraps instead of stacking each label. */
+@media (max-width: 720px) {
+  .ws-scrim { padding: 12px; }
+  .ws-modal { border-radius: 18px; }
+  .ws-modal-head { flex-wrap: wrap; padding: 14px 14px 12px; gap: 10px; }
+  .ws-modal-titles { flex: 1 1 calc(100% - 100px); }
+  .ws-modal-hacts { order: 3; flex: 1 1 100%; flex-wrap: wrap; }
+  .ws-modal-body { padding: 12px 14px; }
+  .ws-modal-foot { flex-wrap: wrap; padding: 12px 14px 14px; gap: 8px; }
+  .ws-modal-foot .sum { flex: 1 1 100%; order: -1; }
+}
 .ws-input {
-  width: 100%; border-radius: 13px; padding: 11px 13px; font: inherit; font-size: 13.5px; color: #eaeef6;
-  background: rgba(7, 9, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.08); resize: vertical;
+  width: 100%; border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 13.5px; line-height: 1.5; color: #eaeef6;
+  background: rgba(7, 9, 14, 0.55); border: 1px solid var(--line-ctl); resize: vertical;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
-.ws-input:focus { outline: none; border-color: rgba(90, 162, 255, 0.5); }
+.ws-input::placeholder { color: var(--low); }
+.ws-input:hover { border-color: #7a8397; }
+/* The ring is the focus signal, drawn outside the 3:1 edge so the field
+   keeps its boundary while focused. */
+.ws-input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(90, 162, 255, 0.22); }
 .ws-ghost {
-  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 13px;
-  border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03);
-  color: #9aa4b6; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.035);
+  color: #c8cfdb; font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
 }
-.ws-ghost:hover { color: #eaeef6; border-color: rgba(255, 255, 255, 0.14); }
+.ws-ghost:hover { color: #eaeef6; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 /* A destructive SECONDARY action — the scene editor's Delete, which sits at
    the far left of the footer rather than beside Save. Quieter than
    .ws-primary.danger on purpose: it is not what the footer is for. */
@@ -1863,20 +2094,33 @@ nav.ws-nav button.on .lbl {
    nothing. */
 .ws-ghost.danger:disabled { pointer-events: auto; cursor: not-allowed; }
 .ws-ghost.danger:disabled:hover { color: #e08585; border-color: rgba(255, 90, 90, 0.28); background: none; }
+/* THE ONE PRIMARY ACTION on a surface, and the only filled button in the app.
+   It was an outline tinted blue — one step from .ws-ghost, so the next action
+   had to be found by colour alone. Filled, it reads first at a squint. */
 .ws-primary {
-  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 13px;
-  border: 1px solid rgba(90, 162, 255, 0.5); background: rgba(90, 162, 255, 0.14); color: #5aa2ff;
-  font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 12px;
+  border: 1px solid transparent; background: var(--blue); color: var(--on-blue);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease,
+    transform var(--dur-press) var(--ease-out);
 }
-.ws-primary:hover { background: rgba(90, 162, 255, 0.24); }
-.ws-primary:disabled, .ws-ghost:disabled { opacity: 0.45; pointer-events: none; }
+.ws-primary:hover { background: var(--blue-hover); }
+.ws-primary:focus-visible { outline: 2px solid #cfe3ff; outline-offset: 2px; }
+/* Disabled is neutral, not a faded blue: a half-opacity accent still reads as
+   "press me". */
+.ws-primary:disabled {
+  background: rgba(255, 255, 255, 0.07); color: var(--low); border-color: rgba(255, 255, 255, 0.08);
+  pointer-events: none; box-shadow: none;
+}
+.ws-ghost:disabled { opacity: 0.45; pointer-events: none; }
 /* The primary action of a modal that destroys something. Same #ff8080 family
    as .ws-confirm and every other .danger in here, so a delete looks like a
    delete before it is pressed. */
-.ws-primary.danger {
-  border-color: rgba(255, 90, 90, 0.45); background: rgba(255, 90, 90, 0.14); color: #ff8080;
+.ws-primary.danger { background: #ff8080; color: #2b0a0a; }
+.ws-primary.danger:hover { background: #ff9d9d; color: #2b0a0a; }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-primary:active, .ws-ghost:active { transform: scale(0.97); }
 }
-.ws-primary.danger:hover { background: rgba(255, 90, 90, 0.26); color: #fff; }
 .ws-modal-ico.danger {
   background: rgba(255, 90, 90, 0.14); border-color: rgba(255, 90, 90, 0.42); color: #ff8080;
 }
@@ -1944,18 +2188,18 @@ nav.ws-nav button.on .lbl {
 }
 
 .ws-newproj-opt {
-  color: #5e6678;
+  color: var(--low);
   font-weight: 400;
   font-size: 11px;
 }
 
 .ws-newproj-hint {
   font: 400 11px/1.3 var(--font-mono);
-  color: #5e6678;
+  color: var(--low);
 }
 
 .ws-newproj-count-badge {
-  font: 600 10px/1.2 var(--font-mono);
+  font: 600 10.5px/1.2 var(--font-mono);
   color: #5aa2ff;
   background: rgba(90, 162, 255, 0.12);
   border: 1px solid rgba(90, 162, 255, 0.28);
@@ -2066,7 +2310,7 @@ nav.ws-nav button.on .lbl {
 }
 
 .ws-newproj-medium-badge {
-  font: 600 9.5px/1.2 var(--font-mono);
+  font: 600 10.5px/1.2 var(--font-mono);
   color: #758399;
   background: rgba(255, 255, 255, 0.05);
   padding: 2px 6px;
@@ -2206,7 +2450,7 @@ nav.ws-nav button.on .lbl {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   color: #6fd08c;
   background: rgba(111, 208, 140, 0.2);
@@ -2270,7 +2514,7 @@ nav.ws-nav button.on .lbl {
 }
 
 .ws-newproj-guide-title {
-  font: 600 10px/1.3 var(--font-mono);
+  font: 600 10.5px/1.3 var(--font-mono);
   color: #8b98ad;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2319,7 +2563,7 @@ nav.ws-nav button.on .lbl {
 .ws-newproj-guide-subtext {
   font-size: 10.5px;
   line-height: 1.4;
-  color: #6c788d;
+  color: var(--low);
 }
 
 /* Aspect buttons */
@@ -2380,8 +2624,8 @@ nav.ws-nav button.on .lbl {
 }
 
 .ws-newproj-aspect-ratio {
-  font: 500 9.5px/1.2 var(--font-mono);
-  color: #6c788d;
+  font: 500 10.5px/1.2 var(--font-mono);
+  color: var(--low);
 }
 
 .ws-newproj-aspect-btn.selected .ws-newproj-aspect-ratio {
@@ -2454,7 +2698,7 @@ nav.ws-nav button.on .lbl {
 
 .ws-newproj-tags-label {
   font: 500 10.5px/1.3 var(--font-mono);
-  color: #6c788d;
+  color: var(--low);
   flex-shrink: 0;
 }
 
@@ -2550,29 +2794,25 @@ nav.ws-nav button.on .lbl {
   font-size: 10.5px;
 }
 
-.ws-newproj-create-btn {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 12px;
-  font-size: 13px;
-  font-weight: 600;
-  background: linear-gradient(135deg, #3d88eb 0%, #1f64c7 100%);
-  border: 1px solid rgba(90, 162, 255, 0.6);
-  color: #ffffff;
-  box-shadow: 0 4px 16px rgba(45, 125, 230, 0.35);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
+.ws-newproj-create-btn { height: 36px; }
 
-.ws-newproj-create-btn:hover {
-  background: linear-gradient(135deg, #539aff 0%, #2974dd 100%);
-  box-shadow: 0 6px 22px rgba(45, 125, 230, 0.55);
-  transform: translateY(-1px);
-}
 
 /* ------------------------------------------------------------- views ------ */
 .ws-h1 { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; }
 .ws-h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
-.ws-viewhead { display: flex; align-items: center; gap: 12px; padding: 6px 4px 2px; }
+/* A view head WRAPS rather than overflowing: a title, a tab strip and two
+   or three buttons do not fit one line beside the side panel, and without
+   wrap the last button — the Bible's "New entry" — ran off the view. */
+.ws-viewhead { display: flex; align-items: center; gap: 12px; padding: 6px 4px 2px;
+  flex-wrap: wrap; row-gap: 8px; }
+/* A head's actions as one right-aligned group, which wraps as a unit. */
+.ws-viewacts { display: flex; align-items: center; gap: 8px; margin-left: auto;
+  flex-wrap: wrap; justify-content: flex-end; }
+/* The Bible's kind tabs scroll sideways on a phone rather than pushing the
+   head wider than the view. */
+.ws-biblehead > .ws-nav { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.ws-biblehead > .ws-nav::-webkit-scrollbar { display: none; }
+.ws-biblehead > .ws-nav button { flex: none; white-space: nowrap; }
 .ws-projgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
 .ws-projcard {
   border-radius: 18px; overflow: hidden; text-align: left; display: flex; flex-direction: column;
@@ -2591,7 +2831,7 @@ nav.ws-nav button.on .lbl {
   box-shadow: 0 0 0 2px rgba(90, 162, 255, 0.35);
 }
 .ws-projcover { position: relative; aspect-ratio: 16 / 9; background: #0b0e14; overflow: hidden;
-  display: grid; place-items: center; color: #5e6678; }
+  display: grid; place-items: center; color: var(--low); }
 .ws-projcover video, .ws-projcover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ws-projbody { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
 .ws-badge {
@@ -2630,11 +2870,11 @@ nav.ws-nav button.on .lbl {
   background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.07); }
 .ws-scenerow:hover { border-color: rgba(90, 162, 255, 0.4); }
 .ws-scenestill { width: 250px; flex: 0 0 auto; position: relative; background: #0b0e14;
-  display: grid; place-items: center; color: #5e6678; }
+  display: grid; place-items: center; color: var(--low); }
 .ws-scenestill img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ws-scenebody { flex: 1; min-width: 0; padding: 14px 17px; display: flex; flex-direction: column; gap: 9px; }
 .ws-beat { display: flex; gap: 10px; font-size: 12.5px; line-height: 1.65; color: #c8cfdb; }
-.ws-beat .t { flex: 0 0 auto; font: 400 11px/1.7 var(--font-mono); color: #5e6678; width: 84px; }
+.ws-beat .t { flex: 0 0 auto; font: 400 11px/1.7 var(--font-mono); color: var(--low); width: 84px; }
 .ws-beat .cam { color: #5aa2ff; }
 .ws-beat .spk { color: #ffb454; font-variant: small-caps; }
 
@@ -2644,12 +2884,12 @@ nav.ws-nav button.on .lbl {
 .ws-entryrow:hover { border-color: rgba(90, 162, 255, 0.4); }
 .ws-entryrow.on { border-color: rgba(90, 162, 255, 0.55); background: rgba(90, 162, 255, 0.08); }
 .ws-entryrow .th { width: 58px; height: 58px; border-radius: 13px; flex: 0 0 auto; overflow: hidden;
-  background: #0b0e14; display: grid; place-items: center; color: #5e6678; }
+  background: #0b0e14; display: grid; place-items: center; color: var(--low); }
 .ws-entryrow .th img { width: 100%; height: 100%; object-fit: cover; }
 .ws-rail-detail { width: 314px; flex: 0 0 auto; border-radius: 20px; padding: 15px; align-self: flex-start; }
 .ws-refslots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
 .ws-refslot { aspect-ratio: 1; border-radius: 11px; overflow: hidden; position: relative;
-  background: #0b0e14; border: 1px dashed rgba(255, 255, 255, 0.12); display: grid; place-items: center; color: #5e6678; }
+  background: #0b0e14; border: 1px dashed rgba(255, 255, 255, 0.12); display: grid; place-items: center; color: var(--low); }
 .ws-refslot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .ws-libwrap { display: flex; gap: 12px; flex: 1; min-height: 0; }
@@ -2673,7 +2913,7 @@ nav.ws-nav button.on .lbl {
 .ws-collrow > button:first-child { padding-right: 30px; }
 .ws-colldrop { position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
   width: 22px !important; height: 22px; padding: 0 !important; display: grid !important;
-  place-items: center; border-radius: 7px; color: #5e6678; opacity: 0; transition: opacity .12s; }
+  place-items: center; border-radius: 7px; color: var(--low); opacity: 0; transition: opacity .12s; }
 .ws-collrow:hover .ws-colldrop, .ws-colldrop:focus-visible, .ws-colldrop.armed { opacity: 1; }
 .ws-colldrop:hover { color: #ff8080; background: rgba(255, 90, 90, 0.12) !important; }
 /* Armed: the next click drops the collection, so it stops hiding on blur-out. */
@@ -2681,19 +2921,28 @@ nav.ws-nav button.on .lbl {
 .ws-libside .ws-collbin.on { color: #ff8080; background: rgba(255, 90, 90, 0.11); }
 /* Incognito. Amber rather than blue: this collection behaves differently from
    every other one, and the sidebar should say so at a glance. */
-.ws-libside button.hidden { color: #7a6a4e; }
+.ws-libside button.hidden { color: #b39c72; }
 .ws-libside button.hidden:hover { color: #e8c268; }
 .ws-libside button.hidden.on { color: #e8c268; background: rgba(232, 194, 104, 0.12); }
 .ws-hidechip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px;
-  border-radius: 999px; font: 600 10px/1.3 var(--font-mono); letter-spacing: 0.08em;
+  border-radius: 999px; font: 600 10.5px/1.3 var(--font-mono); letter-spacing: 0.08em;
   text-transform: uppercase; color: #e8c268; background: rgba(232, 194, 104, 0.12);
   border: 1px solid rgba(232, 194, 104, 0.35); }
 .ws-collinput { width: 100%; padding: 8px 10px; border-radius: 11px; font-size: 12.5px;
   color: #eaeef6; background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(90, 162, 255, 0.45); outline: none; }
-.ws-collhint { padding: 4px 10px 8px; font-size: 11.5px; line-height: 1.45; color: #5e6678; }
+.ws-collhint { padding: 4px 10px 8px; font-size: 11.5px; line-height: 1.45; color: var(--low); }
 
 .ws-libgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 11px; }
+/* Phone width: a 212px sidebar beside the grid left the cards ~180px and
+   clipped the upload tile. The filters stack above the grid instead — kind
+   filters two-up so the list stays short — and the cards go two-up too. */
+@media (max-width: 640px) {
+  .ws-libwrap { flex-direction: column; }
+  .ws-libside { width: auto; align-self: stretch; display: grid; grid-template-columns: 1fr 1fr; column-gap: 4px; }
+  .ws-libside > :not(button) { grid-column: 1 / -1; }
+  .ws-libgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}
 .ws-libcell { position: relative; display: flex; min-width: 0; }
 /* Card verbs (unfile / bin, or restore / purge in the bin). Same hover-reveal
    rule as `ws-libreuse`, and the same focus exception. */
@@ -2717,7 +2966,7 @@ nav.ws-nav button.on .lbl {
    focus — a control you can tab to and not see is a control you can't use. */
 .ws-libreuse {
   position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 8px; border-radius: 9px; font: 600 10px/1.3 var(--font-mono);
+  padding: 4px 8px; border-radius: 9px; font: 600 10.5px/1.3 var(--font-mono);
   letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
   color: #d7e6ff; background: rgba(9, 13, 21, 0.82); backdrop-filter: blur(6px);
   border: 1px solid rgba(90, 162, 255, 0.45);
@@ -2727,7 +2976,7 @@ nav.ws-nav button.on .lbl {
 .ws-libreuse:hover { background: rgba(90, 162, 255, 0.3); }
 .ws-libreuse:disabled { opacity: 1; cursor: default; }
 @media (hover: none) { .ws-libreuse { opacity: 1; } }
-.ws-libthumb { position: relative; aspect-ratio: 16 / 10; background: #0b0e14; display: grid; place-items: center; color: #5e6678; }
+.ws-libthumb { position: relative; aspect-ratio: 16 / 10; background: #0b0e14; display: grid; place-items: center; color: var(--low); }
 .ws-libthumb video, .ws-libthumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* ── Video Preview & Play Button Overlay ───────────────────────── */
@@ -2857,7 +3106,7 @@ nav.ws-nav button.on .lbl {
   right: 6px;
   background: rgba(7, 9, 14, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 10px;
+  font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 4px;
   color: #c97aff;
@@ -2877,7 +3126,7 @@ nav.ws-nav button.on .lbl {
 .ws-costbar { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
 .ws-costbar i { display: block; height: 100%; background: #5aa2ff; }
 
-.ws-empty { padding: 22px; border-radius: 18px; text-align: center; color: #5e6678; font-size: 13px;
+.ws-empty { padding: 22px; border-radius: 18px; text-align: center; color: var(--low); font-size: 13px;
   background: rgba(255, 255, 255, 0.02); border: 1px dashed rgba(255, 255, 255, 0.08); }
 
 /* ------------------------------------------------------- asset picker ----- */
@@ -2906,7 +3155,7 @@ nav.ws-nav button.on .lbl {
 .ws-pickcard .th img, .ws-pickcard .th video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .ws-pickcard .badge {
   position: absolute; left: 5px; top: 5px; display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 6px; border-radius: 7px; font: 600 9px/1.3 var(--font-mono);
+  padding: 2px 6px; border-radius: 7px; font: 600 10.5px/1.3 var(--font-mono);
   text-transform: uppercase; letter-spacing: 0.06em;
   background: rgba(7, 9, 14, 0.82); border: 1px solid rgba(255, 255, 255, 0.12); color: #c8cfdb;
   z-index: 4;
@@ -2923,7 +3172,7 @@ nav.ws-nav button.on .lbl {
   font-size: 12px; color: #dfe4ec; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; width: 100%;
 }
 .ws-pickcard .meta .s {
-  font-size: 9.5px; color: #5e6678; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; width: 100%;
+  font-size: 10.5px; color: var(--low); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; width: 100%;
 }
 
 /* library placeholder while a generation is still on the GPU */
@@ -2960,9 +3209,46 @@ nav.ws-nav button.on .lbl {
 }
 .ws-lorarow input[type="range"] { flex: 1; min-width: 40px; }
 .ws-lorarow .v { flex: 0 0 auto; font-size: 10.5px; color: #9aa4b6; width: 28px; text-align: right; }
+.ws-lorarow .v.out { color: #e8a13a; }
+/* The slider plus, under it, the band the author's own range covers. A strip
+   BELOW the native track rather than painted into it: the track is the
+   browser's, and anything drawn over it hides the thumb or is hidden by it. */
+.ws-lorarow .lb { flex: 1; min-width: 40px; display: flex; flex-direction: column; gap: 1px; }
+.ws-lorarow .lb input[type="range"] { flex: none; width: 100%; min-width: 0; margin: 0; }
+.ws-lorarow .lb .band-track { position: relative; height: 3px; margin: 0 7px; }
+.ws-lorarow .lb .band {
+  position: absolute; top: 0; bottom: 0; border-radius: 2px;
+  background: rgba(111, 208, 140, 0.6);
+}
+/* a split pass's tail strength, tucked under its adapter's row */
+.ws-loratail {
+  display: flex; align-items: center; gap: 8px; margin: -3px 0 0 14px; padding: 2px 8px;
+  border-left: 1px solid rgba(201, 122, 255, 0.24);
+}
+.ws-loratail .k2 { flex: 0 0 auto; width: 26px; font-size: 10.5px; color: #8c7aa8; }
+.ws-loratail input[type="range"] { flex: 1; min-width: 40px; }
+.ws-loratail .v { flex: 0 0 auto; font-size: 10.5px; color: #9aa4b6; width: 28px; text-align: right; }
+.ws-loratail .auto { flex: 0 0 auto; font-size: 10.5px; color: var(--low); width: 30px; text-align: center; }
 
 @media (max-width: 1440px) { .ws-dock:not(.closed) { width: 320px; } }
-@media (max-width: 1240px) { .ws-panel { display: none; } }
+/* Below 1240px the side panel no longer fits beside the stage. It used to be
+   display:none — with the icon rail still lighting up, i.e. six buttons that
+   did nothing. It becomes a drawer over the stage instead (ContextPanel closes
+   it on Escape or a press outside). Tonal elevation plus a border, not a
+   shadow, separates it: a shadow on near-black has no headroom. */
+@media (max-width: 1240px) {
+  .ws-body { position: relative; }
+  .ws-body > .ws-panel {
+    position: absolute; top: 0; bottom: 0; left: 60px; z-index: 40;
+    width: min(320px, calc(100% - 72px));
+    background: #141a26;
+    border-right: 1px solid rgba(255, 255, 255, 0.12);
+  }
+}
+@media (max-width: 1240px) and (prefers-reduced-motion: no-preference) {
+  .ws-body > .ws-panel { animation: ws-drawer-in 200ms var(--ease-out); }
+}
+@keyframes ws-drawer-in { from { opacity: 0; transform: translateX(-10px); } }
 
 /* Top-bar degradation order, widest sacrifice first: the episode's free-text
    title, then the wordmark. The nav labels are gone permanently now (see
@@ -2982,9 +3268,37 @@ nav.ws-nav button.on .lbl {
   opacity: 0; pointer-events: none;
 }
 .pv-layer.active { opacity: 1; }
+/* the outgoing clip of a dissolve, on its last frame under the incoming ramp */
+.pv-layer.held { opacity: 1; }
+
+/* ═══ the layer gizmo (ED-11): the selected clip's box on the stage ═══ */
+.pv-gizmo {
+  position: absolute; z-index: 30; box-sizing: border-box; cursor: move;
+  border: 1px solid rgba(143, 194, 255, 0.95); outline: none; touch-action: none;
+  box-shadow: 0 0 0 1px rgba(7, 9, 14, 0.55), inset 0 0 0 1px rgba(7, 9, 14, 0.35);
+}
+.pv-gizmo:focus-visible { border-color: #fff; }
+.pv-gizmo.live { border-style: dashed; }
+.pv-gz-h {
+  position: absolute; width: 10px; height: 10px; margin: -5px; z-index: 1;
+  background: #eaeef6; border: 1px solid rgba(7, 9, 14, 0.85); border-radius: 2px;
+  touch-action: none;
+}
+.pv-gz-h.tl { left: 0; top: 0; cursor: nwse-resize; }
+.pv-gz-h.br { right: 0; bottom: 0; cursor: nwse-resize; }
+.pv-gz-h.tr { right: 0; top: 0; cursor: nesw-resize; }
+.pv-gz-h.bl { left: 0; bottom: 0; cursor: nesw-resize; }
+.pv-gz-read {
+  position: absolute; left: 50%; top: -24px; transform: translateX(-50%);
+  padding: 2px 8px; border-radius: 7px; white-space: nowrap; pointer-events: none;
+  font-size: 10.5px; color: #eaeef6; background: rgba(7, 9, 14, 0.78);
+}
+.pv-guide { position: absolute; z-index: 29; pointer-events: none; background: #ff5fd2; }
+.pv-guide.v { width: 1px; margin-left: -0.5px; }
+.pv-guide.h { height: 1px; margin-top: -0.5px; }
 .tl-preview-bare .tl-prev-empty {
   position: absolute; inset: 0; display: grid; place-items: center;
-  color: #5e6678; font-size: 13px; padding: 20px; text-align: center;
+  color: var(--low); font-size: 13px; padding: 20px; text-align: center;
 }
 
 /* ═══ inspector extras: FLF bridge, post-chain checkboxes ═══ */
@@ -3010,7 +3324,8 @@ nav.ws-nav button.on .lbl {
   display: grid; place-items: center; color: #5aa2ff; flex: 0 0 auto;
 }
 .ws-postrow.on .box { border-color: #5aa2ff; background: rgba(90, 162, 255, 0.3); }
-.ws-primary.glow { box-shadow: 0 0 22px -8px rgba(90, 162, 255, 0.8); }
+/* Filled already says primary; the glow only lifts it off busy footers. */
+.ws-primary.glow { box-shadow: 0 8px 20px -10px rgba(90, 162, 255, 0.6); }
 
 /* ═══ camera picker ═══ */
 @keyframes ns-cam-in { 0%, 12% { transform: none } 70%, 100% { transform: translateY(-13px) } }
@@ -3054,12 +3369,12 @@ nav.ws-nav button.on .lbl {
 .ws-griphandle {
   width: 26px; height: 26px; border-radius: 9px; background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.09); display: grid; place-items: center;
-  color: #5e6678; cursor: grab;
+  color: var(--low); cursor: grab;
 }
 .ws-microbadge {
   position: absolute; left: 6px; top: 6px; padding: 2px 7px; border-radius: 8px;
   background: rgba(7, 9, 14, 0.78); backdrop-filter: blur(10px);
-  font-size: 9px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
 }
 /* Corner × on an image tile — "drop my pick, fall back to the drawn panel".
    Dim until the tile is hovered: it sits over the picture, and a permanent
@@ -3075,6 +3390,11 @@ nav.ws-nav button.on .lbl {
 
 .ws-microbtn {
   display: flex; align-items: center; justify-content: center; gap: 5px; height: 26px;
+  /* SIDE PADDING IS THE DEFAULT. It had none, so every call site that did not
+     happen to pass `padding: "0 10px"` inline — "New module", "Draw panels",
+     the voice pickers — ran its label into both edges. The square variant
+     below takes it back off. */
+  padding: 0 10px;
   border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.04); color: #9aa4b6; font-size: 10.5px; font-weight: 600; cursor: pointer;
   /* A micro button is a fixed-height pill. In a narrow flex row its label
@@ -3086,8 +3406,8 @@ nav.ws-nav button.on .lbl {
 .ws-microbtn:hover { color: #eaeef6; }
 .ws-microbtn.accent { flex: 1; border-color: rgba(90, 162, 255, 0.38); background: rgba(90, 162, 255, 0.09); color: #5aa2ff; }
 .ws-microbtn.accent:hover { background: rgba(90, 162, 255, 0.18); }
-.ws-microbtn.sq { width: 28px; height: 28px; flex: 0 0 auto; }
-.ws-microbtn.ghost { height: 24px; border-radius: 10px; border-color: rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.03); color: #5e6678; }
+.ws-microbtn.sq { width: 28px; height: 28px; flex: 0 0 auto; padding: 0; }
+.ws-microbtn.ghost { height: 24px; border-radius: 10px; border-color: rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.03); color: var(--low); }
 .ws-microbtn.ghost:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.35); }
 /* "N streaming" in the timeline header: this cut is playing media that is not
    on this machine. AMBER, NOT RED — the cut plays, it just buffers before each
@@ -3126,9 +3446,9 @@ nav.ws-nav button.on .lbl {
   font-size: 11.5px; font-weight: 600; color: #ffb454; flex: 0 0 auto; cursor: pointer;
 }
 .ws-dashbtn {
-  display: flex; align-items: center; justify-content: center; gap: 7px;
-  border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.15); background: none;
-  color: #5e6678; font-weight: 600; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 12px;
+  border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.18); background: none;
+  color: var(--mid); font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .ws-dashbtn:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.4); }
 .ws-dashbtn.big {
@@ -3150,8 +3470,9 @@ nav.ws-nav button.on .lbl {
   border: 1px solid rgba(255, 255, 255, 0.07);
 }
 .ws-roleseg button {
-  height: 22px; border: 0; border-radius: 9px; background: none; cursor: pointer;
-  font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.02em; color: #5e6678;
+  height: 24px; padding: 0 4px; border: 0; border-radius: 9px; background: none; cursor: pointer;
+  font: 600 11px/1 var(--font-ui); color: var(--low); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
 .ws-roleseg button:hover:not(:disabled) { color: #c8cfdb; }
 .ws-roleseg button.on { background: rgba(90, 162, 255, 0.16); color: #8fc2ff; }
@@ -3183,7 +3504,7 @@ nav.ws-nav button.on .lbl {
   position: absolute; left: 10px; top: 9px; pointer-events: none;
   padding: 3px 9px; border-radius: 9px; background: rgba(7, 9, 14, 0.66);
   backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1);
-  font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.09em;
+  font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.09em;
   text-transform: uppercase; color: #9aa4b6;
 }
 .ws-noborder {
@@ -3237,7 +3558,7 @@ nav.ws-nav button.on .lbl {
 .ws-take.add .th {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   border: 1px dashed rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.02);
-  color: #5e6678; font-size: 12px; font-weight: 600;
+  color: var(--low); font-size: 12px; font-weight: 600;
 }
 .ws-take.add:hover .th { border-color: rgba(90, 162, 255, 0.5); color: #8fc2ff; }
 /* A render in flight against a block-less clip (extend / chain / add-after).
@@ -3295,10 +3616,10 @@ nav.ws-nav button.on .lbl {
   font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.16em; text-transform: uppercase; color: #9aa4b6;
 }
 .ws-insp-sec .chip {
-  padding: 3px 8px; border-radius: 8px; border: 1px solid; font-size: 10px; letter-spacing: 0.06em;
+  padding: 3px 8px; border-radius: 8px; border: 1px solid; font-size: 10.5px; letter-spacing: 0.06em;
 }
 .ws-inforow { display: flex; align-items: center; gap: 10px; min-height: 26px; }
-.ws-inforow .k { flex: 0 0 auto; width: 62px; font-size: 12.5px; color: #5e6678; }
+.ws-inforow .k { flex: 0 0 auto; width: 62px; font-size: 12.5px; color: var(--low); }
 .ws-inforow .v { flex: 1; min-width: 0; font: 400 12px/1.5 var(--font-mono); color: #c8cfdb; }
 .ws-actbtn {
   display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 12px;
@@ -3315,10 +3636,13 @@ nav.ws-nav button.on .lbl {
 }
 .ws-switch-t i {
   position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%;
-  background: #5e6678; transition: all 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+  background: var(--low);
+  /* The knob slides on transform, never `left`: a layout property re-flows
+     the switch on every frame of the 160ms. 16px = 18px on minus 2px off. */
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
 }
 .ws-switch-t.on { background: rgba(90, 162, 255, 0.3); border-color: rgba(90, 162, 255, 0.55); }
-.ws-switch-t.on i { left: 18px; background: #5aa2ff; }
+.ws-switch-t.on i { transform: translateX(16px); background: #5aa2ff; }
 .ws-takerow, .ws-histrow {
   display: flex; align-items: center; gap: 9px; padding: 7px; border-radius: 13px;
   border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.03);
@@ -3370,9 +3694,9 @@ nav.ws-nav button.on .lbl {
   border-radius: 10px; font-size: 12px; font-weight: 600; color: #c8cfdb;
   border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.04);
 }
-.ws-fx-rowbtn span { margin-left: auto; color: #5e6678; font-weight: 400; }
+.ws-fx-rowbtn span { margin-left: auto; color: var(--low); font-weight: 400; }
 .ws-fx-rowbtn:hover { color: #eaeef6; border-color: rgba(90, 162, 255, 0.35); }
-.ws-fx-hint { font-size: 10.5px; color: #5e6678; text-align: center; }
+.ws-fx-hint { font-size: 10.5px; color: var(--low); text-align: center; }
 .ws-fx-slider { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9aa4b6; }
 .ws-fx-slider span { flex: 0 0 auto; width: 44px; }
 .ws-fx-slider input[type="range"] { flex: 1; min-width: 0; accent-color: #5aa2ff; }
@@ -3429,21 +3753,21 @@ nav.ws-nav button.on .lbl {
   font-size: 12px;
 }
 .ws-fxa-head b { color: #eaeef6; font-weight: 600; letter-spacing: -0.01em; }
-.ws-fxa-head .idx { font-size: 9px; color: #5e6678; }
+.ws-fxa-head .idx { font-size: 10.5px; color: var(--low); }
 .ws-fxa-head:hover { background: rgba(255, 255, 255, 0.03); }
 .ws-fxa-head button {
   width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
-  color: #5e6678; font-size: 11px; line-height: 1;
+  color: var(--low); font-size: 11px; line-height: 1;
 }
 .ws-fxa-head button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: #eaeef6; }
 .ws-fxa-head button:disabled { opacity: 0.25; cursor: default; }
-.ws-fxa-head .pwr { color: #4a5265; }
+.ws-fxa-head .pwr { color: var(--low); }
 .ws-fxa-head .pwr.lit { color: #6fd08c; background: rgba(111, 208, 140, 0.14); }
 .ws-fxa-body {
   display: flex; flex-direction: column; gap: 9px; padding: 8px 10px 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
-.ws-fxa-hint { font-size: 10.5px; line-height: 1.4; color: #5e6678; }
+.ws-fxa-hint { font-size: 10.5px; line-height: 1.4; color: var(--low); }
 
 /* ── effect graphs ─────────────────────────────────────────────────────── */
 .ws-fxg {
@@ -3520,7 +3844,7 @@ nav.ws-nav button.on .lbl {
 .ws-eqh.off { opacity: 0.35; border-style: dashed; }
 
 .ws-eqbar { display: flex; align-items: center; gap: 5px; }
-.ws-seg.tiny button { padding: 2px 6px; font-size: 10px; letter-spacing: 0.02em; }
+.ws-seg.tiny button { padding: 2px 6px; font-size: 10.5px; letter-spacing: 0.02em; }
 .ws-eqbtn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; border-radius: 6px; flex: 0 0 auto;
@@ -3529,8 +3853,8 @@ nav.ws-nav button.on .lbl {
 .ws-eqbtn:hover:not(:disabled) { color: #eaeef6; border-color: #37425a; }
 .ws-eqbtn:disabled { opacity: 0.35; cursor: default; }
 .ws-eqbtn .lit { color: #6fd08c; }
-.ws-eqnote { flex: 1; min-width: 0; align-self: center; color: #59637a;
-             font-size: 10px; line-height: 1.3; }
+.ws-eqnote { flex: 1; min-width: 0; align-self: center; color: var(--low);
+             font-size: 10.5px; line-height: 1.3; }
 
 /* Pan: a pot with the throw of a real one, and what each side is left with. */
 .ws-fxg.pan { cursor: ew-resize; }
@@ -3562,16 +3886,16 @@ nav.ws-nav button.on .lbl {
 .ws-knob svg:hover .hub { stroke: rgba(90, 162, 255, 0.55); }
 .ws-knob .ptr { stroke: #eaeef6; stroke-width: 1.8; stroke-linecap: round; }
 .ws-knob .lbl {
-  font: 600 9px/1.1 var(--font-ui); color: #8b93a7; letter-spacing: 0.02em;
+  font: 600 10.5px/1.1 var(--font-ui); color: #8b93a7; letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.ws-knob .val { font-size: 9.5px; color: #eaeef6; }
+.ws-knob .val { font-size: 10.5px; color: #eaeef6; }
 /* vertical two-way switch, for a choice parameter beside the knobs */
 .ws-seg.vert {
   display: flex; flex-direction: column; gap: 2px; width: 62px; flex: 0 0 auto;
   align-self: center; padding: 2px;
 }
-.ws-seg.vert button { height: 20px; font-size: 9.5px; }
+.ws-seg.vert button { height: 20px; font-size: 10.5px; }
 .ws-fxa-note {
   display: flex; gap: 7px; align-items: flex-start; margin-top: 8px;
   padding: 7px 9px; border-radius: 10px; font-size: 10.5px; line-height: 1.4;
@@ -3584,20 +3908,20 @@ nav.ws-nav button.on .lbl {
 .ws-fxa-note svg { flex: 0 0 auto; margin-top: 1px; }
 
 .ws-fxnum { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.ws-fxnum > span { font-size: 11px; color: #5e6678; font-weight: 600; }
+.ws-fxnum > span { font-size: 11px; color: var(--low); font-weight: 600; }
 .ws-fxnum input {
   flex: 1; min-width: 0; height: 30px; padding: 0 8px; border-radius: 9px;
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
   color: #eaeef6; font: 500 12px/1 var(--font-mono);
 }
 .ws-fxnum input:focus { outline: none; border-color: rgba(90, 162, 255, 0.5); }
-.ws-fxnum .u { font-size: 10.5px; color: #5e6678; }
+.ws-fxnum .u { font-size: 10.5px; color: var(--low); }
 
 /* minimized block info: one-line head + chevron, expandable rows */
 .ws-info { display: flex; flex-direction: column; }
 .ws-info-head { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 2px 0; }
 .ws-info-head:hover { color: #eaeef6; }
-.ws-info-head > svg { color: #5e6678; flex: 0 0 auto; }
+.ws-info-head > svg { color: var(--low); flex: 0 0 auto; }
 .ws-info-sum {
   font-size: 11px; color: #8b93a7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -3611,7 +3935,7 @@ nav.ws-nav button.on .lbl {
   position: absolute; left: 2px; top: 50%; transform: translateY(-50%); z-index: 3;
   padding: 3px 6px; border-radius: 7px; text-align: center;
   background: rgba(7, 9, 14, 0.82); border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 9px; font-weight: 600; line-height: 1.25; color: #c8cfdb; pointer-events: none;
+  font-size: 10.5px; font-weight: 600; line-height: 1.25; color: #c8cfdb; pointer-events: none;
 }
 
 /* ═══ timeline: lane management, drop target, drag-scrub ═══ */
@@ -3627,7 +3951,7 @@ nav.ws-nav button.on .lbl {
 .ws-laneacts { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .ws-laneacts button {
   width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
-  color: #5e6678; opacity: 0; transition: opacity 0.12s ease, color 0.12s ease;
+  color: var(--low); opacity: 0; transition: opacity 0.12s ease, color 0.12s ease;
 }
 .ws-lane:hover .ws-laneacts button, .ws-laneacts button.on { opacity: 1; }
 .ws-laneacts button:hover { background: rgba(255, 255, 255, 0.08); color: #eaeef6; }
@@ -3639,7 +3963,18 @@ nav.ws-nav button.on .lbl {
 .ws-lanelabel.audio { flex-direction: column; align-items: stretch; gap: 3px; padding: 5px 10px 6px; }
 .ws-lanelabel.audio .d { display: none; }   /* see LaneLabel: it lives in the title */
 .ws-lanelabel.audio .ws-laneacts button { width: 18px; height: 18px; }
+/* An audio lane's name row is the name and four 18px buttons in 100px: 1px
+   between the buttons and 6px after the name is what lets the fourth one fit
+   inside the column instead of hanging 2px over the clips. */
+.ws-lanelabel.audio .ws-laneacts { gap: 1px; flex: none; }
 .ws-lanetop { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws-lanelabel.audio .ws-lanetop { gap: 6px; }
+/* A video lane: name + role word on top, the four buttons on a row of their
+   own beneath (LaneLabel). 5px of padding is what fits both rows in a 48px
+   overlay lane. */
+.ws-lanelabel.video { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; padding: 5px 10px; }
+.ws-lanelabel.video .ws-lanetop { gap: 6px; }
+.ws-lanelabel.video .ws-laneacts { margin-left: 0; gap: 2px; }
 .ws-lanemix { display: flex; align-items: center; gap: 5px; }
 .ws-lanemix input[type="range"] {
   flex: 1; min-width: 0; height: 3px; -webkit-appearance: none; appearance: none;
@@ -3650,11 +3985,11 @@ nav.ws-nav button.on .lbl {
   background: #8fc2ff; box-shadow: 0 0 6px -1px rgba(90, 162, 255, 0.9); cursor: grab;
 }
 .ws-lanemix input[type="range"]:disabled { opacity: 0.4; cursor: not-allowed; }
-.ws-lanemix input[type="range"]:disabled::-webkit-slider-thumb { background: #5e6678; box-shadow: none; }
-.ws-lanemix .db { font-size: 9.5px; color: #5e6678; width: 26px; text-align: right; flex: 0 0 auto; }
+.ws-lanemix input[type="range"]:disabled::-webkit-slider-thumb { background: var(--low); box-shadow: none; }
+.ws-lanemix .db { font-size: 10.5px; color: var(--low); width: 26px; text-align: right; flex: 0 0 auto; }
 .ws-autobtn {
   width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
-  color: #5e6678; flex: 0 0 auto;
+  color: var(--low); flex: 0 0 auto;
 }
 .ws-autobtn:hover { background: rgba(255, 255, 255, 0.08); color: #eaeef6; }
 .ws-autobtn.has { color: #8fc2ff; }
@@ -3665,7 +4000,7 @@ nav.ws-nav button.on .lbl {
    picture, and dimming the shot would say the wrong thing. */
 .ws-lane.aud.silenced .ws-track { opacity: 0.42; }
 .ws-lane.silenced .ws-lanelabel .k { text-decoration: line-through; }
-.ws-lane.vid.silenced .ws-laneacts button:first-child { opacity: 1; color: #6b7385; }
+.ws-lane.vid.silenced .ws-laneacts button:first-child { opacity: 1; color: #8b93a7; }
 .ws-lane.soloed .ws-lanelabel { box-shadow: inset 2px 0 0 #ffb454; }
 
 /* ── volume automation overlay ─────────────────────────────────────────── */
@@ -3685,7 +4020,7 @@ nav.ws-nav button.on .lbl {
 }
 .ws-autohint {
   position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
-  font-size: 10px; color: rgba(255, 180, 84, 0.75); pointer-events: none;
+  font-size: 10.5px; color: rgba(255, 180, 84, 0.75); pointer-events: none;
 }
 
 /* ── trim handles ──────────────────────────────────────────────────────── */
@@ -3704,6 +4039,33 @@ nav.ws-nav button.on .lbl {
 .ws-clip:hover .ws-trim, .ws-aclip:hover .ws-trim,
 .ws-clip.on .ws-trim, .ws-aclip.on .ws-trim { opacity: 0.85; }
 .ws-trim:hover { opacity: 1 !important; }
+
+/* ── fade handles (ED-4) ─────────────────────────────────────────────────
+   A diamond on the clip's top edge where the ramp ends, above the trim strips
+   (which own the rest of the edge) so both stay grabbable; the ramp itself is
+   drawn as the shaded corner an NLE shows. Hidden until the clip is hovered or
+   selected — but a clip that HAS a fade always shows its ramp. */
+.ws-fadeh {
+  position: absolute; top: 1px; width: 9px; height: 9px; z-index: 8;
+  margin-left: -4.5px; cursor: ew-resize; touch-action: none;
+  background: #eaeef6; border: 1px solid rgba(7, 9, 14, 0.85); border-radius: 1.5px;
+  transform: rotate(45deg); opacity: 0; pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.ws-fadeh.out { margin-left: 0; margin-right: -4.5px; }
+.ws-fadeh.in:not(.set) { margin-left: 5px; }
+.ws-fadeh.out:not(.set) { margin-right: 5px; }
+.ws-clip:hover .ws-fadeh, .ws-aclip:hover .ws-fadeh,
+.ws-clip.on .ws-fadeh, .ws-aclip.on .ws-fadeh { opacity: 0.9; pointer-events: auto; }
+.ws-fadeh:hover { opacity: 1 !important; box-shadow: 0 0 8px rgba(234, 238, 246, 0.8); }
+.ws-faderamp {
+  position: absolute; top: 0; bottom: 0; height: 100%; z-index: 6; pointer-events: none;
+  overflow: visible;
+}
+.ws-faderamp.in { left: 0; }
+.ws-faderamp.out { right: 0; }
+.ws-faderamp polygon { fill: rgba(5, 7, 12, 0.5); }
+.ws-faderamp line { stroke: rgba(234, 238, 246, 0.75); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 
 /* ── the frame a trim will land on ─────────────────────────────────────────
    Portalled to <body> and fixed: the slab scrolls in both axes and clips its
@@ -3735,14 +4097,14 @@ nav.ws-nav button.on .lbl {
 }
 .ws-trimfp .tfp-meta { display: flex; align-items: baseline; gap: 6px; padding: 0 2px; }
 .ws-trimfp .tfp-edge {
-  flex: 0 0 auto; font: 700 8.5px/1 var(--font-mono); letter-spacing: 0.09em;
+  flex: 0 0 auto; font: 700 10px/1 var(--font-mono); letter-spacing: 0.09em;
   padding: 3px 5px; border-radius: 5px;
 }
 .ws-trimfp .tfp-edge.in { background: var(--blue-dim); color: var(--blue); }
 .ws-trimfp .tfp-edge.out { background: var(--amber-dim); color: var(--amber); }
 .ws-trimfp .tfp-meta b { font: 700 14px/1 var(--font-mono); color: var(--hi); }
 .ws-trimfp .tfp-tc {
-  padding: 2px 2px 0; font-size: 9.5px; color: var(--mid);
+  padding: 2px 2px 0; font-size: 10.5px; color: var(--mid);
   /* Truncate rather than widen: the card is anchored to the edge it
      describes, so growing it moves the notch off that edge. */
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -3758,20 +4120,20 @@ nav.ws-nav button.on .lbl {
 .ws-trimfp .tfp-limit {
   margin-top: 5px; padding: 4px 6px; border-radius: 6px;
   background: var(--amber-dim); color: var(--amber);
-  font-size: 9.5px; text-align: center;
+  font-size: 10.5px; text-align: center;
 }
 
 /* detached / linked badges */
 .ws-detached {
   position: absolute; right: 7px; bottom: 5px; display: flex; align-items: center; gap: 3px;
-  font: 700 8.5px/1 var(--font-mono); letter-spacing: 0.06em; padding: 3px 5px; border-radius: 5px;
+  font: 700 10px/1 var(--font-mono); letter-spacing: 0.06em; padding: 3px 5px; border-radius: 5px;
   background: rgba(111, 208, 140, 0.15); color: #6fd08c;
 }
 .ws-alink { position: absolute; right: 6px; top: 5px; color: #6fd08c; opacity: 0.8; display: flex; }
 /* the clip's effect chain, readable without selecting it */
 .ws-afx {
   position: absolute; left: 9px; bottom: 4px; max-width: calc(100% - 26px);
-  font: 600 9px/1.15 var(--font-mono); letter-spacing: 0.04em; color: #8fc2ff;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.04em; color: #8fc2ff;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: 0 1px 4px #000; pointer-events: none;
 }
@@ -3779,7 +4141,7 @@ nav.ws-nav button.on .lbl {
 .ws-addlanes .ws-lanelabel { border-right: 1px solid rgba(255, 255, 255, 0.07); }
 .ws-lanebtn {
   display: flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border-radius: 8px;
-  border: 1px dashed rgba(255, 255, 255, 0.18); background: none; color: #5e6678;
+  border: 1px dashed rgba(255, 255, 255, 0.18); background: none; color: var(--low);
   font: 600 10.5px/1 var(--font-mono); cursor: pointer;
 }
 .ws-lanebtn:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.5); }
@@ -3802,8 +4164,8 @@ nav.ws-nav button.on .lbl {
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .ws-menu-label {
-  font: 600 10px/1.15 var(--font-mono); letter-spacing: 0.16em; text-transform: uppercase;
-  color: #5e6678; padding: 7px 9px 5px;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--low); padding: 7px 9px 5px;
 }
 
 /* The model menu's WHERE-IT-RUNS headers.
@@ -3824,14 +4186,14 @@ nav.ws-nav button.on .lbl {
   font: 700 10.5px/1 var(--font-mono); letter-spacing: 0.14em;
   text-transform: uppercase; color: #c7cddb;
 }
-.gd-tier i { font-style: normal; font-size: 10.5px; color: #5e6678; flex: 1; min-width: 0; }
+.gd-tier i { font-style: normal; font-size: 10.5px; color: var(--low); flex: 1; min-width: 0; }
 .gd-tier em {
-  font-style: normal; font: 600 9.5px/1 var(--font-mono); letter-spacing: 0.08em;
+  font-style: normal; font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.08em;
   text-transform: uppercase; color: #8a93a6; flex: none;
   padding: 3px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.06);
 }
 .gd-tierblurb {
-  flex: 0 0 auto; padding: 0 9px 6px; font-size: 10.5px; line-height: 1.35; color: #5e6678;
+  flex: 0 0 auto; padding: 0 9px 6px; font-size: 10.5px; line-height: 1.35; color: var(--low);
 }
 /* min-height, not height: rows carry a second explanatory line (a model's ref
    capacity, a bible entry's kind) and a fixed height crushed them to the chip.
@@ -3859,7 +4221,7 @@ nav.ws-nav button.on .lbl {
 .ws-menu-row.danger:disabled { color: #9aa4b6; cursor: default; }
 .ws-menu-row.danger:disabled:hover { background: none; color: #9aa4b6; }
 .ws-menu-row .chip {
-  font: 600 9.5px/1.15 var(--font-mono); letter-spacing: 0.08em; color: #9aa4b6;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.08em; color: #9aa4b6;
   padding: 3px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); flex: 0 0 auto;
 }
 .ws-menu-row .ep-badge,
@@ -3889,30 +4251,30 @@ nav.ws-nav button.on .lbl {
                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-lorapick:hover .nm { color: #eaeef6; }
 .ws-lorapick .hint {
-  font-size: 10.5px; line-height: 1.45; color: #5e6678; white-space: normal;
+  font-size: 10.5px; line-height: 1.45; color: var(--low); white-space: normal;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   line-clamp: 2; overflow: hidden;
 }
 /* a trained trigger the worker will prepend for you — the one thing here that
    changes what gets rendered rather than just describing it */
 .ws-lorapick .trig {
-  font: 600 9.5px/1.15 var(--font-mono); letter-spacing: 0.04em; flex: 0 0 auto;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.04em; flex: 0 0 auto;
   color: #c97aff; background: rgba(201, 122, 255, 0.12);
   padding: 3px 5px; border-radius: 5px; max-width: 45%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ws-lorapick .str {
-  font: 600 9.5px/1.15 var(--font-mono); color: #9aa4b6; flex: 0 0 auto;
+  font: 600 10.5px/1.15 var(--font-mono); color: #9aa4b6; flex: 0 0 auto;
 }
 /* "some of this adapter loads and some of it can't" — amber, because the render
    still succeeds. Red would say failed, and it doesn't. */
 .ws-lorapick .part {
-  font: 600 9.5px/1.15 var(--font-mono); letter-spacing: 0.04em; flex: 0 0 auto;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.04em; flex: 0 0 auto;
   color: #e0a23c; background: rgba(224, 162, 60, 0.13);
   padding: 3px 5px; border-radius: 5px;
 }
 .ws-menu-sep { height: 1px; margin: 5px 4px; background: rgba(255, 255, 255, 0.08); }
-.ws-menu-empty { padding: 10px 9px; font-size: 12.5px; color: #5e6678; }
+.ws-menu-empty { padding: 10px 9px; font-size: 12.5px; color: var(--low); }
 /* director model picker row: same shape as .ws-lorapick (name + badges on one
    line, a one-sentence hint below) — the model name is the headline, not the
    connection method, so "which model" reads first. */
@@ -3923,12 +4285,12 @@ nav.ws-nav button.on .lbl {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ws-modelpick:hover .nm, .ws-modelpick.on .nm { color: #eaeef6; }
-.ws-modelpick .hint { font-size: 10.5px; line-height: 1.4; color: #5e6678; }
+.ws-modelpick .hint { font-size: 10.5px; line-height: 1.4; color: var(--low); }
 /* the connection method (subscription / API key / local pod) is real
    information but secondary to the model itself — same treatment as the
    project-medium chip in TopBar, not a color per provider. */
 .ws-modelpick .chip {
-  font: 600 9.5px/1.15 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
   color: #9aa4b6; background: rgba(255, 255, 255, 0.06); padding: 3px 5px; border-radius: 5px;
   flex: 0 0 auto;
 }
@@ -3936,7 +4298,7 @@ nav.ws-nav button.on .lbl {
    flag it the same way a partially-applied LoRA gets flagged: amber, because
    it changes what you'll get, not because anything failed. */
 .ws-modelpick .flag {
-  font: 600 9.5px/1.15 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
+  font: 600 10.5px/1.15 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
   flex: 0 0 auto; color: #e0a23c; background: rgba(224, 162, 60, 0.13); padding: 3px 5px; border-radius: 5px;
 }
 
@@ -3981,7 +4343,7 @@ nav.ws-nav button.on .lbl {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%;
 }
 .ws-pipbar button {
-  width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; color: #5e6678;
+  width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; color: var(--low);
 }
 .ws-pipbar button:hover { background: rgba(255, 255, 255, 0.08); color: #eaeef6; }
 .ws-piptransport {
@@ -4004,7 +4366,7 @@ nav.ws-nav button.on .lbl {
 .ws-pipback {
   flex: 0 0 auto; height: 20px; padding: 0 8px; border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06);
-  font: 600 10px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: #c8cfdb;
+  font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: #c8cfdb;
 }
 .ws-pipback:hover { color: #eaeef6; border-color: rgba(90, 162, 255, 0.5); }
 
@@ -4039,9 +4401,9 @@ nav.ws-nav button.on .lbl {
 .ws-beattake.empty {
   width: auto; aspect-ratio: auto; height: 40px; padding: 0 14px; display: flex;
   align-items: center; gap: 7px; border-style: dashed; cursor: default;
-  font: 500 12px/1 var(--font-mono); color: #5e6678;
+  font: 500 12px/1 var(--font-mono); color: var(--low);
 }
-.ws-beattakes .meta { font-size: 11.5px; color: #5e6678; flex-shrink: 0; }
+.ws-beattakes .meta { font-size: 11.5px; color: var(--low); flex-shrink: 0; }
 
 /* ═══ scene editor rail: entity thumbs, swatches, inline confirm ═══ */
 .ws-entthumb {
@@ -4063,7 +4425,7 @@ nav.ws-nav button.on .lbl {
 }
 .ws-swatch:hover { border-color: rgba(255, 90, 90, 0.6); }
 .ws-swatch.add {
-  display: grid; place-items: center; border-style: dashed; color: #5e6678;
+  display: grid; place-items: center; border-style: dashed; color: var(--low);
   background: rgba(255, 255, 255, 0.03);
 }
 .ws-swatch.add:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.5); }
@@ -4122,7 +4484,7 @@ nav.ws-nav button.on .lbl {
    nobody finds, and a column of grips reads as "this list has an order". */
 .ws-grip {
   display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
-  width: 18px; align-self: stretch; cursor: grab; color: #3d4557;
+  width: 18px; align-self: stretch; cursor: grab; color: var(--low);
   opacity: .55; transition: opacity .12s, color .12s, background .12s;
 }
 .ws-dragrow:hover .ws-grip, .ws-grip:focus-visible { opacity: 1; }
@@ -4213,7 +4575,7 @@ nav.ws-nav button.on .lbl {
   border-radius: 14px; box-shadow: 0 30px 90px rgba(0, 0, 0, .6);
 }
 .ws-lightbox video { background: #000; }
-.ws-lb-audio { display: grid; justify-items: center; gap: 22px; color: #5e6678; }
+.ws-lb-audio { display: grid; justify-items: center; gap: 22px; color: var(--low); }
 .ws-lb-audio audio { width: min(560px, 84vw); }
 /* Corner affordance on a media preview — the whole tile is the target area,
    so it only surfaces on hover. */
@@ -4266,7 +4628,7 @@ button.ws-refslot { cursor: pointer; }
 .md-list { margin: 0 0 8px; padding-left: 18px; }
 .md-list .md-list { margin: 4px 0 2px; }
 .md-list li { margin: 3px 0; line-height: 1.6; }
-.md-list li::marker { color: #5e6678; }
+.md-list li::marker { color: var(--low); }
 .md-code {
   font-family: var(--font-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 5px;
   background: rgba(255, 255, 255, 0.07); color: #c8cfdb;
@@ -4347,11 +4709,11 @@ button.ws-refslot { cursor: pointer; }
 .ws-entrycard .sh.empty { display: grid; place-items: center; color: #3d4658; }
 .ws-entrycard .more {
   position: absolute; right: 7px; bottom: 7px; padding: 2px 7px; border-radius: 8px;
-  background: rgba(7, 9, 14, 0.78); font-size: 10px; color: #c8cfdb;
+  background: rgba(7, 9, 14, 0.78); font-size: 10.5px; color: #c8cfdb;
 }
 .ws-entrycard .meta { display: flex; flex-direction: column; gap: 5px; padding: 11px 13px 12px; }
 .ws-entrycard .nm { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
-.ws-entrycard .tag { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.05); }
+.ws-entrycard .tag { font-size: 10.5px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.05); }
 .ws-entrycard .ln {
   font-size: 12px; line-height: 1.5; color: #9aa4b6;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -4407,7 +4769,7 @@ button.ws-refslot { cursor: pointer; }
 .gd-kind button {
   width: 54px; height: 50px; border-radius: 16px; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 3px;
-  color: #5e6678; font-size: 10px; font-weight: 600; letter-spacing: 0.04em;
+  color: var(--low); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
   transition: color .14s, background .14s, box-shadow .14s;
 }
 .gd-kind button:hover { color: #c8cfdb; background: rgba(255, 255, 255, 0.05); }
@@ -4429,7 +4791,7 @@ button.ws-refslot { cursor: pointer; }
 /* the reference shelf, above the prompt like the attachment strip in a chat */
 .gd-shelf { display: flex; align-items: center; gap: 7px; padding: 11px 13px 1px; overflow-x: auto; }
 .gd-shelfnote {
-  flex: 0 0 auto; padding-left: 4px; font-size: 10.5px; color: #4d5568; white-space: nowrap;
+  flex: 0 0 auto; padding-left: 4px; font-size: 10.5px; color: var(--low); white-space: nowrap;
 }
 .gd-thumb {
   position: relative; width: 54px; height: 54px; flex: 0 0 auto; border-radius: 14px;
@@ -4440,7 +4802,7 @@ button.ws-refslot { cursor: pointer; }
 .gd-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .gd-thumb .tag {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 0 3px; text-align: center;
-  font: 600 8.5px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
   color: #c8cfdb; background: linear-gradient(180deg, rgba(7, 9, 14, 0), rgba(7, 9, 14, 0.88));
   pointer-events: none;
   z-index: 2;
@@ -4476,8 +4838,8 @@ button.ws-refslot { cursor: pointer; }
 .gd-add {
   width: 54px; height: 54px; flex: 0 0 auto; border-radius: 14px;
   border: 1px dashed rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.02);
-  color: #5e6678; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 3px; font: 600 8.5px/1 var(--font-mono); letter-spacing: 0.06em;
+  color: var(--low); display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; font: 600 10px/1 var(--font-mono); letter-spacing: 0.06em;
 }
 .gd-add:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.45); background: rgba(90, 162, 255, 0.06); }
 
@@ -4487,7 +4849,7 @@ button.ws-refslot { cursor: pointer; }
   padding: 13px 16px 6px; max-height: 300px; overflow-y: auto; display: block;
 }
 .gd-text:focus { outline: none; }
-.gd-text::placeholder { color: #4d5568; }
+.gd-text::placeholder { color: var(--low); }
 /* Folded out of the way while the list behind is being scrolled. The fade is
    the only thing that says a long prompt is still there — a hard-clipped two
    lines reads as a prompt that was truncated. `overflow: hidden` so a wheel
@@ -4512,6 +4874,19 @@ button.ws-refslot { cursor: pointer; }
   color: #c97aff; border-color: rgba(201, 122, 255, 0.38); background: rgba(201, 122, 255, 0.1);
 }
 .gd-round.wand:hover { background: rgba(201, 122, 255, 0.2); color: #dcaaff; }
+/* Faithful / Creative beside the enhance button (WritingSwitch). Its own
+   class: legacy.css owns the bare `.seg`. */
+.ws-writing {
+  display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.04);
+}
+.ws-writing-opt {
+  padding: 4px 8px; border-radius: 7px; font: 500 11px/1.2 var(--font-ui);
+  color: #8a93a6; background: transparent; border: 0; cursor: pointer; white-space: nowrap;
+}
+.ws-writing-opt:hover { color: #dfe4ee; }
+.ws-writing-opt.on { color: #e6d2ff; background: rgba(201, 122, 255, 0.16); }
+.ws-writing-opt:disabled { opacity: 0.45; cursor: default; }
 .gd-sep { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.09); margin: 0 3px; flex: 0 0 auto; }
 .gd-ctl {
   display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; border-radius: 16px;
@@ -4521,7 +4896,7 @@ button.ws-refslot { cursor: pointer; }
 }
 .gd-ctl:hover { color: #eaeef6; border-color: rgba(255, 255, 255, 0.16); }
 .gd-ctl .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gd-ctl > svg { flex: 0 0 auto; color: #5e6678; }
+.gd-ctl > svg { flex: 0 0 auto; color: var(--low); }
 .gd-ctl.on {
   border-color: rgba(90, 162, 255, 0.42); background: rgba(90, 162, 255, 0.12); color: #8fc2ff;
 }
@@ -4537,6 +4912,23 @@ button.ws-refslot { cursor: pointer; }
 }
 .gd-chip:hover { color: #eaeef6; }
 .gd-chip.on { border-color: rgba(90, 162, 255, 0.5); background: rgba(90, 162, 255, 0.13); color: #8fc2ff; }
+/* Outputs: a count is one choice among equals, so every cell is the same
+   size — a grid, not a wrapping row, and never `.ws-microbtn.accent`, whose
+   `flex: 1` stretched the selected "1" across the menu. Four to a row on a
+   touch screen, where a cell has to be 44px. */
+.gd-count { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
+.gd-count .gd-chip {
+  height: 30px; padding: 0; border-radius: 10px; font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) ease,
+              border-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.gd-count .gd-chip:hover:not(.on) { background: rgba(255, 255, 255, 0.08); }
+.gd-count .gd-chip:active { transform: scale(0.97); }
+.gd-count .gd-chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .gd-count { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .gd-count .gd-chip { height: 44px; }
+}
 
 .gd-go {
   margin-left: auto; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 17px;
@@ -4580,11 +4972,30 @@ button.ws-refslot { cursor: pointer; }
 
 .gd-hint {
   padding: 6px 6px 0; text-align: center; min-height: 17px;
-  font: 400 10.5px/1.5 var(--font-mono); color: #4d5568;
+  font: 400 10.5px/1.5 var(--font-mono); color: var(--low);
 }
 .gd-hint.warn { color: #e8c268; }
 .gd-hint.ok { color: #6fd08c; }
 .gd-hint b { color: #8fc2ff; font-weight: 500; }
+/* The memory preflight's override: an inline action inside a hint line, not a
+   second button competing with Generate. */
+.gd-hint-act {
+  margin-left: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; color: #8fc2ff; text-decoration: underline; text-underline-offset: 2px;
+}
+.gd-hint-act:hover { color: #b8d8ff; }
+
+/* A failed local render that ran out of memory, under its queue row: what it
+   was, then the renders that would fit (OomRemedies.tsx). */
+.ws-oom { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; padding: 8px 9px;
+  font-family: var(--font-ui);
+  border-radius: 10px; border: 1px solid rgba(232, 194, 104, 0.22); background: rgba(232, 194, 104, 0.05); }
+.ws-oom-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #e8c268; }
+.ws-oom-head .m { font-weight: 400; color: #9aa4b6; }
+.ws-oom-acts { display: flex; flex-wrap: wrap; gap: 5px; }
+.ws-oom-acts .ws-microbtn { height: 24px; padding: 0 9px; }
+.ws-oom-note { flex-basis: 100%; font-size: 10.5px; line-height: 1.45; color: #9aa4b6; }
+.ws-oom-done { font-size: 10.5px; color: #6fd08c; }
 
 /* the library, reshaped around the dock: the sidebar stays put and the grid is
    the only thing that scrolls, so the composer never leaves the viewport */
@@ -4607,11 +5018,11 @@ button.ws-refslot { cursor: pointer; }
 }
 .ws-pastebtn:hover:not(:disabled) { background: rgba(90, 162, 255, 0.12); border-style: solid; }
 .ws-pastebtn:disabled { opacity: 0.55; }
-.ws-pastebtn .mono { font-size: 10.5px; color: #5e6678; }
+.ws-pastebtn .mono { font-size: 10.5px; color: var(--low); }
 .ws-pastenote { font-size: 11.5px; color: #e8c268; padding: 0 2px; }
 
 @media (max-width: 1240px) {
-  .gd-kind button { width: 46px; height: 44px; font-size: 9px; }
+  .gd-kind button { width: 46px; height: 44px; font-size: 10.5px; }
   .gd-ctl { max-width: 150px; }
 }
 
@@ -4662,7 +5073,7 @@ button.ws-refslot { cursor: pointer; }
 }
 .av-tab.on .av-lbl { max-width: 88px; opacity: 1; }
 .av-tab .ct {
-  flex: 0 0 auto; font: 600 9.5px/1 var(--font-mono); padding: 2px 4px;
+  flex: 0 0 auto; font: 600 10.5px/1 var(--font-mono); padding: 2px 4px;
   border-radius: 5px; background: rgba(90, 162, 255, 0.2); color: #8fc2ff;
 }
 /* Collapsed, the tally has no room for digits, so it becomes a presence dot.
@@ -4684,14 +5095,14 @@ button.ws-refslot { cursor: pointer; }
 .av-modelline:hover, .av-modelline.on {
   border-color: rgba(90, 162, 255, 0.4); background: rgba(90, 162, 255, 0.07);
 }
-.av-modelline.empty { color: #5e6678; font-size: 12px; cursor: default; }
+.av-modelline.empty { color: var(--low); font-size: 12px; cursor: default; }
 .av-modelline .ic { display: grid; place-items: center; color: #8fc2ff; flex: 0 0 auto; }
 .av-modelline .nm {
   flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .av-modelline .tag, .av-modelopt .tag {
-  flex: 0 0 auto; font: 600 9px/1 var(--font-mono); text-transform: uppercase;
+  flex: 0 0 auto; font: 600 10.5px/1 var(--font-mono); text-transform: uppercase;
   letter-spacing: 0.08em; padding: 3px 5px; border-radius: 5px;
   background: rgba(111, 208, 140, 0.14); color: #6fd08c;
 }
@@ -4717,7 +5128,7 @@ button.ws-refslot { cursor: pointer; }
   background: rgba(7, 9, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.09);
   color: #eaeef6; font: 400 12.5px/1.5 inherit;
 }
-.av-text::placeholder { color: #5a6274; }
+.av-text::placeholder { color: var(--low); }
 .av-text:focus {
   outline: none; border-color: rgba(90, 162, 255, 0.45);
   box-shadow: 0 0 0 3px rgba(90, 162, 255, 0.08);
@@ -4730,7 +5141,7 @@ button.ws-refslot { cursor: pointer; }
 .av-field .av-text { padding-right: 34px; }
 .av-count {
   position: absolute; right: 10px; top: 9px; pointer-events: none;
-  font: 400 9.5px/1 var(--font-mono); color: #4d5566;
+  font: 400 10.5px/1 var(--font-mono); color: var(--low);
 }
 .av-wand {
   position: absolute; right: 7px; top: 7px; width: 24px; height: 24px;
@@ -4752,8 +5163,8 @@ button.ws-refslot { cursor: pointer; }
   border-color: rgba(90, 162, 255, 0.4); background: rgba(90, 162, 255, 0.08);
 }
 .av-pill .k {
-  font: 600 9px/1 var(--font-mono); text-transform: uppercase;
-  letter-spacing: 0.09em; color: #6e798e;
+  font: 600 10.5px/1 var(--font-mono); text-transform: uppercase;
+  letter-spacing: 0.09em; color: var(--low);
 }
 .av-pill .v { font: 600 11.5px/1 var(--font-mono); color: #eaeef6; }
 
@@ -4789,7 +5200,7 @@ button.ws-refslot { cursor: pointer; }
 .av-go.music:hover:not(:disabled) { background: rgba(201, 122, 255, 0.26); color: #fff; }
 .av-go:disabled { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.4); }
 
-.av-hint { font-size: 11px; line-height: 1.5; color: #6e798e; padding: 0 2px; }
+.av-hint { font-size: 11px; line-height: 1.5; color: var(--low); padding: 0 2px; }
 .av-hint b { color: #b4bccb; font-weight: 600; }
 /* A length outside the model's trained band. Amber rather than red: the render
    still happens and is still usable — this is the quality band, not a limit. */
@@ -4817,7 +5228,7 @@ button.ws-refslot { cursor: pointer; }
   font: 600 12px/1.3 var(--font-ui); color: #eaeef6;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.av-src .col em { font: 400 9.5px/1.2 var(--font-mono); color: #6e798e; font-style: normal; }
+.av-src .col em { font: 400 10.5px/1.2 var(--font-mono); color: var(--low); font-style: normal; }
 
 /* A one-line text input beside the composer's textarea — the negative prompt. */
 .av-line {
@@ -4825,7 +5236,7 @@ button.ws-refslot { cursor: pointer; }
   border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03);
   color: #d3d9e4; font: 400 12px/1.4 var(--font-ui);
 }
-.av-line::placeholder { color: #5a6274; }
+.av-line::placeholder { color: var(--low); }
 .av-line:focus { outline: none; border-color: rgba(90, 162, 255, 0.45); background: rgba(90, 162, 255, 0.05); }
 
 .av-check {
@@ -4838,8 +5249,8 @@ button.ws-refslot { cursor: pointer; }
 /* ---- results ---- */
 .av-results { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
 .av-h {
-  font: 600 9.5px/1 var(--font-mono); text-transform: uppercase;
-  letter-spacing: 0.14em; color: #5e6678; padding: 5px 2px 2px;
+  font: 600 10.5px/1 var(--font-mono); text-transform: uppercase;
+  letter-spacing: 0.14em; color: var(--low); padding: 5px 2px 2px;
 }
 .av-row {
   border-radius: 9px; background: rgba(255, 255, 255, 0.022);
@@ -4862,12 +5273,12 @@ button.ws-refslot { cursor: pointer; }
   font-size: 11.5px; font-weight: 600; color: #eaeef6;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.av-rowtext .m { font: 400 9.5px/1.2 var(--font-mono); color: #6e798e; }
+.av-rowtext .m { font: 400 10.5px/1.2 var(--font-mono); color: var(--low); }
 .av-rowtext .m .err { color: #ff8f8f; }
 .av-rowacts { display: flex; gap: 3px; flex: 0 0 auto; }
 .av-mini {
   height: 20px; min-width: 20px; padding: 0 5px; display: grid; place-items: center;
-  border-radius: 6px; cursor: pointer; font: 600 9.5px/1 var(--font-mono);
+  border-radius: 6px; cursor: pointer; font: 600 10.5px/1 var(--font-mono);
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
   color: #98a1b4;
 }
@@ -4884,12 +5295,12 @@ button.ws-refslot { cursor: pointer; }
 .av-recipe .sec { display: flex; flex-direction: column; gap: 4px; }
 .av-recipe .h {
   display: flex; align-items: center; gap: 5px;
-  font: 600 9px/1 var(--font-mono); text-transform: uppercase;
-  letter-spacing: 0.12em; color: #5e6678;
+  font: 600 10.5px/1 var(--font-mono); text-transform: uppercase;
+  letter-spacing: 0.12em; color: var(--low);
 }
 .av-recipe .cp {
   display: grid; place-items: center; width: 17px; height: 17px; border-radius: 5px;
-  cursor: pointer; color: #6e798e; background: rgba(255, 255, 255, 0.05);
+  cursor: pointer; color: var(--low); background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
 .av-recipe .cp:hover { color: #eaeef6; }
@@ -4900,12 +5311,12 @@ button.ws-refslot { cursor: pointer; }
 .av-recipe p { margin: 0; font-size: 11.5px; line-height: 1.5; color: #b4bccb; }
 .av-recipe .fct { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .av-recipe .fct span {
-  font: 400 9.5px/1 var(--font-mono); padding: 3px 5px; border-radius: 5px;
+  font: 400 10.5px/1 var(--font-mono); padding: 3px 5px; border-radius: 5px;
   background: rgba(255, 255, 255, 0.05); color: #7b849a;
 }
 .av-recipe .ru {
   display: flex; align-items: center; gap: 4px; margin-left: auto;
-  font: 600 10px/1 inherit; padding: 4px 7px; border-radius: 6px; cursor: pointer;
+  font: 600 10.5px/1 inherit; padding: 4px 7px; border-radius: 6px; cursor: pointer;
   background: rgba(90, 162, 255, 0.14); border: 1px solid rgba(90, 162, 255, 0.32);
   color: #8fc2ff;
 }
@@ -4913,17 +5324,17 @@ button.ws-refslot { cursor: pointer; }
 
 /* ---- library ---- */
 .av-search { position: relative; display: flex; align-items: center; gap: 5px; }
-.av-search .ic { position: absolute; left: 9px; color: #5e6678; pointer-events: none; }
+.av-search .ic { position: absolute; left: 9px; color: var(--low); pointer-events: none; }
 .av-search input {
   flex: 1; min-width: 0; padding: 7px 9px 7px 26px; border-radius: 9px;
   background: rgba(7, 9, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.09);
   color: #eaeef6; font-size: 12px;
 }
-.av-search input::placeholder { color: #5a6274; }
+.av-search input::placeholder { color: var(--low); }
 .av-search input:focus { outline: none; border-color: rgba(90, 162, 255, 0.42); }
 .av-search .cl {
   position: absolute; right: 44px; display: grid; place-items: center;
-  color: #6e798e; cursor: pointer;
+  color: var(--low); cursor: pointer;
 }
 .av-search .up {
   flex: 0 0 auto; width: 32px; height: 32px; display: grid; place-items: center;
@@ -4932,7 +5343,7 @@ button.ws-refslot { cursor: pointer; }
 }
 .av-search .up:hover:not(:disabled) { background: rgba(111, 208, 140, 0.24); color: #fff; }
 .av-search .up:disabled { opacity: 0.6; cursor: default; }
-.av-search .up .pct { font: 600 9px/1 var(--font-mono); }
+.av-search .up .pct { font: 600 10.5px/1 var(--font-mono); }
 .av-cats { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 1px; }
 .av-cats button {
   flex: 0 0 auto; padding: 4px 9px; border-radius: 999px; cursor: pointer;
@@ -4946,7 +5357,7 @@ button.ws-refslot { cursor: pointer; }
 }
 .av-empty {
   padding: 26px 14px; text-align: center; font-size: 11.5px; line-height: 1.55;
-  color: #5e6678; border-radius: 10px; border: 1px dashed rgba(255, 255, 255, 0.08);
+  color: var(--low); border-radius: 10px; border: 1px dashed rgba(255, 255, 255, 0.08);
 }
 
 
@@ -4969,21 +5380,12 @@ button.ws-refslot { cursor: pointer; }
 }
 .sb-rulerseg i { display: block; height: 4px; border-radius: 2px; background: var(--st-planned); }
 .sb-rulerseg span {
-  font: 400 9px/1.2 var(--font-mono); color: #5e6678; letter-spacing: 0.04em;
+  font: 400 10.5px/1.2 var(--font-mono); color: var(--low); letter-spacing: 0.04em;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .sb-rulerseg:hover span { color: #c8cfdb; }
 .sb-rulerseg.on span { color: #eaeef6; }
 .sb-rulerseg.on i { box-shadow: 0 0 10px currentColor; }
-/* No key still — the hatch is the legend's ▨, drawn in the segment's own
-   status colour so "not rendered" and "no still" stay separable. */
-.sb-rulerseg.nostill i {
-  background: repeating-linear-gradient(135deg, currentColor 0 3px, transparent 3px 6px) !important;
-}
-.sb-rulerlegend {
-  flex: 0 0 auto; align-self: flex-start; display: flex; align-items: center; gap: 5px;
-  font: 400 9px/1.2 var(--font-mono); color: #3a4256; padding-left: 8px;
-}
 
 /* ---- the episode's soundtrack ----
    One line under the ruler, and the same three states as any other generated
@@ -4999,7 +5401,7 @@ button.ws-refslot { cursor: pointer; }
   flex: 0 0 auto; font: 500 11.5px/1.2 var(--font-ui, inherit); color: #c8cfdb;
 }
 .sb-scorenote {
-  flex: 1 1 auto; min-width: 0; font-size: 10.5px; color: #5e6678;
+  flex: 1 1 auto; min-width: 0; font-size: 10.5px; color: var(--low);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* The native player is a foreign object in this UI — tone it down rather than
@@ -5022,12 +5424,12 @@ button.ws-refslot { cursor: pointer; }
 .sb-keystill.empty { border: 1px dashed #222a39; }
 .sb-keystill img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .sb-keystill .ph {
-  display: flex; flex-direction: column; align-items: center; gap: 7px; color: #5e6678;
-  font: 400 9px/1.2 var(--font-mono); letter-spacing: 0.1em;
+  display: flex; flex-direction: column; align-items: center; gap: 7px; color: var(--low);
+  font: 400 10.5px/1.2 var(--font-mono); letter-spacing: 0.1em;
 }
 .sb-keystill .tag {
   position: absolute; top: 7px; left: 8px; padding: 2px 6px; border-radius: 5px;
-  background: rgba(7, 9, 14, 0.75); font: 500 9.5px/1.3 var(--font-mono); color: #9aa4b6;
+  background: rgba(7, 9, 14, 0.75); font: 500 10.5px/1.3 var(--font-mono); color: #9aa4b6;
 }
 /* ---- the scene's storyboard panels ----
    The panel grid replaced the single "key still" in this column, but its CSS
@@ -5053,7 +5455,7 @@ button.ws-refslot { cursor: pointer; }
   border-style: dashed; border-color: #222a39;
   background: repeating-linear-gradient(135deg, #141924 0 3px, #0d1017 3px 6px);
 }
-.sb-panel .ph { color: #5e6678; display: grid; place-items: center; }
+.sb-panel .ph { color: var(--low); display: grid; place-items: center; }
 /* An empty tile that can be FILLED. Its own class rather than `.empty:hover`,
    because the storyboard page draws the same dashed tile and nothing there
    answers a click — lighting one up that does nothing is worse than a tile
@@ -5063,7 +5465,7 @@ button.ws-refslot { cursor: pointer; }
 .sb-panel.fill:hover .ph { color: #8fc2ff; }
 .sb-panel .num {
   position: absolute; left: 4px; top: 3px; padding: 1px 4px; border-radius: 4px;
-  background: rgba(7, 9, 14, 0.8); font: 500 9px/1.3 var(--font-mono); color: #9aa4b6;
+  background: rgba(7, 9, 14, 0.8); font: 500 10.5px/1.3 var(--font-mono); color: #9aa4b6;
   z-index: 3;
 }
 /* the generated-vs-designated tell: a dot, not a word — this cell is small */
@@ -5074,7 +5476,7 @@ button.ws-refslot { cursor: pointer; }
 }
 .sb-panelgrid .tag {
   position: absolute; right: 4px; bottom: 3px; padding: 1px 5px; border-radius: 4px;
-  background: rgba(7, 9, 14, 0.78); font: 500 9px/1.3 var(--font-mono); color: #75798c;
+  background: rgba(7, 9, 14, 0.78); font: 500 10.5px/1.3 var(--font-mono); color: var(--low);
   z-index: 3;
 }
 .sb-panel.busy.drawing {
@@ -5093,7 +5495,7 @@ button.ws-refslot { cursor: pointer; }
   background: rgba(11, 15, 24, 0.45); backdrop-filter: none;
 }
 .sb-panel-status {
-  font: 600 8.5px/1.2 var(--font-mono); letter-spacing: -0.01em;
+  font: 600 10px/1.2 var(--font-mono); letter-spacing: -0.01em;
   padding: 1px 4px; border-radius: 3px; text-transform: lowercase;
 }
 .sb-panel-busy.drawing .sb-panel-status {
@@ -5112,18 +5514,18 @@ button.ws-refslot { cursor: pointer; }
 }
 .sb-beatstrip span.none { background: repeating-linear-gradient(135deg, #141924 0 3px, #0d1017 3px 6px); }
 .sb-beatstrip img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.sb-stillnote { font: 400 9px/1.4 var(--font-mono); color: #3a4256; letter-spacing: 0.06em; }
+.sb-stillnote { font: 400 10.5px/1.4 var(--font-mono); color: var(--low); letter-spacing: 0.06em; }
 
 /* ---- scene body ---- */
 .sb-scenebody { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .sb-scenehead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.sb-sceneno { font: 500 11px/1 var(--font-mono); color: #5e6678; }
+.sb-sceneno { font: 500 11px/1 var(--font-mono); color: var(--low); }
 .sb-scenename { font: 600 15px/1 var(--font-ui); letter-spacing: 0.03em; }
 .sb-avatars { display: flex; }
 .sb-avatars i {
   width: 22px; height: 22px; border-radius: 50%; overflow: hidden;
   background: linear-gradient(150deg, #2a3550, #151b28); border: 1.5px solid #0d1119;
-  display: grid; place-items: center; font: 500 9px/1 var(--font-mono);
+  display: grid; place-items: center; font: 500 10.5px/1 var(--font-mono);
   color: #9aa4b6; font-style: normal;
 }
 .sb-avatars i + i { margin-left: -6px; }
@@ -5140,23 +5542,21 @@ button.ws-refslot { cursor: pointer; }
   text-align: left; background: none; width: 100%;
 }
 .sb-prompt:hover { border-color: rgba(255, 255, 255, 0.1); background: rgba(7, 9, 14, 0.35); }
-.sb-prompt.ph { color: #5e6678; font-style: italic; }
+.sb-prompt.ph { color: var(--low); font-style: italic; }
 
-/* ---- block bracket ---- */
-.sb-block {
-  display: flex; flex-direction: column; gap: 8px;
-  padding-left: 12px; border-left: 2px solid var(--acc, rgba(90, 162, 255, 0.35));
-}
+/* ---- block bracket ----
+   Drawn by the head and each beat's own left border (redesign.css,
+   `.sb-blockrow`), since the panels now share the block's grid rows. */
 .sb-blockhead { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .sb-blockid {
-  font: 500 10px/1 var(--font-mono); letter-spacing: 0.08em; color: var(--acc, #5aa2ff);
+  font: 500 10.5px/1 var(--font-mono); letter-spacing: 0.08em; color: var(--acc, #5aa2ff);
   background: none; border: 0; padding: 0; cursor: pointer;
 }
 .sb-blockid:hover { text-decoration: underline; }
 .sb-cap { width: 72px; height: 3px; border-radius: 2px; background: #1a2030; overflow: hidden; }
 .sb-cap i { display: block; height: 3px; background: var(--acc, #5aa2ff); }
 .sb-cap.over i { background: #ff8080; }
-.sb-blockmeta { font: 400 9.5px/1.3 var(--font-mono); color: #5e6678; }
+.sb-blockmeta { font: 400 10.5px/1.3 var(--font-mono); color: var(--low); }
 
 /* ---- beat row ---- */
 .sb-beat {
@@ -5168,16 +5568,16 @@ button.ws-refslot { cursor: pointer; }
 .sb-beattime b.dim { color: #9aa4b6; }
 .sb-beattime i { display: block; height: 3px; border-radius: 2px; background: var(--acc, #5aa2ff); }
 .sb-beattime i.dim { background: #3a2f4a; }
-.sb-beattime span { font: 400 9.5px/1.2 var(--font-mono); color: #5e6678; }
+.sb-beattime span { font: 400 10.5px/1.2 var(--font-mono); color: var(--low); }
 .sb-beatbody { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .sb-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sb-chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px;
   background: #141a26; border: 1px solid #222a39;
-  font: 500 10px/1.3 var(--font-mono); color: #c8cfdb; cursor: pointer;
+  font: 500 10.5px/1.3 var(--font-mono); color: #c8cfdb; cursor: pointer;
 }
-.sb-chip.dim { font-weight: 400; color: #75798c; }
-.sb-chip.ph { border-style: dashed; color: #5e6678; }
+.sb-chip.dim { font-weight: 400; color: var(--low); }
+.sb-chip.ph { border-style: dashed; color: var(--low); }
 button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .sb-action {
   font: 400 14px/1.5 var(--font-ui); color: #eaeef6; text-align: left; width: 100%;
@@ -5187,7 +5587,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .sb-action:hover { border-color: rgba(255, 255, 255, 0.1); background: rgba(7, 9, 14, 0.35); }
 .sb-sfx {
   display: flex; align-items: baseline; gap: 7px;
-  font: 400 10.5px/1.5 var(--font-mono); color: #5e6678;
+  font: 400 10.5px/1.5 var(--font-mono); color: var(--low);
 }
 .sb-sfx svg { transform: translateY(2px); flex: none; }
 .sb-line { font: 400 12.5px/1.6 var(--font-ui); color: #dfe4ec; }
@@ -5242,14 +5642,70 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
    at ~880px while the cast — the least load-bearing text in the row — still
    held a third of its width. The cast is weighted to collapse essentially
    first, which leaves the name at full width until there is genuinely no
-   room. */
+   room. The weight is 100000 rather than 200 so the name's share of a
+   shortfall rounds to nothing (under Chrome's 1/64px layout unit) while the
+   cast still has width to give — which is what lets the name shrink at all
+   (below) without a short one losing characters to a fraction of a pixel. */
 .sb-collapsed .cast {
-  font: 400 11px/1.4 var(--font-mono); color: #75798c; min-width: 0;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  flex-shrink: 200;
+  font: 400 11px/1.4 var(--font-mono); color: var(--low); min-width: 0;
+  flex-shrink: 100000;
+  /* NEVER A SLIVER. Shrinking first means the cast is routinely left with a
+     few pixels — measured anywhere from 0.3 to 35px depending on the name and
+     the block count, at widths no breakpoint could name — and a few pixels of
+     ellipsised text paints as a stray bar in the row. So the names sit on a
+     WRAPPING line behind a zero-width strut: they take the first line only
+     when at least 8ch fits beside it, and otherwise wrap onto a second line
+     that the one-line box clips away. */
+  display: flex; flex-wrap: wrap; height: 1.4em; overflow: hidden;
 }
-.sb-collapsed .blocks { display: flex; gap: 3px; flex: none; }
-.sb-collapsed .blocks i { width: 16px; height: 3px; border-radius: 2px; }
+.sb-collapsed .cast::before { content: ""; height: 100%; }
+.sb-collapsed .cast > span {
+  flex: 1 1 8ch; min-width: 8ch;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+/* COLLAPSED ROW — THE BLOCK DOTS TAKE ONLY THE ROOM THAT IS LEFT OVER.
+   They were `flex: none` at 16px a dot, so an 18-block scene held 342px of
+   decoration while the name shrank to "ME…" and the time range — which the
+   comment above that rule promises "never goes" — slid out of the card.
+   Giving the strip a big flex-SHRINK was the first attempt and it still cost
+   the name two pixels (flex hands every shrinkable item a share of a shortfall,
+   and `text-overflow` fires on a fifth of a pixel — the trap the name's own
+   rule describes). So the strip's basis is ZERO: it never asks for room, it
+   GROWS into whatever the row has spare (grow 1000 against the spacer's 1, so
+   it fills first, up to 220px, then the spacer takes the rest). It never
+   CLIPS: a strip showing five of seventeen blocks would misstate the scene
+   the way a partial stage count would, so every dot thins evenly instead
+   (down to 1px, which is what `--n`, the block count, sizes the minimum for)
+   and the whole strip goes below 800px, where the name needs the room more
+   than the counts beside it need restating. The name is only ever squeezed
+   when the row genuinely has no room left. ONE definition, here: it used to
+   be this file's old `flex: none` rule plus an override in redesign.css at
+   the SAME specificity, so whichever file loaded later won — the fix showed
+   in production and the /ui harness and not under the dev server, where this
+   file loads last. */
+.sb-collapsed .blocks {
+  display: flex; flex: 1000 1 0; overflow: hidden; gap: 2px; justify-content: flex-end;
+  min-width: calc(3px * var(--n, 1)); max-width: min(220px, calc(18px * var(--n, 1)));
+}
+.sb-collapsed .blocks i { flex: 1 1 0; min-width: 1px; max-width: 16px; height: 3px; border-radius: 2px; }
+.sb-collapsed .sb-meta, .sb-collapsed > .ws-grip, .sb-collapsed .sb-status { flex: none; }
+/* THE DISCLOSURE CHEVRON, in the same far-right spot in both states: a
+   collapsed row is itself the button (the chevron only says so), an expanded
+   header's chevron is the button that collapses it. Pointing up when open. */
+.sb-chev {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px;
+  border-radius: 7px; color: var(--low); cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.sb-collapsed:hover .sb-chev, button.sb-chev:hover { color: #c3cad8; background: rgba(255, 255, 255, 0.05); }
+.sb-chev.open svg { transform: rotate(180deg); }
+button.sb-chev:active { transform: scale(0.97); }
+button.sb-chev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+/* 800, not 620: at their minimum (3px a block) the dots still hold ~55px, and
+   between ~620 and ~800 that was taken straight out of the NAME — an 18-block
+   scene read "MEMORY_…" at 735px beside a strip saying what the video count
+   next to it already says. So they go before the name has to give. */
+@container sb-scenes (max-width: 800px) { .sb-collapsed .blocks { display: none; } }
 /* `sb-`-prefixed because LEGACY.CSS OWNS A BARE `.meta` — `display: flex;
    flex-direction: column` at global scope. While this span held one string
    that was invisible; splitting it in two turned the halves into a COLUMN and
@@ -5257,7 +5713,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
    file's own `.bar` and `tas-` notes state: winning on the properties you
    thought to list still inherits every property you did not. */
 .sb-collapsed .sb-meta {
-  font: 400 11px/1.4 var(--font-mono); color: #75798c; flex: none; white-space: nowrap;
+  font: 400 11px/1.4 var(--font-mono); color: var(--low); flex: none; white-space: nowrap;
 }
 /* THE SCENE NAME. Two separate things, and the second is the subtle one.
    `min-width: 0` + ellipsis, because a slug is long by convention and without
@@ -5275,18 +5731,31 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   flex-shrink: 0;
 }
+/* BUT NOT AT ANY WIDTH. With no cap, a long slug took its full 648px and the
+   stage counts beside it wrapped onto their hidden line one by one — the row
+   read "0/2 images" with the video, rendering and accepted counts silently
+   gone, which misstates the scene. A cap binds only a long name (a normal slug
+   never reaches it, so the sub-pixel case above cannot come back); the full
+   name is the span's title. */
+/* And in a collapsed row the name is the SECOND thing to give, once the cast
+   is gone: the stage counts beside it never shrink (redesign.css), so without
+   this a long name at a middle width pushed the time range out of the card. */
+.sb-collapsed .sb-scenename { max-width: 30ch; flex-shrink: 1; min-width: 4ch; }
 
 /* What goes, and in what order. Each step drops the least load-bearing thing
    left: the counts (the dots next to them already say how many blocks), then
-   the thumbnail (decorative at 88x50) and the cast (the first item to
-   collapse anyway, since it is the only one that ellipsises), then the dots.
+   the dots (the stage line's video count says the same thing — rule above),
+   then the thumbnail (decorative at 88x50) and the cast (the first item to
+   collapse anyway, since it is the only one that ellipsises).
    The name, its number, the status and the time range never go — between
    them they are what identifies the scene and places it in the episode. */
-@container sb-scenes (max-width: 820px) {
+/* 900, not 820: since the stage counts stopped shrinking, the counts text is
+   what the row cannot also hold between about 820 and 900. */
+@container sb-scenes (max-width: 900px) {
   .sb-collapsed { gap: 11px; }
   .sb-collapsed .sb-meta .n { display: none; }
 }
-@container sb-scenes (max-width: 640px) {
+@container sb-scenes (max-width: 700px) {
   .sb-collapsed .th, .sb-collapsed .cast { display: none; }
 }
 @container sb-scenes (max-width: 470px) {
@@ -5302,7 +5771,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
    status surface in this file is tinted — see the block chips in Workspace. */
 .sb-status {
   display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 7px;
-  font: 500 10px/1.3 var(--font-mono); white-space: nowrap; border: 1px solid transparent;
+  font: 500 10.5px/1.3 var(--font-mono); white-space: nowrap; border: 1px solid transparent;
 }
 .sb-status i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
 .sb-status.pulse i { animation: sb-pulse 1.6s ease-in-out infinite; }
@@ -5326,23 +5795,32 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   border-bottom: 1px solid rgba(255, 255, 255, 0.07); background: rgba(7, 9, 14, 0.4);
 }
 .ws-blockruler .segs { flex: 1; display: flex; gap: 3px; align-items: center; min-width: 0; }
+/* The scene editor at phone width: the beat card wraps and the ruler's
+   segments take their own row. Here, after both base rules, not in
+   redesign.css — a same-specificity override in another file applies only
+   where that file loads later, which the dev server and production disagree on. */
+@media (max-width: 560px) {
+  .ws-beatcard { flex-wrap: wrap; padding: 12px; gap: 10px; }
+  .ws-blockruler { flex-wrap: wrap; padding: 10px 14px; gap: 8px; }
+  .ws-blockruler .segs { flex-basis: 100%; order: 2; }
+}
 .ws-blockruler .seg {
   height: 22px; border-radius: 6px; display: flex; align-items: center; gap: 8px;
   padding: 0 8px; min-width: 0; cursor: pointer; overflow: hidden;
   border: 1px solid transparent;   /* tinted inline from the block's accent */
 }
 .ws-blockruler .seg:hover { filter: brightness(1.35); }
-.ws-blockruler .seg b { font: 500 9.5px/1 var(--font-mono); font-weight: 500; }
+.ws-blockruler .seg b { font: 500 10.5px/1 var(--font-mono); font-weight: 500; }
 .ws-blockruler .seg span {
-  font: 400 9.5px/1 var(--font-mono); color: #75798c;
+  font: 400 10.5px/1 var(--font-mono); color: var(--low);
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .ws-blockruler .room {
   height: 22px; border-radius: 6px; border: 1px dashed #222a39;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
-  font: 400 9px/1 var(--font-mono); color: #3a4256; white-space: nowrap;
+  font: 400 10.5px/1 var(--font-mono); color: var(--low); white-space: nowrap;
 }
-.ws-blockruler .cap { font: 400 9.5px/1 var(--font-mono); color: #5e6678; flex: none; }
+.ws-blockruler .cap { font: 400 10.5px/1 var(--font-mono); color: var(--low); flex: none; }
 
 /* Header cluster: scene nav, dirty state, lock. Nav means you never close the
    modal to read the next scene. */
@@ -5356,7 +5834,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 }
 .ws-scenenav button:hover:not(:disabled) { color: #eaeef6; background: rgba(255, 255, 255, 0.06); }
 .ws-scenenav button:disabled { color: #3a4256; cursor: default; }
-.ws-scenenav span { font: 400 10px/1 var(--font-mono); color: #9aa4b6; padding: 0 4px; }
+.ws-scenenav span { font: 400 10.5px/1 var(--font-mono); color: #9aa4b6; padding: 0 4px; }
 .ws-dirty {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   font: 400 10.5px/1 var(--font-mono); color: #ffb454;
@@ -5374,7 +5852,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-warnline p { margin: 0; flex: 1; min-width: 0; }
 .ws-warnline button {
   flex: none; background: none; border: 0; padding: 0; cursor: pointer;
-  font: 600 10px/1.45 var(--font-ui); color: #ffb454; text-decoration: underline;
+  font: 600 10.5px/1.45 var(--font-ui); color: #ffb454; text-decoration: underline;
 }
 .ws-warnline .why { display: block; margin-top: 5px; color: #c9a06a; }
 
@@ -5385,11 +5863,13 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 
 /* Takes on one row (design 1d): label, the thumbnails themselves, then the
    two actions. Dropping a file anywhere on the row adds a take. */
-.ws-beattakes.row-inline { flex-direction: row; align-items: center; gap: 9px; }
+/* It WRAPS: squeezed, the thumbnail strip used to scroll inside itself and
+   clip the add tile to a dashed sliver while Retake kept its full width. */
+.ws-beattakes.row-inline { flex-direction: row; align-items: center; gap: 9px; flex-wrap: wrap; row-gap: 8px; }
 .ws-beattakes.row-inline .row { flex: 0 1 auto; min-width: 0; }
 .ws-beattakes.dropping { outline: 1px dashed rgba(90, 162, 255, 0.55); outline-offset: 4px; border-radius: 10px; }
 .ws-beattake.add {
-  border-style: dashed; background: none; color: #3a4256;
+  border-style: dashed; background: none; color: var(--low);
   display: grid; place-items: center; flex: 0 0 auto;
 }
 .ws-beattake.add:hover { color: #8fc2ff; border-color: rgba(90, 162, 255, 0.5); }
@@ -5424,7 +5904,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   --tas-text: #e9e9ed;
   --tas-2: #b2b6ca;
   --tas-muted: #9397ab;       /* instructional — never lighter than this */
-  --tas-ref: #75798c;         /* timecodes */
+  --tas-ref: var(--low);         /* timecodes */
   --tas-accent: #9184d9;
   --tas-accent-hi: #b5abfc;
   --tas-bad: #c98a8a;
@@ -5580,11 +6060,11 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   box-shadow: 0 0 0 1px var(--tas-line), 0 12px 26px rgba(0, 0, 0, 0.6);
 }
 .tas-cellpop .tas-cellon {
-  font: 400 9.5px/1 var(--tas-mono); color: var(--tas-ref); font-style: normal; flex: none;
+  font: 400 10.5px/1 var(--tas-mono); color: var(--tas-ref); font-style: normal; flex: none;
 }
 .tas-cell .tas-tag {
   position: absolute; right: 7px; top: 6px; padding: 3px 7px; border-radius: 4px;
-  font: 500 10px/1 var(--tas-mono); color: #161826;
+  font: 500 10.5px/1 var(--tas-mono); color: #161826;
 }
 .tas-cell .tas-flagdot {
   position: absolute; right: 7px; bottom: 6px; width: 6px; height: 6px; border-radius: 50%;
@@ -5606,7 +6086,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .tas-secthead { display: flex; align-items: baseline; gap: 9px; min-height: 24px; flex: none;
                  flex-wrap: wrap; }
 .tas-secthead b {
-  font: 500 10px/1 var(--font-ui); letter-spacing: 0.09em; text-transform: uppercase;
+  font: 500 10.5px/1 var(--font-ui); letter-spacing: 0.09em; text-transform: uppercase;
   color: var(--tas-muted);
 }
 .tas-secthead b.accent { color: var(--tas-accent-hi); }
@@ -5653,7 +6133,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 }
 .tas-pill {
   position: absolute; bottom: 5px; padding: 2px 6px; border-radius: 4px;
-  background: rgba(14, 15, 24, 0.82); font: 400 10px/1 var(--tas-mono); pointer-events: none;
+  background: rgba(14, 15, 24, 0.82); font: 400 10.5px/1 var(--tas-mono); pointer-events: none;
 }
 /* in the cut right now */
 .tas-inuse { position: absolute; top: 0; bottom: 0; pointer-events: none; border-radius: 4px; }
@@ -5681,7 +6161,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 }
 .tas-rowlabel.ghost .tas-srctime { font: 400 11px/1 var(--tas-mono); color: var(--tas-text); }
 .tas-rowlabel.ghost .tas-srcof {
-  font: 400 9.5px/1 var(--tas-mono); color: var(--tas-ref); letter-spacing: 0.04em;
+  font: 400 10.5px/1 var(--tas-mono); color: var(--tas-ref); letter-spacing: 0.04em;
 }
 .tas-scrub {
   flex: 1; min-width: 0; position: relative; height: 16px; cursor: ew-resize;
@@ -5716,7 +6196,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 }
 .tas-asmlabel .tas-dur { font: 400 11.5px/1 var(--tas-mono); color: var(--tas-accent-hi);
                          white-space: nowrap; }
-.tas-asmlabel .tas-cnt { font: 400 9.5px/1.35 var(--tas-mono); color: var(--tas-ref);
+.tas-asmlabel .tas-cnt { font: 400 10.5px/1.35 var(--tas-mono); color: var(--tas-ref);
                          white-space: nowrap; letter-spacing: -0.02em; }
 .tas-track {
   flex: 1; min-width: 0; position: relative; height: 62px; border-radius: 6px; padding: 4px;
@@ -5935,7 +6415,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ns-cvthumb > :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ns-cvthumb .tag {
   position: absolute; right: 3px; bottom: 3px; padding: 0 3px; border-radius: 4px;
-  background: rgba(6, 9, 14, 0.78); font: 600 8px/1.5 var(--font-mono); color: #c7cddb;
+  background: rgba(6, 9, 14, 0.78); font: 600 10px/1.5 var(--font-mono); color: #c7cddb;
 }
 .ns-cvblur { filter: blur(18px); }
 .ns-cvreveal {
@@ -5961,14 +6441,14 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .av-voiceline .tag {
-  flex: 0 0 auto; font: 600 9px/1 var(--font-mono); text-transform: uppercase;
+  flex: 0 0 auto; font: 600 10.5px/1 var(--font-mono); text-transform: uppercase;
   letter-spacing: 0.08em; padding: 3px 5px; border-radius: 5px;
   background: rgba(90, 162, 255, 0.13); color: #8fc2ff;
 }
-.av-bad { font: 600 9.5px/1 var(--font-mono); color: #ff8f8f; }
+.av-bad { font: 600 10.5px/1 var(--font-mono); color: #ff8f8f; }
 .av-x {
   display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
-  cursor: pointer; color: #6e798e; flex: 0 0 auto;
+  cursor: pointer; color: var(--low); flex: 0 0 auto;
 }
 .av-x:hover { color: #ff8f8f; background: rgba(255, 143, 143, 0.12); }
 
@@ -5998,7 +6478,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   padding: 8px 10px; border-radius: 9px; color: #eaeef6; font-size: 12.5px;
   background: rgba(7, 9, 14, 0.55); border: 1px solid rgba(255, 255, 255, 0.09);
 }
-.av-inp::placeholder { color: #5a6274; }
+.av-inp::placeholder { color: var(--low); }
 .av-inp:focus { outline: none; border-color: rgba(90, 162, 255, 0.45); }
 
 /* --- bible entry sheet: the spine ---------------------------------------- */
@@ -6032,9 +6512,9 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-bs-dot { width: 5px; height: 5px; border-radius: 50%; flex: 0 0 auto; }
 .ws-bs-dot.written { background: var(--st-generated); }
 .ws-bs-dot.partial { background: var(--st-generating); }
-.ws-bs-dot.unwritten { background: transparent; box-shadow: inset 0 0 0 1px #5e6678; }
+.ws-bs-dot.unwritten { background: transparent; box-shadow: inset 0 0 0 1px var(--low); }
 .ws-bs-dot.inherited { background: var(--purple); }
-.ws-bs-dot.records { background: #5e6678; }
+.ws-bs-dot.records { background: var(--low); }
 
 .ws-bs-prog {
   margin-top: 12px; padding: 9px; border-radius: 11px; display: flex; flex-direction: column;
@@ -6043,8 +6523,8 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-bs-prog.low { background: rgba(232, 194, 104, 0.07); border-color: rgba(232, 194, 104, 0.22); }
 .ws-bs-prog b { font: 500 15px/1 var(--font-mono); color: var(--st-generating); }
 .ws-bs-prog.done b { color: var(--st-generated); }
-.ws-bs-prog b i { font-style: normal; font-size: 11px; color: #5e6678; }
-.ws-bs-prog em { font: 400 10px/1.4 var(--font-ui); font-style: normal; color: #7d879b; }
+.ws-bs-prog b i { font-style: normal; font-size: 11px; color: var(--low); }
+.ws-bs-prog em { font: 400 10.5px/1.4 var(--font-ui); font-style: normal; color: #7d879b; }
 
 /* --- sections and fields -------------------------------------------------- */
 
@@ -6073,7 +6553,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   resize: none; overflow: hidden;
 }
 .ws-bs-prose:focus { outline: none; border-color: rgba(90, 162, 255, 0.5); }
-.ws-bs-prose::placeholder { color: #5a6274; }
+.ws-bs-prose::placeholder { color: var(--low); }
 .ws-bs-prose.lead { border-radius: 16px; padding: 13px 15px; font-size: 13.5px; line-height: 1.68;
   color: var(--hi); }
 .ws-bs-prose:focus-visible { outline: 2px solid #5aa2ff; outline-offset: 2px; }
@@ -6121,7 +6601,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-bs-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-bs-chip button {
   width: 17px; height: 17px; flex: 0 0 auto; border-radius: 6px; display: grid;
-  place-items: center; color: #5e6678; cursor: pointer;
+  place-items: center; color: var(--low); cursor: pointer;
 }
 .ws-bs-chip button:hover { color: #ff8080; background: rgba(255, 90, 90, 0.12); }
 .ws-bs-chip.ro { padding-right: 11px; color: #8a93a6; }
@@ -6156,10 +6636,10 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   border-radius: 8px; background: rgba(7, 9, 14, 0.5); border: 1px solid rgba(255, 255, 255, 0.07);
   font: 400 10.5px/1 var(--font-mono); color: #8a93a6; max-width: 100%;
 }
-.ws-bs-rec b { font-weight: 500; color: #5e6678; }
+.ws-bs-rec b { font-weight: 500; color: var(--low); }
 .ws-bs-rec > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b3bccd; }
 .ws-bs-rec button { width: 18px; height: 18px; flex: 0 0 auto; border-radius: 6px;
-  display: grid; place-items: center; color: #5e6678; cursor: pointer; }
+  display: grid; place-items: center; color: var(--low); cursor: pointer; }
 .ws-bs-rec button:hover { color: #8fc2ff; background: rgba(90, 162, 255, 0.12); }
 
 /* --- reference tiles ------------------------------------------------------ */
@@ -6172,7 +6652,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-bs-tile.anchor .ws-refbig { border-color: rgba(90, 162, 255, 0.45); }
 .ws-bs-anchorbadge {
   position: absolute; top: 6px; left: 6px; padding: 3px 6px; border-radius: 5px;
-  background: rgba(7, 9, 14, 0.82); font: 500 8.5px/1 var(--font-mono);
+  background: rgba(7, 9, 14, 0.82); font: 500 10px/1 var(--font-mono);
   letter-spacing: 0.04em; color: #5aa2ff; pointer-events: none;
 }
 /* A second sheet in the anchor slot: on file, resolved by nothing. Muted and
@@ -6183,7 +6663,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ws-bs-cap { display: flex; align-items: center; gap: 4px; }
 .ws-bs-cap > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font: 400 10.5px/1.2 var(--font-mono); color: #8a93a6; }
-.ws-bs-cap > span i { font-style: normal; color: #5e6678; }
+.ws-bs-cap > span i { font-style: normal; color: var(--low); }
 
 /* ═══════════ PROMPT & REFERENCES — the two-intent retake modal ═════════════
    Handoff 1a. Two intents in one modal: REGENERATE (new roll, same
@@ -6217,7 +6697,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pr-tab span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .pr-tab b { font-size: 13.5px; font-weight: 600; line-height: 1; }
 .pr-tab em {
-  font: 400 11px/1.25 var(--font-mono); font-style: normal; color: #5e6678;
+  font: 400 11px/1.25 var(--font-mono); font-style: normal; color: var(--low);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pr-tab.on { border-color: rgba(90, 162, 255, 0.5); background: rgba(90, 162, 255, 0.12); color: #eaeef6; }
@@ -6238,7 +6718,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pr-rail .ws-card { padding: 13px; display: flex; flex-direction: column; gap: 10px; }
 .pr-st { font-size: 13.5px; font-weight: 600; }
 .pr-rail .pr-st { font-size: 13px; }
-.pr-meta { font: 400 11px/1.5 var(--font-mono); color: #5e6678; }
+.pr-meta { font: 400 11px/1.5 var(--font-mono); color: var(--low); }
 .pr-row { display: flex; align-items: center; gap: 10px; }
 .pr-grow { flex: 1; min-width: 0; }
 /* The brief header's own small pills (sharpen / undo). Sized like
@@ -6310,18 +6790,18 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pr-newbadge {
   position: absolute; left: 6px; top: 6px; padding: 3px 6px; border-radius: 7px;
   background: rgba(111, 208, 140, 0.9); color: #07090e;
-  font: 500 9px/1 var(--font-mono); pointer-events: none;
+  font: 500 10.5px/1 var(--font-mono); pointer-events: none;
 }
 .pr-chainbadge {
   position: absolute; left: 6px; top: 6px; padding: 3px 6px; border-radius: 7px;
   background: rgba(90, 162, 255, 0.85); color: #07090e;
-  font: 500 9px/1 var(--font-mono); pointer-events: none;
+  font: 500 10.5px/1 var(--font-mono); pointer-events: none;
 }
 .pr-ref .del { position: absolute; right: 5px; top: 5px; }
 .pr-role {
   height: 26px; width: 100%; padding: 0 9px; border-radius: 9px; cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.09); background: rgba(255, 255, 255, 0.03);
-  color: #8a93a6; font: 500 10px/1 var(--font-mono);
+  color: #8a93a6; font: 500 10.5px/1 var(--font-mono);
   display: flex; align-items: center; justify-content: space-between; gap: 4px;
 }
 .pr-role:hover { color: #eaeef6; }
@@ -6355,8 +6835,8 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   display: flex; flex-direction: column; gap: 11px;
 }
 .pr-draft h6 {
-  margin: 0 0 4px; font: 400 10px/1 var(--font-mono); letter-spacing: 0.08em;
-  text-transform: uppercase; color: #5e6678;
+  margin: 0 0 4px; font: 400 10.5px/1 var(--font-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--low);
 }
 .pr-draft p { margin: 0; white-space: pre-wrap; word-break: break-word; }
 
@@ -6396,7 +6876,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pr-takes button.anchor.active { box-shadow: 0 0 0 2px #ffb454, 0 0 0 4px rgba(90, 162, 255, 0.55); }
 .pr-tlbl {
   position: absolute; left: 4px; top: 4px; padding: 2px 5px; border-radius: 6px;
-  background: #ffb454; color: #07090e; font: 500 9px/1 var(--font-mono);
+  background: #ffb454; color: #07090e; font: 500 10.5px/1 var(--font-mono);
 }
 .pr-tlbl.anchor { background: #5aa2ff; }
 .pr-kv {
@@ -6469,7 +6949,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 /* "smaller"/"better" rather than the bare number: CRF runs BACKWARDS against
    every other slider in this app, and a user who reads it as "higher is more"
    picks the opposite of what they meant. */
-.rs-end { font: 500 10px/1 var(--font-mono); color: var(--low); flex: none; }
+.rs-end { font: 500 10.5px/1 var(--font-mono); color: var(--low); flex: none; }
 .rs-val { flex: none; color: var(--hi); font-size: 11px; min-width: 84px; text-align: right; }
 /* An UPSCALE, marked where the number is rather than only in the warning box:
    "4K" reads like a quality setting and is really a resampling instruction, and
@@ -6551,8 +7031,8 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ba-dim { font-size: 12px; color: #8b93a5; line-height: 1.5; }
 .ba-sec { display: flex; flex-direction: column; gap: 8px; }
 .ba-sec h4 {
-  margin: 0; font: 600 10px/1 var(--font-ui); letter-spacing: 0.08em;
-  text-transform: uppercase; color: #6e798e;
+  margin: 0; font: 600 10.5px/1 var(--font-ui); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--low);
 }
 
 /* The take strip. Horizontal, because "which take" is a comparison and a
@@ -6578,7 +7058,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 }
 .ba-take .cap b { font: 600 11.5px/1 var(--font-ui); color: #eaeef6; }
 .ba-take .cap em {
-  font: 400 9px/1 var(--font-mono); font-style: normal; color: #8fc2ff;
+  font: 400 10.5px/1 var(--font-mono); font-style: normal; color: #8fc2ff;
   background: rgba(90, 162, 255, 0.14); border-radius: 4px; padding: 2px 4px;
 }
 .ba-take .tick {
@@ -6619,7 +7099,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ba-check:hover { color: #d3d9e4; }
 .ba-check input { accent-color: #5aa2ff; cursor: pointer; }
 
-.ba-note { font-size: 11.5px; line-height: 1.55; color: #6e798e; }
+.ba-note { font-size: 11.5px; line-height: 1.55; color: var(--low); }
 .ba-note b { color: #b4bccb; font-weight: 600; }
 /* Amber, not red: a length outside the trained band still renders and is still
    usable — this is the quality band, not a limit. */
@@ -6633,12 +7113,12 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .ba-neg, .av-neg { display: flex; flex-direction: column; gap: 5px; }
 .ba-neg > label, .av-neg > label {
   display: flex; align-items: baseline; gap: 6px;
-  font: 600 10px/1 var(--font-ui); letter-spacing: 0.08em;
-  text-transform: uppercase; color: #6e798e;
+  font: 600 10.5px/1 var(--font-ui); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--low);
 }
 .ba-neg > label em, .av-neg > label em {
-  font: 400 10px/1 var(--font-ui); letter-spacing: 0; text-transform: none;
-  color: #5a6274; font-style: normal;
+  font: 400 10.5px/1 var(--font-ui); letter-spacing: 0; text-transform: none;
+  color: var(--low); font-style: normal;
 }
 
 /* --- grade reference (Color Match) ---------------------------------------
@@ -6679,7 +7159,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pox-row { display: flex; flex-direction: column; gap: 5px; }
 .pox-label {
   display: flex; align-items: baseline; gap: 6px;
-  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
   text-transform: uppercase; color: var(--low);
 }
 .pox-num { font-size: 11px; color: #8fc2ff; letter-spacing: 0; }
@@ -6703,6 +7183,39 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 .pox-row input[type="range"] { width: 100%; accent-color: #5aa2ff; }
 .pox-row input[type="range"]:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* The shared reference strip (components/ui/RefTiles). `rt-` because every
+   nearby prefix is taken: `.ws-refs-*` and `.ws-refcard` belong to the refs
+   page, `bam-` to the extend/chain modal, and a bare name is legacy.css's. */
+.rt-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.rt-tile, .rt-add {
+  position: relative; width: 74px; height: 74px; border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.03);
+  overflow: hidden; flex: none;
+}
+/* `:is(img, video)`, never `> *`: the badge and the delete button are
+   absolutely positioned children, and sizing EVERY child to fill the tile
+   turns them into a block covering the picture — the trap `.pr-takes`
+   documents one modal over. */
+.rt-tile :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rt-n {
+  position: absolute; left: 4px; bottom: 4px; padding: 1px 5px; border-radius: 5px;
+  background: rgba(6, 8, 14, 0.78); color: #cfd6e4;
+  font: 600 10.5px/1.5 var(--font-mono, monospace);
+}
+.rt-x {
+  position: absolute; top: 4px; right: 4px; width: 20px; height: 20px;
+  display: grid; place-items: center; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(255, 90, 90, 0.32); background: rgba(6, 8, 14, 0.78);
+  color: #e08585; opacity: 0; transition: opacity 0.12s;
+}
+.rt-tile:hover .rt-x, .rt-x:focus-visible { opacity: 1; }
+.rt-add {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; border-style: dashed; color: var(--low); cursor: pointer;
+  font: 600 10.5px/1 var(--font-mono, monospace);
+}
+.rt-add:hover { border-color: rgba(90, 162, 255, 0.5); color: #8fc2ff; }
+
 /* ── the one-shot wizard's tiered pickers (WizardModelPicker) ───────────────
    The step-4 model cards, grouped by WHERE THEY RUN. `wz-` because
    `legacy.css` owns bare `.card`, `.row` and `.tier` at global scope — the
@@ -6723,7 +7236,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   text-transform: uppercase; color: #c7cddb;
 }
 .wz-tier em {
-  font-style: normal; font: 600 9.5px/1 var(--font-mono); letter-spacing: 0.08em;
+  font-style: normal; font: 600 10.5px/1 var(--font-mono); letter-spacing: 0.08em;
   text-transform: uppercase; color: #8a93a6; flex: none;
   padding: 4px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.06);
 }
@@ -6731,7 +7244,7 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
    same "you cannot have this yet" the blocked rows under it carry. */
 .wz-tier em.soon { color: #ffb454; background: rgba(255, 180, 84, 0.11); }
 .wz-tierblurb {
-  padding: 0 2px 2px; font-size: 11.5px; line-height: 1.45; color: #5e6678;
+  padding: 0 2px 2px; font-size: 11.5px; line-height: 1.45; color: var(--low);
 }
 
 .wz-card {
@@ -6746,26 +7259,37 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
 /* NOT `display: none`, and not merely faint: the row is listed so the reader
    learns the model exists and what it would need. Half opacity plus the
    default cursor is what says "this one, not now" without hiding it. */
-.wz-card.off { cursor: default; opacity: 0.55; }
+/* Unavailable, not faint: at the old 55% opacity the name and the reason
+   fell below 4.5:1. The dashed edge, the empty radio and the "why" line carry
+   "not now"; the text stays readable. */
+.wz-card.off { cursor: default; background: transparent; border-style: dashed; }
 .wz-card.off:hover { border-color: rgba(255, 255, 255, 0.08); }
+.wz-card.off .wz-name b { color: var(--mid); }
+.wz-card.off .wz-blurb { color: var(--low); }
+.wz-card.off .wz-radio { border-style: dashed; }
 .wz-card:hover { border-color: rgba(255, 255, 255, 0.16); }
 .wz-card.on:hover { border-color: rgba(90, 162, 255, 0.4); }
 
 .wz-radio {
-  width: 15px; height: 15px; border-radius: 50%; margin-top: 2px; flex: none;
-  display: grid; place-items: center; border: 1px solid #2a3346;
+  appearance: none; width: 15px; height: 15px; border-radius: 50%; margin: 2px 0 0; flex: none;
+  border: 1px solid #2a3346; cursor: pointer;
 }
-.wz-card.on .wz-radio { border-color: #5aa2ff; background: rgba(90, 162, 255, 0.25); }
-.wz-radio i { width: 7px; height: 7px; border-radius: 50%; background: #5aa2ff; }
+.wz-radio:checked { border-color: #5aa2ff; background: radial-gradient(circle, #5aa2ff 0 3px, rgba(90, 162, 255, 0.25) 3.5px); }
+.wz-radio:focus-visible { outline: 2px solid #5aa2ff; outline-offset: 2px; }
+.wz-radio:disabled { cursor: default; }
 
 .wz-name {
   display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap;
 }
 .wz-name b { font-size: 14px; font-weight: 600; color: #c8cfdb; }
 .wz-card.on .wz-name b { color: #eaeef6; }
+/* Speed and character ("~2x faster · default"). Neutral: amber is the app's
+   "needs attention" colour, and these are facts about a model, not alarms. */
 .wz-name span {
-  margin-left: auto; flex: none;
-  font: 600 12px/1 var(--font-mono); color: #ffb454;
+  /* May shrink and wrap: in a narrow card `flex: none` let the tag run past
+     the card's edge instead of dropping to its own line. */
+  margin-left: auto; flex: 0 1 auto; max-width: 100%; overflow-wrap: anywhere;
+  font: 600 11.5px/1.3 var(--font-mono); color: #aeb6c6;
 }
 .wz-blurb {
   display: block; font-size: 12.5px; line-height: 1.5; color: #9aa4b6; margin-top: 4px;
@@ -6783,3 +7307,93 @@ button.sb-chip:hover { border-color: rgba(90, 162, 255, 0.5); color: #eaeef6; }
   color: #ffb454; font: 600 11px/1.5 var(--font-mono);
 }
 .wz-fix:hover { background: rgba(255, 180, 84, 0.18); }
+
+/* ── Cue sheet (COSTU-59) ─────────────────────────────────────────────── */
+.cs-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.cs-foot .ws-select { max-width: 180px; }
+.cs-note { margin: 0 0 8px; font-size: 12px; color: var(--ink-2, #c9cfdb); }
+.cs-dim { color: #8a93a6; }
+.cs-empty { color: #8a93a6; font-size: 13px; line-height: 1.5; }
+.cs-scene { margin: 0 0 14px; }
+.cs-scene h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.12em; color: #8a93a6; }
+.cs-cue { border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; margin-bottom: 6px;
+          background: rgba(255,255,255,0.02); }
+.cs-cue[data-kind="silence"] { opacity: 0.75; }
+.cs-head { display: flex; gap: 10px; align-items: center; width: 100%; padding: 7px 10px;
+           background: none; border: 0; color: inherit; text-align: left; cursor: pointer;
+           font-size: 12.5px; }
+.cs-kind { font-weight: 600; min-width: 66px; }
+.cs-purpose { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-win { color: #8a93a6; font-size: 11px; }
+.cs-status { font-size: 11px; text-transform: lowercase; }
+.cs-body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.cs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.cs-grid label, .cs-wide { display: flex; flex-direction: column; gap: 4px; font-size: 11px;
+                           color: #8a93a6; }
+.cs-row { display: flex; gap: 10px; align-items: center; font-size: 12px; flex-wrap: wrap; }
+.cs-err { color: #ff8080; font-size: 11.5px; }
+.cs-player { display: flex; gap: 8px; align-items: center; }
+.cs-player audio { height: 28px; max-width: 360px; }
+
+/* ---- H3 reference modules on a bible sheet (COSTU-25) ------------------ */
+.rm-box { margin-top: 14px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.07);
+  border-radius: 10px; background: rgba(255,255,255,.02); display: flex; flex-direction: column; gap: 8px; }
+.rm-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #c9d1e0; }
+.rm-sub { font-size: 11px; color: var(--low); }
+.rm-empty { font-size: 12px; color: #8a93a6; line-height: 1.5; }
+.rm-row { display: flex; align-items: center; gap: 10px; padding: 6px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.05); }
+.rm-row.on { border-color: rgba(111,208,140,.35); background: rgba(111,208,140,.05); }
+.rm-prev { height: 44px; max-width: 170px; border-radius: 5px; object-fit: contain; background: #0c0e13; flex: none; }
+.rm-noprev { width: 64px; display: grid; place-items: center; font-size: 10.5px; color: var(--low); }
+.rm-meta { flex: 1; min-width: 0; }
+.rm-name { font-size: 12.5px; color: #e3e8f2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-facts { font-size: 10.5px; color: #7f889b; }
+.rm-toggle { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #aab3c5; white-space: nowrap; }
+.rm-str { background: #10131a; color: #c9d1e0; border: 1px solid rgba(255,255,255,.08); border-radius: 6px;
+  font-size: 11px; padding: 2px 4px; }
+.rm-job { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #e8c268; }
+.rm-warn, .rm-bad { display: flex; align-items: flex-start; gap: 5px; font-size: 11.5px; line-height: 1.45; }
+.rm-warn { color: #e8c268; }
+.rm-bad { color: #ff8a8a; }
+.rm-flow { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.rm-step { font-size: 11.5px; color: #aab3c5; display: flex; align-items: center; gap: 7px; }
+.rm-step > span { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 10.5px; background: rgba(143,194,255,.15); color: #8fc2ff; flex: none; }
+.rm-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm-cand { position: relative; width: 74px; height: 74px; padding: 0; border-radius: 7px; overflow: hidden;
+  border: 2px solid transparent; background: #0c0e13; cursor: pointer; }
+.rm-cand img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rm-cand.sel { border-color: #8fc2ff; }
+.rm-cand.rm-isgrid { opacity: .55; }
+.rm-cand .rm-role { position: absolute; left: 3px; bottom: 3px; font-size: 10.5px; padding: 1px 4px;
+  border-radius: 4px; background: rgba(0,0,0,.65); color: #d7deea; }
+.rm-cand .rm-idx { position: absolute; right: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #8fc2ff; color: #0b0d12; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; }
+.rm-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rm-opts .ws-input { width: auto; min-width: 0; }
+.rm-seg { display: inline-flex; border: 1px solid rgba(255,255,255,.08); border-radius: 7px; overflow: hidden; }
+.rm-seg button { background: none; border: 0; color: #9aa3b5; font-size: 11.5px; padding: 5px 9px; cursor: pointer; }
+.rm-seg button.on { background: rgba(143,194,255,.14); color: #d9e8ff; }
+.rm-budget { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #8a93a6; }
+.rm-bar { flex: 1; height: 5px; border-radius: 3px; background: rgba(255,255,255,.06); overflow: hidden; }
+.rm-bar i { display: block; height: 100%; background: #6fd08c; }
+.rm-bar i.over { background: #ff8080; }
+.rm-foot { display: flex; align-items: center; gap: 8px; }
+.rm-foot .rm-sub { flex: 1; }
+
+/* The settings modal's preset tiles: as many a row as fit (all six on the
+   860px modal), the sidebar's own tile otherwise — StylePresetGrid `wide`. */
+.ws-preset-grid.wide { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+
+/* An aspect ratio drawn as its own shape (AspectGlyph). A square footprint so
+   a column of them lines up; the frame is currentColor, so it dims and lights
+   with the row or segment it sits in. */
+.ws-aspectglyph { display: inline-grid; place-items: center; flex: none; }
+.ws-aspectglyph i {
+  display: block; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 2.5px;
+  opacity: 0.85;
+}
+.ws-menu-row .ws-aspectglyph { color: #7d869a; }
+.ws-menu-row.on .ws-aspectglyph, .ws-menu-row:hover .ws-aspectglyph { color: #8fc2ff; }
+.ws-seg .ws-aspectbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

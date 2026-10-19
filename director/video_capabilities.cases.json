@@ -1,0 +1,1581 @@
+{
+  "about": "Shared golden cases for director/video_capabilities.js and worker/video_capabilities.py. `expect` is a subset match on the returned object; `error` is the CapabilityError code. Both suites run every case.",
+  "rows": {
+    "h3": {
+      "id": "h3-local",
+      "kind": "video",
+      "provider": "local",
+      "display_name": "MiniMax H3 (local)",
+      "modes": [
+        "i2v",
+        "t2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 15,
+      "fps": 24,
+      "frame_base": 17,
+      "frame_rem": 5
+    },
+    "ltx": {
+      "id": "ltx-25-local",
+      "kind": "video",
+      "provider": "local",
+      "display_name": "LTX 2.5",
+      "modes": [
+        "t2v",
+        "r2v"
+      ],
+      "max_seconds": 10,
+      "fps": 24,
+      "frame_base": 8,
+      "frame_rem": 1
+    },
+    "wan22": {
+      "id": "wan22-local",
+      "kind": "video",
+      "provider": "local",
+      "display_name": "Wan 2.2",
+      "modes": [
+        "i2v",
+        "flf"
+      ],
+      "max_seconds": 8,
+      "fps": 16,
+      "frame_base": null,
+      "frame_rem": null,
+      "capabilities": {
+        "min_seconds": 2
+      }
+    },
+    "seedance25": {
+      "id": "atlas-seedance2.5",
+      "kind": "video",
+      "provider": "atlas",
+      "display_name": "Seedance 2.5 · Atlas",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 30,
+      "fps": 24,
+      "frame_base": 24,
+      "frame_rem": 0,
+      "capabilities": {
+        "min_seconds": 4
+      },
+      "local_files": {
+        "api_model": "bytedance/seedance-2.5"
+      }
+    },
+    "mini": {
+      "id": "atlas-seedance2-mini",
+      "kind": "video",
+      "provider": "atlas",
+      "display_name": "Seedance 2.0 Mini · Atlas",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 15,
+      "fps": 24,
+      "frame_base": 24,
+      "frame_rem": 0,
+      "local_files": {
+        "api_model": "bytedance/seedance-2.0-mini"
+      }
+    },
+    "omni": {
+      "id": "atlas-omni1.1-flash",
+      "kind": "video",
+      "provider": "atlas",
+      "display_name": "Omni 1.1 Flash · Atlas",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v",
+        "edit",
+        "extend"
+      ],
+      "max_seconds": 10,
+      "fps": 24,
+      "local_files": {
+        "api_model": "google/gemini-omni-1.1-flash"
+      }
+    },
+    "wan3": {
+      "id": "atlas-wan3",
+      "kind": "video",
+      "provider": "atlas",
+      "display_name": "Wan 3.0 · Atlas",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 30,
+      "fps": 24,
+      "local_files": {
+        "api_model": "alibaba/wan-3.0"
+      }
+    },
+    "seedanceT2vOnly": {
+      "id": "atlas-seedance2.5",
+      "kind": "video",
+      "provider": "atlas",
+      "modes": [
+        "t2v",
+        "i2v"
+      ],
+      "local_files": {
+        "api_model": "bytedance/seedance-2.5"
+      }
+    },
+    "minimax": {
+      "id": "h3-api-768p",
+      "kind": "video",
+      "provider": "minimax",
+      "display_name": "MiniMax H3 API",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 15,
+      "fps": 24
+    },
+    "image": {
+      "id": "krea2-local",
+      "kind": "image",
+      "provider": "local"
+    },
+    "seedanceMember": {
+      "id": "atlas-seedance2.5",
+      "kind": "video",
+      "provider": "atlas",
+      "modes": [
+        "t2v",
+        "i2v",
+        "flf",
+        "r2v"
+      ],
+      "max_seconds": 30,
+      "fps": 24,
+      "frame_base": 24,
+      "frame_rem": 0,
+      "local_files": null
+    }
+  },
+  "cases": [
+    {
+      "fn": "gridLimits",
+      "args": [
+        "h3"
+      ],
+      "expect": {
+        "max_frames": 362,
+        "cap_frames": 365,
+        "warmup_frames": 22,
+        "clip_min_ms": 208,
+        "clip_max_ms": 15083,
+        "block_min_ms": 4000,
+        "block_max_ms": 14292
+      }
+    },
+    {
+      "fn": "gridLimits",
+      "args": [
+        "h3",
+        {
+          "extended": true
+        }
+      ],
+      "expect": {
+        "max_frames": 719,
+        "clip_max_ms": 29958,
+        "block_max_ms": 29042
+      }
+    },
+    {
+      "fn": "gridLimits",
+      "args": [
+        "ltx"
+      ],
+      "expect": {
+        "max_frames": 241,
+        "cap_frames": 241,
+        "clip_min_ms": 41,
+        "clip_max_ms": 10041,
+        "block_max_ms": 9125
+      }
+    },
+    {
+      "fn": "gridLimits",
+      "args": [
+        "ltx",
+        {
+          "extended": true
+        }
+      ],
+      "expect": {
+        "max_frames": 241,
+        "block_max_ms": 9125
+      }
+    },
+    {
+      "fn": "gridOf",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 17,
+          "frame_rem": 5
+        }
+      ],
+      "value": "h3"
+    },
+    {
+      "fn": "gridOf",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 8,
+          "frame_rem": 1
+        }
+      ],
+      "value": "ltx"
+    },
+    {
+      "fn": "gridOf",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 24,
+          "frame_rem": 0
+        }
+      ],
+      "value": null
+    },
+    {
+      "fn": "gridOf",
+      "args": [
+        {
+          "fps": 16
+        }
+      ],
+      "value": null
+    },
+    {
+      "fn": "padFrames",
+      "args": [
+        "h3",
+        344
+      ],
+      "value": 345
+    },
+    {
+      "fn": "padFrames",
+      "args": [
+        "h3",
+        365
+      ],
+      "value": 379
+    },
+    {
+      "fn": "padFrames",
+      "args": [
+        "h3",
+        2
+      ],
+      "value": 5
+    },
+    {
+      "fn": "padFrames",
+      "args": [
+        "ltx",
+        240.98
+      ],
+      "value": 241
+    },
+    {
+      "fn": "padFrames",
+      "args": [
+        "ltx",
+        242
+      ],
+      "value": 249
+    },
+    {
+      "fn": "atlasDurations",
+      "args": [
+        "alibaba/wan-3.0/text-to-video"
+      ],
+      "value": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30
+      ]
+    },
+    {
+      "fn": "atlasDurations",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video"
+      ],
+      "value": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30
+      ]
+    },
+    {
+      "fn": "atlasDurations",
+      "args": [
+        "bytedance/seedance-2.0-mini/image-to-video"
+      ],
+      "value": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "fn": "atlasDurations",
+      "args": [
+        "google/gemini-omni-1.1-flash/video-extend"
+      ],
+      "value": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ]
+    },
+    {
+      "fn": "atlasDurations",
+      "args": [
+        "google/gemini-omni-1.1-flash/video-edit"
+      ],
+      "value": []
+    },
+    {
+      "fn": "atlasEndpoint",
+      "args": [
+        "bytedance/seedance-2.5",
+        "flf"
+      ],
+      "value": "bytedance/seedance-2.5/image-to-video"
+    },
+    {
+      "fn": "atlasEndpoint",
+      "args": [
+        "bytedance/seedance-2.5",
+        "edit"
+      ],
+      "value": null
+    },
+    {
+      "fn": "atlasRenderSeconds",
+      "args": [
+        "bytedance/seedance-2.5/text-to-video",
+        1200
+      ],
+      "value": 4
+    },
+    {
+      "fn": "atlasRenderSeconds",
+      "args": [
+        "bytedance/seedance-2.5/text-to-video",
+        30001
+      ],
+      "value": null
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@h3",
+        "r2v"
+      ],
+      "expect": {
+        "source": "grid",
+        "grid": "h3",
+        "min_ms": 208,
+        "max_ms": 15083,
+        "frame_base": 17,
+        "frame_rem": 5
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@ltx",
+        "t2v"
+      ],
+      "expect": {
+        "source": "grid",
+        "grid": "ltx",
+        "max_ms": 10041
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@ltx",
+        "i2v"
+      ],
+      "error": "mode_unsupported"
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@seedance25",
+        "flf"
+      ],
+      "expect": {
+        "source": "atlas_schema",
+        "endpoint": "bytedance/seedance-2.5/image-to-video",
+        "min_ms": 4000,
+        "max_ms": 30000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@mini",
+        "r2v"
+      ],
+      "expect": {
+        "min_ms": 4000,
+        "max_ms": 15000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@omni",
+        "t2v"
+      ],
+      "expect": {
+        "min_ms": 3000,
+        "max_ms": 10000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@omni",
+        "edit"
+      ],
+      "expect": {
+        "min_ms": null,
+        "max_ms": null,
+        "choices_s": null,
+        "source_video_max_ms": 10000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@wan3",
+        "r2v"
+      ],
+      "expect": {
+        "min_ms": 2000,
+        "max_ms": 30000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@seedanceMember",
+        "r2v"
+      ],
+      "expect": {
+        "source": "atlas_schema",
+        "endpoint": "bytedance/seedance-2.5/reference-to-video",
+        "max_ms": 30000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@seedanceT2vOnly",
+        "r2v"
+      ],
+      "error": "mode_unsupported"
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@minimax",
+        "t2v"
+      ],
+      "expect": {
+        "source": "hosted",
+        "min_ms": 4000,
+        "max_ms": 15000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@wan22",
+        "i2v"
+      ],
+      "expect": {
+        "source": "catalog",
+        "min_ms": 2000,
+        "max_ms": 8000
+      }
+    },
+    {
+      "fn": "videoLimits",
+      "args": [
+        "@image",
+        "t2v"
+      ],
+      "error": "not_video"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        15083,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "frames": 362,
+        "render_ms": 15083,
+        "padded": false
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        15084,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        15208,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        14292,
+        {
+          "mode": "r2v"
+        }
+      ],
+      "expect": {
+        "frames": 345,
+        "render_ms": 14375,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        5000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "frames": 124,
+        "render_ms": 5167
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        100,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "frames": 5,
+        "render_ms": 208,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@ltx",
+        10041,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "frames": 241,
+        "render_ms": 10042
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@ltx",
+        10042,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@seedance25",
+        30000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 30,
+        "render_ms": 30000,
+        "padded": false
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@seedance25",
+        30001,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@seedance25",
+        15000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 15
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@seedance25",
+        1000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 4,
+        "render_ms": 4000,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@mini",
+        15000,
+        {
+          "mode": "r2v"
+        }
+      ],
+      "expect": {
+        "seconds": 15
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@mini",
+        15001,
+        {
+          "mode": "r2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@omni",
+        10000,
+        {
+          "mode": "i2v"
+        }
+      ],
+      "expect": {
+        "seconds": 10
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@omni",
+        10001,
+        {
+          "mode": "i2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@omni",
+        2000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 3,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@omni",
+        5000,
+        {
+          "mode": "edit"
+        }
+      ],
+      "error": "no_duration"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@wan3",
+        1500,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 2,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@wan3",
+        30000,
+        {
+          "mode": "r2v"
+        }
+      ],
+      "expect": {
+        "seconds": 30
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@minimax",
+        15000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 15
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@minimax",
+        15001,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@minimax",
+        3000,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "expect": {
+        "seconds": 4,
+        "padded": true
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@wan22",
+        8000,
+        {
+          "mode": "i2v"
+        }
+      ],
+      "expect": {
+        "render_ms": 8000
+      }
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@wan22",
+        8001,
+        {
+          "mode": "i2v"
+        }
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@wan22",
+        1000,
+        {
+          "mode": "i2v"
+        }
+      ],
+      "error": "under_min"
+    },
+    {
+      "fn": "videoWindow",
+      "args": [
+        "@h3",
+        0,
+        {
+          "mode": "t2v"
+        }
+      ],
+      "error": "bad_duration"
+    },
+    {
+      "fn": "blockLimits",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 17,
+          "frame_rem": 5
+        }
+      ],
+      "expect": {
+        "grid": "h3",
+        "block_max_ms": 14292
+      }
+    },
+    {
+      "fn": "blockLimits",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 17,
+          "frame_rem": 5
+        },
+        {
+          "extended": true
+        }
+      ],
+      "expect": {
+        "block_max_ms": 29042
+      }
+    },
+    {
+      "fn": "blockLimits",
+      "args": [
+        {
+          "fps": 24,
+          "frame_base": 8,
+          "frame_rem": 1
+        },
+        {
+          "extended": true
+        }
+      ],
+      "expect": {
+        "grid": "ltx",
+        "block_max_ms": 9125
+      }
+    },
+    {
+      "fn": "blockLimits",
+      "args": [
+        {
+          "fps": 16
+        }
+      ],
+      "value": null
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {
+          "images": [
+            "a"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {
+          "audio": [
+            {
+              "duration_ms": 8000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {
+          "videos": [
+            {
+              "duration_ms": 20000
+            },
+            {
+              "duration_ms": 15000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "reference videos must total at most 30s"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {
+          "videos": [
+            {
+              "duration_ms": 1000
+            },
+            "u"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "each reference video must be at least 2s"
+        ],
+        "unverified": [
+          "reference videos durations"
+        ]
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {
+          "images": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19",
+            "20",
+            "21",
+            "22",
+            "23",
+            "24",
+            "25",
+            "26",
+            "27",
+            "28",
+            "29",
+            "30",
+            "31"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "at most 30 reference images"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/reference-to-video",
+        {}
+      ],
+      "value": {
+        "problems": [
+          "reference mode needs at least one reference"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.0-mini/reference-to-video",
+        {
+          "audio": [
+            {
+              "duration_ms": 4000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "reference audio needs at least one reference image or video"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.0-mini/reference-to-video",
+        {
+          "videos": [
+            {
+              "duration_ms": 10000
+            },
+            {
+              "duration_ms": 6000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "reference videos must total at most 15s"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.0-mini/reference-to-video",
+        {
+          "videos": [
+            {
+              "duration_ms": 2000
+            },
+            {
+              "duration_ms": 2000
+            },
+            {
+              "duration_ms": 2000
+            },
+            {
+              "duration_ms": 2000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "at most 3 reference videos"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "google/gemini-omni-1.1-flash/reference-to-video",
+        {
+          "images": [
+            "a"
+          ],
+          "audio": [
+            "x"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "this endpoint takes no reference audio"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "google/gemini-omni-1.1-flash/reference-to-video",
+        {
+          "videos": [
+            {
+              "duration_ms": 4000
+            }
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "each reference video must be at most 3s"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "alibaba/wan-3.0/reference-to-video",
+        {
+          "images": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8"
+          ],
+          "videos": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7"
+          ],
+          "audio": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "at most 20 references in total"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "alibaba/wan-3.0/reference-to-video",
+        {
+          "start": "frame.png",
+          "images": [
+            "a"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "this endpoint has no start/last-frame input"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/image-to-video",
+        {
+          "images": [
+            "a"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "a start frame is required",
+          "this endpoint takes no reference media"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "bytedance/seedance-2.5/image-to-video",
+        {
+          "start": "a.png",
+          "end": "b.png"
+        }
+      ],
+      "value": {
+        "problems": [],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "google/gemini-omni-1.1-flash/video-edit",
+        {
+          "source_video": {
+            "duration_ms": 11000
+          }
+        }
+      ],
+      "value": {
+        "problems": [
+          "the source video must be at most 10s"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "google/gemini-omni-1.1-flash/video-extend",
+        {
+          "source_video": {
+            "duration_ms": null
+          },
+          "images": [
+            "a"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [],
+        "unverified": [
+          "source video duration"
+        ]
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "google/gemini-omni-1.1-flash/video-edit",
+        {}
+      ],
+      "value": {
+        "problems": [
+          "a source video is required"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "alibaba/wan-3.0/text-to-video",
+        {
+          "images": [
+            "a"
+          ]
+        }
+      ],
+      "value": {
+        "problems": [
+          "this endpoint takes no reference media"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "checkAtlasMedia",
+      "args": [
+        "unknown/model/text-to-video",
+        {}
+      ],
+      "value": {
+        "problems": [
+          "no verified media limits for unknown/model/text-to-video"
+        ],
+        "unverified": []
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "h3",
+        14292
+      ],
+      "expect": {
+        "warmup_f": 18,
+        "cooldown_f": 0,
+        "content_f": 344,
+        "render_f": 362,
+        "render_ms": 15083,
+        "trim_start_ms": 750,
+        "trim_ms": 14292
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "h3",
+        5000
+      ],
+      "expect": {
+        "warmup_f": 22,
+        "cooldown_f": 6,
+        "render_f": 158,
+        "trim_start_ms": 917
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "h3",
+        500
+      ],
+      "expect": {
+        "render_f": 90,
+        "render_ms": 3750,
+        "trim_ms": 500
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "ltx",
+        9125
+      ],
+      "expect": {
+        "warmup_f": 22,
+        "cooldown_f": 0,
+        "content_f": 219,
+        "render_f": 241,
+        "render_ms": 10042,
+        "trim_start_ms": 917
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "ltx",
+        6000
+      ],
+      "expect": {
+        "warmup_f": 22,
+        "cooldown_f": 6,
+        "render_f": 177
+      }
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "ltx",
+        10042
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "h3",
+        15209
+      ],
+      "error": "over_max"
+    },
+    {
+      "fn": "planRender",
+      "args": [
+        "h3",
+        0
+      ],
+      "error": "bad_duration"
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "Continue from <Video_1>, keep @Image1.",
+        {
+          "images": 1
+        }
+      ],
+      "value": [
+        "<Video_1>"
+      ]
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "Continue from <Video 1>.",
+        {
+          "videos": 1
+        }
+      ],
+      "value": []
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "<Picture 1> opens; <Picture 2> closes.",
+        {
+          "frames": 2
+        }
+      ],
+      "value": []
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "<Picture 3> walks in; [Audio 1] plays.",
+        {
+          "images": 2
+        }
+      ],
+      "value": [
+        "<Picture 3>",
+        "[Audio 1]"
+      ]
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "A plain prompt with no tags.",
+        {}
+      ],
+      "value": []
+    },
+    {
+      "fn": "unboundReferenceTags",
+      "args": [
+        "Use @video2 then @Video2 again",
+        {
+          "videos": 1
+        }
+      ],
+      "value": [
+        "@video2",
+        "@Video2"
+      ]
+    }
+  ]
+}

@@ -1247,6 +1247,7 @@ const CATALOG: ModelCatalogRow[] = [
     "modes": [
       "t2v",
       "i2v",
+      "flf",
       "r2v"
     ],
     "sizes": null,
@@ -1257,32 +1258,100 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "second",
-      "usd": 0.26,
-      "estimate": true,
-      "note": "$3.90 per 15s — official API is cheaper"
+      "usd": 0.13,
+      "by_resolution": {
+        "2K": 0.13
+      },
+      "ref_images": {
+        "free": 5,
+        "usd": 0.08
+      },
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "minimax/h3/text-to-video": {
+          "unit": "seconds",
+          "price": 0.05
+        },
+        "minimax/h3/image-to-video": {
+          "unit": "seconds",
+          "price": 0.05
+        },
+        "minimax/h3/reference-to-video": {
+          "unit": "seconds",
+          "price": 0.05
+        }
+      },
+      "note": "2K; r2v: first 5 reference images free, then $0.08 each"
     },
     "capabilities": {
       "audio": true,
       "multiRef": 9,
       "refVideos": 3,
-      "flf": false,
+      "flf": true,
       "attribution": "MiniMax H3",
       "adapter": "fal_video",
+      "refAudios": 3,
       "blocked": "the studio has no key for this provider yet — add your own under API keys"
     },
     "local_files": {
       "adapter": "fal_video",
       "fal": {
         "endpoints": {
-          "t2v": "fal-ai/minimax/hailuo-3",
-          "i2v": "fal-ai/minimax/hailuo-3",
-          "r2v": "fal-ai/minimax/hailuo-3"
+          "t2v": {
+            "id": "minimax/h3/text-to-video",
+            "images": null,
+            "videos": null,
+            "audios": null,
+            "aspect": true,
+            "aspect_fallback": null
+          },
+          "i2v": {
+            "id": "minimax/h3/image-to-video",
+            "images": null,
+            "videos": null,
+            "audios": null
+          },
+          "flf": {
+            "id": "minimax/h3/image-to-video",
+            "images": null,
+            "videos": null,
+            "audios": null
+          },
+          "r2v": {
+            "id": "minimax/h3/reference-to-video",
+            "aspect": true,
+            "aspect_fallback": "adaptive"
+          }
         },
         "duration": "int",
+        "durations": [
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15"
+        ],
+        "resolutions": [
+          "2K"
+        ],
         "aspect": false,
         "start": "image_url",
+        "end": "end_image_url",
         "images": "reference_image_urls",
-        "max_refs": 9
+        "videos": "reference_video_urls",
+        "audios": "reference_audio_urls",
+        "max_images": 9,
+        "max_videos": 3,
+        "max_audios": 3,
+        "pin": {
+          "prompt_expansion_mode": "disabled"
+        }
       }
     },
     "enabled": false,
@@ -1308,9 +1377,28 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "second",
-      "usd": 0.05,
-      "estimate": true,
-      "note": "fal does not publish a flat per-second figure for 2.5 — unverified, and only the ledger reads it"
+      "usd": 0.473,
+      "by_resolution": {
+        "480p": 0.2205,
+        "720p": 0.473,
+        "1080p": 1.164
+      },
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "bytedance/seedance-2.5/text-to-video": {
+          "unit": "1000 tokens",
+          "price": 0.0214
+        },
+        "bytedance/seedance-2.5/image-to-video": {
+          "unit": "1000 tokens",
+          "price": 0.0214
+        },
+        "bytedance/seedance-2.5/reference-to-video": {
+          "unit": "1000 tokens",
+          "price": 0.0214
+        }
+      },
+      "note": "with audio; r2v reference-video seconds are billed on top"
     },
     "capabilities": {
       "audio": true,
@@ -1326,20 +1414,30 @@ const CATALOG: ModelCatalogRow[] = [
       "adapter": "fal_video",
       "fal": {
         "endpoints": {
-          "t2v": "bytedance/seedance-2.5/text-to-video",
+          "t2v": {
+            "id": "bytedance/seedance-2.5/text-to-video",
+            "images": null,
+            "videos": null,
+            "audios": null
+          },
           "i2v": {
             "id": "bytedance/seedance-2.5/image-to-video",
             "images": null,
             "videos": null,
-            "audios": null
+            "audios": null,
+            "aspect": false
           },
           "flf": {
             "id": "bytedance/seedance-2.5/image-to-video",
             "images": null,
             "videos": null,
-            "audios": null
+            "audios": null,
+            "aspect": false
           },
-          "r2v": "bytedance/seedance-2.5/reference-to-video"
+          "r2v": {
+            "id": "bytedance/seedance-2.5/reference-to-video",
+            "seed": true
+          }
         },
         "duration": "string",
         "durations": [
@@ -1374,10 +1472,12 @@ const CATALOG: ModelCatalogRow[] = [
         ],
         "resolutions": [
           "480p",
-          "720p"
+          "720p",
+          "1080p"
         ],
         "aspect": true,
         "audio_flag": "generate_audio",
+        "seed": false,
         "start": "image_url",
         "end": "end_image_url",
         "images": "image_urls",
@@ -1407,9 +1507,24 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "second",
-      "usd": 0.022,
+      "usd": 0.2419,
+      "by_resolution": {
+        "480p": 0.1154,
+        "720p": 0.2419
+      },
       "estimate": true,
-      "note": "1080p, no audio"
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "bytedance/seedance-2.0/fast/text-to-video": {
+          "unit": "1000 tokens",
+          "price": 0.0112
+        },
+        "bytedance/seedance-2.0/fast/image-to-video": {
+          "unit": "1000 tokens",
+          "price": 0.0112
+        }
+      },
+      "note": "with audio; 720p published, 480p derived from the token rate"
     },
     "capabilities": {
       "adapter": "fal_video",
@@ -1419,16 +1534,31 @@ const CATALOG: ModelCatalogRow[] = [
       "adapter": "fal_video",
       "fal": {
         "endpoints": {
-          "t2v": "bytedance/seedance-2.0/text-to-video",
-          "i2v": "bytedance/seedance-2.0/image-to-video"
+          "t2v": "bytedance/seedance-2.0/fast/text-to-video",
+          "i2v": "bytedance/seedance-2.0/fast/image-to-video"
         },
         "duration": "string",
+        "durations": [
+          "auto",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12",
+          "13",
+          "14",
+          "15"
+        ],
         "resolutions": [
           "480p",
-          "720p",
-          "1080p"
+          "720p"
         ],
         "aspect": true,
+        "seed": false,
         "start": "image_url",
         "max_refs": 4
       }
@@ -1534,9 +1664,19 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "second",
-      "usd": 0.08,
-      "estimate": true,
-      "note": "fal does not publish a flat per-second figure — unverified"
+      "usd": 0.17,
+      "by_resolution": {
+        "720p": 0.17,
+        "1080p": 0.29
+      },
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "blackforestlabs/flux-3/text-to-video": {
+          "unit": "seconds",
+          "price": 0.085
+        }
+      },
+      "note": "with audio"
     },
     "capabilities": {
       "audio": true,
@@ -1550,7 +1690,7 @@ const CATALOG: ModelCatalogRow[] = [
         "endpoints": {
           "t2v": "blackforestlabs/flux-3/text-to-video"
         },
-        "duration": "string",
+        "duration": "int",
         "durations": [
           "auto",
           "5",
@@ -1575,7 +1715,8 @@ const CATALOG: ModelCatalogRow[] = [
           "1080p"
         ],
         "aspect": true,
-        "audio_flag": "generate_audio"
+        "audio_flag": "generate_audio",
+        "seed": false
       }
     },
     "enabled": false,
@@ -1816,6 +1957,52 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "enabled": true,
     "sort": 49
+  },
+  {
+    "id": "qwen-image-2.1-local",
+    "family": "qwen21",
+    "display_name": "Qwen Image 2.1",
+    "kind": "image",
+    "provider": "local",
+    "modes": [
+      "t2i",
+      "r2i",
+      "edit"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "refs": 10,
+      "multiRef": 10,
+      "edit": true,
+      "alpha": true,
+      "maxLoras": 3,
+      "license": "non-commercial",
+      "note": "Generation and editing in one model, up to ten references (name them <image1>, <image2>… in the prompt), transparent PNG on request. Qwen Research License: NON-COMMERCIAL use only. Needs ComfyUI 0.37+."
+    },
+    "local_files": {
+      "family": "qwen21",
+      "unet": "qwen_image_2.1_bf16.safetensors",
+      "text_encoder": "qwen3vl_8b_bf16.safetensors",
+      "vae": "qwen_image_2.1_vae_bf16.safetensors",
+      "steps": 40,
+      "cfg": 1.0,
+      "sampler": "euler",
+      "scheduler": "simple",
+      "max_refs": 10,
+      "ref_resolution": 1024,
+      "min_comfy": "0.37.0",
+      "license": "Qwen Research License (non-commercial)"
+    },
+    "enabled": true,
+    "sort": 47
   },
   {
     "id": "sensenova-u1-local",
@@ -2277,6 +2464,42 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 59
   },
   {
+    "id": "gpt-image-2.5-flare",
+    "family": "openai",
+    "display_name": "GPT Image 2.5 Flare",
+    "kind": "image",
+    "provider": "openai",
+    "modes": [
+      "t2i",
+      "edit"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "image",
+      "usd": 0.035,
+      "estimate": true,
+      "text_in": 5.0,
+      "image_in": 8.0,
+      "image_out": 30.0,
+      "note": "billed on tokens: ~$0.035 for a three-reference low panel"
+    },
+    "capabilities": {
+      "multiRef": 8,
+      "edit": true,
+      "note": "holds a staged cast's count and follows the written camera"
+    },
+    "local_files": {
+      "model": "gpt-image-2.5-flare"
+    },
+    "enabled": true,
+    "sort": 64
+  },
+  {
     "id": "nano-banana-2",
     "family": "gemini",
     "display_name": "Nano Banana 2",
@@ -2402,8 +2625,25 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "image",
-      "usd": 0.075,
-      "note": "<=2.36MP; $0.150 above; extra refs $0.003-0.005"
+      "usd": 0.0675,
+      "usd_above": 0.135,
+      "above_px": 2359296,
+      "ref_images": {
+        "free": 1,
+        "usd": 0.0045
+      },
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "bytedance/seedream/v5/pro/text-to-image": {
+          "unit": "units",
+          "price": 0.0675
+        },
+        "bytedance/seedream/v5/pro/edit": {
+          "unit": "units",
+          "price": 0.0675
+        }
+      },
+      "note": "<=1536x1536; $0.135 up to 2048x2048; each input image after the first $0.0045"
     },
     "capabilities": {
       "multiRef": 14,
@@ -2413,7 +2653,14 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": {
       "adapter": "seedream",
-      "endpoint": "fal-ai/bytedance/seedream/v5/pro"
+      "fal_image": {
+        "endpoints": {
+          "t2i": "bytedance/seedream/v5/pro/text-to-image",
+          "edit": "bytedance/seedream/v5/pro/edit"
+        },
+        "size": "image_size",
+        "images": "image_urls"
+      }
     },
     "enabled": false,
     "sort": 65
@@ -2437,6 +2684,17 @@ const CATALOG: ModelCatalogRow[] = [
     "pricing": {
       "unit": "image",
       "usd": 0.035,
+      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
+      "billing": {
+        "bytedance/seedream/v5/lite/text-to-image": {
+          "unit": "images",
+          "price": 0.035
+        },
+        "bytedance/seedream/v5/lite/edit": {
+          "unit": "images",
+          "price": 0.035
+        }
+      },
       "note": "reasoning + up to 14 references"
     },
     "capabilities": {
@@ -2447,7 +2705,14 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": {
       "adapter": "seedream",
-      "endpoint": "fal-ai/bytedance/seedream/v5/lite"
+      "fal_image": {
+        "endpoints": {
+          "t2i": "bytedance/seedream/v5/lite/text-to-image",
+          "edit": "bytedance/seedream/v5/lite/edit"
+        },
+        "size": "image_size",
+        "images": "image_urls"
+      }
     },
     "enabled": false,
     "sort": 66

@@ -31,6 +31,7 @@ import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
 import { assetUrl } from "../../lib/db/assets";
 import BibleVoiceClip from "./BibleVoiceClip";
+import BibleRefMods from "./BibleRefMods";
 import {
   attachRef, detachRef, loadRevisions, matchWorldField, saveEntry,
 } from "../../lib/db/director";
@@ -163,7 +164,7 @@ function Spine({ sections, active, dotOf, onJump, written, total }: {
   const done = total > 0 && written >= total;
   return (
     <div className="ws-bs-spine">
-      <span className="ws-flabel" style={{ color: "#5e6678", padding: "0 8px 8px" }}>
+      <span className="ws-flabel" style={{ color: "#7d869a", padding: "0 8px 8px" }}>
         On this sheet
       </span>
       {sections.map((s) => (
@@ -174,7 +175,7 @@ function Spine({ sections, active, dotOf, onJump, written, total }: {
         </button>
       ))}
       <div className={"ws-bs-prog" + (done ? " done" : written < total ? " low" : "")}>
-        <span className="mono" style={{ fontSize: 9.5, color: "#5e6678", letterSpacing: ".05em" }}>
+        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", letterSpacing: ".05em" }}>
           SHEET
         </span>
         <b>{written}<i> / {total}</i></b>
@@ -227,7 +228,11 @@ export default function BibleEntryModal({ entryId, onClose }: {
       const { data: links } = await supabase.from("bible_assets")
         .select("*").eq("entry_id", entryId).order("slot");
       const vr = (e as { voice_ref_asset_id?: string | null }).voice_ref_asset_id;
-      const ids = [...(links ?? []).map((l) => l.asset_id), ...(vr ? [vr] : [])];
+      // Reference modules' own files ride along so the sheet can say when one
+      // is in the bin — a render that applies it would fail on exactly that.
+      const modIds = (((e.doc ?? {}) as { refmods?: { asset_id?: string }[] }).refmods ?? [])
+        .map((m) => m?.asset_id).filter(Boolean) as string[];
+      const ids = [...(links ?? []).map((l) => l.asset_id), ...(vr ? [vr] : []), ...modIds];
       const { data: assets } = ids.length
         ? await supabase.from("assets").select("*").in("id", ids) : { data: [] };
       const [revisions, { data: project }, { data: jobs }, catalog, indexed,
@@ -839,7 +844,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>When is this true?</span>
-                <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                   decides which episodes are planned with it
                 </span>
               </div>
@@ -865,7 +870,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                           setNote("Summary saved — it applies to the next plan."); reload();
                         }
                       }} />
-            <div style={{ fontSize: 11.5, color: "#5e6678", marginTop: 6, lineHeight: 1.55 }}>
+            <div style={{ fontSize: 11.5, color: "#7d869a", marginTop: 6, lineHeight: 1.55 }}>
               Every bible entry is flattened to one line for the planner, and for lore this is
               that line. Carry the <i>consequence</i>: "nobody speaks the old names aloud" is
               usable; "a treaty from the war" is not.
@@ -906,7 +911,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                resize: "vertical" }}
                       onBlur={(e) => { if (e.target.value !== loreBody) void saveLoreBody(e.target.value); }} />
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 7, flexWrap: "wrap" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                 {loreBody.trim().split(/\s+/).filter(Boolean).length.toLocaleString()} words
                 {loreChunks ? ` · ${loreChunks} passage${loreChunks === 1 ? "" : "s"}` : ""}
               </span>
@@ -920,7 +925,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
               )}
               {!data.indexed && loreBody.trim().length > 0
                 && loreBody.trim().length < LORE_INDEX_MIN_CHARS && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                   short enough to be read in full — not indexed separately
                 </span>
               )}
@@ -933,7 +938,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
               )}
             </div>
             {bodyKey !== "body" && (
-              <div style={{ fontSize: 11, color: "#5e6678", marginTop: 6, lineHeight: 1.55 }}>
+              <div style={{ fontSize: 11, color: "#7d869a", marginTop: 6, lineHeight: 1.55 }}>
                 This entry's text is stored under <span className="mono">{bodyKey}</span> from an
                 earlier version. Saving moves it to the current field — nothing is lost.
               </div>
@@ -963,7 +968,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 10 }}>
               <span style={{ fontSize: 13.5, fontWeight: 600 }}>{sheet.refsTitle}</span>
               {refs.length > 0 && (
-                <span className="mono" style={{ fontSize: 10, color: "#5e6678" }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                   {refs.length}
                   {isVisual && (() => {
                     const n = new Set(refs.map((r) => r.link.role)).size;
@@ -992,7 +997,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                         <i className="bar" style={{ width: `${Math.round(j.progress * 100)}%` }} />
                       )}
                     </span>
-                    <span className="mono" style={{ fontSize: 10, color: j.status === "error" ? "#ff8080" : "#5e6678",
+                    <span className="mono" style={{ fontSize: 10.5, color: j.status === "error" ? "#ff8080" : "#7d869a",
                                                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {j.status === "error" ? "failed" : j.status === "running" ? (j.progress_note ?? "rendering") : "queued"}
                     </span>
@@ -1097,7 +1102,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
               </div>
             )}
             {!isVisual && (
-              <div style={{ fontSize: 10.5, lineHeight: 1.55, color: "#5e6678", marginTop: 8 }}>
+              <div style={{ fontSize: 10.5, lineHeight: 1.55, color: "#7d869a", marginTop: 8 }}>
                 Props take references from the library — they are not rendered from an identity line.
               </div>
             )}
@@ -1117,7 +1122,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                 withRefs={hasAnchor || entry.kind === "character"}
                                 loras={loras} onLoras={setLoras} />
               {willSubstitute && (
-                <span className="mono" style={{ fontSize: 10, color: "#e8c268", lineHeight: 1.5 }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", lineHeight: 1.5 }}>
                   this model takes no references — the worker will swap in one that does
                 </span>
               )}
@@ -1139,7 +1144,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                          padding: "7px 11px" }}
                                 onClick={() => { closeMenu(); setPicked(r.id); }}>
                           <span>{r.label}</span>
-                          <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#5e6678",
+                          <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#7d869a",
                                          whiteSpace: "normal", textAlign: "left" }}>
                             {r.hint}
                           </span>
@@ -1245,7 +1250,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                     <>
                       <span style={{ flex: 1 }} />
                       <span className="mono" style={{ fontSize: 10.5,
-                             color: (entry.identity_line ?? "").length > 220 ? "#e8c268" : "#5e6678" }}>
+                             color: (entry.identity_line ?? "").length > 220 ? "#e8c268" : "#7d869a" }}>
                         {(entry.identity_line ?? "").length} chars
                       </span>
                     </>
@@ -1301,6 +1306,10 @@ export default function BibleEntryModal({ entryId, onClose }: {
                 {s.id === "world" && worldNotice(s)}
 
 
+                {s.id === "identity" && (entry.kind === "character" || entry.kind === "environment") && (
+                  <BibleRefMods entry={entry} links={data.links} assets={data.assets} onChanged={reload} />
+                )}
+
                 {s.id === "voice" && entry.kind === "character" && (
                   <BibleVoiceClip
                     entry={entry}
@@ -1339,11 +1348,11 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                                          cursor: "pointer", width: "100%" }}
                       onClick={() => setRecordsOpen((o) => !o)}>
                 <b className="dim">Records</b>
-                <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                   {classed.records.length} · nothing here is sent to a model
                 </span>
                 <span style={{ flex: 1 }} />
-                <ChevronRight size={12} style={{ color: "#5e6678",
+                <ChevronRight size={12} style={{ color: "#7d869a",
                                transform: recordsOpen ? "rotate(90deg)" : "none" }} />
               </button>
               {recordsOpen && (

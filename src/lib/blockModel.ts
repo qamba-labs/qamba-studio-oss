@@ -25,6 +25,8 @@
 // model and books the time against another — the attribution bug the
 // storyboard retake's hardcoded "h3-local" already caused once.
 
+import { modelKeyOf } from "../../director/model_keys.js";
+
 export interface ModelBlock {
   id: string;
   idx: number;
@@ -144,4 +146,77 @@ export function modelNameByKey(
     if (!out.has(key)) out.set(key, row.display_name);
   }
   return out;
+}
+
+/* ── the scene editor's video picker ───────────────────────────────────── */
+//
+// It is the SAME grouped menu every other model picker uses (TieredModelMenu),
+// because the user asked for exactly that — and it is honest about the one
+// thing that makes this picker different: what it sets is a BLOCK's
+// checkpoint, which `master_pass` resolves through model_map. A hosted row can
+// render a one-off clip and cannot render a storyboard block (there is no
+// hosted episode path), and a `local:` row is a composer recipe with no
+// model_map key at all. Those rows stay listed, greyed, with the sentence.
+
+type CatalogRowLike = {
+  id: string;
+  kind?: string | null;
+  provider?: string | null;
+  capabilities?: Record<string, unknown> | null;
+};
+
+/** Why a storyboard block cannot be stamped onto this catalog row — or null
+ *  when it can. */
+export function blockRenderRefusal(m: CatalogRowLike): string | null {
+  if (m.kind && m.kind !== "video") return "not a video model";
+  if (m.id.startsWith("local:")) {
+    return "a one-off clip recipe — blocks render through the studio pipeline";
+  }
+  const byok = m.id.startsWith("byok:") || m.id.startsWith("byok-offer:")
+    || !!(m.capabilities as { byok?: boolean } | null | undefined)?.byok;
+  if (byok || m.provider !== "local" || !modelKeyOf(m.id)) {
+    return "blocks render on studio checkpoints — use this for one-off clips";
+  }
+  return null;
+}
+
+export interface DesktopModelLike { key: string; kind?: string; ready: boolean; missing: string[] }
+
+/**
+ * A project ON THIS COMPUTER renders its blocks here, through the desktop
+ * model map — so for it a studio row is "on this machine" when the map carries
+ * its key with the weights down, blocked with the download as the fix when
+ * they are not, and blocked outright when this build has no such entry. The
+ * marks are the ones `tierOf` / `rowBlocked` already read. `null` (not asked,
+ * or no desktop bridge) leaves every row as it is.
+ */
+export function markBlockRowsHere<T extends CatalogRowLike>(
+  rows: T[],
+  desktop: DesktopModelLike[] | null | undefined,
+): T[] {
+  if (!desktop) return rows;
+  const byKey = new Map(desktop.filter((d) => (d.kind ?? "video") === "video").map((d) => [d.key, d]));
+  return rows.map((m) => {
+    if (blockRenderRefusal(m)) return m;
+    const key = modelKeyOf(m.id);
+    const d = key ? byKey.get(key) : undefined;
+    const caps = { ...(m.capabilities ?? {}) };
+    if (d?.ready) return { ...m, capabilities: { ...caps, desktop: "ready" } };
+    if (d && d.missing.length) {
+      const n = d.missing.length;
+      return { ...m, capabilities: { ...caps, desktop: "blocked", desktopFix: "models",
+        desktopWhy: `download its weights in the engine window — ${n} file${n === 1 ? "" : "s"} missing` } };
+    }
+    return { ...m, capabilities: { ...caps, desktop: "blocked",
+      desktopWhy: "this build can't render it on this machine" } };
+  });
+}
+
+/** The catalog id a group of blocks is on, for the picker's selected row. The
+ *  exception table is not invertible by string surgery, so this is a lookup. */
+export function catalogIdForKey(
+  rows: { id: string }[], key: string | null | undefined,
+): string | null {
+  if (!key) return null;
+  return rows.find((r) => modelKeyOf(r.id) === key)?.id ?? null;
 }

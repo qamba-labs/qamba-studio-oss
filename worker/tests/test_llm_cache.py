@@ -387,3 +387,30 @@ def test_missing_counts_do_not_poison_the_totals():
     llm._tally(meta, "voice", {"tokens_in": None, "tokens_out": None})
     assert meta["tokens_in"] == 0 and meta["tokens_out"] == 0
     assert meta["stages"]["voice"]["calls"] == 2
+
+
+def test_openai_cache_writes_are_billed_and_reads_cost_a_tenth(capture):
+    """GPT-5.6 and later: cached input 0.10x, cache writes 1.25x, both SUBSETS
+    of prompt_tokens (published rates re-read 2026-09-23). Reads were booked
+    at 0.50x and writes as plain input before."""
+    seen, fake = capture
+    fake.events = openai_stream(usage={
+        "prompt_tokens": 10000, "completion_tokens": 200,
+        "prompt_tokens_details": {"cached_tokens": 6000, "cache_write_tokens": 3000}})
+    _, meta = llm.complete("s", [{"role": "user", "content": "hi"}],
+                           backend="openai-compat", model="gpt-6-sol")
+    want = (1000 * 2.0 + 6000 * 2.0 * 0.10 + 3000 * 2.0 * 1.25 + 200 * 10.0) / 1e6
+    assert meta["cost_usd"] == pytest.approx(want)
+    assert meta["cache_write"] == 3000 and meta["cache_read"] == 6000
+    assert meta["tokens_in"] == 10000
+
+
+def test_published_openai_rates_are_the_ones_booked():
+    """Pinned to OpenAI's pricing page as read 2026-09-23. GPT-5.6 Terra was
+    booked at Luna's rate (a tenth of its price) and GPT-5.6 Sol had no row."""
+    assert llm._price("gpt-6-luna") == (0.10, 0.50)
+    assert llm._price("gpt-6-sol") == (2.0, 10.0)
+    assert llm._price("gpt-5.6-terra") == (2.0, 12.0)
+    assert llm._price("gpt-5.6-sol") == (4.0, 20.0)
+    assert llm._price("gpt-5.6-luna") == (0.20, 1.20)
+    assert llm.OPENAI_CACHE_READ == 0.10 and llm.OPENAI_CACHE_WRITE == 1.25

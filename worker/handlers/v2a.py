@@ -162,7 +162,7 @@ def handle_v2a_gen(job):
     try:
         comfy.fetch_output(outputs, built["outputs"], mp3)
         akey = f"library/v2a/{jid}.mp3"
-        media.b2_put(mp3, akey, content_type="audio/mpeg")
+        media.b2_put(mp3, akey, content_type="audio/mpeg", ai="generated")
         ainfo = media.probe(mp3)
         recipe = {"prompt": prompt, "negative": negative, "model": model_key,
                   "family": fam, "seed": seed, "steps": steps, "cfg": cfg,
@@ -177,6 +177,9 @@ def handle_v2a_gen(job):
             origin="generated", meta=recipe,
             tags=["library", "generated", "v2a"])
         _queue_ingest(audio["id"], payload, src)
+        # A cue sheet render (COSTU-59) lands on the cue it was made for.
+        from . import cues
+        cues.land(payload.get("target") or {}, audio, ainfo, job_id=jid, path=mp3)
 
         if not payload.get("block_id"):
             sb.job_done(jid, output_key=akey, output_asset_id=audio["id"])
@@ -259,6 +262,22 @@ def _publish_take(job, payload, src, audio, mp3, recipe):
     # block spins forever with its take sitting right there. Same gap
     # `handle_video_edit` had.
     sb.patch(f"generation_blocks?id=eq.{block['id']}", {"status": "generated"})
+    # A RE-SCORED BED ASKS FOR ITS OWN REVIEW (`payload.review`, set by the cue
+    # sheet's `rescore_beds`): the review measures the new take's loudness —
+    # what placement levels a dialogue-free block by — and re-runs the music and
+    # babble checks on the new sound. The picture is copied, so the review
+    # carries the source take's visual judgement instead of queueing a batch.
+    # Never an automatic correction: the loop is for renders, not re-scores.
+    if payload.get("review"):
+        try:
+            sb.insert("jobs", {
+                "kind": "take_review", "status": "queued", "lane": "cpu", "priority": 20,
+                "project_id": ep["project_id"], "episode_id": ep["id"],
+                "payload": {"take_id": take["id"], "block_id": block["id"],
+                            "auto_retake": False,
+                            "picture_from_take_id": payload.get("take_id")}})
+        except Exception as e:  # noqa: BLE001 — a review is not worth the take
+            log(f"v2a_gen: take review enqueue failed: {e}")
     sb.job_done(jid, output_key=asset["b2_key"], output_asset_id=asset["id"])
     log(f"JOB DONE v2a_gen -> take {take['id'][:8]} on block {block['idx']} "
         f"({'active' if activate else 'pending'})")

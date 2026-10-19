@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Check,
@@ -221,6 +221,39 @@ export default function NewProjectModal() {
   // the whole session (it renders null when shut), so a default changed in
   // project settings meanwhile would otherwise never be seen here.
   const inherited = useMemo(() => resolveDefaults(null), [open]);
+  // A create that fails used to go to console.error only: the button stopped
+  // spinning and nothing on screen said why.
+  const [createErr, setCreateErr] = useState<string | null>(null);
+
+  // ESCAPE IS CANCEL. The close button has always said "Close (Esc)" and
+  // nothing listened. A picker open inside the dialog takes its own Escape
+  // first (Dropdown stops it in the capture phase), and nothing closes while a
+  // create is in flight — Cancel is disabled then too. Focus goes back to
+  // whatever opened the dialog, not to <body>.
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const titleRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setCreateErr(null);
+    // Read the opener BEFORE focus moves in. An `autoFocus` on the title field
+    // fires during React's commit, ahead of this effect, so the "opener" it
+    // left behind was the field itself and focus fell to <body> on close.
+    const opener = document.activeElement as HTMLElement | null;
+    titleRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || busyRef.current) return;
+      e.preventDefault();
+      useWorkspaceStore.getState().closeModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (opener && opener !== document.body && document.contains(opener)) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -248,6 +281,7 @@ export default function NewProjectModal() {
   const handleCreate = async () => {
     if (!title.trim() || busy) return;
     setBusy(true);
+    setCreateErr(null);
 
     const styleName = isCustomStyle
       ? customStyleName.trim() || "custom"
@@ -278,6 +312,7 @@ export default function NewProjectModal() {
       nav(ep ? `/project/${p.id}/ep/${ep.id}/timeline` : `/project/${p.id}`);
     } catch (err) {
       console.error("Failed to create project:", err);
+      setCreateErr(String((err as Error)?.message ?? err).replace(/^Error:\s*/, "").slice(0, 160));
     } finally {
       setBusy(false);
     }
@@ -287,10 +322,11 @@ export default function NewProjectModal() {
     <div
       className="ws-scrim"
       style={{ zIndex: 200 }}
-      onClick={(e) => e.target === e.currentTarget && ws.closeModal()}
+      onClick={(e) => e.target === e.currentTarget && !busy && ws.closeModal()}
     >
       <div
         className="ws-modal ns-l3 ns-rise ws-newproj-modal"
+        role="dialog" aria-modal="true" aria-labelledby="newproj-title"
         style={{ width: 880, maxWidth: "95vw", maxHeight: "90vh" }}
       >
         {/* Modal Header */}
@@ -299,12 +335,13 @@ export default function NewProjectModal() {
             <Plus size={18} />
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="ws-modal-t ws-newproj-title">Create New Project</div>
+            <div id="newproj-title" className="ws-modal-t ws-newproj-title">Create New Project</div>
             <div className="ws-modal-c ws-newproj-sub">
               medium · art style · canvas ratio · story logline
             </div>
           </div>
-          <button className="ws-icobtn lg" onClick={ws.closeModal} title="Close (Esc)">
+          <button className="ws-icobtn lg" onClick={ws.closeModal} disabled={busy}
+                  title="Close (Esc)" aria-label="Close">
             <X size={16} />
           </button>
         </div>
@@ -322,8 +359,8 @@ export default function NewProjectModal() {
             <div className="ws-newproj-input-wrap">
               <input
                 id="project-title-input"
+                ref={titleRef}
                 className="ws-input ws-newproj-title-input"
-                autoFocus
                 placeholder="e.g. Cyberpunk Odyssey, Ghost City, Astral Bloom…"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -599,7 +636,18 @@ export default function NewProjectModal() {
 
         {/* Modal Footer */}
         <div className="ws-modal-foot ws-newproj-foot">
-          <div className="ws-newproj-summary">
+          {/* A failed create says so here, beside the button that failed,
+              in place of the summary it would otherwise sit next to. */}
+          {createErr && (
+            <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0,
+                                       fontSize: 12.5, lineHeight: 1.45, color: "#ff9a9a" }}>
+              <AlertTriangle size={14} aria-hidden style={{ flex: "none" }} />
+              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                Couldn't create the project — {createErr}
+              </span>
+            </div>
+          )}
+          <div className="ws-newproj-summary" style={createErr ? { display: "none" } : undefined}>
             <span className="ws-newproj-summary-badge">
               {medium.replace("_", " ")}
             </span>

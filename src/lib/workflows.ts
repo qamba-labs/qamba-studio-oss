@@ -612,6 +612,7 @@ export const IMAGE_BUILDERS: Record<string, string> = {
   flux: "graphs.flux_ref_graph / flux_kontext_graph",
   flux2: "graphs.flux2_ref_graph",
   qwen: "graphs.qwen_edit_graph / qwen_upscale_graph",
+  qwen21: "graphs.qwen21_graph",
   anima: "graphs.anima_graph",
   h3: "graphs.h3_image_graph",
   hidream_o1: "graphs.hidream_o1_graph",

@@ -72,6 +72,7 @@ function rowNote(m: ModelCatalogRow): string {
  */
 export default function TieredModelMenu({
   models, value, onPick, close, children, icon, noteFor, quality, onQuality,
+  refuse,
 }: {
   models: ModelCatalogRow[];
   value: string | null | undefined;
@@ -89,6 +90,16 @@ export default function TieredModelMenu({
    *  knob, the same rule the negative prompt follows. */
   quality?: Quality | null;
   onQuality?: (q: Quality) => void;
+  /**
+   * The CALLER's own refusal, for a row that is fine in general and wrong for
+   * what this picker sets — the scene editor's video model, where a hosted
+   * row can render a clip and cannot render a storyboard block. It outranks
+   * `rowBlocked`, because the fix that one would offer ("add your key") cannot
+   * make the row usable here, and a button to a screen that will not help is
+   * the dead end this menu exists to avoid. The row stays listed, greyed, with
+   * the sentence — nothing is hidden.
+   */
+  refuse?: (m: ModelCatalogRow) => string | null | undefined;
 }) {
   // Which row has its quality picker open. Inline under the row rather than a
   // nested Dropdown: this menu is already inside one portalled popover, and a
@@ -117,7 +128,9 @@ export default function TieredModelMenu({
           </div>
           <div className="gd-tierblurb">{TIER_META[g.tier].blurb}</div>
           {g.rows.map((m) => {
-            const blocked = rowBlocked(m);
+            // The CALLER's refusal outranks the row's own (see `refuse`).
+            const refused = refuse?.(m);
+            const blocked = refused ? { why: refused, fix: undefined } : rowBlocked(m);
             // A row that cannot be picked gets no quality control: the tier it
             // would render at is not a choice anyone can make yet, and the
             // "· Low" it appends to the name reads as a live setting.
@@ -157,7 +170,7 @@ export default function TieredModelMenu({
                         </span>
                       )}
                     </span>
-                    <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678" }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                       {/* A blocked row says ONE thing: what is wrong. The
                           caller's own note ("your key") beside "add your
                           openai key" is the same fact twice. */}

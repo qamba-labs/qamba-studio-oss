@@ -1,0 +1,401 @@
+[
+ {
+  "by": "user",
+  "error": null,
+  "name": "a new theme with no tempo has none (was: the 30 BPM floor)",
+  "out": [
+   {
+    "bpm": null,
+    "description": "",
+    "id": "t2",
+    "idiom": "",
+    "instrumentation": [],
+    "key": null,
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Second",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "id": "t2",
+   "name": "Second"
+  },
+  "themes": []
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "clearing a tempo clears it",
+  "out": [
+   {
+    "bpm": null,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "bpm": null,
+   "id": "main"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "a numeric-string tempo is clamped to the floor",
+  "out": [
+   {
+    "bpm": 30,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "bpm": "12",
+   "id": "main"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "a tempo above the ceiling is clamped",
+  "out": [
+   {
+    "bpm": 220,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "bpm": 300,
+   "id": "main"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "motif and chords are written; bars split on | too",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": "A8B8z16|D8F8z16|",
+    "motif_chords": [
+     "Gm",
+     "Bb"
+    ],
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "id": "main",
+   "motif_abc": "A8B8z16|D8F8z16|",
+   "motif_chords": "Gm|Bb"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "a long motif survives an edit at the create cap",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": "A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|",
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "id": "main",
+   "motif_abc": "A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|A8B8z16|"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "empty chords clear them",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "id": "main",
+   "motif_chords": []
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": [
+     "Gm"
+    ],
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": null,
+  "name": "instrumentation from a comma list",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "piano",
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "user"
+   }
+  ],
+  "theme": {
+   "id": "main",
+   "instrumentation": "piano, cello , "
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "user",
+  "error": "a theme needs an id",
+  "name": "a theme needs an id",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ],
+  "theme": {
+   "name": "no id"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ },
+ {
+  "by": "director",
+  "error": null,
+  "name": "the director's theme edit is recorded as its",
+  "out": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "E minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "director"
+   }
+  ],
+  "theme": {
+   "id": "main",
+   "key": "E minor"
+  },
+  "themes": [
+   {
+    "bpm": 72,
+    "description": "a rising minor second",
+    "id": "main",
+    "idiom": "",
+    "instrumentation": [
+     "cello"
+    ],
+    "key": "D minor",
+    "motif_abc": null,
+    "motif_chords": null,
+    "name": "Main",
+    "source": "derived"
+   }
+  ]
+ }
+]

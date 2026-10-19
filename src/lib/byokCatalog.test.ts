@@ -64,15 +64,18 @@ test("every spec declares somewhere to send the request", () => {
   // carries a `fal` dialect instead — and may carry a bare `endpoint` too, as
   // the fallback for a mode the dialect does not name.
   for (const [id, s] of Object.entries(HOSTED_SPECS)) {
-    const targets = [s.model, s.endpoint, s.fal?.endpoints].filter(Boolean).length;
+    const targets = [s.model, s.endpoint, s.fal?.endpoints, s.falImage?.endpoints]
+      .filter(Boolean).length;
     assert.ok(targets >= 1, `${id} declares nowhere to send the request`);
     if (s.adapter === "fal-queue") {
-      assert.ok(s.endpoint || Object.keys(s.fal?.endpoints ?? {}).length,
+      assert.ok(s.endpoint || Object.keys(s.fal?.endpoints ?? {}).length
+        || Object.keys(s.falImage?.endpoints ?? {}).length,
         `${id} is a fal row with neither an endpoint nor a dialect`);
       assert.ok(!s.model, `${id} is a fal row carrying a model string`);
     } else {
       assert.ok(s.model, `${id} is a ${s.adapter} row with no model`);
-      assert.ok(!s.endpoint && !s.fal, `${id} is a ${s.adapter} row carrying a fal target`);
+      assert.ok(!s.endpoint && !s.fal && !s.falImage,
+        `${id} is a ${s.adapter} row carrying a fal target`);
     }
   }
 });
@@ -226,10 +229,42 @@ test("an endpoint a catalog row already covers is reported, not silently doubled
   // default to, and both are HOSTED_SPECS entries — so "add" on either would
   // put a second row in the picker for a model already there, with a guessed
   // price beside the catalog's measured one.
-  assert.equal(endpointAlreadyOffered("fal-ai/bytedance/seedream/v5/pro"), "seedream-5-pro");
-  assert.equal(endpointAlreadyOffered("fal-ai/minimax/hailuo-3"), "fal-h3-2k");
-  assert.equal(endpointAlreadyOffered("  fal-ai/minimax/hailuo-3  "), "fal-h3-2k");
+  // A row whose modes are separate endpoints is still ONE model, so EVERY id
+  // its dialect names counts — the edit endpoint as much as the text one.
+  assert.equal(endpointAlreadyOffered("bytedance/seedream/v5/pro/text-to-image"), "seedream-5-pro");
+  assert.equal(endpointAlreadyOffered("bytedance/seedream/v5/lite/edit"), "seedream-5-lite");
+  assert.equal(endpointAlreadyOffered("minimax/h3/reference-to-video"), "fal-h3-2k");
+  assert.equal(endpointAlreadyOffered("  minimax/h3/image-to-video  "), "fal-h3-2k");
+  assert.equal(endpointAlreadyOffered("bytedance/seedance-2.5/reference-to-video"), "seedance-2.5");
   assert.equal(endpointAlreadyOffered("fal-ai/flux/dev"), null);
+  // The ids these rows USED to name were never published (the live validator
+  // found an id-only registry stub); nothing may still claim them.
+  assert.equal(endpointAlreadyOffered("fal-ai/minimax/hailuo-3"), null);
+  assert.equal(endpointAlreadyOffered("fal-ai/bytedance/seedream/v5/pro"), null);
+});
+
+test("HOSTED_SPECS carries the CATALOG's fal dialects, field for field", () => {
+  // The pod reads the dialect off the catalog row and the browser reads it
+  // from here; the golden fixture's `dialects` section is the catalog's own,
+  // written by the real Python. A row edited on one side only fails HERE —
+  // before, the fixture pinned the two ENGINES against a hand-copy of the
+  // dialect, so it could not see the dialect itself drift.
+  const fx = JSON.parse(readFileSync(
+    new URL("./__fixtures__/hosted_video_bodies.json", import.meta.url), "utf8")).dialects as
+    { video: Record<string, unknown>; image: Record<string, unknown> };
+  assert.ok(Object.keys(fx.video).length >= 4, "the fixture carries almost no video dialects");
+  for (const [id, want] of Object.entries(fx.video)) {
+    assert.deepEqual(HOSTED_SPECS[id]?.fal, want, `${id}: HOSTED_SPECS.fal != the catalog row`);
+  }
+  for (const [id, want] of Object.entries(fx.image)) {
+    assert.deepEqual(HOSTED_SPECS[id]?.falImage, want,
+      `${id}: HOSTED_SPECS.falImage != the catalog row`);
+  }
+  // …and nothing here carries a dialect the catalog does not.
+  for (const [id, s] of Object.entries(HOSTED_SPECS)) {
+    if (s.fal) assert.ok(id in fx.video, `${id} has a fal dialect the catalog row lacks`);
+    if (s.falImage) assert.ok(id in fx.image, `${id} has an image dialect the catalog row lacks`);
+  }
 });
 
 test("endpointError takes an id and refuses a url, a traversal or junk", () => {

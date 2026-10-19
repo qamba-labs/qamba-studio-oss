@@ -109,11 +109,11 @@ function ProviderRow({ id, provider, name, chip, chipColor, sub, onPick }: {
                        justifyContent: "space-between" }}>
           <span style={{ fontSize: 12.5, fontWeight: 600 }}>{name}</span>
           <span className="chip"
-                style={{ fontSize: 9.5, padding: "1px 5px", color: chipColor }}>
+                style={{ fontSize: 10.5, padding: "1px 5px", color: chipColor }}>
             {chip}
           </span>
         </span>
-        <span style={{ display: "block", fontSize: 10.5, color: "#5e6678",
+        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
                        marginTop: 2 }}>
           {sub}
         </span>
@@ -439,7 +439,7 @@ export default function BibleVoiceClip({
               >
                 <span
                   style={{
-                    fontSize: 9,
+                    fontSize: 10.5,
                     fontWeight: 800,
                     letterSpacing: "0.04em",
                     padding: "1px 5px",
@@ -458,7 +458,7 @@ export default function BibleVoiceClip({
                   <span
                     className="mono"
                     style={{
-                      fontSize: 10,
+                      fontSize: 10.5,
                       color: "#9aa4b6",
                       maxWidth: 85,
                       overflow: "hidden",
@@ -492,7 +492,7 @@ export default function BibleVoiceClip({
                   }}
                 >
                   <span>record voice with engine</span>
-                  <span className="mono" style={{ fontSize: 9, opacity: 0.55 }}>
+                  <span className="mono" style={{ fontSize: 10.5, opacity: 0.55 }}>
                     tts picker
                   </span>
                 </div>
@@ -524,7 +524,7 @@ export default function BibleVoiceClip({
                       borderBottom: "1px solid rgba(255,255,255,.05)",
                     }}
                   >
-                    <span className="mono" style={{ fontSize: 9.5, color: "#e8c268" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
                       Select cast voice:
                     </span>
                     <div
@@ -543,7 +543,7 @@ export default function BibleVoiceClip({
                           className={
                             "ws-microbtn" + (v.id === elVoiceId ? " accent" : "")
                           }
-                          style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                          style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
                           title={`${v.name} (${
                             v.gender === "f" ? "female" : "male"
                           }) — ${v.hint}`}
@@ -577,7 +577,7 @@ export default function BibleVoiceClip({
                       borderBottom: "1px solid rgba(255,255,255,.05)",
                     }}
                   >
-                    <span className="mono" style={{ fontSize: 9.5, color: "#6fd08c" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c" }}>
                       Select preset:
                     </span>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -588,7 +588,7 @@ export default function BibleVoiceClip({
                           className={
                             "ws-microbtn" + (v === openaiVoice ? " accent" : "")
                           }
-                          style={{ height: 22, padding: "0 7px", fontSize: 10 }}
+                          style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
                           title={tags.length ? tags.join(", ") : "standard read"}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -779,7 +779,7 @@ export default function BibleVoiceClip({
                   <span
                     className="mono"
                     style={{
-                      fontSize: 9.5,
+                      fontSize: 10.5,
                       color: "#9aa4b6",
                       background: "rgba(255, 255, 255, 0.06)",
                       padding: "1px 5px",
@@ -829,7 +829,7 @@ export default function BibleVoiceClip({
               <span
                 className="mono"
                 style={{
-                  fontSize: 9.5,
+                  fontSize: 10.5,
                   fontWeight: 700,
                   color: isRunning ? "#8fc2ff" : "#e8c268",
                   letterSpacing: "0.05em",

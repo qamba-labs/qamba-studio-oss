@@ -1,6 +1,8 @@
 // Timeline data access: load a full editor state, debounced write-through
 // mutations, replace-asset-everywhere ripple.
 import { supabase } from "../supabase";
+import { planeIsLocal } from "../planeRouter";
+import { copyMarkers } from "./markers";
 import { pinnedTakeAsset, placeNewBlockClip, placeholderClipFor, takeSwapPatch,
   type LaneClip } from "../blockSync";
 import { blockKind, blockLabel, clipLabelFor, RENDERING_SUFFIX } from "../blockKind";
@@ -218,6 +220,9 @@ export async function duplicateTimeline(timelineId: string): Promise<Timeline> {
   }
   await relinkClips(plan.clipLinks);
   await ensureLanes(tl.id);   // a source missing V2/A3 still gets the full set
+  // The markers are part of the cut being copied — a note about "the line
+  // lands here" belongs to both versions of it.
+  await copyMarkers(timelineId, tl.id);
   return tl;
 }
 
@@ -463,7 +468,8 @@ export interface BlockSyncResult {
 type Placed = { id: string; block_id: string | null; take_id: string | null;
                 asset_id: string; label: string | null;
                 duration_ms: number; in_ms: number | null; out_ms: number | null;
-                track_id: string; t_start_ms: number; linked_clip_id: string | null };
+                track_id: string; t_start_ms: number; linked_clip_id: string | null;
+                ops?: ClipOp[] | null; take_states?: unknown };
 
 /**
  * Move the clips a new block displaces, on the lane and in the sync's own
@@ -552,7 +558,12 @@ export async function syncBlocksToTimeline(
   const videoIds = (tracks ?? []).map((t) => t.id);
   const { data: existing } = await supabase
     .from("clips")
-    .select("id,block_id,take_id,asset_id,duration_ms,in_ms,out_ms,label,track_id,t_start_ms,linked_clip_id")
+    // `*` rather than a column list so a row carries `take_states` exactly
+    // when the database has the column: naming it outright would fail this
+    // whole read — and with it every sync — on a database the migration has
+    // not reached yet. `takeSwapPatch` reads its presence as permission to
+    // write it back.
+    .select("*")
     .in("track_id", videoIds);
 
   const pinnedIds = (existing ?? [])
@@ -664,8 +675,13 @@ export async function syncBlocksToTimeline(
       // are tested.
       for (const clip of stale) {
         const want = wantOf(clip);
+        // The take the clip is LEAVING is remembered at the in-point it was
+        // cut to, and one it is coming back to gets its own restored — see
+        // `takeStates`. A freshly rendered take has none, so it keeps the
+        // window as today.
         await supabase.from("clips")
-          .update(takeSwapPatch(clip, want, mediaMs.get(want))).eq("id", clip.id);
+          .update(takeSwapPatch(clip, want, mediaMs.get(want),
+            clip.take_states !== undefined || planeIsLocal())).eq("id", clip.id);
       }
       n += stale.length;
       continue;
@@ -691,7 +707,8 @@ export async function syncBlocksToTimeline(
         // `_clip_label` follows on the worker side.
         label: clipLabelFor(kind, b.idx, adopt.label,
           { audio: !!adopt.label?.trim().endsWith("· audio") }),
-        ...takeSwapPatch(adopt, assetId, mediaMs.get(assetId)),
+        // Nothing to remember: the clip is leaving a placeholder still.
+        ...takeSwapPatch(adopt, assetId, mediaMs.get(assetId), false),
       }).eq("id", adopt.id);
       // The lane's own copy, so a later block in this pass places itself
       // after the adopted clip rather than through it.
@@ -774,10 +791,17 @@ async function syncMasterTrack(
     .from("storyboards").select("audio_asset_id").eq("id", storyboardId).single();
   const audioId = sb?.audio_asset_id;
   if (!audioId) return null;
+  // A LOCKED MUSIC master is the one thing a take can carry baked in that
+  // this track would double. A block locked to the DIALOGUE spine carries
+  // speech (and on the default reference path renders its own sound), so it
+  // is no reason to mute the film: measured on Undertow, 83 of 145 blocks are
+  // dialogue-locked, and treating them as a music video muted every line in
+  // the episode and laid the score at unity over the silence.
   const { data: locked } = await supabase
-    .from("generation_blocks").select("id")
-    .eq("storyboard_id", storyboardId).eq("audio_mode", "locked").limit(1);
-  const isLocked = Boolean(locked?.length);
+    .from("generation_blocks").select("id,params")
+    .eq("storyboard_id", storyboardId).eq("audio_mode", "locked");
+  const isLocked = (locked ?? []).some((b) =>
+    ((b as { params?: { locked_kind?: string } | null }).params?.locked_kind ?? "music") === "music");
   const label = isLocked ? "Master track" : "Score";
 
   const { data: at } = await supabase

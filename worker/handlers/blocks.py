@@ -13,13 +13,16 @@ import os
 import re
 
 import comfy
+import h3_contract
 import h3_prompt
 import h3_timing
 import ltx_prompt
 import media
+import memory_budget
 import resolve as R
 import resolve_custom as RC
 import sb
+import storyplan
 from handlers.common import make_tick
 from status import log
 # Block REFS count from one — see director_tools.REF_BASE and
@@ -76,6 +79,27 @@ FIGHT_STRENGTH = 1.0
 # weak (sparse data), and a static hold has nothing for it to do.
 CAMERA_LORA = "camera"
 CAMERA_STRENGTH = 0.9
+
+# The longest pass Alibaba's published Ref2VA PDD examples demonstrate (and the
+# point past which Maestro prints a warning, minimax_h3_main.py). Seconds.
+PDD_ENVELOPE_S = 10.13
+
+
+def _pdd_row(model):
+    """Does this model_map row carry a PDD distillation? A plain map read —
+    `ensure_model` would also fetch missing weights. False on any failure."""
+    try:
+        return bool((R.load_map()[R.TIER]["models"].get(model) or {}).get("pdd"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _pdd_envelope_exceeded(model, render_f):
+    """Is this a PDD pass longer than its demonstrated envelope? Fails CLOSED
+    (False) on a lookup error — this only ever adds a log line and a stamp."""
+    if not model or render_f / 24.0 <= PDD_ENVELOPE_S:
+        return False
+    return _pdd_row(model)
 _CAMERA_MOVE = re.compile(
     r"\b(?:push(?:es|ing)?[- ]?in|dolly|dollies|pull(?:s|ing)?[- ]?(?:back|out)|"
     r"track(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|circle(?:s|ing)?|crane(?:s)?|"
@@ -117,7 +141,16 @@ def _block_loras(block, params=None, *, model=None):
     picks = list(p.get("loras") or [])
     wanted = [(FIGHT_LORA, FIGHT_STRENGTH)] if p.get("fight") else []
     if p.get("camera_motion"):
-        wanted.append((CAMERA_LORA, CAMERA_STRENGTH))
+        # `camera_strength` overrides the author's 0.9 for one render or one
+        # block: the adapter was trained on fl2va with its AdaLN removed, and
+        # Maestro's guidance for distilled H3 is 0.3-0.5 against a same-seed
+        # no-LoRA render — the A/B lever, research h3-core.md §2.3.
+        try:
+            cam = float(p.get("camera_strength")) if p.get("camera_strength") is not None \
+                else CAMERA_STRENGTH
+        except (TypeError, ValueError):
+            cam = CAMERA_STRENGTH
+        wanted.append((CAMERA_LORA, cam))
     if not wanted:
         return picks or None
 
@@ -148,6 +181,54 @@ def _block_loras(block, params=None, *, model=None):
             continue
         picks.append({"key": key, "strength": strength})
     return picks or None
+
+
+def scene_lora_plan(scenes):
+    """The union of the scenes' LoRA plans for one block -> [{key, strength?,
+    purpose, scenes}].
+
+    A block spans one location and may span two scenes; an adapter any of its
+    scenes asks for applies to the whole block (half a block with an adapter
+    and half without is the continuity break `_block_loras` exists to
+    prevent). When two scenes name the same key the LOWER strength wins —
+    a quiet scene sharing a block with a louder one should not inherit the
+    louder one's intensity — and both scenes are recorded. Pure.
+    """
+    import storyplan as _sp
+    by_key = {}
+    for sc in scenes:
+        if not sc:
+            continue
+        meta = sc.get("meta") or {}
+        for e in _sp.normalize_scene_loras(meta.get("loras")):
+            cur = by_key.get(e["key"])
+            if cur is None:
+                by_key[e["key"]] = {**e, "scenes": [sc.get("slug")]}
+                continue
+            if sc.get("slug") not in cur["scenes"]:
+                cur["scenes"].append(sc.get("slug"))
+            if e.get("strength") is not None and (
+                    cur.get("strength") is None or e["strength"] < cur["strength"]):
+                cur["strength"] = e["strength"]
+            if e.get("purpose") and e["purpose"] not in (cur.get("purpose") or ""):
+                cur["purpose"] = "; ".join(x for x in (cur.get("purpose"), e["purpose"]) if x)
+    return list(by_key.values())
+
+
+def merge_lora_picks(picks, plan):
+    """Block picks plus a scene plan -> one stack, no key twice. A pick the
+    block already carries keeps ITS strength (loading one file twice applies it
+    at compounding strength, and an explicit per-block pick is the user's).
+    Pure."""
+    out = list(picks or [])
+    have = {(x.get("key") if isinstance(x, dict) else x) for x in out}
+    for e in plan:
+        if e["key"] in have:
+            continue
+        out.append({"key": e["key"],
+                    **({"strength": e["strength"]} if e.get("strength") is not None else {})})
+        have.add(e["key"])
+    return out
 
 
 def resolve(kind):
@@ -197,6 +278,146 @@ def _load_context(block):
     return story, ep, project, scenes, beats, cast, env
 
 
+def _track_positions(slots, beats, warmup_ms):
+    """[(slot, start_ms)] — where each staged line clip lands on the RENDER
+    clock. Shot 1 opens at render t=0 and its `at_ms` already carries the
+    warmup (the ladder adds it); a later shot opens at warmup + the content
+    time of the shots before it. Pure."""
+    starts, cum = {}, 0
+    for i, b in enumerate(beats or [], 1):
+        starts[i] = cum
+        cum += int(b.get("duration_ms") or 0)
+    out = []
+    for s in slots or []:
+        shot = int(s.get("shot_idx") or 1)
+        at = int(s.get("at_ms") or 0)
+        out.append((s, at if shot == 1 else int(warmup_ms) + starts.get(shot, 0) + at))
+    return out
+
+
+def _build_dialogue_track(slots, names, beats, plan, jid, block, project_id):
+    """ONE block-length recording holding every staged line at its own moment,
+    silent everywhere else — `dialogue_audio: "track"`.
+
+    The reference path stages each line as a bare clip and states its timing in
+    prose, and H3 PDD treats that prose as advisory. Measured on Undertow's
+    pilot: told 0.7s, lines began 2.6-4.9s in and lost their tails to the cut
+    (b8, b12, b13, b14); b9 spoke its second line right after its first,
+    mangled, and then again in its own shot; silences filled with babble. A
+    track puts the timing IN the audio — the vendor's reuse contract, and the
+    shape the community lip-sync workflow stages — so a line exists only where
+    it belongs and the silences say "nobody speaks here" by being silent.
+    Returns the replacement (slot, staged name)."""
+    import dialogue_synth as DS
+    warmup_ms = h3_timing.frames_to_ms(plan.warmup_f)
+    total_ms = h3_timing.frames_to_ms(plan.render_f)
+    placed = _track_positions(slots, beats, warmup_ms)
+    inp = os.path.join(COMFY_ROOT, "input")
+    name = f"neon_dtrack_{jid}_0.wav"
+    out = os.path.join(inp, name)
+    args = ["-f", "lavfi", "-t", f"{total_ms / 1000:.3f}", "-i", "anullsrc=r=24000:cl=mono"]
+    filt = []
+    for i, (s, pos) in enumerate(placed, 1):
+        args += ["-i", os.path.join(inp, names[int(s["slot"]) - 1])]
+        filt.append(f"[{i}:a]aresample=24000,aformat=channel_layouts=mono,adelay={int(pos)}[l{i}]")
+    mix = ("[0:a]" + "".join(f"[l{i}]" for i in range(1, len(placed) + 1))
+           + f"amix=inputs={len(placed) + 1}:normalize=0:duration=first[out]")
+    args += ["-filter_complex", ";".join(filt + [mix]), "-map", "[out]",
+             "-t", f"{total_ms / 1000:.3f}", "-c:a", "pcm_s16le", out]
+    media.run_ff(args, label="dialogue track")
+    lines = [{"speaker": s["name"], "line": s["text"], "shot_idx": s["shot_idx"],
+              "order": s["order"], "at_ms": int(s.get("at_ms") or 0),
+              "dur_ms": int(s.get("dur_ms") or 0), "asset_id": s.get("asset_id"),
+              "track_ms": int(pos)} for s, pos in placed]
+    asset_id = None
+    try:
+        key = f"blocks/{block['id']}/dtrack_{jid}.wav"
+        media.b2_put(out, key, content_type="audio/wav")
+        asset_id = sb.register_asset(
+            key, "audio", project_id=project_id, content_type="audio/wav",
+            duration_ms=total_ms, origin="generated",
+            meta={"kind": "dialogue_track", "block_id": block["id"], "lines": lines,
+                  "warmup_ms": warmup_ms},
+            tags=["dialogue-track"])["id"]
+    except Exception as e:  # noqa: BLE001 — the staged file is what renders
+        log(f"dialogue track: not registered ({e}) — rendering from the staged file")
+    slot = {"slot": 1, "kind": "exchange", "track": True, "asset_id": asset_id,
+            "lines": lines, "start": {"shot_idx": 1, "at_ms": 0}, "dur_ms": total_ms}
+    return slot, name
+
+
+def _ref_lead_ms(beats, shot_idx, durs, want=None):
+    """How far into its shot the first staged line is TOLD to begin, on the
+    reference path. `want` (payload/params `ref_line_lead_ms`) asks for a
+    later onset, clamped so the shot still holds every line, the gaps between
+    them and the tail; absent, the ladder's own SHOT_LEAD_MS.
+
+    Why a later onset is worth asking for: H3 PDD treats an early offset as
+    advisory and a late one as an instruction. Measured on Undertow's first
+    scene (2026-09-23): told 0.7s it began at 2.6-4.6s (b8, b9, b13, b14), and
+    b13's line lost its second half to the cut; told 5.96s (b6) it began at
+    5.88s. Pure."""
+    import dialogue_synth as DS
+    base = DS.SHOT_LEAD_MS
+    if want is None:
+        return base
+    shot_ms = (int((beats[shot_idx - 1] or {}).get("duration_ms") or 0)
+               if 0 < shot_idx <= len(beats or []) else 0)
+    need = sum(durs) + DS.LINE_GAP_MS * max(0, len(durs) - 1) + DS.SHOT_TAIL_MS
+    latest = shot_ms - need if shot_ms else int(want)
+    return max(base, min(int(want), latest))
+
+
+def _voice_cast(cast, beats, project_id):
+    """The block's cast plus every character it HEARS but does not show.
+
+    `plan_lines` looks each speaker up in the list it is handed and gives up
+    on the whole block at the first miss — so a line from a voice on comms or
+    a phone (the cinematographer's `offscreen` line, whose speaker is by
+    design absent from the scene's cast) took EVERY line of the block, the
+    on-screen speaker's included, off the recorded path, and H3 invented both
+    voices. Measured on Undertow (2026-09-23): 8 of 104 lines, all flagged
+    offscreen, in 8 blocks; block 12 rendered Sato AND Mira in voices that
+    were not theirs. The launch's measured refit already reads the whole
+    project's characters for exactly this reason. The scene's cast is listed
+    FIRST so it wins a shared base name (an outfit variant), which is the
+    order `plan_lines`' first-wins lookup relies on. Lookup only: who is
+    staged as a picture is still decided by the cast alone."""
+    have = {str(c.get("name") or "").split(" — ")[0].strip().lower() for c in cast}
+    heard = {str(d.get("speaker") or "").split(" — ")[0].strip().lower()
+             for b in beats for d in (b.get("dialogue") or [])}
+    if not (heard - have - {""}):
+        return cast
+    try:
+        rows = sb.get(f"bible_entries?project_id=eq.{project_id}&kind=eq.character"
+                      f"&select=id,name,identity_line,doc,voice_ref_asset_id") or []
+    except Exception as e:  # noqa: BLE001 — the block's own cast still works
+        log(f"dialogue synth: could not read the project's characters ({e})")
+        return cast
+    ids = {c.get("id") for c in cast}
+    return list(cast) + [r for r in rows if r.get("id") not in ids]
+
+
+def wide_nameless(beats):
+    """True when EVERY shot of a block is a wide (`image_prompt.location_leads`) and
+    no beat's own text — camera, action, an on-screen speaker — names anyone on its
+    roster: the Undertow b48 shape ("an extreme wide shot at water level; tracking
+    the tram-boat through the tunnel"). The same test `ref_plan_for` applies before
+    `wide_env_lead`; this is its form over DB beat rows, for the compile."""
+    import image_prompt
+    if not beats:
+        return False
+    for b in beats:
+        if not image_prompt.location_leads(b.get("camera") or ""):
+            return False
+        spk = " ".join(str((d or {}).get("speaker") or "") for d in (b.get("dialogue") or [])
+                       if not (d or {}).get("offscreen"))
+        text = f"{b.get('camera') or ''} {b.get('action') or ''} {spk}"
+        if image_prompt.featured_cast(text, (b.get("meta") or {}).get("cast") or []):
+            return False
+    return True
+
+
 def _beats_for_prompt(block, beats, cast_by_id):
     """DB beats -> compiler dicts with content-relative start times.
 
@@ -241,7 +462,10 @@ def _beats_for_prompt(block, beats, cast_by_id):
                      if isinstance(pos, str) and pos.strip() and nm in tagged}
         out.append({
             "start_ms": t, "duration_ms": int(b["duration_ms"]),
-            "action": b.get("action") or "", "camera": b.get("camera"),
+            # A breath beat reads the current filler whatever the board was
+            # planned with (A2 Change 5: the old one said "no one speaks").
+            "action": (storyplan.BREATH_ACTION if (b.get("meta") or {}).get("breath")
+                       else b.get("action") or ""), "camera": b.get("camera"),
             "dialogue": dialogue, "sfx": b.get("sfx"),
             "cast_names": tagged, "positions": positions,
             # The compiler's cast-close reads the beat's ROSTER off
@@ -272,11 +496,110 @@ def _slugkey(s):
     return re.sub(r"[^A-Z0-9]+", "", str(s or "").upper())
 
 
-def _props_for_scenes(project_id, slugs):
+_PROP_STOP = {"the", "of", "and", "a", "an", "with", "for"}
+
+
+def prop_named(name, text, readable=False):
+    """Does the block's shot text name this prop? Its HEAD noun (the last
+    distinctive word: "console" of "Mira's wrist console", "cradle" of "Pylon
+    Seven cradle"); for a READABLE any distinctive word, since H3 typesets
+    invented text onto a sign it was not shown. Owners ("Mira's") and short
+    words do not count, and a word matches as a prefix ("stencil" names
+    "stenciled"). The head and only the head: in Undertow "Pylon Seven" is in
+    32 blocks and the cradle in 5, so two words matching is the PLACE, not
+    the object."""
+    owners = {m.lower() for m in re.findall(r"([A-Za-z]+)'s\b", name or "")}
+    sig = [w for w in re.findall(r"[a-z]+", (name or "").lower().replace("'s", ""))
+           if w not in _PROP_STOP and w not in owners and len(w) > 3]
+    if not sig:
+        return True                       # nothing to tell it by: keep the old rule
+    t = (text or "").lower()
+    hits = [w for w in sig if re.search(rf"\b{re.escape(w)}", t)]
+    return bool(hits) and (readable or sig[-1] in hits)
+
+
+def _first(name):
+    return str(name or "").strip().split(" ")[0].lower()
+
+
+def panel_mismatch(spec, beat, prop_names=()):
+    """Does a storyboard panel still match its shot? -> (drop, note). Pure.
+
+    A panel is the strongest picture a block is handed and H3 copies it —
+    including its mistakes (OWNER_DECISIONS_v2 item 8). `spec` is the
+    `prompt_spec` the panel was drawn from (its `ref_subjects` are the people
+    and props it was handed), `beat` the shot as it reads NOW.
+
+    * A person the panel staged whom the shot no longer names is a stranger
+      in the block's strongest picture — the beat was rewritten (a retake
+      brief, a director edit) after the panel was drawn. Dropped.
+    * A prop the shot names that the panel was drawn WITHOUT means the
+      object's design in that panel is the panel's own invention, and the
+      block would copy it over the prop's sheet. Reported, not dropped:
+      removing a panel was measured to cost the shot its framing.
+    A shot that names nobody (a pronoun beat) is not judged on people."""
+    import image_prompt
+    subjects = [x for x in ((spec or {}).get("ref_subjects") or []) if isinstance(x, dict)]
+    if not subjects:
+        return False, None
+    meta = (beat or {}).get("meta") or {}
+    roster = [str(n) for n in (meta.get("cast") or []) if n]
+    speakers = " ".join(str(d.get("speaker") or "") for d in ((beat or {}).get("dialogue") or [])
+                        if isinstance(d, dict) and not d.get("offscreen"))
+    text = f"{(beat or {}).get('camera') or ''} {(beat or {}).get('action') or ''} {speakers}"
+    featured = {_first(n) for n in image_prompt.featured_cast(text, roster)} if roster else set()
+    if featured:
+        extra = [x["name"] for x in subjects if x.get("kind") == "character"
+                 and _first(x.get("name")) not in featured]
+        if extra:
+            return True, (f"its panel stages {', '.join(extra)}, whom the shot no longer "
+                          f"names — the shot was rewritten after the panel was drawn")
+    staged_props = {str(x.get("name") or "").lower() for x in subjects if x.get("kind") == "prop"}
+    missing = [n for n in prop_names if n.lower() not in staged_props
+               and prop_named(n, _shot_text([beat]))]
+    if missing:
+        return False, (f"its panel was drawn without {', '.join(missing)}'s sheet, so the "
+                       f"object's design there is the panel's own — redraw the panel")
+    return False, None
+
+
+def _panel_spec_of(asset_id):
+    """The `prompt_spec` a panel was drawn from, off its own job, or None (an
+    upload, a literal-prompt redraw, a job since deleted)."""
+    try:
+        rows = sb.get(f"jobs?output_asset_id=eq.{asset_id}&kind=eq.image_gen"
+                      f"&select=payload&order=created_at.desc&limit=1") or []
+    except Exception as e:  # noqa: BLE001 — a check, never a failure
+        log(f"panel check: no job for {str(asset_id)[:8]} ({e})")
+        return None
+    spec = ((rows[0].get("payload") or {}).get("prompt_spec") if rows else None)
+    return spec if isinstance(spec, dict) else None
+
+
+def _shot_text(beats):
+    """The words a block's shots are written in — every beat's camera, action
+    and spoken lines. What `prop_named` is asked about, by the staging (which
+    sheets a render is handed) and by the prompt's prop line (which objects it
+    is told about), so the two cannot disagree."""
+    return " ".join(
+        f"{(b or {}).get('camera') or ''} {(b or {}).get('action') or ''} "
+        + " ".join(str((d or {}).get("line") or "") for d in ((b or {}).get("dialogue") or []))
+        for b in beats or [])
+
+
+def _props_for_scenes(project_id, slugs, text=None):
     """Bible props declared for these scenes -> [{name, look}], the single
     source for the compiler's equipment line AND the reviewer's contract (so
     the judge holds a take to the same object list the render was asked for).
-    A prop with no declared scenes is global. Empty on any load hiccup."""
+    A prop with no declared scenes is global. Empty on any load hiccup.
+
+    `text` is the block's shot text (`_shot_text`); with it a prop that no shot
+    names is left out. The prop line reads "the story's designed hand props in
+    this segment", and H3 draws what a prompt says is in the segment: measured
+    on Undertow (2026-09-24), b22 — an insert of Mira's wrist console, whose
+    staged sheets had already been pruned to the console — cut to a two-second
+    insert of Jonah's brass compass, which only this line mentioned. It is the
+    prose half of what `prop_named` already decides for the staged sheets."""
     try:
         rows = sb.get(f"bible_entries?project_id=eq.{project_id}&kind=eq.prop"
                       f"&select=name,identity_line,doc")
@@ -290,6 +613,9 @@ def _props_for_scenes(project_id, slugs):
         declared = {_slugkey(x) for x in (doc.get("scenes") or [])}
         if declared and want and not (declared & want):
             continue
+        if text is not None and not prop_named(r.get("name"), text,
+                                               readable=bool(doc.get("reads"))):
+            continue
         look = r.get("identity_line")
         # A readable prop's exact text rides the look: H3 typesets its own
         # words onto documents, signs and screens unless told what they say.
@@ -299,12 +625,230 @@ def _props_for_scenes(project_id, slugs):
     return out[:4]
 
 
+# REFERENCE DETAIL on PDD r2v (research/maestro2/h3-core.md §2.2). Maestro and
+# diffusers prepare Ref2VA PDD references the OFFICIAL way: LANCZOS to a 2048 px
+# short edge, upscaling included, each axis rounded to a multiple of 32 on its
+# own. Maestro found the distilled Ref2VA interval heads "promote" a reference
+# into literal target footage when they are fed matched-size pictures — which is
+# Undertow's grey-sheet cutaways (a prop or turnaround sheet appearing AS a shot,
+# b21 b22 b48 b83 b96 b99 b100). Core's `ref_image_size: "max"` never upscales,
+# so the staged file itself is resized and the node told "max" to keep it.
+#   match          the template's own default: down to the output area.
+#   max_identity   character sheets and prop sheets at 2048; places, panels and
+#                  frames stay at match.
+#   max_all        every picture at 2048.
+# Opt-in until its A/B says which: attention grows with the square of the
+# sequence and a heavy block measures ~+38% rows, i.e. roughly 1.8x the render.
+REF_DETAIL = ("match", "max_identity", "max_all")
+REF_DETAIL_EDGE = 2048
+
+
+def ref_detail_size(w, h, edge=REF_DETAIL_EDGE):
+    """diffusers' Ref2VA preparation: the short edge to `edge` (upscaling
+    included) and each axis rounded to a multiple of 32 independently. Pure."""
+    s = edge / float(min(w, h))
+    return max(32, int(round(w * s / 32)) * 32), max(32, int(round(h * s / 32)) * 32)
+
+
+def ref_detail_wants(detail, slot):
+    """Does `detail` resize this staged picture? `slot` is a ref_slots row."""
+    if detail == "max_all":
+        return True
+    if detail == "max_identity":
+        return slot.get("kind") == "character" or (slot.get("kind") == "look"
+                                                   and slot.get("role") == "prop")
+    return False
+
+
+def _prepare_ref_detail(names, slots, detail):
+    """Resize the staged pictures `detail` covers, in place. -> count resized."""
+    from PIL import Image
+    n = 0
+    for name, slot in zip(names, slots):
+        if not ref_detail_wants(detail, slot):
+            continue
+        path = os.path.join(COMFY_ROOT, "input", name)
+        try:
+            with Image.open(path) as im:
+                w, h = im.size
+                tw, th = ref_detail_size(w, h)
+                if (tw, th) == (w, h):
+                    continue
+                im.convert("RGB").resize((tw, th), Image.LANCZOS).save(path)
+            n += 1
+        except Exception as e:  # noqa: BLE001 — a failed resize stages the picture as it was
+            log(f"ref detail: could not resize {name} ({e}) — staged as-is")
+    return n
+
+
+def _set_ref_image_size(graph, value):
+    """Set `ref_image_size` on every Ref2VA node of a built graph -> count."""
+    n = 0
+    for node in graph.values():
+        if isinstance(node, dict) and node.get("class_type") == "MiniMaxH3ReferenceToVideo":
+            node.setdefault("inputs", {})["ref_image_size"] = value
+            n += 1
+    return n
+
+
 def _stage_asset(asset, jid, tag, i=0):
     """Download a registered asset into ComfyUI's input dir."""
     ext = os.path.splitext(asset["b2_key"])[1] or ".png"
     name = f"neon_{tag}_{jid}_{i}{ext}"
     media.b2_get(asset["b2_key"], os.path.join(COMFY_ROOT, "input", name))
     return name
+
+
+def _stage_speech(asset, jid, tag, i=0):
+    """Stage a recorded line (or a recorded conversation, or a voice-timbre
+    clip) AT THE DIALOGUE REFERENCE LEVEL (`media.level_line_file`).
+
+    H3 re-voices a reference at close to its own level, and the recordings
+    were never levelled: Undertow EP01's block tracks measured from -21.9 to
+    -37.8 dB in their speech (b27 vs b131) and the takes copied the spread.
+    The stored clip is left as it was — it is content-hash cached and its
+    measured duration floors its shot — only the staged copy is levelled, so
+    nothing is invalidated and a re-render of an old block is levelled too."""
+    name = _stage_asset(asset, jid, tag, i)
+    g = media.level_line_file(os.path.join(COMFY_ROOT, "input", name))
+    if g:
+        log(f"staged {tag} {i}: levelled {g:+.1f} dB to {media.LINE_TARGET_LUFS:.0f} LUFS")
+    return name
+
+
+def timbre_mode(params):
+    """Which voice-timbre references a pass stages: the block flag
+    `voice_timbre`. Pure.
+
+      plan (unset, the default) — the stored ref plan's `voice` entries.
+      off  — none. H3 then voices each speaker from the words alone: the
+             descriptor the compiler weaves into the speaker's first line.
+             The "no audio reference" arm of a dialogue A/B.
+      cast — derived from THIS block's speakers for this pass, exactly the
+             entries `ref_plan_for` plans, without re-deriving the pictures or
+             writing the row. A spine block planned before 52620b0 carries no
+             timbre entries, and `recompute_refs` would rebuild its whole
+             picture set to get them — a second variable in any A/B of the
+             voice, and a write to the episode's own block.
+
+    A timbre clip only ever stages where no recorded line does (the existing
+    gate in `handle_master_pass`), so `cast` means something only with
+    `el_dialogue` off or when the recording could not be staged."""
+    v = params.get("voice_timbre")
+    if v is None or v is True:
+        return "plan"
+    s = str(v).strip().lower()
+    if v is False or s in ("false", "off", "none", "0", "no"):
+        return "off"
+    return "cast" if s == "cast" else "plan"
+
+
+def timbre_entries(stored, derived, mode):
+    """The ref-plan entries a pass iterates, with its voice-timbre entries
+    decided by `mode` (`timbre_mode`). Pure; order is kept — pictures are
+    positional, and the audio slots number on their own.
+
+    `derived` is `ref_plan_for`'s output for `cast` (only its voices are
+    taken, and only the ones the stored plan does not already hold)."""
+    stored = list(stored or [])
+    if mode == "off":
+        return [e for e in stored if e.get("purpose") != "voice"]
+    if mode == "cast":
+        have = {e.get("asset_id") for e in stored if e.get("purpose") == "voice"}
+        add = [e for e in (derived or [])
+               if e.get("purpose") == "voice" and e.get("asset_id")
+               and e.get("asset_id") not in have]
+        return stored + add
+    return stored
+
+
+def timbre_cap_args(src, dst, dur_ms, max_ms):
+    """ffmpeg arguments that cut a staged voice-timbre clip to its first
+    `max_ms`, with a 60 ms fade so the cut is not a click — or None when the
+    clip is already that short or no cap is set. Pure.
+
+    A community recipe for H3 voice clones (rocky533, 2026-09) keeps the
+    timbre reference to about 4 s and reports a longer one mumbling through
+    the first half-second of the take. `voice_timbre_max_ms` is the arm that
+    measures it; the clip's own speech is untouched up to the cut. A cap under
+    the reference envelope's 2 s floor is padded back up by `_fit_ref_envelope`,
+    as any short clip is."""
+    try:
+        cap = int(max_ms or 0)
+        dur = int(dur_ms or 0)
+    except (TypeError, ValueError):
+        return None
+    if cap <= 0 or dur <= cap:
+        return None
+    fade = 0.06
+    t = cap / 1000
+    return ["-i", src, "-t", f"{t:.3f}",
+            "-af", f"afade=t=out:st={max(0.0, t - fade):.3f}:d={fade:.3f}",
+            "-c:a", "pcm_s16le", dst]
+
+
+def _cap_timbre(staged, jid, i, max_ms):
+    """Cut a staged timbre clip to `voice_timbre_max_ms` (see
+    `timbre_cap_args`). Returns the name to stage — the original when nothing
+    was cut or the cut failed, which renders exactly as without the flag."""
+    if not max_ms:
+        return staged
+    src = os.path.join(COMFY_ROOT, "input", staged)
+    try:
+        dur = int(media.probe(src).get("duration_ms") or 0)
+    except Exception as e:  # noqa: BLE001 — an unmeasured clip is left whole
+        log(f"voice timbre cap: {staged} not measured ({e}) — staged whole")
+        return staged
+    name = f"neon_voicecap_{jid}_{i}.wav"
+    args = timbre_cap_args(src, os.path.join(COMFY_ROOT, "input", name), dur, max_ms)
+    if not args:
+        return staged
+    try:
+        media.run_ff(args, label="voice timbre cap")
+    except Exception as e:  # noqa: BLE001 — the whole clip still renders
+        log(f"voice timbre cap: {staged} not cut ({e}) — staged whole")
+        return staged
+    log(f"voice timbre {i}: {dur}ms cut to its first {int(max_ms)}ms")
+    return name
+
+
+def _fit_ref_envelope(ref_names, ref_slots, video_names, voice_names, jid):
+    """Keep a block's staged set inside the vendor's reference envelope — see
+    `ref_envelope` for the contract and why each fallback is the one it is.
+    Returns (ref_names, ref_slots, voice_names). The picture lists stay 1:1
+    (a slot IS a position), and a padded clip's slot keeps its speech length,
+    so nothing the compiler states about when a line is heard moves."""
+    import ref_envelope as RE
+    n_img, _v, _a = RE.fit_counts(len(ref_names), len(video_names), len(voice_names))
+    if n_img < len(ref_names):
+        log(f"reference envelope: {len(ref_names)} picture(s) + {len(video_names)} video(s) + "
+            f"{len(voice_names)} audio is past {RE.MAX_FILES} files — the last "
+            f"{len(ref_names) - n_img} picture(s) are not staged")
+        ref_names, ref_slots = ref_names[:n_img], ref_slots[:n_img]
+    durs = []
+    for n in voice_names:
+        try:
+            durs.append(int(media.probe(os.path.join(COMFY_ROOT, "input", n))
+                            .get("duration_ms") or 0))
+        except Exception:  # noqa: BLE001 — an unmeasured clip is left as staged
+            durs.append(0)
+    out = list(voice_names)
+    for i in RE.short_clips(durs):
+        pad_name = f"neon_refpad_{jid}_{i}.wav"
+        try:
+            media.run_ff(RE.pad_args(os.path.join(COMFY_ROOT, "input", voice_names[i]),
+                                     os.path.join(COMFY_ROOT, "input", pad_name), durs[i]),
+                         label="reference to 2 s")
+            out[i] = pad_name
+            log(f"reference envelope: audio {i + 1} is {durs[i]}ms — padded to "
+                f"{RE.MIN_MS}ms with room tone; its line timing is unchanged")
+        except Exception as e:  # noqa: BLE001 — the short clip still renders
+            log(f"reference envelope: audio {i + 1} ({durs[i]}ms) not padded: {e}")
+    if RE.combined_ms(durs) > RE.COMBINED_MAX_MS:
+        log(f"reference envelope: the {len(durs)} audio reference(s) run "
+            f"{RE.combined_ms(durs)}ms together, past the {RE.COMBINED_MAX_MS}ms the "
+            f"vendor allows — staged as they are, since each one carries a line")
+    return ref_names, ref_slots, out
 
 
 def _stage_with_ops(asset, jid, tag, ops):
@@ -510,10 +1054,33 @@ def _exchange_entry(run_items, beats, windows, project_id):
                       "at_ms": p - windows[start_shot][0]}}
 
 
-def _chain_frame_asset(block, payload):
+def successor_opens_on_frame(block_id):
+    """Will a chained successor of this block OPEN on its final frame when it
+    renders? The decision the master pass makes (`_chain_cuts`), asked ahead
+    of time for the gpu lane's settle hold (worker.settle_block): a successor
+    that cuts stages none of this block (auto since 2026-09-24), so a
+    correction here cannot break its join and there is nothing to wait for.
+    `_chain_cuts` keeps the old opening whenever it cannot tell, so a failed
+    lookup waits, which is the conservative answer."""
+    succ = sb.get(f"generation_blocks?chain_from_block_id=eq.{block_id}"
+                  f"&select=id,idx,mode,beat_ids,params,chain_from_block_id") or []
+    for s in succ:
+        ids = s.get("beat_ids") or []
+        first = None
+        if ids:
+            rows = sb.get(f"beats?id=eq.{ids[0]}&select=meta") or []
+            first = rows[0] if rows else None
+        if not _chain_cuts(s, s.get("params") or {}, {}, first):
+            return True
+    return False
+
+
+def _chain_frame_asset(block, payload, params=None):
     """The concrete last-frame asset for Picture 1: retakes carry it in the
     payload; first generations resolve it from the chained block's active
-    take at execution time (their job depends on that pass)."""
+    take at execution time (their job depends on that pass). With the opt-in
+    `chain_anchor: "sharp"` it is the take's sharpest recent frame instead
+    (chain_anchor.py), falling back to the last frame if none can be made."""
     if payload.get("prev_frame_asset_id"):
         return sb.asset_by_id(payload["prev_frame_asset_id"])
     src_id = block.get("chain_from_block_id")
@@ -530,6 +1097,19 @@ def _chain_frame_asset(block, payload):
             f"Render it first, or clear the chain to start this block fresh.")
     take = sb.get(f"block_takes?id=eq.{take_id}")[0]
     take_asset = sb.asset_by_id(take["asset_id"])
+    if (params or {}).get("chain_anchor"):
+        # Imported only when the flag is set: an unflagged chain, which is
+        # every chain by default, never depends on the opt-in module. A build
+        # that leaves it out (it is in .oss-strip) falls back to the last frame.
+        try:
+            import chain_anchor
+        except ImportError:
+            chain_anchor = None
+            log("chain_anchor: not in this build — opening on the last frame")
+        if chain_anchor and chain_anchor.wanted(params):
+            sharp = chain_anchor.sharp_frame_asset(take_asset, block_id=src_id)
+            if sharp:
+                return sharp
     frame_id = (take_asset.get("meta") or {}).get("last_frame_asset_id")
     if not frame_id:
         raise ValueError(f"take {take_id} carries no last-frame asset")
@@ -549,10 +1129,16 @@ def _lyrics_in_window(story, block, warmup_ms):
     return out
 
 
-def _prev_closing(block):
+def _prev_closing(block, *, mention_line=True):
     """What the chained-from block ended on — its final shot's action and last
     spoken line — so a continuation continues the moment instead of restarting
-    it. beat_ids are stored in chronological order by launch_render."""
+    it. beat_ids are stored in chronological order by launch_render.
+
+    `mention_line=False` for a block with no lines of its own (A16,
+    research/maestro2/director-prompting.md): naming the predecessor's final
+    line is a guard against a SPEAKING successor re-performing it, and in a
+    silent one it is only a mention of speech. Silent successors of talking
+    blocks babbled in 7 of 18 Undertow takes against 2 of 28 after silent ones."""
     src_id = block.get("chain_from_block_id")
     if not src_id:
         return None
@@ -564,9 +1150,20 @@ def _prev_closing(block):
         if not rows:
             return None
         b = rows[0]
-        out = (b.get("action") or "").strip()[:180]
+        # A light that lands on a person is the picture's state, not an action
+        # the successor must not re-enact — and carried across a cut it is
+        # rendered as an object: b19 of EP01 v2 opened on Mira with a glowing
+        # band over her face ("Veil light slides across her face").
+        action = storyplan.unlit((b.get("action") or "").strip())
+        if not mention_line:
+            # A16 Change 4: the ACTION carries speech too ("…and answers
+            # hoarsely", "…as she speaks", a quote the cut landed inside).
+            # 5 of the 8 Undertow silent successors that inherited one
+            # babbled, against 2 of the other 10.
+            action = storyplan.speechless(action)
+        out = action[:180]
         last_line = next((d for d in reversed(b.get("dialogue") or []) if d.get("line")), None)
-        if last_line:
+        if last_line and mention_line:
             # Describe that the line happened; NEVER quote it. A verbatim
             # quote in the compile is a line H3 can perform — live blocks 8/9
             # opened by re-speaking the previous block's closing line (often
@@ -581,11 +1178,144 @@ def _prev_closing(block):
         return None
 
 
+def _state_of_beat(beat):
+    """The visible arrangement a beat ENDS on (A3): the planner's
+    `meta.state_after` when it wrote one, else "<Name> is <position>" from the
+    Continuity Director's positions — purely visual either way."""
+    meta = (beat or {}).get("meta") or {}
+    st = storyplan.seam_state(meta.get("state_after") or "")
+    return st or storyplan.state_after_fallback(meta.get("positions") or {},
+                                                meta.get("cast") or None) or None
+
+
+def _pred_closing_state(block):
+    """The state the chained-from block ended on, or None."""
+    src_id = block.get("chain_from_block_id")
+    if not src_id:
+        return None
+    try:
+        src = _load_block(src_id)
+        last = (src.get("beat_ids") or [None])[-1]
+        if not last:
+            return None
+        rows = sb.get(f"beats?id=eq.{last}&select=meta")
+        return _state_of_beat(rows[0]) if rows else None
+    except Exception as e:  # noqa: BLE001 — context, not correctness
+        log(f"seam state unavailable: {e}")
+        return None
+
+
+def _bible_people(project_id):
+    """Every character name in the project's bible — who a prompt might MENTION
+    without staging. [] on failure: the scrub then covers the block's own cast."""
+    try:
+        return [e["name"] for e in sb.get(f"bible_entries?project_id=eq.{project_id}"
+                                          f"&kind=eq.character&select=name") if e.get("name")]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _pred_tail_talks(block):
+    """Does the chained-from block's FINAL shot carry a line? False when it
+    cannot tell — the motion context then carries its audio, as before."""
+    src_id = block.get("chain_from_block_id")
+    if not src_id:
+        return False
+    try:
+        src = _load_block(src_id)
+        last = (src.get("beat_ids") or [None])[-1]
+        if not last:
+            return False
+        rows = sb.get(f"beats?id=eq.{last}&select=dialogue")
+        return bool(rows and any((d or {}).get("line") for d in (rows[0].get("dialogue") or [])))
+    except Exception as e:  # noqa: BLE001
+        log(f"pred_tail_talks unavailable: {e}")
+        return False
+
+
 # How much of the predecessor's TAIL is handed to the motion-context node.
 # 72 frames is 3s at 24fps: enough for the node to read a run of motion, short
 # enough that VHS is not decoding a whole 15s take to use its last second.
 # master_pass has computed the same number inline since it shipped.
 CTX_TAIL_F = 72
+
+
+# A CHAINED BLOCK OPENS ON ITS PREDECESSOR'S LAST FRAME ONLY WHEN THE SAME SHOT
+# CONTINUES ACROSS THE BOUNDARY. `chain` is set on every block after the first
+# in a location, and the chain frame was declared "the first frame of [Shot 1]
+# ... fully_preserved, opens on it exactly, composition and lighting" — while a
+# block boundary is almost always a CUT: beats are shots and the planner never
+# splits one except an oversized beat (`planner._flatten`). So the model was
+# told to open a NEW shot on the OLD shot's frame, and it reconciled the two by
+# dissolving from one into the other. Measured on Undertow: 35 of the 37
+# ghost-flagged blocks are chained, the judge's own wording is "the face of the
+# previous character (Mira) superimposed over Jonah's face" (b79) and "the
+# previous scene's characters superimposed" (b99), and 13 findings sit in the
+# first 1.1 s. Re-rendered on the current code, b35 held its predecessor's Sato
+# for four seconds of a shot that is Rui walking in to speak.
+#   auto   (default) open on the frame only when the block's first beat IS the
+#          predecessor's last (an oversized beat split in two, or the planner's
+#          `continues`). Otherwise the block CUTS and stages no predecessor
+#          frame at all: the environment plate and the character sheets carry
+#          the continuity, and motion context is off (it pins the old shot's
+#          frames into the start).
+#   frame  the oldest behaviour, always open on the frame.
+#   cut    always cut, with the predecessor's last frame staged as a
+#          CONTINUITY reference (space, light, wardrobe; framing disclaimed).
+#          This was auto until 2026-09-24 and stays for comparison: as a
+#          reference the frame still leaked its composition and its people.
+#   fresh  the name auto's cut branch was A/B'd under; now the same as auto.
+# Measured (regress-ab rounds 2-3, 2026-09-24, same seeds, one variable):
+#   b35  frame held the predecessor's Sato 3.5 s; cut and fresh open on Rui.
+#   b43  frame and cut opened on the predecessor's Bram for 1.2 s; fresh opens
+#        on Mira, the shot's only cast (on a walk-in before the close-up).
+#   b79  cut spent 0.8-8 s of a Jonah close-up on the predecessor's Mira and
+#        babbled "or LLSM." at the cut; frame held Mira 2 s; fresh holds the
+#        Jonah close-up with only the scripted line.
+# r2v only: i2v and flf take the frame as their source image by definition.
+CHAIN_OPEN = ("auto", "frame", "cut", "fresh")
+
+
+def chain_opens_on_frame(beat_ids, prev_beat_ids):
+    """Does a block continue its predecessor's last SHOT? Only when its first
+    beat is that beat — the one case the planner splits a beat. Pure."""
+    return bool(beat_ids and prev_beat_ids and beat_ids[0] == prev_beat_ids[-1])
+
+
+def _chain_open_mode(params, payload):
+    """The block's `chain_open`, normalised to one of CHAIN_OPEN."""
+    want = (params or {}).get("chain_open") or (payload or {}).get("chain_open") or "auto"
+    if want not in CHAIN_OPEN:
+        log(f"chain_open {want!r} is not one of {'/'.join(CHAIN_OPEN)} — auto")
+        want = "auto"
+    return want
+
+
+def _chain_cuts(block, params, payload, first_beat=None):
+    """Should this chained block CUT from its predecessor rather than open on
+    its last frame? See `CHAIN_OPEN`. Falls back to the old behaviour (open on
+    the frame) whenever it cannot tell. A first beat whose `meta.continues` is
+    true (the cinematographer saying the same camera setup carries on, A13)
+    opens on the frame."""
+    want = _chain_open_mode(params, payload)
+    if want == "frame":
+        return False
+    if (payload.get("mode") or block.get("mode") or "r2v").lower() != "r2v":
+        return False
+    if want == "cut":
+        return True
+    if ((first_beat or {}).get("meta") or {}).get("continues") is True:
+        return False
+    src = block.get("chain_from_block_id")
+    if not src:
+        return False
+    try:
+        prev = sb.get(f"generation_blocks?id=eq.{src}&select=beat_ids")
+    except Exception as e:  # noqa: BLE001 — a lookup blip keeps the old opening
+        log(f"chain_open: could not read the predecessor ({e}) — opening on its frame")
+        return False
+    prev_ids = ((prev[0] if prev else {}) or {}).get("beat_ids") or []
+    return not chain_opens_on_frame(block.get("beat_ids") or [], prev_ids)
 
 
 def _motion_ctx_wanted(block, payload, params=None):
@@ -666,19 +1396,6 @@ def _chain_latent(block):
         return None
 
 
-def _next_opening(block):
-    """What the following block expects to see first (for the Continuity line)."""
-    rows = sb.get(f"generation_blocks?storyboard_id=eq.{block['storyboard_id']}"
-                  f"&idx=eq.{block['idx'] + 1}&select=id,beat_ids,chain_from_block_id")
-    if not rows or rows[0].get("chain_from_block_id") is None:
-        return None
-    nxt = rows[0]
-    if not nxt.get("beat_ids"):
-        return None
-    beats = sb.get(f"beats?id=in.({','.join(nxt['beat_ids'])})&order=idx&limit=1")
-    return beats[0].get("action") if beats else None
-
-
 # Flags that shape how a BLOCK renders rather than how the episode is planned.
 # `handle_master_pass` reads them off `block.params` (or its own payload), and
 # the master's payload carries only block_id/dims — so a caller who puts one at
@@ -704,7 +1421,62 @@ _BLOCK_FLAGS = ("el_dialogue", "force_line_clips",
                 # `ref_plan_for`. Default true; false pins the master back,
                 # which is what an A/B of the two arms is run on.
                 "env_coverage",
-                "dialogue_audio", "sheet_asset_id")
+                "dialogue_audio", "sheet_asset_id",
+                # The effects bed under a LOCKED dialogue take — see
+                # dialogue_bed.py; stamped at launch by the dialogue mode.
+                "dialogue_bed",
+                # Core block-sparse attention over comfy-kitchen's sol_attn CUDA
+                # kernel, COSTU-43 — an accelerator, judged against the dense
+                # render; and the per-render switch that turns a bible entry's
+                # reference modules off for one job, COSTU-25. No parentheses.
+                "sparse_attention", "refmods",
+                # EXPERIMENTAL single passes up to 719 frames / 29.96 s —
+                # h3_timing.EXTENDED_MAX_FRAMES. No parentheses.
+                "extended_duration",
+                # How big a PDD r2v block's reference PICTURES are staged —
+                # see `REF_DETAIL`. No parentheses.
+                "ref_detail",
+                # Whether a chained block OPENS ON its predecessor's last frame
+                # or cuts from it — see `CHAIN_OPEN`. No parentheses.
+                "chain_open",
+                # Which predecessor frame a chained block opens on: the last,
+                # or with the value sharp the best-scored recent one, see
+                # chain_anchor.py. Opt-in for an A/B. No parentheses, no quotes.
+                "chain_anchor",
+                # The PDD warmup split: the undistilled model samples the first
+                # steps — resolve.PDD_WARMUP_DEFAULTS. No parentheses.
+                "pdd_warmup",
+                # The camera adapter's strength for this block or render —
+                # CAMERA_STRENGTH by default. No parentheses.
+                "camera_strength",
+                # Numeric line onsets on the NATIVE dialogue path, estimated
+                # from the words — h3_prompt.native_line_onsets. No parentheses.
+                "native_onsets",
+                # Seed diversity across an episode's blocks — block_seed. Read
+                # at launch only. No parentheses.
+                "vary_seed",
+                # The compiler's A/B levers - see h3_prompt PROMPT ARMS: a dict
+                # of speech_guard, quote_lines, identity. No parentheses.
+                "prompt_arms",
+                # Arm C of the storyboard A/B: storyboard panels staged per
+                # block, one per shot up to 4 - see panel_cap. No parentheses.
+                "max_panels",
+                # false stages the reference set as it was, outside the vendor's
+                # envelope - see ref_envelope. No parentheses.
+                "ref_envelope",
+                # true fails the job before resolve when the compiler's own text
+                # breaks a structural contract check - h3_contract.GATED. No
+                # parentheses.
+                "contract_gate",
+                # lead or drop for a wide block that names nobody: its place
+                # first, or no cast sheets at all - see ref_plan_for. Off by
+                # default. No parentheses and no quoted words: the parity test
+                # reads every quoted string here as a flag.
+                "wide_env_lead",
+                # Which voice-timbre references a pass stages - off, cast, or
+                # the stored plan by default - and a cap on each clip in ms,
+                # see timbre_mode and timbre_cap_args. No parentheses.
+                "voice_timbre", "voice_timbre_max_ms")
 
 
 def _block_params(payload):
@@ -747,7 +1519,7 @@ def _ref_section(entry):
     return "prop"                    # auto scene stills etc — lowest claim
 
 
-def budget_refs(plan, cap=PICTURE_CAP):
+def budget_refs(plan, cap=PICTURE_CAP, max_panels=2):
     """Fit a block's picture plan into the slot budget. Pure.
 
     This was `plan[:8]`, which truncated whatever came LAST — and identity is
@@ -769,6 +1541,13 @@ def budget_refs(plan, cap=PICTURE_CAP):
     IDENT_FLOOR, and props take what is left. Relative ORDER is preserved for
     whatever survives — `<Picture N>` is positional, and identity holding the
     strong slots is the existing, measured design.
+
+    `max_panels` is arm C of the storyboard A/B (`params.max_panels`, see
+    `panel_cap`): the first two panels claim exactly as before, and any panel
+    past them takes only room left AFTER every identity picture, so the arm
+    never trades a person's sheet for a composition picture — that would be
+    the IDENTITY_DRIFT the arm is judged on, arriving as a confound. Extra
+    panels still outrank props, which is the cost the A/B watches.
     """
     keep = {"deliberate": [], "env": [], "ident": [], "panel": [], "prop": []}
     for e in plan:
@@ -777,13 +1556,48 @@ def budget_refs(plan, cap=PICTURE_CAP):
     env = keep["env"][:1] if room else []
     room -= len(env)
     # Panels may only take what identity can spare above its floor.
-    n_pan = min(2, len(keep["panel"]), max(0, room - IDENT_FLOOR))
+    n_pan = min(2, max_panels, len(keep["panel"]), max(0, room - IDENT_FLOOR))
     ident = keep["ident"][:max(0, room - n_pan)]
     room -= len(ident) + n_pan
+    extra = min(max(0, max_panels - 2), len(keep["panel"]) - n_pan, max(0, room))
+    n_pan += max(0, extra)
+    room -= max(0, extra)
     allowed = {id(e) for e in
                keep["deliberate"] + env + ident + keep["panel"][:n_pan]
                + keep["prop"][:max(0, room)]}
     return [e for e in plan if id(e) in allowed]
+
+
+def panel_cap(params):
+    """How many storyboard panels one block may stage: 2, unless the render
+    asks for arm C of the storyboard A/B (research/maestro2/
+    references-storyboards.md §2.5, §4.4) with `params.max_panels` — one panel
+    per shot, up to 4. Shots 3+ get no picture at two, which is the gap the
+    composed board was built to close. Anything unreadable is the default."""
+    try:
+        want = int((params or {}).get("max_panels") or 2)
+    except (TypeError, ValueError):
+        return 2
+    return max(1, min(4, want))
+
+
+def audio_slots_spoken_for(audio_mode, locked_kind, dialogue_audio):
+    """Whether a block's audio reference slots are taken by a LOCKED track, so
+    its ref plan carries no voice-timbre entries. Pure.
+
+    A music lock always is (<Audio 1> is the master; `locked_kind` defaults to
+    music, as everywhere else). A dialogue lock is only when the block renders
+    on the audiolock, `dialogue_audio: "locked"` — every other value ("ref",
+    the default, and "track") renders native with the recorded lines staged as
+    references, where voice refs are the fallback for lines that cannot be.
+    Voice entries stage only when no line clip does (`handle_master_pass`), so
+    planning them costs a block that stages its lines nothing.
+    """
+    if audio_mode != "locked":
+        return False
+    if str(locked_kind or "music").lower() != "dialogue":
+        return True
+    return str(dialogue_audio or "ref").lower() == "locked"
 
 
 class RefPlanCtx:
@@ -906,11 +1720,13 @@ def ref_plan_for(block, ctx, params=None):
     featured: list = []
     remote: set = set()          # speaks through a device, has no body here
     on_screen: set = set()       # named IN FRAME by at least one beat
+    named_any = False            # did any beat's own text name someone
     for bid in block["beat_ids"]:
         b_ = ctx.beats_by_id.get(bid) or {}
         roster = [n for n in ((b_.get("meta") or {}).get("cast") or [])]
         shot_text = f"{b_.get('camera') or ''} {b_.get('action') or ''}"
         named = image_prompt.featured_cast(_beat_text(bid), roster)
+        named_any = named_any or bool(named)
         on_screen |= set(image_prompt.featured_cast(shot_text, roster))
         # A voice on the far end of a phone has no body in the shot. Computed
         # here rather than read off the beat, so a storyboard planned before
@@ -933,10 +1749,15 @@ def ref_plan_for(block, ctx, params=None):
         featured = [n for n in featured if n not in remote]
     # Never let this empty the block: a storyboard whose beats carry no cast at
     # all still needs its people, and the scene's own list is the fallback the
-    # rest of this function already relies on.
+    # rest of this function already relies on. EXCEPT when the plan says
+    # outright that nobody is on camera (every beat's `cast` an explicit empty
+    # list, no on-screen line): an insert of a screen is not "a storyboard with
+    # no cast", and falling back staged the scene's people into it (b11).
     beat_cast_names = featured or beat_cast_names
+    nobody = h3_prompt.nobody_in_frame(
+        [ctx.beats_by_id.get(bid) or {} for bid in block["beat_ids"]])
     cast_ids = [i for i in (_cast_entry_id(nm) for nm in beat_cast_names)
-                if i] or scene_cast_ids
+                if i] or ([] if nobody else scene_cast_ids)
     plan = []
     voice_plan = []
     # ONE identity picture per PERSON, not per bible row — see the dedup at the
@@ -1008,7 +1829,10 @@ def ref_plan_for(block, ctx, params=None):
                 continue
             base = entry["name"].split(" — ")[0].strip()
             ent = {"purpose": "character", "label": base, "name": base,
-                   "role": pick["role"], "asset_id": pick["asset_id"]}
+                   "role": pick["role"], "asset_id": pick["asset_id"],
+                   # Which bible row this person is — the render reads its
+                   # ACTIVE reference modules (COSTU-25) off that row.
+                   "entry_id": entry["id"]}
             # ONE PICTURE PER PERSON, and a block routinely casts one person
             # TWICE. `meta.cast` carries whichever spelling the shot used, and
             # the cinematographer mixes them within a scene — so a block whose
@@ -1050,6 +1874,7 @@ def ref_plan_for(block, ctx, params=None):
                 and not any(v["name"] == base_name for v in voice_plan)):
             voice_plan.append({"purpose": "voice", "name": base_name,
                                "label": base_name, "asset_id": voice_id})
+    env_entry = None
     if env_id:
         # ONE PICTURE OF THE PLACE, and which one is a deliberate choice.
         #
@@ -1094,6 +1919,7 @@ def ref_plan_for(block, ctx, params=None):
         if slots:
             ent = {"purpose": "environment", "role": slots[0]["role"],
                    "asset_id": slots[0]["asset_id"]}
+            env_entry = ent
             if slots[0]["role"] == "coverage":
                 # HOW MANY VIEWS THE SHEET CARRIES, off the asset the take
                 # wrote. The compiler has to describe the PICTURE — "the
@@ -1109,6 +1935,52 @@ def ref_plan_for(block, ctx, params=None):
                 if meta.get("columns"):
                     ent["columns"] = int(meta["columns"])
             plan.append(ent)
+    # A BLOCK OF WIDE SHOTS THAT NAMES NOBODY OPENS ON ITS PLACE, NOT A FACE.
+    # A beat whose text names nobody keeps its roster (the pronoun case above),
+    # so a wordless extreme wide still stages the cast's sheets — and ahead of
+    # the location, because characters are appended first. H3 opens on the
+    # strongest picture it is handed and `<Picture 1>` carries the token budget:
+    # Undertow EP01 b48 ("an extreme wide shot at water level; tracking the
+    # tram-boat through the tunnel") opened on character close-ups for ~60% of
+    # the block, in its shipped take and in both batch-1 arms. The panel path
+    # settled the same question by shot size (`image_prompt.location_leads`,
+    # measured on AFTERLIGHT E3); this is that rule for a video block, applied
+    # only where EVERY shot is a wide and NO beat names anyone. A start frame is
+    # inserted below and still takes `<Picture 1>`.
+    #
+    # OPT-IN, ON THE EVIDENCE (2026-09-26, b48, PDD, one seed): `"lead"` (the
+    # location first, the cast after it) changed NOTHING — the same ~60% of
+    # grey-backdrop cast portraits as the control; `"drop"` (no cast sheets)
+    # removed the grey sheet reproduction and put the three people in the boat
+    # in the tunnel instead, but still for ~60% of the block, because the
+    # envelope goes on declaring all three as subjects (the roster fallback).
+    # Neither delivers the planned wide on its own, so neither is a default.
+    # `"place"` stages what "drop" stages AND compiles no cast (handle_master_pass,
+    # `wide_nameless`): the block becomes a location shot, the third arm — and on
+    # b48 it put a giant Veil dome in the tunnel for the same ~60% (the envelope's
+    # design-language sentence) instead of the people. So H3 spends that part of a
+    # long wordless wide on whatever else the envelope declares; the panel's own
+    # framing arrives at the end either way. None of the three is a default.
+    _p = params if params is not None else (block.get("params") or {})
+    _wide = _p.get("wide_env_lead", False)
+    if (env_entry is not None and cast_ids and not named_any and block["beat_ids"]
+            and _wide not in (False, None, "", "off")
+            and all(image_prompt.location_leads(
+                (ctx.beats_by_id.get(bid) or {}).get("camera") or "")
+                for bid in block["beat_ids"])):
+        if _wide in ("drop", "place"):
+            # The stronger arms: at this size identity is unrecoverable anyway
+            # (`location_leads`' own argument), and a staged turnaround is what
+            # H3 reproduces — grey backdrop and all.
+            n_before = len(plan)
+            plan = [e for e in plan if e.get("purpose") != "character"]
+            log(f"ref plan: every shot is a wide that names nobody — "
+                f"{n_before - len(plan)} cast sheet(s) left out, the location leads")
+        else:
+            plan.remove(env_entry)
+            plan.insert(0, env_entry)
+            log("ref plan: every shot is a wide that names nobody — the location leads")
+
     # An image can enter a block wearing one of two very different hats,
     # and H3 treats them nothing alike:
     #
@@ -1181,15 +2053,36 @@ def ref_plan_for(block, ctx, params=None):
     # `grid_refs` is its old name from when panels were sliced out of a
     # per-scene grid, honoured so existing launch payloads keep working.
     if ctx.panel_refs and not sheet_id:
+        _pn = []
+
+        def ctx_prop_names():
+            # the project's prop names, read once per block and only if a
+            # panel is about to be staged
+            if not _pn:
+                try:
+                    _pn.append([r["name"] for r in sb.get(
+                        f"bible_entries?project_id=eq.{ctx.project_id}&kind=eq.prop"
+                        f"&select=name") or [] if r.get("name")])
+                except Exception as e:  # noqa: BLE001
+                    log(f"panel check: prop names unavailable ({e})")
+                    _pn.append([])
+            return _pn[0]
         staged_panels = 0
+        n_panels = panel_cap(params if params is not None else block.get("params"))
         for i, bid in enumerate(block["beat_ids"]):
-            if staged_panels >= 2:
+            if staged_panels >= n_panels:
                 break
             b = ctx.beats_by_id.get(bid) or {}
             pid = (b.get("meta") or {}).get("panel_asset_id")
             if not pid or pid == start_id:
                 continue
             if i == 0 and start_id:
+                continue
+            drop, note = panel_mismatch(_panel_spec_of(pid), b, ctx_prop_names())
+            if note:
+                log(f"panel check, shot {i + 1} of {_block_ref(block.get('idx', 0))}: "
+                    f"{note}{' — not staged' if drop else ''}")
+            if drop:
                 continue
             plan.append({"purpose": "scene_ref", "role": "storyboard",
                          "shot_idxs": [i + 1], "beat_id": bid,
@@ -1207,6 +2100,16 @@ def ref_plan_for(block, ctx, params=None):
         prows = sb.get(f"bible_entries?project_id=eq.{ctx.project_id}"
                        f"&kind=eq.prop&select=id,name,identity_line,doc")
         slug_set = {_slugkey(s.get("slug")) for s in block_scenes}
+        # A prop sheet is a product photograph on a grey studio backdrop, and
+        # H3 renders a picture it is handed: staged into a block whose shots
+        # never mention the object, it comes back as a CUTAWAY to the sheet
+        # itself, backdrop and all. Measured on Undertow (2026-09-24): b21 is
+        # one close-up of Jonah and its take cut to Mira's wrist console on
+        # grey; b22 is an insert of the console and cut to Jonah's compass on
+        # grey — 89 of the episode's 132 staged prop references named no shot
+        # of their block. A prop is staged where the block's text names it,
+        # the rule featured_cast already applies to people.
+        block_text = _shot_text(ctx.beats_by_id.get(bid) for bid in block.get("beat_ids") or [])
         staged_props = 0
         for pr in prows:
             if staged_props >= 2:
@@ -1214,6 +2117,8 @@ def ref_plan_for(block, ctx, params=None):
             pdoc = pr.get("doc") or {}
             declared = {_slugkey(x) for x in (pdoc.get("scenes") or [])}
             if declared and slug_set and not (declared & slug_set):
+                continue
+            if not prop_named(pr.get("name"), block_text, readable=bool(pdoc.get("reads"))):
                 continue
             # A FIXTURE is already IN the environment plate — it was edited
             # into the master (see the dressed-master pass), so staging its
@@ -1264,7 +2169,8 @@ def ref_plan_for(block, ctx, params=None):
     # slots, a different family with its own ceiling of 3). `budget_refs`
     # rather than `plan[:8]` — see its docstring for what the plain
     # truncation was measured to cut.
-    return budget_refs(plan) + voice_plan
+    return budget_refs(plan, max_panels=panel_cap(
+        params if params is not None else block.get("params"))) + voice_plan
 
 
 # ----------------------------------------------------------- launch render ---
@@ -1273,7 +2179,7 @@ def _beat_label(scene, beat):
     return f"{slug} b{int(beat.get('idx') or 0) + 1}"
 
 
-def _refit_measured_beats(scenes, scene_beats, project_id, jid=None):
+def _refit_measured_beats(scenes, scene_beats, project_id, jid=None, persist=True):
     """Grow every dialogue beat to fit its MEASURED lines, in place and in the
     database. Growth only — never a ceiling, because a line squeezed below
     speaking time is the DIALOGUE_CUTOFF this pipeline spent months removing,
@@ -1281,6 +2187,11 @@ def _refit_measured_beats(scenes, scene_beats, project_id, jid=None):
 
     Mutates the beat dicts in `scene_beats` so the caller's planner sees the
     new numbers, and re-sums each touched scene.
+
+    `persist=False` is the ANIMATIC's call: it previews the timing the render
+    WILL use without writing the plan. The growth is deterministic (the clips
+    are content-hash cached), so the launch that follows lands on the same
+    numbers — and therefore on the same content-addressed dialogue spine.
 
     Returns (grown_ms, n_shots, unmeasured) and RAISES NOTHING: a TTS engine
     that is down must not kill a render (the ref path synthesizes each line at
@@ -1324,14 +2235,16 @@ def _refit_measured_beats(scenes, scene_beats, project_id, jid=None):
                 unmeasured.append(f"{_beat_label(s, b)} ({e})")
                 continue
             floor = DS.shot_floor_from_measured(
-                [durs.get(it["order"]) for it in items])
+                [durs.get(it["order"]) for it in items],
+                action_ms=storyplan.action_lead_ms(b))
             cur = int(b.get("duration_ms") or 0)
             if floor > cur:
-                try:
-                    sb.patch(f"beats?id=eq.{b['id']}", {"duration_ms": floor})
-                except Exception as e:      # noqa: BLE001
-                    unmeasured.append(f"{_beat_label(s, b)} (not saved: {e})")
-                    continue
+                if persist:
+                    try:
+                        sb.patch(f"beats?id=eq.{b['id']}", {"duration_ms": floor})
+                    except Exception as e:      # noqa: BLE001
+                        unmeasured.append(f"{_beat_label(s, b)} (not saved: {e})")
+                        continue
                 b["duration_ms"] = floor
                 grown += floor - cur
                 touched += 1
@@ -1339,10 +2252,12 @@ def _refit_measured_beats(scenes, scene_beats, project_id, jid=None):
         if changed:
             total = sum(int(x.get("duration_ms") or 0)
                         for x in scene_beats[s["id"]])
-            try:
-                sb.patch(f"scenes?id=eq.{s['id']}", {"duration_ms": total})
-            except Exception as e:      # noqa: BLE001
-                log(f"scene {s['id'][:8]} duration not re-summed: {e}")
+            s["duration_ms"] = total
+            if persist:
+                try:
+                    sb.patch(f"scenes?id=eq.{s['id']}", {"duration_ms": total})
+                except Exception as e:      # noqa: BLE001
+                    log(f"scene {s['id'][:8]} duration not re-summed: {e}")
 
     if touched:
         log(f"measured dialogue timing: {grown:+d}ms across {touched} shot(s)")
@@ -1381,6 +2296,26 @@ def handle_launch_render(job):
     story = sb.get(f"storyboards?id=eq.{sid}")[0]
     ep = sb.get(f"episodes?id=eq.{story['episode_id']}&select=id,code,project_id")[0]
     project = sb.get(f"projects?id=eq.{ep['project_id']}")[0]
+    if payload.get("resume"):
+        # RESUME queues the blocks a PILOT launch left `planned`. It never
+        # re-plans: a relaunch deletes the planner's blocks and cascades their
+        # takes away, which after a pilot is exactly the work being kept.
+        return _resume_launch(job, payload, ep, sid)
+    # HOW THE DIALOGUE REACHES THE PICTURE — the project's one dialogue setting
+    # (dialogue_mode.py), resolved ONCE here and stamped onto every block with
+    # the other block flags, so two takes of one block cannot disagree about
+    # how its lines were made. An explicit `dialogue_audio` in the launch wins
+    # (the wizard sends the mode it showed, already resolved); otherwise the
+    # project's `settings.dialogue_mode`, then the default — which is what makes
+    # a launch from the director or the storyboard page follow the setting too.
+    # BEFORE the ref plan below: whether a block's audio slots are spoken for
+    # (`audio_slots_spoken_for`) reads the same flag.
+    import dialogue_mode as DM
+    _dm_add, _dm_src = DM.launch_params(_block_params(payload), project.get("settings"))
+    if _dm_add:
+        payload = {**payload, "params": {**(payload.get("params") or {}), **_dm_add}}
+        log(f"launch_render: dialogue from the {_dm_src} setting — "
+            + ", ".join(f"{k}={v}" for k, v in _dm_add.items()))
     scenes = sb.get(f"scenes?storyboard_id=eq.{sid}&order=idx")
     if not scenes:
         raise ValueError("storyboard has no scenes")
@@ -1417,7 +2352,43 @@ def handle_launch_render(job):
 
     plan_input = [{"id": s["id"], "environment_id": s.get("environment_id"),
                    "beats": scene_beats[s["id"]]} for s in scenes]
-    blocks = planner.plan_blocks(plan_input, medium=project["medium"], beats_ms=beats_ms)
+    # An EXPERIMENTAL extended launch packs blocks up to the 719-frame pass
+    # (h3_timing.EXTENDED_MAX_FRAMES); the flag then rides every block's
+    # params, so each master pass plans the same ceiling it was packed for.
+    _ext = bool(_block_params(payload).get("extended_duration"))
+    # BLOCKS ARE PACKED TO THE EPISODE MODEL'S OWN CEILING (COSTU-20), read off
+    # the capability contract for the model this episode renders on. Every
+    # launch used to pack to H3's 14.292 s whatever the model — so an LTX 2.5
+    # episode (8n+1, 241 frames, 9.125 s of content after warmup) was planned
+    # into blocks it could only render by running past its own range. The
+    # model is resolved HERE, before packing, by the same rule the block
+    # params use below; a model with no frame grid cannot be planned at all,
+    # and says so rather than borrowing H3's.
+    import video_capabilities as VC
+    _launch_model = (_block_params(payload).get("model_key")
+                     or _project_video_key(ep["project_id"]) or H3_MODEL)
+    _map_state, _entry = VC.model_entry(_launch_model)
+    if _map_state == "unreadable":
+        # No model map on this machine (a test harness): the H3 ceiling every
+        # launch used before the contract, said out loud.
+        _limits = VC.grid_limits("h3", extended=_ext)
+        log(f"launch_render: model map unreadable — packing to H3's {_limits['block_max_ms']}ms")
+    else:
+        _limits = VC.block_limits(_entry, extended=_ext) if _entry else None
+    if _limits is None:
+        raise ValueError(f"{_launch_model} has no frame grid in the video capability "
+                         f"contract ({VC.VERSION}); episodes are planned on MiniMax H3 "
+                         f"or LTX 2.5 — pick one of those for this episode")
+    if _ext and _limits["grid"] != "h3":
+        log(f"launch_render: extended_duration is H3-only — {_launch_model} packs to "
+            f"its own {_limits['block_max_ms']}ms ceiling")
+    # A machine that cannot hold a full pass (the desktop wizard's preflight,
+    # `hw_max_content_ms`) packs shorter blocks: more blocks, same film.
+    blocks = planner.plan_blocks(plan_input, medium=project["medium"], beats_ms=beats_ms,
+                                 max_content_ms=memory_budget.block_cap_ms(
+                                     _limits["block_max_ms"], _block_params(payload)))
+    log(f"launch_render: packed to {_launch_model}'s {_limits['block_max_ms']}ms block "
+        f"ceiling ({_limits['grid']} grid, capability {VC.VERSION})")
     if not blocks:
         raise ValueError("planner produced no blocks")
 
@@ -1451,10 +2422,20 @@ def handle_launch_render(job):
     # Ref plan per block: identity refs for the cast, the environment master,
     # and any user-designated stills / storyboard panels / prop sheets. Built
     # once for the whole storyboard and looped over every block below.
-    # NOTE `locked=` here means "the audio slots are spoken for", which is what
-    # a spine also does — its blocks carry <Audio 1> and stage no voice refs.
+    # NOTE `locked=` here means "the audio slots are spoken for". A MUSIC lock
+    # is — <Audio 1> is the master track. A dialogue SPINE is only when the
+    # launch pins the audiolock (`dialogue_audio: "locked"`): on the reference
+    # path, the default since 2026-08-30, a spine block renders native with its
+    # recorded lines as references, and when those cannot be staged (lines
+    # that do not fit the planned cuts, a synth failure) the documented
+    # fallback is the speakers' voice-timbre refs. Treating every spine as a
+    # lock planned none, so that fallback staged NOTHING and H3 invented every
+    # voice (measured: the 27 s x30s pass, `voices=0`, research x30s/RESULTS.md).
     rp_ctx = ref_plan_ctx(scenes, list(beats_by_id.values()), ep["project_id"],
-                          locked=locked or bool(spine), payload=payload)
+                          locked=locked or (bool(spine) and audio_slots_spoken_for(
+                              "locked", "dialogue",
+                              _block_params(payload).get("dialogue_audio"))),
+                          payload=payload)
 
 
     # Replace any previous plan for this storyboard (idempotent relaunch).
@@ -1494,6 +2475,25 @@ def handle_launch_render(job):
     # planned at 864x480: a plain re-render came back 1280x720, which is a
     # different picture AND a geometry mismatch for assemble_cut to paper over.
     _bp = _block_params(payload)
+    # THE EPISODE RENDERS ON THE PROJECT'S PICKED VIDEO MODEL when the launch
+    # names none. The wizard always sends `params.model_key`; the Director's
+    # `launch_render` tool (and so the MCP, which drives it) sends only the
+    # storyboard — and `_block_model` then falls back to plain H3 at 20 steps,
+    # so an episode launched from chat silently ignored the picker the whole
+    # project was set to (PDD, measured on the COSTU stress-test project).
+    # Same resolver the rerender tools use: a pod row only.
+    if not _bp.get("model_key"):
+        # Resolved once, before packing (`_launch_model`), so the blocks are
+        # sized for the model they are then stamped with.
+        _picked = _launch_model if _launch_model != H3_MODEL else _project_video_key(ep["project_id"])
+        if _picked:
+            _bp["model_key"] = _picked
+            log(f"launch_render: no model in the launch — rendering on the "
+                f"project's picked video model {_picked}")
+    # The capability contract the blocks were packed against rides every
+    # block, so a later re-render or a QA question can tell which limits a
+    # plan was made under (COSTU-20).
+    _bp["capability_version"] = VC.VERSION
     _d = payload.get("dims") or {}
     if _d.get("w") and _d.get("h"):
         _bp.setdefault("width", int(_d["w"]))
@@ -1510,14 +2510,31 @@ def handle_launch_render(job):
     # scenes, so ANY action scene in it makes it a fight — half a block
     # rendering with the adapter and half without is the continuity break
     # `_block_loras` exists to prevent.
+    #
+    # A scene's own boolean `meta.fight` outranks its type, both ways
+    # (storyplan.is_fight_scene): a chase or a climb is an ACTION scene with
+    # no strike in it, and the combat adapter was trained on melee.
+    import storyplan as _sp
     _fight_scene_ids = {s["id"] for s in scenes
-                        if str(((s.get("meta") or {}).get("type") or "")).lower() == "action"}
+                        if _sp.is_fight_scene({**(s.get("meta") or {})})}
+    _scene_by_id = {s["id"]: s for s in scenes}
     for b in blocks:
         _is_fight = bool(_fight_scene_ids & set(b["scene_ids"] or []))
         _p = dict(_bp)
         # An explicit `fight` in params is the user's, and wins both ways.
         if "fight" not in _p and _is_fight:
             _p["fight"] = True
+        # SCENE LORA PLANS. A scene may carry `meta.loras` — the adapters its
+        # shots should render with and WHY (storyplan.normalize_scene_loras).
+        # Merged onto the block's own picks here, at plan time, for the same
+        # reason `fight` is: two takes of one block must agree, and the stamp
+        # makes the decision visible and per-block overridable. The block
+        # keeps a `lora_plan` recording each adapter's source scene and
+        # purpose — the generation contract the render and the review read.
+        _plan = scene_lora_plan([_scene_by_id.get(x) for x in (b["scene_ids"] or [])])
+        if _plan:
+            _p["loras"] = merge_lora_picks(_p.get("loras"), _plan)
+            _p["lora_plan"] = _plan
         # WHICH BLOCKS MOVE THE CAMERA is stamped the same way, off the
         # cinematographer's own camera lines: any shot in the block naming a
         # push/pull/track/orbit/crane/tilt/handheld/aerial move makes the
@@ -1545,7 +2562,8 @@ def handle_launch_render(job):
             "chain_from_block_id": prev_id if b["chain"] else None,
             "status": "planned", "ref_plan": ref_plan_for(b, rp_ctx),
             "params": _p,
-            "seed": payload.get("seed"),
+            "seed": block_seed(payload.get("seed"), b["idx"],
+                               bool(_block_params(payload).get("vary_seed"))),
         })
         rows.append(row)
         block_ids.append(row["id"])
@@ -1575,44 +2593,31 @@ def handle_launch_render(job):
     # each master pass depends on its own board so the render waits for it.
     # The compose job refuses a board whose panels disagree (boardsheet.
     # grade_spread), in which case the block renders on its panels as before.
-    want_sheets = payload.get("block_sheets")
-    if want_sheets is None:
-        want_sheets = (payload.get("params") or {}).get("block_sheets")
-    sheet_lane = _llm.job_lane(payload, "audio_slice")     # a cpu job, like the slice
+    want_sheets = _want_sheets(payload)
+    # A PILOT renders only the blocks of the scenes it names; the rest of the
+    # plan is written in full (the cut, the spine and the chain are whole) and
+    # stays `planned` until a `resume` launch queues it.
+    selected = None
+    if payload.get("render_scenes"):
+        selected, notes = pilot_selection(rows, scenes, payload["render_scenes"])
+        for n in notes:
+            log(f"launch_render pilot: {n}")
+    model_id = payload.get("model_id") or _job_model_id(_bp, ep["project_id"])
     for row in rows:
+        if selected is not None and row["id"] not in selected:
+            prev_master_job = None
+            continue
         deps = []
-        if row.get("audio_mode") == "locked":
-            slice_job = sb.insert("jobs", {
-                "kind": "audio_slice", "status": "queued", "lane": slice_lane,
-                "priority": int(payload.get("priority") or 50),
-                "project_id": ep["project_id"], "episode_id": ep["id"],
-                "payload": {"block_id": row["id"],
-                            "label": f"{_block_ref(row['idx'])} audio slice"}})
-            deps.append(slice_job["id"])
-            n_jobs += 1
-        if want_sheets and len(row.get("beat_ids") or []) >= 2:
-            sheet_job = sb.insert("jobs", {
-                "kind": "sheet_compose", "status": "queued", "lane": sheet_lane,
-                "priority": int(payload.get("priority") or 50),
-                "project_id": ep["project_id"], "episode_id": ep["id"],
-                "payload": {"block_id": row["id"],
-                            "label": f"{_block_ref(row['idx'])} storyboard"}})
-            deps.append(sheet_job["id"])
-            n_jobs += 1
         if prev_master_job and row.get("chain_from_block_id"):
             deps.append(prev_master_job)
-        mp = sb.insert("jobs", {
-            "kind": "master_pass", "status": "queued", "lane": mp_lane,
-            "priority": int(payload.get("priority") or 50),
-            "project_id": ep["project_id"], "episode_id": ep["id"],
-            "model_id": payload.get("model_id") or "h3-local",
-            "depends_on": deps,
-            "payload": {"block_id": row["id"], "auto_activate": True,
-                        "label": f"{_block_ref(row['idx'])} master",
-                        "dims": payload.get("dims") or {}}})
-        sb.patch(f"generation_blocks?id=eq.{row['id']}", {"status": "queued"})
-        prev_master_job = mp["id"]
-        n_jobs += 1
+        prev_master_job, n = _queue_block_jobs(
+            row, deps, payload=payload, ep=ep, want_sheets=want_sheets,
+            mp_lane=mp_lane, slice_lane=slice_lane, model_id=model_id)
+        n_jobs += n
+    if selected is not None:
+        log(f"launch_render pilot: {len(selected)} of {len(rows)} blocks queued; "
+            f"{len(rows) - len(selected)} held as planned — queue them with "
+            f"launch_render resume=true")
 
     sb.job_done(job["id"])
     # Count what the BLOCKS say rather than what `locked` (the music-video
@@ -1626,7 +2631,235 @@ def handle_launch_render(job):
     log(f"JOB DONE launch_render: {len(rows)} blocks, {n_jobs} jobs queued ({how})")
 
 
+def _want_sheets(payload):
+    """Whether a launch composes SEGMENT STORYBOARDS — OPT-IN.
+
+    Measured against individual panels on the renders that used boards
+    (research/maestro2/references-storyboards.md §2.2): 0 of 24 board takes
+    reproduced the grid, so the disclaimer works — but a board barely steered
+    the take (opening-frame correlation to panel 1 median -0.025, against 0.27
+    for Undertow's individual panel in the same slot; per-shot matches at
+    chance on NIGHT SHIFT, 9 of 34), the colour gate refused 10 of 20
+    Mechazoid boards, and 2 of 24 still cut to a grey sheet. Maestro never
+    stages a multi-panel image at all. Individual panels stay the default; a
+    board is one flag away (`block_sheets`), and the wizard offers it."""
+    want = payload.get("block_sheets")
+    if want is None:
+        want = (payload.get("params") or {}).get("block_sheets")
+    return bool(want)
+
+
+def _queue_block_jobs(row, deps, *, payload, ep, want_sheets, mp_lane, slice_lane,
+                      model_id):
+    """Queue one block's jobs: its audio slice (a locked block), its segment
+    storyboard (when asked for), then its master pass depending on both plus
+    `deps`. -> (master job id, jobs queued). Shared by a launch and a resume so
+    the two cannot queue a block differently."""
+    deps = list(deps)
+    n = 0
+    prio = int(payload.get("priority") or 50)
+    if row.get("audio_mode") == "locked":
+        slice_job = sb.insert("jobs", {
+            "kind": "audio_slice", "status": "queued", "lane": slice_lane,
+            "priority": prio,
+            "project_id": ep["project_id"], "episode_id": ep["id"],
+            "payload": {"block_id": row["id"],
+                        "label": f"{_block_ref(row['idx'])} audio slice"}})
+        deps.append(slice_job["id"])
+        n += 1
+    if want_sheets and len(row.get("beat_ids") or []) >= 2:
+        sheet_job = sb.insert("jobs", {
+            "kind": "sheet_compose", "status": "queued", "lane": slice_lane,
+            "priority": prio,
+            "project_id": ep["project_id"], "episode_id": ep["id"],
+            "payload": {"block_id": row["id"],
+                        "label": f"{_block_ref(row['idx'])} storyboard"}})
+        deps.append(sheet_job["id"])
+        n += 1
+    mp = sb.insert("jobs", {
+        "kind": "master_pass", "status": "queued", "lane": mp_lane,
+        "priority": prio,
+        "project_id": ep["project_id"], "episode_id": ep["id"],
+        "model_id": model_id,
+        "depends_on": deps,
+        "payload": {"block_id": row["id"], "auto_activate": True,
+                    "label": f"{_block_ref(row['idx'])} master",
+                    "dims": payload.get("dims") or {}}})
+    sb.patch(f"generation_blocks?id=eq.{row['id']}", {"status": "queued"})
+    return mp["id"], n + 1
+
+
+def _project_video_key(project_id):
+    """The project's picked video model as a model_map key (a pod row only),
+    or None — the rerender tools' own resolver, reused so a launch and a
+    re-render agree about what "the project's model" means."""
+    try:
+        from director_tools import _project_video_key as _pvk
+        return _pvk(project_id)
+    except Exception as e:  # noqa: BLE001 — no picker readable is no picker
+        log(f"launch_render: project video model unreadable ({e})")
+        return None
+
+
+def _job_model_id(params, project_id):
+    try:
+        from director_tools import _job_model_id as _jmi
+        return _jmi(params, project_id)
+    except Exception:  # noqa: BLE001
+        return "h3-local"
+
+
+def pilot_selection(rows, scenes, names):
+    """Which planned blocks a PILOT launch queues. Pure.
+
+    `names` are scene ids or slugs (case-insensitive). -> (set of block ids,
+    notes). A block is in the pilot when it touches any named scene. An unknown
+    name RAISES — a pilot that silently matched nothing would queue nothing and
+    report success. A pilot block that CHAINS from a held one is kept and
+    NAMED: it opens without its predecessor's final frame, which a pilot
+    should pick scenes to avoid, but a render is still a render."""
+    by_id = {s["id"]: s for s in scenes}
+    by_slug = {str(s.get("slug") or "").lower(): s["id"] for s in scenes if s.get("slug")}
+    want, unknown = set(), []
+    for n in names or []:
+        key = str(n).strip()
+        if key in by_id:
+            want.add(key)
+        elif key.lower() in by_slug:
+            want.add(by_slug[key.lower()])
+        else:
+            unknown.append(key)
+    if unknown:
+        raise ValueError("render_scenes names no scene of this storyboard: "
+                         + ", ".join(unknown))
+    selected = {r["id"] for r in rows if want & set(r.get("scene_ids") or [])}
+    notes = []
+    for r in rows:
+        prev = r.get("chain_from_block_id")
+        if r["id"] in selected and prev and prev not in selected:
+            notes.append(f"{_block_ref(r['idx'])} chains from a block outside the "
+                         f"pilot — it opens without its predecessor's final frame")
+    return selected, notes
+
+
+def resume_order(blocks, inflight):
+    """For a RESUME launch: the blocks still `planned`, in idx order, each with
+    what its chain dependency is. Pure. -> [(block, dep)] where dep is None,
+    ("new", block_id) — the predecessor is queued earlier in THIS run — or
+    ("job", job_id) — the predecessor's master pass is already queued/running.
+    A predecessor that already rendered needs no dependency: its take exists."""
+    todo = sorted((b for b in blocks if b.get("status") == "planned"),
+                  key=lambda b: int(b.get("idx") or 0))
+    queued_now = {b["id"] for b in todo}
+    out = []
+    for b in todo:
+        prev = b.get("chain_from_block_id")
+        if not prev:
+            out.append((b, None))
+        elif prev in queued_now:
+            out.append((b, ("new", prev)))
+        elif prev in inflight:
+            out.append((b, ("job", inflight[prev])))
+        else:
+            out.append((b, None))
+    return out
+
+
+def _resume_launch(job, payload, ep, sid):
+    blocks = sb.get(f"generation_blocks?storyboard_id=eq.{sid}"
+                    f"&select=id,idx,status,chain_from_block_id,audio_mode,beat_ids,params"
+                    f"&order=idx")
+    live = sb.get(f"jobs?kind=eq.master_pass&status=in.(queued,running)"
+                  f"&episode_id=eq.{ep['id']}&select=id,payload")
+    inflight = {(j.get("payload") or {}).get("block_id"): j["id"] for j in live}
+    plan = resume_order(blocks, inflight)
+    if not plan:
+        log("launch_render resume: nothing planned is left to queue")
+        sb.job_done(job["id"])
+        return
+    import llm as _llm
+    mp_lane = _llm.job_lane(payload, "master_pass")
+    slice_lane = _llm.job_lane(payload, "audio_slice")
+    want_sheets = _want_sheets(payload)
+    new_master, n_jobs = {}, 0
+    for b, dep in plan:
+        deps = []
+        if dep and dep[0] == "new" and new_master.get(dep[1]):
+            deps.append(new_master[dep[1]])
+        elif dep and dep[0] == "job":
+            deps.append(dep[1])
+        model_id = payload.get("model_id") or _job_model_id(b.get("params") or {},
+                                                             ep["project_id"])
+        mp, n = _queue_block_jobs(b, deps, payload=payload, ep=ep,
+                                  want_sheets=want_sheets, mp_lane=mp_lane,
+                                  slice_lane=slice_lane, model_id=model_id)
+        new_master[b["id"]] = mp
+        n_jobs += n
+    sb.job_done(job["id"])
+    log(f"JOB DONE launch_render resume: {len(plan)} held blocks queued, {n_jobs} jobs")
+
+
 # ------------------------------------------------------------ master pass ----
+
+def _episode_pass_progress(pass_id, jid):
+    """(done, is_last) for a master pass that belongs to an EPISODE PASS.
+
+    A pass re-renders an episode that already has a take on every block (v2
+    of a delivered cut). Counted by take (`_delivered`), every sibling is
+    delivered from the pass's first block, so the review-batch cadence and
+    the `assemble_cut` trigger fired after EVERY block. A pass counts among
+    its own master passes instead: this one is done, and it is the last when
+    no other pass job is still queued or running. A failed pass job does not
+    hold the assembly back, as a failed block never did. A lookup failure
+    reads as "not last": one missed trigger is cheaper than an early one."""
+    try:
+        rows = sb.get(f"jobs?kind=eq.master_pass&payload->>episode_pass=eq.{pass_id}"
+                      f"&select=id,status") or []
+    except Exception as e:  # noqa: BLE001
+        log(f"episode pass {pass_id}: could not count its jobs ({e})")
+        return 0, False
+    others = [r for r in rows if r.get("id") != jid]
+    done = 1 + sum(1 for r in others if r.get("status") == "done")
+    return done, not any(r.get("status") in ("queued", "running") for r in others)
+
+
+def _pin_cuts_for_pass(episode_id, pass_id, jid):
+    """Pin every existing cut's block clips to the takes they play, ONCE,
+    before an episode pass activates its first take (OWNER_DECISIONS_v2 item
+    7): otherwise the workspace's block sync repoints every unpinned clip of
+    whichever cut a browser opens at the pass's takes — measured, 55 of a
+    finished cut's 149 picture clips moved under their trims. The first pass
+    job to run is the one with no sibling done yet (the gpu lane runs one at a
+    time), so no pass take is active when it pins. Never fails the render."""
+    try:
+        done, _last = _episode_pass_progress(pass_id, jid)
+        if done > 1:
+            return
+        import cut_guard
+        cut_guard.pin_episode_cuts(episode_id)
+    except Exception as e:  # noqa: BLE001
+        log(f"episode pass {pass_id}: could not pin the existing cuts ({e})")
+
+
+# SEED DIVERSITY ACROSS BLOCKS (Maestro review, h3-core item 6): an opt-in
+# stride so a chain does not start every block from byte-identical noise. PDD
+# at a fixed seed is deterministic here, so every block of an episode launched
+# with one seed samples the same initial noise; whether that correlates
+# artifacts across a chain is unmeasured, which is why it is a flag
+# (`params.vary_seed`), not a default. Stored per block, so a re-render
+# reproduces its own block.
+SEED_STRIDE = 1_000_003
+SEED_MOD = 2_147_483_647
+
+
+def block_seed(base, idx, vary):
+    """The seed a launched block stores. Pure. Without `vary` it is the
+    launch's seed unchanged (None stays None: the master pass then falls back
+    to 42, as it always did)."""
+    if not vary:
+        return base
+    return (int(base if base is not None else 42) + int(idx) * SEED_STRIDE) % SEED_MOD
+
 
 def _delivered(sibling, this_block_id):
     """Does this block already have a picture the cut can use?
@@ -1668,6 +2901,8 @@ def handle_master_pass(job):
             return _master_pass_clip_block(job, block, _ck)
     story, ep, project, scenes, beats, cast, env = _load_context(block)
     cast_by_id = {c["id"]: c for c in cast}
+    if payload.get("episode_pass") and not payload.get("take_of"):
+        _pin_cuts_for_pass(ep["id"], payload["episode_pass"], jid)
 
     # Per-run overrides. The block's stored `params` are the episode's pick;
     # this payload may name a different model, LoRA stack, step count or
@@ -1701,9 +2936,16 @@ def handle_master_pass(job):
     # for this specifically, and quietly rendering the old costume is the
     # silent downgrade that would send someone hunting the wrong bug.
     if payload.get("recompute_refs"):
+        # Read with the EFFECTIVE params: a dialogue spine block is stored
+        # `audio_mode: "locked"` and is flipped onto the reference path further
+        # down, so `audio_mode == "locked"` alone planned no voice-timbre refs
+        # for every spine block — the same empty fallback as at launch.
         fresh = ref_plan_for(
             block, ref_plan_ctx(scenes, beats, ep["project_id"],
-                                locked=block.get("audio_mode") == "locked",
+                                locked=audio_slots_spoken_for(
+                                    block.get("audio_mode"), params.get("locked_kind"),
+                                    payload.get("dialogue_audio")
+                                    or params.get("dialogue_audio")),
                                 payload=payload), params)
         # A CLOSING FRAME SURVIVES THE RECOMPUTE, because nothing can rebuild
         # it. `ref_plan_for` derives its entries from the beats — cast,
@@ -1740,7 +2982,27 @@ def handle_master_pass(job):
         log(f"ref_plan recomputed: {len(fresh)} entries staged")
 
     content_ms = block["t_end_ms"] - block["t_start_ms"]
-    plan = h3_timing.plan_block(content_ms)
+    # THE PASS IS PLANNED ON THE MODEL'S OWN GRID (COSTU-20). LTX 2.5 used to
+    # be planned on H3's 17n+5 and then re-snapped to 8n+1 from the padded
+    # DURATION — two roundings, which could add a whole grid step (241 frames
+    # -> 10042 ms -> 249 frames) and never checked LTX's own 241-frame ceiling.
+    # A block longer than the model renders is refused with the re-plan it
+    # needs, never rendered past the model's range.
+    import video_capabilities as VC
+    _grid = VC.model_grid(block_model)
+    if _grid == "ltx":
+        try:
+            plan = VC.plan_render("ltx", content_ms)
+        except VC.CapabilityError as e:
+            lim = VC.grid_limits("ltx")
+            raise ValueError(
+                f"this block is {content_ms / 1000:.2f}s and {block_model} renders at most "
+                f"{lim['block_max_ms'] / 1000:.3f}s of content per block "
+                f"({lim['max_frames']} frames, capability {VC.VERSION}) — re-plan the "
+                f"episode for this model or render the block on an H3 model ({e})") from e
+    else:
+        plan = h3_timing.plan_block(content_ms,
+                                    extended=bool(params.get("extended_duration")))
     sb.patch(f"generation_blocks?id=eq.{block['id']}",
              {"status": "generating", "frames": plan.render_f,
               "trim": {"warmup_f": plan.warmup_f, "cooldown_f": plan.cooldown_f,
@@ -1760,9 +3022,20 @@ def handle_master_pass(job):
         start_entry = None
     chain_asset = None
     if not start_entry:
-        chain_asset = (_chain_frame_asset(block, payload)
+        chain_asset = (_chain_frame_asset(block, payload, params)
                        if block.get("chain_from_block_id") or payload.get("prev_frame_asset_id")
                        else None)
+    chain_cut = bool(chain_asset) and _chain_cuts(block, params, payload,
+                                                  beats[0] if beats else None)
+    if chain_cut and _chain_open_mode(params, payload) in ("auto", "fresh"):
+        chain_asset = None
+        log("chain: this block CUTS from its predecessor and stages none of it "
+            "— the plate and the sheets carry the continuity, and motion context "
+            "is off")
+    elif chain_cut:
+        log("chain: this block CUTS from its predecessor — its last frame is a "
+            "continuity reference (space, light, wardrobe), not the opening frame, "
+            "and motion context is off")
     slot = 1
     if start_entry:
         ref_names.append(_stage_asset(start_asset, jid, "chain"))
@@ -1770,7 +3043,7 @@ def handle_master_pass(job):
         slot += 1
     elif chain_asset:
         ref_names.append(_stage_asset(chain_asset, jid, "chain"))
-        ref_slots.append({"slot": slot, "kind": "chain"})
+        ref_slots.append({"slot": slot, "kind": "chain_cut" if chain_cut else "chain"})
         slot += 1
     # scene_ref entries map to the shots of their scene inside this block.
     # 'voice' entries are AUDIO — staged into their own slot family (official
@@ -1809,6 +3082,28 @@ def handle_master_pass(job):
     # reproducing the master track 1:1 is that product's whole contract.
     _dlg_audio = str(payload.get("dialogue_audio")
                      or params.get("dialogue_audio") or "ref").lower()
+    # A LOCKED dialogue block ships its spine slice 1:1, so the spine has to be
+    # THIS block's recording. It is built for the timings at launch; a storyboard
+    # retimed since (a director edit, a measured refit, a re-plan of the beats)
+    # keeps the old spine, and the lock then plays other shots' lines — measured
+    # on Undertow EP01 v2, where b27's lines sit 36 s earlier in its spine than in
+    # its window: the locked take was the room-tone bed, and b43's carried the
+    # previous block's line. A stale spine sends the block down the reference
+    # path, whose per-line recordings are always its own.
+    if (_dlg_audio == "locked" and block.get("audio_mode") == "locked"
+            and str(params.get("locked_kind") or "music") == "dialogue"):
+        try:
+            import dialogue_spine as DSP
+            _sp = sb.asset_by_id((block.get("audio_slice") or {}).get("asset_id")) or {}
+            _why = DSP.spine_stale(_sp.get("meta"), beats, int(block["t_start_ms"]),
+                                   int(block["t_end_ms"]) - int(block["t_start_ms"]))
+        except Exception as e:  # noqa: BLE001 — a check; the lock proceeds as asked
+            log(f"master_pass block {block['idx']}: spine check skipped ({e})")
+            _why = None
+        if _why:
+            log(f"master_pass block {block['idx']}: dialogue_audio=locked refused — {_why}; "
+                f"the recorded lines stage as references instead")
+            _dlg_audio = "ref"
     if (_dlg_audio != "locked"
             and block.get("audio_mode") == "locked"
             and str(params.get("locked_kind") or "music") == "dialogue"):
@@ -1824,7 +3119,7 @@ def handle_master_pass(job):
         try:
             import dialogue_synth as DS
             if DS.enabled():
-                planned = DS.plan_lines(beats, cast)
+                planned = DS.plan_lines(beats, _voice_cast(cast, beats, project["id"]))
                 # A beat pinned to a run clip (meta.xchg) has its DURATION cut
                 # to that recording — so the block must stage that recording,
                 # even when it holds ≤3 of the run's lines (a run split across
@@ -1858,7 +3153,7 @@ def handle_master_pass(job):
                 line_items = None
                 voice_names, audio_ref_slots = [], []
                 break
-            voice_names.append(_stage_asset(va, jid, "line", len(voice_names)))
+            voice_names.append(_stage_speech(va, jid, "line", len(voice_names)))
             # asset_id rides the slot for the UI (the block's dialogue panel
             # plays these exact clips); the compiler ignores unknown keys.
             s = {"slot": len(voice_names), "kind": it["kind"],
@@ -1887,8 +3182,10 @@ def handle_master_pass(job):
                     by_shot.setdefault(s["shot_idx"], []).append(s)
             for _shot, group in by_shot.items():
                 group.sort(key=lambda x: x["order"])
-                offs = DS.line_offsets_ms([dur_of_slot.get(g["slot"], 0)
-                                           for g in group])
+                _durs = [dur_of_slot.get(g["slot"], 0) for g in group]
+                offs = DS.line_offsets_ms(_durs, lead_ms=_ref_lead_ms(
+                    beats, _shot, _durs,
+                    payload.get("ref_line_lead_ms", params.get("ref_line_lead_ms"))))
                 for g, off in zip(group, offs):
                     # Shot 1 opens at RENDER t=0 on a chained block and the
                     # trim removes the warmup — a content-relative offset
@@ -1898,6 +3195,30 @@ def handle_master_pass(job):
                     # the shot actually runs on.
                     g["at_ms"] = off + (h3_timing.frames_to_ms(plan.warmup_f)
                                         if g.get("shot_idx") == 1 else 0)
+            # THE VENDOR'S REFERENCE-AUDIO ENVELOPE is 2-15 s per clip and 15 s
+            # combined (MiniMax's reference-to-video spec; Maestro enforces it
+            # in reference_media.py). A block-length track is sized to the
+            # RENDER, so an extended (up to 30 s) pass would stage one ~30 s
+            # reference — twice the limit, and out of distribution on top of
+            # an already out-of-distribution length. Such a pass keeps its
+            # lines as per-line references (research/maestro2/
+            # references-storyboards.md §4.3).
+            if _dlg_audio == "track" and plan.render_f > h3_timing.MAX_FRAMES:
+                log(f"dialogue track: a {plan.render_f}f pass would stage one "
+                    f"{h3_timing.frames_to_ms(plan.render_f)}ms reference, past the "
+                    f"15 s envelope — per-line references instead")
+                _dlg_audio = "ref"
+            if _dlg_audio == "track" and all(
+                    s.get("kind") == "line" for s in audio_ref_slots):
+                try:
+                    _tslot, _tname = _build_dialogue_track(
+                        audio_ref_slots, voice_names, beats, plan, jid, block,
+                        ep["project_id"])
+                    log(f"dialogue track: {len(audio_ref_slots)} line(s) laid on one "
+                        f"{_tslot['dur_ms']}ms recording at their own moments")
+                    audio_ref_slots, voice_names = [_tslot], [_tname]
+                except Exception as e:  # noqa: BLE001 — the per-line refs still render
+                    log(f"dialogue track not built ({e}) — per-line references instead")
             # The label names the ENGINE that recorded them — a Breeze-cast
             # character's lines are Breeze clips, and "(ElevenLabs v3)" here
             # was a hardcoded string that survived the second provider.
@@ -1905,7 +3226,24 @@ def handle_master_pass(job):
                               else "ElevenLabs v3" for it in line_items})
             log(f"dialogue synth: {len(line_items)} exact line ref(s) staged "
                 f"({' + '.join(engines)}) — timbre refs skipped")
-    for entry in (block.get("ref_plan") or []):
+    # Which voice-timbre entries this pass stages: `voice_timbre` (timbre_mode).
+    # `cast` derives them read-only; the stored plan and its pictures are left
+    # exactly as they are, and nothing is written back.
+    _timbre = timbre_mode(params)
+    _derived = []
+    if (_timbre == "cast" and not line_items and not is_ltx
+            and block.get("audio_mode") != "locked"):
+        try:
+            _derived = ref_plan_for(block, ref_plan_ctx(scenes, beats, ep["project_id"],
+                                                        locked=False, payload=payload), params)
+        except Exception as e:  # noqa: BLE001 — the stored plan still renders
+            log(f"voice_timbre=cast: no voices derived ({e}) — the stored plan's instead")
+    _entries = timbre_entries(block.get("ref_plan"), _derived, _timbre)
+    if _timbre != "plan":
+        _nv = sum(1 for e in _entries if e.get("purpose") == "voice")
+        log(f"voice_timbre={_timbre}: {_nv} voice-timbre reference(s) on the plan for this pass"
+            + (" (a staged line outranks them)" if line_items and _nv else ""))
+    for entry in _entries:
         if entry.get("asset_id") in (None, "prev_last_frame"):
             continue
         if entry.get("purpose") in ("start_frame", "end_frame"):
@@ -1926,7 +3264,9 @@ def handle_master_pass(job):
             if not va:
                 log(f"voice ref asset {entry.get('asset_id')} missing — skipped")
                 continue
-            voice_names.append(_stage_asset(va, jid, "voice", len(voice_names)))
+            voice_names.append(_cap_timbre(_stage_speech(va, jid, "voice", len(voice_names)),
+                                           jid, len(voice_names),
+                                           params.get("voice_timbre_max_ms")))
             audio_ref_slots.append({"slot": len(voice_names), "kind": "voice",
                                     "asset_id": entry["asset_id"],
                                     "name": entry.get("name") or entry.get("label")})
@@ -2008,7 +3348,15 @@ def handle_master_pass(job):
         except Exception as e:      # noqa: BLE001 — context, never correctness
             log(f"video context unavailable: {e}")
 
-    opening = ref_names[0] if (start_entry or chain_asset) else None
+    # THE VENDOR'S REFERENCE ENVELOPE (`ref_envelope`, references-storyboards.md
+    # §4.3): 12 files in all, audio clips 2-15 s and 15 s together. H3 r2v only
+    # — LTX's MSR guide is a different contract. `ref_envelope: false` stages
+    # the set exactly as it was, which is what an A/B of the pad runs against.
+    if mode == "r2v" and not is_ltx and params.get("ref_envelope", True) is not False:
+        ref_names, ref_slots, voice_names = _fit_ref_envelope(
+            ref_names, ref_slots, video_names, voice_names, jid)
+
+    opening = ref_names[0] if (start_entry or (chain_asset and not chain_cut)) else None
     end_entry = next((e for e in (block.get("ref_plan") or [])
                       if e.get("purpose") == "end_frame" and e.get("asset_id")), None)
     end_name = None
@@ -2053,6 +3401,9 @@ def handle_master_pass(job):
     # `retime_beats` moves the stamps onto the measured spans (never the
     # audio); `at_ms` then tells the clause when a line starts INSIDE its
     # shot, for the cuts that could not fully absorb the drift.
+    # The same placements are where a locked take's effects bed dips under
+    # each line (dialogue_bed.py) — kept for after the render.
+    bed_lines = []
     if (audio_name or dialogue_ref) and \
             str(params.get("locked_kind") or "music") == "dialogue":
         try:
@@ -2061,6 +3412,17 @@ def handle_master_pass(job):
             _blk_ms = int(block["t_end_ms"]) - int(block["t_start_ms"])
             _sl = DSP.block_lines((spine_a or {}).get("meta"), beats,
                                   int(block["t_start_ms"]), _blk_ms)
+            if dialogue_ref and not audio_name:
+                # The reference path renders its own sound: the spine is a
+                # fair clock only while its onsets still sit early in this
+                # block's own shots (dialogue_spine.ref_onsets_fit).
+                _fit, _why = DSP.ref_onsets_fit(_sl, beats, audio_ref_slots)
+                if not _fit:
+                    log(f"spine onsets not used on the reference path ({_why}) "
+                        f"— planned stamps and the lead-in ladder")
+                    _sl = []
+            if audio_name:
+                bed_lines = list(_sl)
             # Deep-enough copies first: the retimed durations and the per-line
             # `at_ms` are THIS compile's stamps, not edits to the storyboard.
             beats = [{**b, "dialogue": [dict(d) for d in (b.get("dialogue") or [])]}
@@ -2144,6 +3506,18 @@ def handle_master_pass(job):
     cast_by_id = {cid: {**c, "name": c["name"].split(" — ")[0].strip()}
                   for cid, c in cast_by_id.items()}
 
+    # wide_env_lead "place" (ref_plan_for): a block of wides that names nobody
+    # compiles as a LOCATION shot — no cast declared, matching a plan that staged
+    # no cast sheet. Only when the staged plan really carries none, or the
+    # envelope would describe pictures nobody declared.
+    if (params.get("wide_env_lead") == "place" and compiler_cast and env
+            and not any(e.get("purpose") == "character" for e in (block.get("ref_plan") or []))
+            and wide_nameless(beats)):
+        log(f"compile: every shot is a wide that names nobody — a location shot, "
+            f"{len(compiler_cast)} cast member(s) not declared")
+        compiler_cast = []
+
+    _arms = params.get("prompt_arms") if isinstance(params.get("prompt_arms"), dict) else {}
     compiled = PC.compile_block(
         render_ms=plan.render_ms,
         warmup_ms=h3_timing.frames_to_ms(plan.warmup_f),
@@ -2168,30 +3542,33 @@ def handle_master_pass(job):
         locked_kind=str(params.get("locked_kind") or "music"),
         lip_sync=(story.get("audio_meta") or {}).get("lip_sync", True),
         lyrics=_lyrics_in_window(story, block, h3_timing.frames_to_ms(plan.warmup_f)),
-        next_opening=_next_opening(block),
         # A chained r2v block has a past whether or not it opens on a frame.
         # Gating this on chain_asset/start_entry meant a storyboard scene — a
         # run of chained r2v blocks, none of which carries an opening frame —
         # never learned that it continued from anything, and restaged its cast
         # from scratch each time (GEOGRAPHY_BREAK).
-        prev_closing=_prev_closing(block) if (chain_asset or start_entry
-                                              or block.get("chain_from_block_id")) else None,
+        prev_closing=_prev_closing(block, mention_line=any(b.get("dialogue") for b in beats))
+        if (chain_asset or start_entry or block.get("chain_from_block_id")) else None,
+        cuts_from_prev=chain_cut,
         video_refs=video_ref_slots if mode == "r2v" else None,
         soundscape_hint=params.get("soundscape"),
-        # A ref-dialogue block must NOT bake a per-block score: each block
-        # would invent its own cue and no two would agree — the episode's
-        # score belongs to `score_mix` at assembly, the same reason the
-        # locked spine compiles music as N/A. An explicit params.music still
-        # wins (someone asking for a cue on one block means it).
-        music_hint=(params.get("music")
-                    or ("N/A" if dialogue_ref else None)),
+        # NO block bakes a per-block score, dialogue or not: each block would
+        # invent its own cue and no two would agree — the episode's score
+        # belongs to the cue sheet / `score_mix` at assembly, the same reason
+        # the locked spine compiles music as N/A. Gating this on the
+        # reference-dialogue path left every block WITHOUT dialogue on the
+        # compiler's old "restrained cinematic score" default (62 of
+        # Undertow's 145). An explicit params.music still wins (someone
+        # asking for a cue on one block means it).
+        music_hint=(params.get("music") or "N/A"),
         audio_refs=audio_ref_slots if mode == "r2v" else None,
         scene_time=next((str((s.get("meta") or {}).get("time"))
                          for s in scenes if (s.get("meta") or {}).get("time")), None),
         vfx_language=((story.get("brief") or {}).get("world") or {}).get("vfx_language"),
         scene_type=next((str((s.get("meta") or {}).get("type"))
                          for s in scenes if (s.get("meta") or {}).get("type")), None),
-        props=_props_for_scenes(project["id"], [s.get("slug") for s in scenes]),
+        props=_props_for_scenes(project["id"], [s.get("slug") for s in scenes],
+                                text=_shot_text(beats)),
         # Same block-level pick the render resolves below, asked for as prompt
         # tokens instead of files. It has to be here rather than in resolve():
         # an adapter whose trigger is missing loads clean and does nothing, and
@@ -2200,25 +3577,88 @@ def handle_master_pass(job):
         lora_triggers=R.lora_triggers(_block_model(block, params),
                                       _block_loras(block, params,
                                                    model=_block_model(block, params))),
+        # The prompt A/B levers (h3_prompt's PROMPT ARMS): all off unless a
+        # block or one render asks. LTX's compiler takes and ignores them.
+        arms=_arms or None,
+        # A6: numeric onsets for lines H3 performs itself — a default-off
+        # block flag for a native-voice episode (OWNER_DECISIONS_v2 item 5).
+        native_onsets=bool(params.get("native_onsets")),
+        # Every name a sentence might mention without a picture (FMT 31).
+        other_names=_bible_people(project["id"]),
+        # A3's seam states, read only when its arm is on.
+        prev_state=_pred_closing_state(block) if _arms.get("seam_state") else None,
+        own_state=(_state_of_beat(beats[-1])
+                   if beats and _arms.get("seam_state") else None),
     )
+    # What the contract check (A5) holds the text to: these beats, what was staged.
+    _cargs = dict(
+        mode=mode,
+        lines=[(d.get("speaker") or "", d.get("line") or "")
+               for b in beats for d in (b.get("dialogue") or [])],
+        staged={"Picture": (len(ref_names) if mode == "r2v"
+                            else 1 if mode == "i2v" else 2 if mode == "flf" else 0),
+                "Audio": 1 if audio_name else len(voice_names or []),
+                "Video": len(video_names or [])},
+        render_ms=plan.render_ms, locked=bool(audio_name),
+        locked_kind=str(params.get("locked_kind") or "music"),
+        music_ok=bool(str(params.get("music") or "N/A").strip().upper() != "N/A"),
+        story_text=" ".join(f"{b.get('action') or ''} {b.get('camera') or ''} "
+                            f"{b.get('sfx') or ''}" for b in beats))
+    # THE GATE (A5, the rollout's second step), for a block that opts in with
+    # `contract_gate`: the compiler's OWN text — before the retake note below,
+    # which is a person's words and stays report-only — must pass the
+    # structural checks, or the job fails before resolve, naming them.
+    _gated = []
+    if params.get("contract_gate") and PC is h3_prompt:
+        try:
+            _gated = h3_contract.gate(
+                h3_contract.findings(PC.full_prompt_text(compiled), **_cargs))
+        except Exception as ex:  # noqa: BLE001 — a check that cannot run gates nothing
+            log(f"prompt contract gate did not run: {ex}")
     # Retake creative note: appended to the compiled prompt, never part of the
     # deterministic format (invariant #6 — the compiler owns the structure).
     # NOT gated on `take_of`: a content re-render that replaces the active take
     # ("they kiss instead of shaking hands") carries its note the same way a
     # side-by-side retake does, and gating it meant the note was accepted and
     # silently dropped on exactly the path the director chat uses most.
+    # The reviewer's auto-retake is the live caller (its directives ride here).
+    # It goes in as a plain sentence with NO label: "Director's adjustment for
+    # this take:" addressed nobody in the scene, and a label H3 cannot place is
+    # the prose it is measured voicing (director-prompting.md A2).
     extra = (params.get("prompt_extra") or "").strip()
     if extra:
         compiled = dict(compiled)
         key = "detailed_description" if "detailed_description" in compiled else "description"
-        compiled[key] = f"{compiled.get(key, '')}\nDirector's adjustment for this take: {extra}"
+        compiled[key] = f"{compiled.get(key, '')}\n{h3_prompt._sentence(extra)}"
+    prompt_text = PC.full_prompt_text(compiled)
+    # THE CONTRACT CHECK (director-prompting.md A5): the exact text sent,
+    # after the last rewrite above, against the beats it was compiled from.
+    # REPORT-ONLY for now: findings go on the job log and onto
+    # compiled_prompt.contract for the block panel, and nothing is repaired —
+    # the compiler is deterministic, so a finding is a compiler bug. A
+    # validator that raises must never cost a render.
+    if PC is h3_prompt:
+        try:
+            _found = h3_contract.validate(prompt_text, **_cargs)
+        except Exception as ex:  # noqa: BLE001 — report-only, never fatal
+            _found = [f"contract check did not run: {ex}"]
+        compiled = dict(compiled)
+        compiled["contract"] = _found
+        if _found:
+            log(f"prompt contract: {len(_found)} finding(s) — " + " | ".join(_found)[:900])
+    if _gated:
+        raise ValueError(f"prompt contract gate (contract_gate): {len(_gated)} structural "
+                         f"finding(s) in the compiled prompt — " + " | ".join(_gated)[:900])
+    # THE PROMPT'S SIZE (A12), on every compile of every family, so review
+    # scores can later be read against it. A record, never a gate.
+    compiled = dict(compiled)
+    compiled["tokens"] = h3_contract.token_estimate(prompt_text)
     # audio_refs beside the compiled prompt: the staged dialogue truth (which
     # clips, whose lines, measured offsets) so the block panel can show and
     # play exactly what the render was handed.
     sb.patch(f"generation_blocks?id=eq.{block['id']}",
              {"compiled_prompt": compiled,
               "audio_refs": audio_ref_slots or None})
-    prompt_text = PC.full_prompt_text(compiled)
 
     # ---- resolve + render ---------------------------------------------------
     dims = payload.get("dims") or {}
@@ -2241,6 +3681,18 @@ def handle_master_pass(job):
     seed = int(payload.get("seed") or block.get("seed") or 42)
     # r2v hands the whole staged set to Ref2VA; the FL2VA modes take one or two
     # concrete frames and no reference list at all.
+    ref_detail = params.get("ref_detail") or "match"
+    if ref_detail not in REF_DETAIL:
+        log(f"ref_detail {ref_detail!r} is not one of {'/'.join(REF_DETAIL)} — match")
+        ref_detail = "match"
+    if ref_detail != "match" and not (mode == "r2v" and not is_ltx
+                                      and _pdd_row(block_model)):
+        log(f"ref_detail {ref_detail} applies to PDD r2v blocks only — match")
+        ref_detail = "match"
+    if ref_detail != "match":
+        up = _prepare_ref_detail(ref_names, ref_slots, ref_detail)
+        log(f"ref detail {ref_detail}: {up} of {len(ref_names)} picture(s) at "
+            f"{REF_DETAIL_EDGE} px short edge")
     img_kwargs = (
         {"ref_images": ref_names} if mode == "r2v"
         else {"source_image": opening} if mode == "i2v"
@@ -2292,35 +3744,73 @@ def handle_master_pass(job):
     # legal context window, so the chain falls back to the plain frame anchor.
     from handlers import images as I
     motion_ctx = None
-    if (mode == "r2v" and chain_asset and not audio_name and not is_ltx
+    if (mode == "r2v" and chain_asset and not chain_cut and not audio_name and not is_ltx
             and plan.warmup_f >= 5 and _motion_ctx_wanted(block, payload, params)):
         ctx_name, ctx_ms = _chain_take_video(block, jid)
         if ctx_name:
             ctx_frames = int(ctx_ms * 24 / 1000)   # tail window: see CTX_TAIL_F
             latent_file = _chain_latent(block)
+            # A block that stages its own recorded lines pins the PICTURE only:
+            # its sound is those recordings, and the node's timeline mode would
+            # otherwise continue whatever the predecessor's tail was saying
+            # (resolve._wire_motion_context).
+            _own_lines = any((s or {}).get("kind") in ("line", "exchange", "exchange_portion")
+                             for s in (audio_ref_slots or []))
+            # …and never the predecessor's SPEAKING tail (A16): a silent block
+            # handed it end-aligned as "this clip's sound so far" continues the
+            # talking — Undertow b9 "opened on six seconds of babble both times".
+            _pred_talks = _pred_tail_talks(block)
             motion_ctx = {"video": ctx_name,
                           "context_length": plan.warmup_f,
                           "skip_frames": max(0, ctx_frames - CTX_TAIL_F),
                           "latent_file": latent_file,
+                          "audio": not (_own_lines or _pred_talks),
                           "spec": I._node_spec("MiniMaxH3MotionContext")}
-            if latent_file:
+            if _own_lines:
+                log("motion_ctx: picture only — this block's sound is its recorded lines")
+            elif _pred_talks:
+                log("motion_ctx: picture only — the preceding tail is speech")
+            elif latent_file:
                 log(f"motion_ctx: latent path {os.path.basename(latent_file)}")
     # Every H3 master leaves its AV latent behind for the NEXT block's context
     # (cleaned up when the episode assembles). Harmless no-op on non-H3 graphs.
     context_save = ({"prefix": f"h3_context/{block['id']}/clip"}
                     if I._has_node("MiniMaxH3MotionContextSaveLatent") else None)
 
-    # The planner's frame count is H3's 17n+5 grid; `exact_frames` is trusted by
-    # resolve(), so an LTX block has to be re-snapped to 8n+1 or it dies in the
-    # sampler. Snapping the padded render DURATION (not the content) keeps the
-    # trim valid: frame_count rounds up, so the rendered clip still covers
-    # warmup + content and `plan.trim_start_ms`/`trim_ms` cut the same window.
-    render_f = (R.frame_count(block_model, plan.render_ms) if is_ltx
+    # `exact_frames` is trusted by resolve(), so the count must be on the
+    # model's own grid. An LTX 2.5 block was planned on 8n+1 above; any other
+    # LTX entry (no declared grid) keeps the old re-snap of the padded render
+    # DURATION, which still covers warmup + content so the trim stays valid.
+    render_f = (R.frame_count(block_model, plan.render_ms) if is_ltx and _grid != "ltx"
                 else plan.render_f)
+
+    # PDD'S DEMONSTRATED ENVELOPE IS 10.13 s (research/maestro2/h3-core.md
+    # §2.4): Alibaba's published Ref2VA PDD examples stop there and Maestro
+    # warns past it. Undertow's reviewer flagged ghosting on 39% of blocks cut
+    # at 13 s or more against ~22% below — confounded (long blocks hold more
+    # motion), so this RECORDS the pass rather than refusing it: logged, and
+    # stamped on the take's asset meta so QA can stratify by it.
+    _pdd_long = _pdd_envelope_exceeded(block_model, render_f)
+    if _pdd_long:
+        log(f"PDD long pass: {render_f / 24.0:.2f}s > {PDD_ENVELOPE_S:.2f}s demonstrated "
+            f"envelope — quality past it is experimental")
 
     # Resolved once and reused by the log below, so the journal reports the
     # stack the GRAPH got rather than a second call that could drift from it.
     _lora_picks = _block_loras(block, params, model=block_model)
+    # H3 reference modules (COSTU-25): each staged person's ACTIVE modules,
+    # fetched into the cache by asset if the box does not hold them. A module
+    # that cannot be fetched fails the render by name — it was turned on.
+    from handlers import refmods as RMH
+    import refmods as RM
+    _mods = [] if is_ltx else RMH.block_modules(block.get("ref_plan") or [], params,
+                                                  project_id=ep.get("project_id"))
+    if _mods:
+        why = RM.compatibility(block_model, mode, refine=params.get("refine"))
+        if why:
+            raise ValueError("reference modules cannot apply to this render: "
+                             + "; ".join(why) + " (params.refmods=false renders without them)")
+    _refmods = RMH.resolve_arg(_mods, I._node_spec)
     resolved = R.resolve(
         block_model, mode,
         positive=prompt_text, negative="",
@@ -2340,8 +3830,14 @@ def handle_master_pass(job):
         refine=params.get("refine"),
         split_pass=params.get("split_pass"),
         latent_upscale=params.get("latent_upscale"),
+        sparse_attention=params.get("sparse_attention"),
+        pdd_warmup=params.get("pdd_warmup"),
+        refmods=_refmods,
         **img_kwargs,
     )
+    if _mods:
+        log("refmods: " + ", ".join(f"{m.get('label') or m['name']}@{float(m.get('strength') or 1):.2f}"
+                                    f" ({m.get('tokens') or '?'} tok, {m.get('entry')})" for m in _mods))
     log(f"master_pass block {block['idx']} [{mode}] {block_model}: "
         f"{render_f}f {width}x{height} "
         f"{'locked-audio' if audio_name else 'native-audio'} "
@@ -2367,6 +3863,11 @@ def handle_master_pass(job):
            + (" [auto: fight]" if params.get("fight") else "")
            + (" [auto: camera]" if params.get("camera_motion") else "") if _lora_picks else "")
         + (" latent-upscale" if params.get("latent_upscale") else ""))
+    if ref_detail != "match":
+        # Core's "max" keeps a picture at its own detail up to a 2048 short edge
+        # (and never upscales — the staged file was resized above); the
+        # template's "match" would scale it straight back to the output area.
+        _set_ref_image_size(resolved["graph"], "max")
     pid = comfy.submit(resolved["graph"])
     sb.job_patch(jid, {"comfy_prompt_id": pid})
     outputs = comfy.wait(pid, on_tick=make_tick(job), timeout=3600)
@@ -2375,21 +3876,67 @@ def handle_master_pass(job):
     raw = f"/tmp/{jid}_raw.mp4"
     comfy.fetch_output(outputs, resolved["outputs"], raw)
 
-    # Trim render → exact content (output-side seek = frame exact), then
-    # extract the trimmed clip's true final frame for the next chain link.
+    # Trim render → exact content: the picture by frame index, the sound at its
+    # plan's own milliseconds (media.content_cut_args says why a shared printed
+    # `-ss` dropped every take's first content frame), then extract the trimmed
+    # clip's true final frame for the next chain link.
     trimmed = f"/tmp/{jid}_trim.mp4"
-    args = ["-i", raw, "-ss", f"{plan.trim_start_ms / 1000:.3f}",
-            "-t", f"{plan.trim_ms / 1000:.3f}",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-            "-preset", "veryfast", "-movflags", "+faststart"]
-    args += (["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
-             if media.has_audio(raw) else ["-an"])
+    has_a = media.has_audio(raw)
+    args = (["-i", raw]
+            + media.content_cut_args(plan.warmup_f, plan.content_f, plan.trim_start_ms,
+                                     plan.trim_ms, audio=has_a)
+            + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+               "-preset", "veryfast", "-movflags", "+faststart"])
+    args += (["-c:a", "aac", "-b:a", "192k", "-ac", "2"] if has_a else ["-an"])
     media.run_ff(args + [trimmed], "trim", cancel_check=lambda: sb.cancel_requested(jid))
+
+    # ---- the effects bed under locked dialogue (dialogue_bed.py) ------------
+    # A take that SHIPS its recording 1:1 has nothing between the lines but the
+    # spine's room tone. `dialogue_bed: mmaudio` — stamped at launch by the
+    # default dialogue mode (dialogue_mode.py) — lays a voice-stripped MMAudio
+    # bed under it; the picture is copied, so the final frame and the chain
+    # anchor are unchanged. It fails open: anything missing publishes the take
+    # as rendered and records why on the take.
+    import dialogue_bed as DB
+    _locked_dlg = bool(audio_name) and \
+        str(params.get("locked_kind") or "music") == "dialogue"
+    if DB.wanted(params, _locked_dlg):
+        sb.job_progress(jid, 0.91, note="effects bed")
+    bed = DB.apply(
+        trimmed, params=params, delivered_locked=_locked_dlg, lines=bed_lines,
+        beats=beats, env_sound=(((env or {}).get("doc") or {}).get("sound") or ""),
+        seed=seed, jid=jid, log=lambda m: log(f"master_pass block {block['idx']}: {m}"),
+        cancel_check=lambda: sb.cancel_requested(jid),
+        on_tick=make_tick(job, span=(0.91, 0.94)))
+    pre_bed, trimmed = trimmed, bed["path"]
 
     frame_png = f"/tmp/{jid}_last.png"
     media.extract_frame(trimmed, frame_png, from_end=True)
 
     base = f"blocks/{ep['code']}/{block['idx']:03d}"
+    bed_meta = bed["meta"]
+    if bed.get("bed"):
+        # The stripped bed on its own, registered like any generated sound
+        # (invariant #2), so it can be heard alone, re-levelled or laid on a
+        # lane without rendering it again.
+        try:
+            _bmp3 = f"/tmp/{jid}_dbed.mp3"
+            bed["temps"].append(_bmp3)
+            media.run_ff(["-i", bed["bed"], "-c:a", "libmp3lame", "-b:a", "192k", _bmp3],
+                         "dialogue bed mp3")
+            _bkey = f"{base}/bed_{jid}.mp3"
+            media.b2_put(_bmp3, _bkey, content_type="audio/mpeg")
+            _binfo = media.probe(_bmp3)
+            _basset = sb.register_asset(
+                _bkey, "audio", project_id=ep["project_id"], content_type="audio/mpeg",
+                bytes_=_binfo.get("bytes"), duration_ms=_binfo.get("duration_ms"),
+                source_job_id=jid, origin="generated",
+                meta={"block_id": block["id"], "kind_hint": "dialogue_bed",
+                      **{k: v for k, v in bed_meta.items() if k != "skipped"}},
+                tags=["generated", "dialogue-bed"])
+            bed_meta = {**bed_meta, "asset_id": _basset["id"]}
+        except Exception as e:  # noqa: BLE001 — the mix is already in the take
+            log(f"master_pass block {block['idx']}: dialogue bed not registered on its own: {e}")
     frame_key = f"{base}/last_{jid}.png"
     media.b2_put(frame_png, frame_key, content_type="image/png")
     frame_asset = sb.register_asset(frame_key, "frame", project_id=ep["project_id"],
@@ -2398,15 +3945,31 @@ def handle_master_pass(job):
                                     tags=["chain"])
 
     take_key = f"{base}/take_{jid}.mp4"
-    media.b2_put(trimmed, take_key)
+    media.b2_put(trimmed, take_key, ai="generated")
     info = media.probe(trimmed)
+    # The timeline's filmstrip. A render is never ingested, so without this
+    # no generated take — most of every cut — would ever show its frames.
+    strip = media.filmstrip_meta(trimmed, f"{base}/strip_{jid}.jpg", info["duration_ms"])
     take_asset = sb.register_asset(
         take_key, "video", project_id=ep["project_id"], content_type="video/mp4",
         bytes_=info["bytes"], width=info["width"], height=info["height"],
         duration_ms=info["duration_ms"], fps=info["fps"], source_job_id=jid,
         meta={"block_id": block["id"], "seed": seed,
               "fmt_version": compiled["fmt_version"],
-              "last_frame_asset_id": frame_asset["id"]},
+              "last_frame_asset_id": frame_asset["id"],
+              "render_ms": h3_timing.frames_to_ms(render_f),
+              **({"filmstrip": strip} if strip else {}),
+              # What this take did with its predecessor's final frame: opened
+              # on it, used it as a continuity reference, or (None) staged
+              # none of it. The reviewer holds a correction of the
+              # predecessor only for a successor that opened on the frame.
+              "chain_frame": ({"asset_id": chain_asset.get("id"),
+                               "as": "continuity" if chain_cut else "opening"}
+                              if chain_asset else None),
+              **({"pdd_envelope_exceeded": True} if _pdd_long else {}),
+              # What the effects bed under the locked lines did — or, with
+              # `skipped`, why this take ships without one.
+              **({"dialogue_bed": bed_meta} if bed_meta else {})},
         tags=["block-take"])
     take = sb.insert("block_takes", {"block_id": block["id"], "job_id": jid,
                                      "asset_id": take_asset["id"], "kind": "master",
@@ -2445,10 +4008,14 @@ def handle_master_pass(job):
     # which is worse than not offering the feature. `plan_cli.KINDS` is the
     # allow-list that says so from the other end.
     if not payload.get("take_of"):
-        siblings = sb.get(f"generation_blocks?storyboard_id=eq.{block['storyboard_id']}"
-                          f"&select=id,status,active_take_id")
-        done_now = sum(1 for s in siblings if _delivered(s, block["id"]))
-        is_last = done_now == len(siblings)
+        pass_id = payload.get("episode_pass")
+        if pass_id:
+            done_now, is_last = _episode_pass_progress(pass_id, jid)
+        else:
+            siblings = sb.get(f"generation_blocks?storyboard_id=eq.{block['storyboard_id']}"
+                              f"&select=id,status,active_take_id")
+            done_now = sum(1 for s in siblings if _delivered(s, block["id"]))
+            is_last = done_now == len(siblings)
         if is_last:
             sb.insert("jobs", {
                 "kind": "assemble_cut", "status": "queued", "lane": "cpu", "priority": 25,
@@ -2457,7 +4024,7 @@ def handle_master_pass(job):
             log("last block generated — assemble_cut queued")
 
     sb.job_done(jid, output_asset_id=take_asset["id"])
-    for p in (raw, trimmed, frame_png):
+    for p in {raw, pre_bed, trimmed, frame_png, *bed["temps"]}:
         try:
             os.remove(p)
         except OSError:
@@ -2481,7 +4048,11 @@ def handle_audio_slice(job):
         raise ValueError("storyboard has no master audio asset")
     src = sb.asset_by_id(src_asset_id)
 
-    plan = h3_timing.plan_block(block["t_end_ms"] - block["t_start_ms"])
+    # The same plan the master pass will render — an extended block's slice
+    # must cover its whole 719-frame pass, or the lock runs out mid-block.
+    plan = h3_timing.plan_block(block["t_end_ms"] - block["t_start_ms"],
+                                extended=bool((block.get("params") or {})
+                                              .get("extended_duration")))
     warmup_ms = h3_timing.frames_to_ms(plan.warmup_f)
     start = block["t_start_ms"] - warmup_ms
     pad = -start if start < 0 else 0
@@ -2513,6 +4084,109 @@ def handle_audio_slice(job):
 
 
 # -------------------------------------------------------------- FLF patch ----
+def _compiler_cast(cast):
+    """Bible rows -> the compiler's cast: people by their BASE name, an outfit
+    variant's identity line refining its base's. The master pass builds the
+    same list inline, in the same order; this copy serves the patch window."""
+    out, seen = [], set()
+    for c in cast or []:
+        base = c["name"].split(" — ")[0].strip()
+        entry = {"name": base,
+                 "identity_line": c.get("identity_line") or c.get("summary"),
+                 "voice": (c.get("doc") or {}).get("voice"),
+                 "singer": bool((c.get("doc") or {}).get("singer"))}
+        if base in seen:
+            if " — " in c["name"]:
+                for cc in out:
+                    if cc["name"] == base:
+                        cc.update(entry)
+            continue
+        seen.add(base)
+        out.append(entry)
+    return out
+
+
+def _patch_window(block, payload, project, story, scenes, beats, cast, env,
+                  g_in, g_out, triggers):
+    """A patch's OWN prompt: the shots its window [g_in, g_out) of the take
+    overlaps, on the patch's clock, compiled to the fl2va checkpoint's format
+    (director-prompting.md A4 Change 3). -> (compiled dict, the window's lines
+    as [(speaker, line)]), or (None, []).
+
+    Behind the `base_envelope` prompt arm (block params or this job's
+    payload): without it the patch sends the parent's reference-mode envelope
+    with the FL2VA line glued on, as it always has — `<Picture N>` and
+    `<Audio N>` labels nothing staged, and `[Shot N] At` stamps on the whole
+    block's clock. A person's own override prompt is never compiled over.
+
+    The window is on the TAKE's clock, which is the plan's for a master pass
+    and a splice of one; an assembled cut that reorders slices is not, and a
+    patch of one compiles the planned shots at those times."""
+    params = block.get("params") or {}
+    arms = {**(params.get("prompt_arms") if isinstance(params.get("prompt_arms"), dict) else {}),
+            **(payload.get("prompt_arms") if isinstance(payload.get("prompt_arms"), dict) else {})}
+    if not arms.get("base_envelope") or payload.get("prompt"):
+        return None, []
+    by_id = {c["id"]: {**c, "name": c["name"].split(" — ")[0].strip()} for c in cast or []}
+    window = h3_prompt.window_beats(_beats_for_prompt(block, beats, by_id), g_in, g_out)
+    if not window:
+        log(f"patch_flf: base_envelope asked for, but no shot of block {block.get('idx')} "
+            f"overlaps [{g_in}..{g_out}]ms — sending the block's own prompt")
+        return None, []
+    lines = [(d.get("speaker") or "", d.get("line") or "")
+             for b in window for d in (b.get("dialogue") or [])]
+    return h3_prompt.compile_block(
+        render_ms=g_out - g_in, warmup_ms=0,
+        aspect=project.get("aspect") or "16:9", style=project.get("style") or "",
+        medium=project["medium"], beats=window, cast=_compiler_cast(cast),
+        environment=({"name": env["name"],
+                      "identity_line": env.get("identity_line") or env.get("summary"),
+                      "palette": (env.get("doc") or {}).get("palette"),
+                      "background_life": (env.get("doc") or {}).get("background_life")}
+                     if env else None),
+        ref_slots=[], mode="flf", has_end_frame=True, music_hint="N/A",
+        scene_time=next((str((s.get("meta") or {}).get("time"))
+                         for s in scenes if (s.get("meta") or {}).get("time")), None),
+        vfx_language=((story.get("brief") or {}).get("world") or {}).get("vfx_language"),
+        scene_type=next((str((s.get("meta") or {}).get("type"))
+                         for s in scenes if (s.get("meta") or {}).get("type")), None),
+        props=_props_for_scenes(project["id"], [s.get("slug") for s in scenes],
+                                text=_shot_text(window)),
+        lora_triggers=triggers, arms={**arms, "base_envelope": True},
+        other_names=_bible_people(project["id"])), lines
+
+
+def _patch_contract(block, payload, body, beats, render_ms, window_lines=None):
+    """The contract check's second placement (director-prompting.md A5): the
+    patch's text, as sent, against the lines it asks for. Logged; fatal only
+    for a block that opts into the gate (`contract_gate`) AND a window the
+    patch compiled itself (`window_lines` given) — the default path sends the
+    block's stored prompt, which is not this job's compile. A person's own
+    override prompt is their words and is not held to the compiler's contract."""
+    if payload.get("prompt"):
+        return
+    lines = window_lines if window_lines is not None else [
+        (d.get("speaker") or "", d.get("line") or "")
+        for b in beats or [] for d in (b.get("dialogue") or [])]
+    try:
+        found = h3_contract.findings(
+            body, mode="flf", lines=lines, staged={"Picture": 2}, render_ms=render_ms,
+            story_text=" ".join(f"{b.get('action') or ''} {b.get('camera') or ''} "
+                                f"{b.get('sfx') or ''}" for b in beats or []))
+    except Exception as ex:  # noqa: BLE001 — a check that cannot run gates nothing
+        log(f"patch prompt contract check did not run: {ex}")
+        return
+    if found:
+        log(f"patch prompt contract: {len(found)} finding(s) — "
+            + " | ".join(s for _n, s in found)[:900])
+    params = {**(block.get("params") or {}), **_block_params(payload)}
+    gated = h3_contract.gate(found) if (window_lines is not None
+                                        and params.get("contract_gate")) else []
+    if gated:
+        raise ValueError(f"prompt contract gate (contract_gate): {len(gated)} structural "
+                         f"finding(s) in the patch's window prompt — " + " | ".join(gated)[:900])
+
+
 def handle_patch_flf(job):
     """Regenerate [in,out] of a take between its own boundary frames."""
     jid = job["id"]
@@ -2546,19 +4220,29 @@ def handle_patch_flf(job):
     shutil.copy(last_png, os.path.join(COMFY_ROOT, "input", lname))
 
     plan = h3_timing.plan_block(g_out - g_in, warmup_f=0, cooldown_f=0)
+    triggers = R.lora_triggers(_block_model(block),
+                               _block_loras(block, model=_block_model(block)))
+    window, window_lines = _patch_window(block, payload, project, story, _scenes, _beats,
+                                         _cast, _env, g_in, g_out, triggers)
+    # A stored base-envelope prompt leads with its own alignment line, and the
+    # patch states the window's below: without the drop that is two first lines.
+    cp = block.get("compiled_prompt")
     prompt = payload.get("prompt") or \
-        h3_prompt.full_prompt_text(block.get("compiled_prompt")) if block.get("compiled_prompt") else ""
+        h3_prompt.full_prompt_text({**cp, "alignment": None}) if cp else ""
     body = payload.get("prompt") or prompt or "seamless continuation of the scene"
     # A block's compiled prompt already carries its trigger tokens (the master
     # pass baked them in); an override prompt from the payload does not, and
     # re-rendering one segment with the adapter inert is exactly the mid-block
     # look change patching exists to avoid. with_triggers is a no-op on the
     # first case.
-    body = h3_prompt.with_triggers(
-        body, R.lora_triggers(_block_model(block),
-                              _block_loras(block, model=_block_model(block))))
+    body = h3_prompt.with_triggers(body, triggers)
     # Official FL2VA contract: the alignment instruction is the first line.
     body = h3_prompt.flf_alignment_line(g_out - g_in) + "\n\n" + body
+    if window:
+        # Its own alignment line, fields and trigger, on the window's clock.
+        body = h3_prompt.full_prompt_text(window)
+    _patch_contract(block, payload, body, _beats, g_out - g_in,
+                    window_lines if window else None)
     resolved = R.resolve(
         _block_model(block), "flf",
         positive=body,
@@ -2572,7 +4256,8 @@ def handle_patch_flf(job):
         # of it — the same reasoning that makes patch_flf read `model_key`.
         refine=(block.get("params") or {}).get("refine"),
         split_pass=(block.get("params") or {}).get("split_pass"))
-    log(f"patch_flf block {block['idx']} [{g_in}..{g_out}]ms {plan.render_f}f")
+    log(f"patch_flf block {block['idx']} [{g_in}..{g_out}]ms {plan.render_f}f"
+        + (" · window prompt" if window else ""))
     pid = comfy.submit(resolved["graph"])
     sb.job_patch(jid, {"comfy_prompt_id": pid})
     outputs = comfy.wait(pid, on_tick=make_tick(job), timeout=3600)
@@ -2587,7 +4272,7 @@ def handle_patch_flf(job):
     media.run_ff(args + [patch], "patch-trim")
 
     key = f"blocks/{ep['code']}/{block['idx']:03d}/patch_{jid}.mp4"
-    media.b2_put(patch, key)
+    media.b2_put(patch, key, ai="generated")
     info = media.probe(patch)
     asset = sb.register_asset(key, "video", project_id=ep["project_id"],
                               content_type="video/mp4", bytes_=info["bytes"],
@@ -2686,7 +4371,7 @@ def _publish_derived_take(jid, block, ep, path, *, name, kind, meta=None,
     later.
     """
     key = f"blocks/{ep['code']}/{block['idx']:03d}/{name}_{jid}.mp4"
-    media.b2_put(path, key)
+    media.b2_put(path, key, ai="composite")
     info = media.probe(path)
     frame_png = f"/tmp/{jid}_last.png"
     media.extract_frame(path, frame_png, from_end=True)
@@ -3581,7 +5266,7 @@ def handle_video_edit(job):
     mp4 = f"/tmp/{jid}.mp4"
     media.transcode_web(raw, mp4)
     key = f"edits/{jid}.mp4"
-    media.b2_put(mp4, key)
+    media.b2_put(mp4, key, ai="generated")
     info = media.probe(mp4)
     asset = sb.register_asset(key, "video", project_id=src.get("project_id"),
                               content_type="video/mp4", bytes_=info["bytes"],
@@ -3701,9 +5386,12 @@ def _attach_to_clip(target, asset, info, extra=None, label="clip_gen"):
 _RECIPE_KEYS = ("prompt", "mode", "model_key", "loras", "width", "height",
                 "duration_ms", "seed", "steps", "negative", "refine",
                 "split_pass", "latent_upscale", "start_asset_id", "end_asset_id",
-                "ref_asset_ids", "ref_audio_asset_ids", "ref_background_index",
+                "ref_asset_ids", "ref_video_asset_ids", "ref_audio_asset_ids", "ref_background_index",
                 "context_asset_id", "context_end_ms", "context_ops",
-                "motion_ctx", "allow_speech", "workflow_id", "project_id")
+                "motion_ctx", "allow_speech", "workflow_id", "project_id",
+                # a chain with motion at both ends — chain_motion.py
+                "chain_motion", "end_context_asset_id", "end_context_start_ms",
+                "end_context_ops")
 
 
 def _clip_recipe(payload):
@@ -3767,13 +5455,17 @@ def _recover_recipe(asset):
     if not jid:
         return None
     try:
-        rows = sb.get(f"jobs?id=eq.{jid}&select=kind,payload")
+        rows = sb.get(f"jobs?id=eq.{jid}&select=kind,payload,model_id")
     except Exception as e:
         log(f"block_from_clip: could not read the source job: {e}")
         return None
-    if not rows or rows[0].get("kind") != "clip_gen":
+    if not rows or rows[0].get("kind") not in ("clip_gen", "api_generate"):
         return None
-    r = _clip_recipe(rows[0].get("payload") or {})
+    source = rows[0]
+    payload = source.get("payload") or {}
+    if source.get("kind") == "api_generate":
+        payload = {**payload, "model_key": source.get("model_id") or payload.get("model_key")}
+    r = _clip_recipe(payload)
     return r if r.get("prompt") else None
 
 
@@ -3899,7 +5591,7 @@ def _exclude_from_other_cuts(clip_id, block_id, label="clip_gen"):
         log(f"{label}: could not exclude the new block from other cuts: {e}")
 
 
-def _publish_clip_block(job, payload, path, info):
+def _publish_clip_block(job, payload, path, info, *, metadata=None):
     """Land a clip_gen render inside the TAKES SYSTEM. -> (block, asset, take)
 
     Two shapes, decided by the payload:
@@ -3927,7 +5619,7 @@ def _publish_clip_block(job, payload, path, info):
         asset, take = _publish_derived_take(
             jid, block, ep, path, name="clip", kind="master",
             activate=activate, mark_stale=activate and not first,
-            meta={"clip_gen": recipe} if recipe else None)
+            meta={**(metadata or {}), **({"clip_gen": recipe} if recipe else {})})
         # queueBlockRender moved the row to `queued` when the retake was
         # asked for; a landed take is a generated block either way.
         sb.patch(f"generation_blocks?id=eq.{block['id']}", {"status": "generated"})
@@ -4002,7 +5694,7 @@ def _publish_clip_block(job, payload, path, info):
     _claim_clip_for_block(tgt.get("clip_id"), block["id"])
     asset, take = _publish_derived_take(
         jid, block, ep, path, name="clip", kind="master", mark_stale=False,
-        meta={"clip_gen": recipe} if recipe else None)
+        meta={**(metadata or {}), **({"clip_gen": recipe} if recipe else {})})
     _relabel_block_clips(shifted, by_idx, _block_kinds(by_idx.values()))
     log(f"clip_gen: published as block {new_idx} ({block['id'][:8]}) with its "
         f"first take {take['id'][:8]}"
@@ -4107,8 +5799,28 @@ def handle_clip_gen(job):
     # `pad17` still floors at 5 frames, so "nothing" is not expressible.
     want_ms = int(payload.get("duration_ms") or 5000)
     model_key = payload.get("model_key") or H3_MODEL
-    if "h3" in model_key.lower():
-        frames = h3_timing.pad17(min(h3_timing.MAX_FRAMES,
+    # A CLIP LONGER THAN THE MODEL'S PASS IS REFUSED, NOT CLAMPED (COSTU-20).
+    # This used to `min(365, ...)` and pad: 15.084-15.208 s padded to 379 frames
+    # (15.79 s, past the pipeline's own 365-frame cap) and anything longer was
+    # silently delivered short while the request, the quote and the modal all
+    # said otherwise. The ceiling is the contract's largest legal count for the
+    # model's grid (H3 362 frames = 15.083 s, LTX 2.5 241 = 10.041 s).
+    import video_capabilities as VC
+    _cgrid = VC.model_grid(model_key)
+    if _cgrid:
+        _clim = VC.grid_limits(_cgrid, extended=bool(payload.get("extended_duration")))
+        if want_ms > _clim["clip_max_ms"]:
+            raise ValueError(
+                f"{want_ms / 1000:.2f}s is longer than {model_key} renders in one pass "
+                f"({_clim['clip_max_ms'] / 1000:.3f}s, {_clim['max_frames']} frames, capability "
+                f"{VC.VERSION}) — shorten the clip or split it into two")
+        frames = VC.pad_frames(_cgrid, VC.ms_to_frames_ceil(want_ms, _clim["fps"]))
+        if _cgrid == "h3" and frames < h3_timing.MIN_FRAMES:
+            log(f"clip_gen: {frames}f ({h3_timing.frames_to_ms(frames)}ms) is "
+                f"below H3's documented 4s range — rendering it as asked, out "
+                f"of distribution")
+    elif "h3" in model_key.lower():
+        frames = h3_timing.pad17(min(h3_timing.max_frames(bool(payload.get("extended_duration"))),
                                      h3_timing.ms_to_frames_ceil(want_ms)))
         if frames < h3_timing.MIN_FRAMES:
             log(f"clip_gen: {frames}f ({h3_timing.frames_to_ms(frames)}ms) is "
@@ -4218,6 +5930,24 @@ def handle_clip_gen(job):
                 f"[{skip_f}..{end_f}f], pinning {ctx_len}f, rendering "
                 f"{render_f}f and trimming {trim_f}f")
             frames = render_f
+    # A CHAIN WITH MOTION AT BOTH ENDS, opt-in (payload.chain_motion): A's
+    # tail and B's head pinned as motion instead of the two stills, on the
+    # t2v template, both pinned windows cut back off — chain_motion.py.
+    render_mode, tail_ctx, tail_trim_f = mode, None, 0
+    if mode == "flf" and payload.get("chain_motion") and not payload.get("workflow_id"):
+        # A build that leaves the module out (it is in .oss-strip) renders the
+        # ordinary chain between the two stills.
+        try:
+            import chain_motion
+        except ImportError:
+            chain_motion = None
+            log("clip_gen: chain_motion is not in this build — chaining between the stills")
+        cm = chain_motion.plan(payload, frames, jid, model_key) if chain_motion else None
+        if cm:
+            render_mode, motion_ctx, tail_ctx = cm["mode"], cm["head"], cm["tail"]
+            trim_f, tail_trim_f, frames = cm["head_trim"], cm["tail_trim"], cm["render_f"]
+            img_kwargs.pop("source_image", None)
+            img_kwargs.pop("end_image", None)
 
     # `model_key` is resolved at the top of this handler (the frame grid it
     # picks depends on it). Every other H3 call in this file renders a
@@ -4278,11 +6008,11 @@ def handle_clip_gen(job):
             prompt = h3_prompt.with_audio_defaults(
                 prompt, allow_speech=bool(payload.get("allow_speech")))
         resolved = R.resolve(
-            model_key, mode, positive=prompt, negative=payload.get("negative") or "",
+            model_key, render_mode, positive=prompt, negative=payload.get("negative") or "",
             seed=int(payload.get("seed") or 42),
             width=width, height=height, length=frames, exact_frames=frames,
             steps=payload.get("steps"), loras=payload.get("loras"),
-            refine=payload.get("refine"), motion_ctx=motion_ctx,
+            refine=payload.get("refine"), motion_ctx=motion_ctx, tail_ctx=tail_ctx,
             split_pass=payload.get("split_pass"),
             latent_upscale=payload.get("latent_upscale"), **img_kwargs)
         lora_note = (" loras=" + ",".join(
@@ -4308,15 +6038,20 @@ def handle_clip_gen(job):
     sb.job_progress(jid, 0.9, note="transcode + upload")
     raw = f"/tmp/{jid}_raw.mp4"
     comfy.fetch_output(outputs, resolved["outputs"], raw)
-    if trim_f:
-        # Output-side seek, so the cut is frame exact — the same recipe
-        # handle_master_pass uses on its own warmup.
+    if trim_f or tail_trim_f:
+        # Cut by frame INDEX, each stream on its own clock (content_cut_args —
+        # the master pass's cut; an output-side seek repeated a frame on the
+        # pod's ffmpeg 4.4). A motion-at-both-ends chain also cuts B's pinned
+        # opening back off the end; otherwise every frame after the head stays.
         cut = f"/tmp/{jid}_cut.mp4"
-        args = ["-i", raw, "-ss", f"{trim_f / 24:.3f}",
+        keep_f = (frames - trim_f - tail_trim_f) if tail_trim_f else None
+        has_a = media.has_audio(raw)
+        args = ["-i", raw] + media.content_cut_args(
+            trim_f, keep_f, h3_timing.frames_to_ms(trim_f),
+            None if keep_f is None else h3_timing.frames_to_ms(keep_f), audio=has_a) + [
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
                 "-preset", "veryfast", "-movflags", "+faststart"]
-        args += (["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
-                 if media.has_audio(raw) else ["-an"])
+        args += (["-c:a", "aac", "-b:a", "192k", "-ac", "2"] if has_a else ["-an"])
         media.run_ff(args + [cut], "ctx-trim",
                      cancel_check=lambda: sb.cancel_requested(jid))
         try:
@@ -4347,13 +6082,14 @@ def handle_clip_gen(job):
             block = None
     if asset is None:
         key = f"library/gen/{jid}.mp4"
-        media.b2_put(mp4, key)
+        media.b2_put(mp4, key, ai="generated")
         asset = sb.register_asset(key, "video", project_id=payload.get("project_id"),
                                   content_type="video/mp4", bytes_=info["bytes"],
                                   width=info["width"], height=info["height"],
                                   duration_ms=info["duration_ms"], fps=info["fps"],
                                   source_job_id=jid, origin="generated",
                                   meta={"prompt": prompt, "mode": mode,
+                                        **({"batch": payload["batch"]} if payload.get("batch") else {}),
                                         "seed": payload.get("seed"),
                                         "model": model_key,
                                         "workflow_id": custom_id,
@@ -4434,7 +6170,7 @@ def handle_transition_gen(job):
     mp4 = f"/tmp/{jid}.mp4"
     media.transcode_web(raw, mp4)
     key = f"transitions/{jid}.mp4"
-    media.b2_put(mp4, key)
+    media.b2_put(mp4, key, ai="generated")
     info = media.probe(mp4)
     asset = sb.register_asset(key, "video", project_id=a.get("project_id"),
                               content_type="video/mp4", bytes_=info["bytes"],

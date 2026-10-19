@@ -40,7 +40,7 @@ export default function NestedEntryDemo() {
           <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
             <Sparkles size={15} style={{ color: "#c97aff" }} />One-shot
           </span>
-          <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>
+          <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
             cast &amp; world — the wizard stays open behind
           </span>
         </div>
@@ -56,7 +56,7 @@ export default function NestedEntryDemo() {
             + Add character
           </button>
           <div className="mono" data-testid="closed-count"
-               style={{ gridColumn: "1 / -1", fontSize: 11, color: "#5e6678", marginTop: 8 }}>
+               style={{ gridColumn: "1 / -1", fontSize: 11, color: "#7d869a", marginTop: 8 }}>
             wizard still mounted · nested modal closed {closed}x
           </div>
         </div>

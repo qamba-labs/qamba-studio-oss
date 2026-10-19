@@ -1,0 +1,282 @@
+[
+  {
+    "name": "pod: the 294-frame edit that OOM'd once and fitted on a retry",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 736,
+      "frames": 294,
+      "ref_video_frames": [
+        294
+      ],
+      "weights_gb": 58.6,
+      "slice_gb": 6.0,
+      "vram_gb": 96,
+      "ram_gb": 62
+    },
+    "out": {
+      "mpxf": 346.214,
+      "activation_gb": 23.54,
+      "resident_gb": 82.14,
+      "stream_gb": 29.54,
+      "ram_need_gb": null,
+      "measured": true,
+      "verdict": "tight",
+      "need_gb": 82.1,
+      "card_gb": 96.0,
+      "ram_short": false,
+      "max_frames": 719
+    }
+  },
+  {
+    "name": "pod: a 702-frame 1280x704 pass streams weights to system RAM",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 702,
+      "weights_gb": 58.6,
+      "slice_gb": 6.0,
+      "vram_gb": 96,
+      "ram_gb": 62
+    },
+    "out": {
+      "mpxf": 632.586,
+      "activation_gb": 43.02,
+      "resident_gb": 101.62,
+      "stream_gb": 49.02,
+      "ram_need_gb": null,
+      "measured": true,
+      "verdict": "stream",
+      "need_gb": 49.0,
+      "card_gb": 96.0,
+      "ram_short": false,
+      "max_frames": 719
+    }
+  },
+  {
+    "name": "pod: the 311-frame PDD block that died beside a 9GB voice engine",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 311,
+      "images": 7,
+      "weights_gb": 58.6,
+      "slice_gb": 6.0,
+      "vram_gb": 96,
+      "ram_gb": 62
+    },
+    "out": {
+      "mpxf": 305.48,
+      "activation_gb": 20.77,
+      "resident_gb": 79.37,
+      "stream_gb": 26.77,
+      "ram_need_gb": null,
+      "measured": true,
+      "verdict": "tight",
+      "need_gb": 79.4,
+      "card_gb": 96.0,
+      "ram_short": false,
+      "max_frames": 719
+    }
+  },
+  {
+    "name": "pod: an ordinary 243-frame block with five pictures",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 243,
+      "images": 5,
+      "weights_gb": 58.6,
+      "slice_gb": 6.0,
+      "vram_gb": 96,
+      "ram_gb": 62
+    },
+    "out": {
+      "mpxf": 236.995,
+      "activation_gb": 16.12,
+      "resident_gb": 74.72,
+      "stream_gb": 22.12,
+      "ram_need_gb": null,
+      "measured": true,
+      "verdict": "ok",
+      "need_gb": 74.7,
+      "card_gb": 96.0,
+      "ram_short": false,
+      "max_frames": 719
+    }
+  },
+  {
+    "name": "desktop 24GB card, pruned int8, a 243-frame block",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 243,
+      "images": 3,
+      "weights_gb": 27.0,
+      "slice_gb": 5.94,
+      "vram_gb": 24,
+      "ram_gb": 58,
+      "ram_need_gb": 48
+    },
+    "out": {
+      "mpxf": 229.786,
+      "activation_gb": 15.63,
+      "resident_gb": 42.63,
+      "stream_gb": 21.57,
+      "ram_need_gb": 48,
+      "measured": true,
+      "verdict": "tight",
+      "need_gb": 21.6,
+      "card_gb": 24.0,
+      "ram_short": false,
+      "max_frames": 209
+    }
+  },
+  {
+    "name": "desktop 16GB Mac, pruned int8, the benchmark clip, short of RAM",
+    "in": {
+      "profile": "h3",
+      "width": 864,
+      "height": 480,
+      "frames": 73,
+      "weights_gb": 27.0,
+      "slice_gb": 5.94,
+      "vram_gb": 9.6,
+      "ram_gb": 12.0,
+      "ram_need_gb": 48
+    },
+    "out": {
+      "mpxf": 30.275,
+      "activation_gb": 2.06,
+      "resident_gb": 29.06,
+      "stream_gb": 8.0,
+      "ram_need_gb": 48,
+      "measured": true,
+      "verdict": "over",
+      "need_gb": 8.0,
+      "card_gb": 9.6,
+      "ram_short": true,
+      "max_frames": null
+    }
+  },
+  {
+    "name": "desktop 64GB Mac, pruned int8, a 243-frame block",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 243,
+      "weights_gb": 27.0,
+      "slice_gb": 5.94,
+      "vram_gb": 38.4,
+      "ram_gb": 58,
+      "ram_need_gb": 48
+    },
+    "out": {
+      "mpxf": 218.972,
+      "activation_gb": 14.89,
+      "resident_gb": 41.89,
+      "stream_gb": 20.83,
+      "ram_need_gb": 48,
+      "measured": true,
+      "verdict": "stream",
+      "need_gb": 20.8,
+      "card_gb": 38.4,
+      "ram_short": false,
+      "max_frames": 430
+    }
+  },
+  {
+    "name": "desktop 8GB card, a 243-frame block does not fit",
+    "in": {
+      "profile": "h3",
+      "width": 1280,
+      "height": 704,
+      "frames": 243,
+      "weights_gb": 27.0,
+      "slice_gb": 5.94,
+      "vram_gb": 8,
+      "ram_gb": 58,
+      "ram_need_gb": 48
+    },
+    "out": {
+      "mpxf": 218.972,
+      "activation_gb": 14.89,
+      "resident_gb": 41.89,
+      "stream_gb": 20.83,
+      "ram_need_gb": 48,
+      "measured": true,
+      "verdict": "over",
+      "need_gb": 20.8,
+      "card_gb": 8.0,
+      "ram_short": false,
+      "max_frames": 5
+    }
+  },
+  {
+    "name": "an ESTIMATED family is never over",
+    "in": {
+      "profile": "wan14b",
+      "width": 1280,
+      "height": 720,
+      "frames": 121,
+      "weights_gb": 20.0,
+      "slice_gb": 4.0,
+      "vram_gb": 12,
+      "ram_gb": 58,
+      "grid": [
+        4,
+        1
+      ],
+      "hi": 241
+    },
+    "out": {
+      "mpxf": 111.514,
+      "activation_gb": 28.99,
+      "resident_gb": 48.99,
+      "stream_gb": 32.99,
+      "ram_need_gb": null,
+      "measured": false,
+      "verdict": "tight",
+      "need_gb": 33.0,
+      "card_gb": 12.0,
+      "ram_short": false,
+      "max_frames": 25
+    }
+  },
+  {
+    "name": "LTX two-pass, 1280x704, estimated",
+    "in": {
+      "profile": "ltx",
+      "width": 1280,
+      "height": 704,
+      "frames": 241,
+      "weights_gb": 40.0,
+      "slice_gb": 6.0,
+      "vram_gb": 24,
+      "ram_gb": 58,
+      "grid": [
+        8,
+        1
+      ],
+      "hi": 481
+    },
+    "out": {
+      "mpxf": 217.17,
+      "activation_gb": 2.61,
+      "resident_gb": 42.61,
+      "stream_gb": 8.61,
+      "ram_need_gb": null,
+      "measured": false,
+      "verdict": "stream",
+      "need_gb": 8.6,
+      "card_gb": 24.0,
+      "ram_short": false,
+      "max_frames": 481
+    }
+  }
+]

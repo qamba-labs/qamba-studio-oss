@@ -93,7 +93,13 @@ def test_launch_render_stamps_fight_from_the_scene_type():
               if isinstance(n, ast.FunctionDef) and n.name == "handle_launch_render")
     body = ast.get_source_segment(src, fn)
     assert '_fight_scene_ids' in body
-    assert '"action"' in body
+    # The scene-type rule lives in storyplan.is_fight_scene (so the
+    # choreographer and the stamp cannot disagree); an explicit scene
+    # `fight` boolean outranks the type there, both ways.
+    assert 'is_fight_scene' in body
+    import storyplan as sp
+    assert sp.is_fight_scene({"type": "action"}) is True
+    assert sp.is_fight_scene({"type": "action", "fight": False}) is False
     assert '_p["fight"] = True' in body
     # an explicit user value wins both ways
     assert 'if "fight" not in _p' in body

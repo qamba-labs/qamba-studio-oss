@@ -6,12 +6,14 @@
 // rendered 3D and photography — the guide is the paragraph that does, and it
 // gets prepended to reference sheets, stills and block prompts alike.
 import { useEffect, useState } from "react";
-import { ChevronDown, Globe, HardDrive, Loader2, Settings2 } from "lucide-react";
+import { ChevronDown, Globe, HardDrive, Loader2, MessageSquareQuote, Settings2 } from "lucide-react";
 import ModalShell from "./ModalShell";
+import DialogueModePicker from "../ui/DialogueModePicker";
 import { localProjectBytes } from "../../lib/localPlane";
 import Dropdown from "../ui/Dropdown";
 import { LoraStack, styleLoras, validLoras } from "../ui/ImageModelPicker";
 import TieredModelMenu, { type Quality } from "../ui/TieredModelMenu";
+import StylePresetGrid from "../ui/StylePresetGrid";
 import { useMarkedCatalog } from "../../hooks/useSheetModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useVideoLoras } from "../../hooks/useVideoLoras";
@@ -21,7 +23,7 @@ import { supabase } from "../../lib/supabase";
 import { loadCatalog } from "../../lib/catalog";
 import {
   appDefaults, resolveDefaults, saveProjectSettings, setAppDefaults,
-  STYLE_PRESETS, type ProjectSettings,
+  type ProjectSettings,
 } from "../../lib/projectSettings";
 import type { ModelCatalogRow, Project } from "../../lib/db/types";
 
@@ -95,6 +97,22 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
     } finally { setBusy(false); }
   };
 
+  /** A PROJECT-ONLY save, for the one setting the worker reads straight off
+   *  the project row: `dialogue_mode` is resolved at launch from the row alone
+   *  (the storyboard page and the director launch with a storyboard id and
+   *  nothing else), so writing it into this browser's defaults too would be a
+   *  preference a launch never sees. The footer's checkbox does not apply. */
+  const saveProjectOnly = async (patch: Partial<ProjectSettings>, label: string) => {
+    setBusy(true);
+    try {
+      await saveProjectSettings(projectId, patch);
+      setNote(`${label} saved for this project · applies to the next episode you queue.`);
+      reload();
+    } catch (e) {
+      setNote(`Could not save: ${String((e as Error).message || e).slice(0, 110)}`);
+    } finally { setBusy(false); }
+  };
+
   const ModelPicker = ({ kindLabel, models, value, onPick, quality, onQuality }: {
     kindLabel: string; models: ModelCatalogRow[]; value: string;
     onPick: (id: string) => void;
@@ -145,16 +163,22 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
             <span style={{ fontSize: 14, fontWeight: 600 }}>Style guide</span>
             <span style={{ flex: 1 }} />
-            {busy && <Loader2 size={13} className="ns-spin" style={{ color: "#5e6678" }} />}
+            {busy && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
           </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 9 }}>
-            {STYLE_PRESETS.map((p) => (
-              <button key={p.id} className="ws-pill"
-                      title={p.guide}
-                      onClick={() => { setGuide(p.guide); void save({ style_guide: p.guide }, p.label); }}>
-                <img src={p.image} alt={p.label} style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover", marginLeft: -2 }} />{p.label}
-              </button>
-            ))}
+          {/* The same picture tiles as the project settings sidebar: one
+              choice, one control, wherever it is opened. A preset is ACTIVE
+              when the guide below is its text — edit the text and none is,
+              which is true: the project then has a guide of its own. */}
+          <div style={{ marginBottom: 10 }}>
+            <StylePresetGrid wide disabled={busy}
+                             isActive={(p) => {
+                               const g = (guide ?? "").trim();
+                               if (g) return g === p.guide.trim();
+                               const legacy = (data.project.style ?? "").trim().toLowerCase();
+                               return !!legacy && (legacy === p.id.toLowerCase()
+                                 || legacy === p.label.toLowerCase());
+                             }}
+                             onPick={(p) => { setGuide(p.guide); void save({ style_guide: p.guide }, p.label); }} />
           </div>
           <textarea className="ws-input ns-scroll" rows={7} value={guide ?? ""}
                     placeholder="Describe the look this project holds to — medium, shading, lighting, lens, what it must never look like. Prepended to every generation prompt."
@@ -165,7 +189,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
                         void save({ style_guide: guide ?? "" }, "Style guide");
                       }
                     }} />
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678", marginTop: 7 }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a", marginTop: 7 }}>
             Say what it must <i>not</i> look like as well as what it should — "no 3D shading,
             no photographic skin" is what stops an anime project drifting halfway to render.
             Leave it empty to fall back to the project's <span className="mono">style</span> tag
@@ -184,12 +208,12 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <span style={{ flex: 1, fontSize: 13, color: "#c8cfdb" }}>
               On this computer
-              <span className="mono" style={{ marginLeft: 8, fontSize: 11, color: "#5e6678" }}>
+              <span className="mono" style={{ marginLeft: 8, fontSize: 11, color: "#7d869a" }}>
                 {fmtBytes(localProjectBytes(projectId))} of media on disk
               </span>
             </span>
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
             Rows and media live in this app&rsquo;s own folder. Nothing is uploaded
             anywhere and nothing is backing it up — copy that folder if you want
             one.
@@ -208,7 +232,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
                          value={eff.video_model}
                          onPick={(id) => void save({ video_model: id }, "Video model")} />
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
             {settings.image_model || settings.video_model
               ? "Set on this project — new projects use your defaults below."
               : app.image_model || app.video_model
@@ -232,7 +256,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
                          value={validLoras(imageModels.find((m) => m.id === eff.image_model),
                                            eff.image_loras)}
                          onChange={(v) => void save({ image_loras: v }, "LoRA stack")} />
-              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
                 Applied in order to every reference and still on{" "}
                 {imageModels.find((m) => m.id === eff.image_model)?.display_name ?? eff.image_model}.
                 Local weights only — a hosted model ignores them.
@@ -247,7 +271,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
               <LoraStack model={videoRow}
                          value={validLoras(videoRow, eff.video_loras)}
                          onChange={(v) => void save({ video_loras: v }, "Video LoRA stack")} />
-              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#5e6678" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
                 Carried onto every block of an episode queued from the wizard, so
                 the look cannot change shot to shot. Adapters you downloaded from
                 the hub are offered here too, and render on this machine.
@@ -256,6 +280,36 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
           )}
         </div>
 
+        {/* HOW DIALOGUE IS MADE — lib/dialogueMode.ts. A project decision
+            rather than a model pick: it decides whether a line plays exactly
+            as recorded or is re-performed by the video model, and what fills
+            the room between the lines. Stamped onto every block at launch. */}
+        <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <span style={{ fontSize: 14, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+            <MessageSquareQuote size={14} /> Dialogue
+          </span>
+          <DialogueModePicker value={eff.dialogue_mode}
+                              onPick={(m) => void saveProjectOnly({ dialogue_mode: m }, "Dialogue")} />
+          {/* The same warning the wizard gives: the bed's voice stripping has
+              no desktop twin yet, and every project here renders on this
+              computer — so the default quietly becomes "recorded voices only".
+              Said here, where it can change the choice, rather than only on
+              each take. */}
+          {eff.dialogue_mode === "locked_fx" && (
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#ffb454" }}>
+              When rendering on this computer, there is no voice-stripping step for
+              the effects bed yet — its lines will play over room tone, as with
+              "Recorded voices only".
+            </div>
+          )}
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+            {settings.dialogue_mode
+              ? "Set on this project."
+              : "The studio's default — pick one to pin it for this project."}
+            {" "}Applies to the next episode you queue; takes already rendered keep the way
+            they were made.
+          </div>
+        </div>
       </div>
     </ModalShell>
   );

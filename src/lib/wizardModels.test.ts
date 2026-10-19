@@ -30,7 +30,7 @@ const PACKS = ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR", "ComfyUI-MiniMax-H3-PDD-Acc
 
 const WEB: WizardFacts = {
   desktop: false, models: null, planner: false, ffmpeg: false,
-  admin: true, localProject: false, speechKeys: [], nodes: null,
+  cloudOpen: true, localProject: false, speechKeys: [], nodes: null,
 };
 const DESKTOP: WizardFacts = {
   ...WEB, desktop: true, models: READY, planner: true, ffmpeg: true, nodes: PACKS,
@@ -106,7 +106,7 @@ test("A CARD IS REFUSED BY ITS OWN PLANE, which is what a local project broke", 
 });
 
 test("a member is refused the studio's, in its words, and keeps this machine's", () => {
-  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, admin: false });
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, cloudOpen: false });
   // NOTHING IS HIDDEN — the row is listed, and says why.
   assert.match(blockOf(rows, "h3-turbo-local", "cloud")!.why, /coming soon/);
   assert.match(blockOf(rows, "h3-api", "cloud")!.why, /coming soon/);
@@ -133,7 +133,7 @@ test("the local section is never empty on a desktop", () => {
   // is your own hardware.
   const nothing = READY.map((m) => ({ ...m, ready: false, missing: ["a.safetensors"] }));
   for (const f of [DESKTOP, { ...DESKTOP, models: nothing },
-                   { ...DESKTOP, models: nothing, admin: false },
+                   { ...DESKTOP, models: nothing, cloudOpen: false },
                    { ...DESKTOP, localProject: true },
                    { ...DESKTOP, planner: false }, { ...DESKTOP, ffmpeg: false }]) {
     assert.ok(videoOffers(VIDEO_CHOICES, f).some((r) => r.tier === "local"),
@@ -228,7 +228,7 @@ test("Breeze serving here is recorded here", () => {
 
 test("Breeze installed and asleep says which tab, on its own card", () => {
   const rows = voiceOffers(VOICE_CHOICES,
-    { ...DESKTOP, admin: false, breeze: breeze({ installed: true }) });
+    { ...DESKTOP, cloudOpen: false, breeze: breeze({ installed: true }) });
   const b = blockOf(rows, "breeze")!;
   assert.equal(b.fix, "speech");
   assert.match(b.why, /start Breeze/);
@@ -301,7 +301,7 @@ test("an engine this build has not asked about blocks with no sentence", () => {
 
 test("a key of your own is its own plane, whoever you are", () => {
   const rows = voiceOffers(VOICE_CHOICES,
-    { ...DESKTOP, admin: false, speechKeys: ["elevenlabs"] });
+    { ...DESKTOP, cloudOpen: false, speechKeys: ["elevenlabs"] });
   assert.equal(blockOf(rows, "elevenlabs", "byok"), null);
 });
 
@@ -315,7 +315,7 @@ test("a keyless speech row still gets its section, and names the key", () => {
 });
 
 test("on the web a member gets the plain refusal — there is no keychain there", () => {
-  const rows = voiceOffers(VOICE_CHOICES, { ...WEB, admin: false });
+  const rows = voiceOffers(VOICE_CHOICES, { ...WEB, cloudOpen: false });
   assert.deepEqual(planes(rows, "elevenlabs"), ["cloud"]);
   assert.match(blockOf(rows, "elevenlabs", "cloud")!.why, /coming soon/);
   assert.equal(blockOf(rows, "elevenlabs", "cloud")!.fix, undefined);
@@ -332,7 +332,7 @@ test("recording here needs the pipeline, exactly as rendering does", () => {
 /* ── the selection ──────────────────────────────────────────────────────── */
 
 test("a blocked pick moves, and keeps its MODEL where it can", () => {
-  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, admin: false });
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, cloudOpen: false });
   // A member's studio-cloud H3 moves to the same model on this machine rather
   // than to whatever is first — moving somebody off H3 because their account
   // cannot spend the studio's is a substitution nobody asked for.
@@ -351,7 +351,7 @@ test("with nothing pickable the current value stands rather than being replaced"
   // It then renders blocked, with its reason, and the queue button refuses.
   // Substituting a model nobody chose is the silent downgrade this codebase
   // keeps naming.
-  const rows = videoOffers(VIDEO_CHOICES, { ...WEB, admin: false });
+  const rows = videoOffers(VIDEO_CHOICES, { ...WEB, cloudOpen: false });
   const v = pickOf("h3-turbo-local", "cloud");
   assert.equal(defaultChoice(rows, v), v);
 });
@@ -382,9 +382,24 @@ test("the studio's card never carries a sentence about this machine", () => {
   // It was doing both at once: "the local engine's Python is not installed"
   // sat under Turbo in the studio's section, naming a fix that would move
   // nothing. A card answers for its own plane and nothing else.
-  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false, admin: false });
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false, cloudOpen: false });
   for (const r of rows.filter((o) => o.tier === "cloud")) {
     assert.match(r.blocked!.why, /coming soon/, r.id);
   }
   assert.match(blockOf(rows, "h3-local")!.why, /Python is not installed/);
+});
+
+test("a model this Mac's GPU cannot run says so, and offers no download", () => {
+  // H3's pipeline entry is int8 throughout. "Not downloaded yet" would send a
+  // Mac to fetch 32GB that then fails at the first sampling step; the GGUF H3
+  // cards are the ones that run there.
+  const why = "its weights are int8 (x.safetensors), which Apple silicon's GPU cannot run in this engine";
+  const models: RenderableModel[] = READY.map((m) => m.key === "minimax-h3"
+    ? { ...m, ready: false, missing: [], unrunnable: why } : m);
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, models });
+  const b = blockOf(rows, "h3-local")!;
+  assert.equal(b.why, why);
+  assert.equal(b.fix, undefined, "there is nothing here the engine window can fix");
+  // …and the studio's plane is untouched, which is where it CAN run.
+  assert.equal(blockOf(rows, "h3-local", "cloud"), null);
 });

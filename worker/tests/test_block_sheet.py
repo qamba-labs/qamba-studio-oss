@@ -122,7 +122,7 @@ def test_the_sheet_is_fully_preserved_where_a_panel_is_only_partially():
     scene; a sheet's internal consistency IS the artifact it was made for, so
     telling H3 the rendering may drift would throw that away."""
     ret = sheet_block()["retention_analysis"]
-    assert "<Picture 1> (the segment's storyboard): fully_preserved" in ret
+    assert "<Picture 1> (the target video's storyboard): fully_preserved" in ret
     assert "four-stage shot order" in ret
     assert "the time of day do not change" in ret
 
@@ -241,3 +241,15 @@ def test_sheet_compose_selects_only_real_beats_columns():
     assert body, "no beats table in the migrations"
     real = {ln.strip().split()[0].strip('"') for ln in body.group(1).splitlines() if ln.strip() and not ln.strip().startswith(("constraint", "primary", "unique", "foreign", "check", "--"))}
     assert cols <= real, f"select names columns beats does not have: {cols - real}"
+
+
+def test_boards_are_opt_in():
+    """Individual panels steered takes better than composed boards on the
+    renders that used them (references-storyboards.md §2.2), so a board is
+    asked for, never assumed."""
+    from handlers import blocks as B
+    assert B._want_sheets({}) is False
+    assert B._want_sheets({"block_sheets": False}) is False
+    assert B._want_sheets({"params": {"block_sheets": False}}) is False
+    assert B._want_sheets({"params": {"block_sheets": True}}) is True
+    assert B._want_sheets({"block_sheets": True}) is True

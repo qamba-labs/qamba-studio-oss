@@ -1,9 +1,28 @@
 // L3 modal frame from the design file: blurred scrim, 28px-radius glass,
 // header (34px accent icon · title · mono context · close), optional footer
 // (mono summary left, actions right). Every workspace modal composes this.
-import React from "react";
+import React, { useEffect, useId, useRef } from "react";
 import { Loader2, X } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
+
+/** Open shells, innermost last. Escape and the Tab wrap belong to the top one
+ *  only: a picker opened over the scene editor is a second shell, and one
+ *  Escape must peel one layer, not both. */
+const openShells: symbol[] = [];
+
+const FOCUSABLE = [
+  "a[href]", "button:not([disabled])", "input:not([disabled]):not([type=hidden])",
+  "select:not([disabled])", "textarea:not([disabled])", "[tabindex]:not([tabindex='-1'])",
+  "[contenteditable='true']",
+].join(",");
+
+/** Is focus in something the user types into? Escape there first commits and
+ *  leaves the field (the editors here autosave on blur, and a field torn out
+ *  of the DOM does not reliably blur) — the next Escape closes the dialog. */
+const isEditable = (el: Element | null) =>
+  !!el && (el instanceof HTMLTextAreaElement
+    || (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "range", "submit"].includes(el.type))
+    || (el as HTMLElement).isContentEditable);
 
 /** The body a data-backed modal renders while its first fetch is in flight.
  *  Exists so "open the modal" and "have the data" stop being the same moment:
@@ -76,20 +95,80 @@ export default function ModalShell({
 }) {
   const ws = useWorkspaceStore();
   const close = onClose ?? ws.closeModal;
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Read through a ref so the key handler below never closes over a stale
+  // `close` (the scene editor swaps scenes under a mounted shell).
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  // A real dialog: focus moves in on open and back to whatever opened it on
+  // close; Tab stays inside; Escape closes the top-most shell. Before this the
+  // shell was a styled div — Escape did nothing and Tab walked out into the
+  // page behind the scrim.
+  useEffect(() => {
+    const me = Symbol("shell");
+    openShells.push(me);
+    const opener = document.activeElement as HTMLElement | null;
+    const root = dialogRef.current;
+    // Respect an autoFocus child (confirm dialogs focus their safe button).
+    if (root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (openShells[openShells.length - 1] !== me || !root) return;
+      if (e.key === "Escape") {
+        // A nested control that handled Escape itself (a menu, a rename
+        // field) marks the event; that press was its, not ours.
+        if (e.defaultPrevented) return;
+        const active = document.activeElement;
+        if (active && root.contains(active) && isEditable(active)) {
+          // Moving focus to the dialog blurs the field (its autosave runs) and
+          // keeps focus INSIDE the dialog — a bare blur() drops it to <body>,
+          // where Tab walks out behind the scrim and a screen reader loses
+          // its place.
+          root.focus({ preventScroll: true });
+          e.preventDefault();
+          return;
+        }
+        e.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (!items.length) { e.preventDefault(); root.focus(); return; }
+      const first = items[0], last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === root)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const i = openShells.indexOf(me);
+      if (i >= 0) openShells.splice(i, 1);
+      // Only hand focus back if it would otherwise be lost to <body>.
+      if (opener && document.contains(opener) && (!document.activeElement || document.activeElement === document.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   return (
     <div className="ws-scrim" style={{ zIndex: z }}
          onClick={(e) => e.target === e.currentTarget && close()}>
-      <div className="ws-modal ns-l3 ns-rise"
+      <div className="ws-modal ns-l3 ns-rise" ref={dialogRef}
+           role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
            style={{ width: "100%", maxWidth: width, ...(tall ? { height: "100%" } : {}),
                     ...(maxH ? { maxHeight: maxH } : {}) }}>
         <div className="ws-modal-head">
-          <span className={"ws-modal-ico" + (tone === "danger" ? " danger" : "")}>{icon}</span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="ws-modal-t">{title}</div>
+          <span className={"ws-modal-ico" + (tone === "danger" ? " danger" : "")} aria-hidden="true">{icon}</span>
+          <div className="ws-modal-titles">
+            <div className="ws-modal-t" id={titleId}>{title}</div>
             {context && <div className="ws-modal-c">{context}</div>}
           </div>
-          {headActions}
-          <button className="ws-icobtn lg" onClick={close}><X size={16} /></button>
+          {headActions && <div className="ws-modal-hacts">{headActions}</div>}
+          <button className="ws-icobtn lg" onClick={close} aria-label="Close" title="Close (Esc)"><X size={16} /></button>
         </div>
         {loading ? <ModalLoading label={loadingLabel} error={loadError} /> : children}
         {!loading && footer && <div className="ws-modal-foot">{footer}</div>}

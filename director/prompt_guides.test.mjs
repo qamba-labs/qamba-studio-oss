@@ -7,8 +7,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  guideFor, hasGuide, editSystem, enhanceSystem, h3AlignmentLine, PROMPT_GUIDES,
+  guideFor, hasGuide, editSystem, enhanceSystem, h3AlignmentLine, PROMPT_GUIDES, EXAMPLES_FORMAT_ONLY,
+  enforceMusicRequest, requestsMusic,
 } from "./prompt_guides.js";
+import { existsSync, readFileSync } from "node:fs";
 
 test("H3 loads the vendor doc that matches the mode", () => {
   const base = guideFor({ family: "minimax-h3", kind: "video", mode: "i2v" });
@@ -19,7 +21,7 @@ test("H3 loads the vendor doc that matches the mode", () => {
   assert.deepEqual(ref.docs, ["h3_official_ref_mode.md", "h3_official_base_modes.md"]);
 });
 
-test("a named doc is either shipped or one of the two vendor guides", async () => {
+test("a named doc is either shipped or one of the vendor guides", async () => {
   // MINIMAX'S OWN H3 GUIDES ARE NAMED HERE AND NOT SHIPPED. They are several
   // thousand words of theirs and this project has no licence to redistribute
   // them, so `director/knowledge/README.md` says where to put them and every
@@ -32,7 +34,12 @@ test("a named doc is either shipped or one of the two vendor guides", async () =
   const path = await import("node:path");
   const url = await import("node:url");
   const dir = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "knowledge");
+  // The hosted video vendors' guides (VENDOR_FAMILIES, below) are the same
+  // case as MiniMax's: their publishers' words, named and not shipped.
   const VENDOR = new Set(["h3_official_base_modes.md", "h3_official_ref_mode.md"]);
+  for (const f of VENDOR_FAMILIES) {
+    for (const names of Object.values(PROMPT_GUIDES[f].docs)) names.forEach((n) => VENDOR.add(n));
+  }
   for (const g of Object.values(PROMPT_GUIDES)) {
     for (const names of Object.values(g.docs ?? {})) {
       for (const n of names) {
@@ -42,7 +49,7 @@ test("a named doc is either shipped or one of the two vendor guides", async () =
     }
   }
   // ...and the README that explains the gap is itself shipped, since it is the
-  // only place the two filenames are written down for a user.
+  // only place the filenames are written down for a user.
   const readme = fs.readFileSync(path.join(dir, "README.md"), "utf8");
   for (const n of VENDOR) assert.ok(readme.includes(n), `README does not name ${n}`);
 });
@@ -393,4 +400,173 @@ test("references are named only when some are staged", () => {
   assert.ok(!/Picture 1/.test(editSystem({ refs: 0 })), "nothing to point at");
   assert.ok(/1 reference image is attached, numbered Picture 1 /.test(editSystem({ refs: 1 })));
   assert.ok(/3 reference images are attached, numbered Picture 1\.\.3 /.test(editSystem({ refs: 3 })));
+});
+
+
+// ---- the music guard (research/maestro2/audio-voice.md §5.4b) ----
+
+const FLAT = "integrated_multimodal_description: A diver drifts past the wreck.\n\n"
+  + "overall_soundscape: Muffled bubbles and the creak of steel.\n\n"
+  + "non_diegetic_music: A swelling orchestral score with tense strings.";
+const REF = "subject_definitions:\n<Subject 1> is Ade from <Picture 1>.\n\n"
+  + "summary:\nAde checks the gauge.\n\n"
+  + "detailed_description:\n[Shot 1] Ade taps the dial.\n\n"
+  + "overall_soundscape:\nA ticking pressure gauge.\n\n"
+  + "non_diegetic_music:\nLow cinematic synth drones that build.";
+
+test("a rewrite may not invent a score the user never asked for", () => {
+  const out = enforceMusicRequest(FLAT, "a diver drifts past the wreck, cinematic and tense");
+  assert.match(out, /non_diegetic_music: N\/A$/);
+  assert.ok(!/orchestral/.test(out));
+  // the rest of the envelope is untouched
+  assert.ok(out.startsWith("integrated_multimodal_description: A diver drifts past the wreck."));
+  assert.match(out, /overall_soundscape: Muffled bubbles/);
+  const ref = enforceMusicRequest(REF, "Ade taps the gauge");
+  assert.match(ref, /\n\nnon_diegetic_music: N\/A$/);
+  assert.ok(!/synth/.test(ref));
+});
+
+test("a score the user asked for survives", () => {
+  for (const src of ["a sad piano melody under it", "with music", "the soundtrack swells",
+                     "an orchestral sting", "she hums a song"]) {
+    assert.equal(enforceMusicRequest(FLAT, src), FLAT, src);
+  }
+  assert.equal(enforceMusicRequest(FLAT, "no words", { mapped: true }), FLAT);
+});
+
+test("'theme park' is not a request for music", () => {
+  assert.equal(requestsMusic("a ride at the theme park"), false);
+  assert.match(enforceMusicRequest(FLAT, "a ride at the theme park"), /non_diegetic_music: N\/A$/);
+});
+
+test("the music field is cut at the next label, whatever order a model wrote", () => {
+  const odd = "non_diegetic_music: Epic drums.\n\noverall_soundscape: Waves.";
+  assert.equal(enforceMusicRequest(odd, "waves"), "non_diegetic_music: N/A\n\noverall_soundscape: Waves.");
+});
+
+test("a rewrite with no music field is left alone", () => {
+  const prose = "A diver drifts past the wreck, bubbles rising.";
+  assert.equal(enforceMusicRequest(prose, "diver"), prose);
+});
+
+test("every rewrite path goes through the guard", () => {
+  // Both backends this build has (BYOK and Ollama) return through
+  // enhancePrompt, which is the one place the rule can live for them. Parsed,
+  // since director.ts reaches the supabase client and cannot be imported
+  // under node --test. Since A11 the guard runs inside the rewrite contract's
+  // repair pass: `finishRewrite` (guardMusic off the H3 path, repairAnswer on it).
+  const ts = readFileSync(new URL("../src/lib/director.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(ts, /return finishRewrite\(body, await queueLocalEnhance\(body, \{ signal: opts\.signal \}\)\);/);
+  assert.match(ts, /return guardMusic\(body, res\);/);
+  assert.match(ts, /return enforceMusicRequest\(repairH3Rewrite\(body\.prompt, text, contractOpts\(body\)\), body\.prompt\)/);
+});
+
+test("examples are format only, on every rewrite this module builds (A20)", () => {
+  for (const [family, kind] of [["minimax-h3", "video"], ["krea2", "image"], ["acestep", "music"],
+                                ["ltx-2.5", "video"], ["stable-audio-3", "sfx"]]) {
+    const s = enhanceSystem({ guide: guideFor({ family, kind }), kind });
+    assert.ok(s.includes(EXAMPLES_FORMAT_ONLY), `${family}/${kind} enhance lacks the rule`);
+    assert.ok(s.indexOf(EXAMPLES_FORMAT_ONLY) < s.indexOf("\n\n"), "it rides with the role sentence");
+  }
+  const vendor = enhanceSystem({ guide: guideFor({ family: "minimax-h3", kind: "video" }), kind: "video",
+                                 docText: "VENDOR TEXT HERE" });
+  assert.ok(vendor.indexOf(EXAMPLES_FORMAT_ONLY) < vendor.indexOf("VENDOR TEXT HERE"));
+  assert.match(editSystem({}), /examples below show format only\. Take every subject, object, name, sound and setting from the instruction you are given/);
+});
+
+/* ───────────────────────────────────────────── hosted video vendors ─── */
+
+const VENDOR_FAMILIES = ["seedance-2", "seedance-2.5", "wan3", "gemini-omni", "veo-3.1", "flux3"];
+
+/** The catalog's hosted VIDEO rows as [id, family, provider]. A row whose kind
+ *  sits on the same line as its id — which is every row the script writes. */
+function hostedVideoRows() {
+  const sync = readFileSync(new URL("../scripts/gen_model_catalog.py", import.meta.url), "utf8")
+    .replace(/\r\n/g, "\n");
+  const re = /row\(\s*"([^"]+)",\s*"([^"]+)",\s*"[^"]*",\s*"video",\s*"([^"]+)"/g;
+  return [...sync.matchAll(re)].map((m) => [m[1], m[2], m[3]]).filter(([, , p]) => p !== "local");
+}
+
+test("every hosted video family in the catalog has a guide of its own", () => {
+  // A hosted row sends the prompt to the vendor VERBATIM, so a family that
+  // falls back to generic craft is a picker offering a model the rewrite does
+  // not know how to write for. Rows other agents add must use a family that
+  // has one — which is the point of naming them in one list.
+  const rows = hostedVideoRows();
+  assert.ok(rows.length >= 5, `parsed ${rows.length} hosted video rows — the matcher is broken`);
+  for (const [id, family] of rows) {
+    const g = guideFor({ family, kind: "video", model: id });
+    assert.equal(g.exact, true, `${id} (family ${family}) has no prompt guide`);
+    assert.ok(g.docs.length > 0, `${id}'s guide names no vendor doc`);
+  }
+});
+
+test("every vendor family is a video guide that ships its vendor's own docs", () => {
+  for (const f of VENDOR_FAMILIES) {
+    const g = guideFor({ family: f, kind: "video" });
+    assert.equal(g.exact, true, f);
+    assert.equal(g.format, "vendor", `${f} should follow its own guide's structure`);
+    assert.ok(g.docs.length, `${f} names no doc`);
+  }
+});
+
+test("each vendor doc says where it came from and when", () => {
+  const seen = new Set();
+  for (const f of VENDOR_FAMILIES) {
+    for (const names of Object.values(PROMPT_GUIDES[f].docs)) names.forEach((n) => seen.add(n));
+  }
+  // Only the ones somebody has put back: none ship (knowledge/README.md).
+  for (const n of [...seen].filter((d) => existsSync(new URL(`./knowledge/${d}`, import.meta.url)))) {
+    const head = readFileSync(new URL(`./knowledge/${n}`, import.meta.url), "utf8").slice(0, 900);
+    assert.match(head, /> Source: https:\/\//, `${n} has no source URL`);
+    assert.match(head, /Retrieved: \d{4}-\d{2}-\d{2}/, `${n} has no retrieval date`);
+  }
+});
+
+test("the stale `seedance` family resolves to the right model's guide", () => {
+  // 2.0 does not respond to timestamps and 2.5 does; one guide for both was
+  // wrong for one of them whichever it said.
+  assert.equal(guideFor({ family: "seedance", kind: "video", model: "seedance-2.5" }).id, "seedance-2.5");
+  assert.equal(guideFor({ family: "seedance", kind: "video", model: "atlas-seedance-2-5" }).id, "seedance-2.5");
+  assert.equal(guideFor({ family: "seedance", kind: "video", model: "seedance-2-fast" }).id, "seedance-2");
+  // no id: the 2.0 guide, whose Shot-N grammar both models follow
+  assert.equal(guideFor({ family: "seedance", kind: "video" }).id, "seedance-2");
+  assert.equal(hasGuide("seedance", "video"), true);
+  // and the old claim is gone: both carry sound
+  for (const f of ["seedance-2", "seedance-2.5"]) {
+    assert.doesNotMatch(PROMPT_GUIDES[f].rules, /without audio|No audio/i, f);
+  }
+});
+
+test("a mode loads the vendor's own split of its guide", () => {
+  const docs = (family, mode) => guideFor({ family, kind: "video", mode }).docs;
+  assert.deepEqual(docs("wan3", "r2v"), ["wan3_prompt_guide.md", "wan3_examples_reference.md"]);
+  assert.deepEqual(docs("wan3", "flf"), ["wan3_prompt_guide.md", "wan3_examples_first_last_frame.md"]);
+  assert.deepEqual(docs("wan3", "v2v"), ["wan3_prompt_guide.md", "wan3_examples_edit_extend.md"]);
+  assert.deepEqual(docs("wan3", "t2v"), ["wan3_prompt_guide.md"]);
+  assert.deepEqual(docs("seedance-2.5", "r2v"), ["seedance_2_5_prompt_guide.md", "seedance_2_5_examples.md"]);
+  assert.deepEqual(docs("gemini-omni", "r2v"), ["gemini_omni_prompt_guide.md", "gemini_omni_api_guide.md"]);
+  assert.deepEqual(docs("flux3", "i2v"), ["flux3_video_prompting_overview.md", "flux3_video_image_to_video.md"]);
+});
+
+test("a vendor-format rewrite follows the guide, not the one-paragraph rule", () => {
+  const sys = enhanceSystem({ guide: guideFor({ family: "seedance-2.5", kind: "video" }), kind: "video",
+                              docText: "VENDOR TEXT" });
+  assert.match(sys, /the way this model's own guide teaches/);
+  assert.doesNotMatch(sys, /Output one continuous paragraph/);
+  assert.doesNotMatch(sys, /OUTPUT FORMAT, not just the/);
+  // the budget is the guide's, not the 130-word paragraph default
+  assert.match(sys, /about 230 words/);
+  // and a video rewrite still may not invent a score
+  assert.match(sys, /DO NOT INVENT A MUSICAL SCORE/);
+});
+
+test("references are named the way each vendor names them", () => {
+  const refs = (family) => enhanceSystem({ guide: guideFor({ family, kind: "video", mode: "r2v" }),
+                                           kind: "video", mode: "r2v", refs: 3 });
+  assert.match(refs("seedance-2.5"), /in this order: @Image1 to @Image3/);
+  assert.match(refs("gemini-omni"), /@Image1 to @Image3/);
+  assert.match(refs("wan3"), /Image 1 to Image 3/);
+  // H3's line is unchanged, byte for byte
+  assert.match(refs("minimax-h3"), /numbered Picture 1\.\.3 in that order\./);
 });

@@ -171,7 +171,7 @@ export default function JobPromptModal({
               </pre>
             )}
             {f.hint && (
-              <span style={{ fontSize: 11, lineHeight: 1.45, color: "#5e6678" }}>{f.hint}</span>
+              <span style={{ fontSize: 11, lineHeight: 1.45, color: "#7d869a" }}>{f.hint}</span>
             )}
           </div>
         ))}
@@ -182,14 +182,14 @@ export default function JobPromptModal({
                           fontSize: 12 }}>
               {view.facts.map((f) => (
                 <React.Fragment key={f.label}>
-                  <span style={{ color: "#5e6678" }}>{f.label}</span>
+                  <span style={{ color: "#7d869a" }}>{f.label}</span>
                   <span className="mono" style={{ color: "#c8cfdb", wordBreak: "break-word" }}>
                     {f.value}
                   </span>
                 </React.Fragment>
               ))}
             </div>
-            <span style={{ fontSize: 11, lineHeight: 1.45, color: "#5e6678" }}>
+            <span style={{ fontSize: 11, lineHeight: 1.45, color: "#7d869a" }}>
               Read-only. These are the shape of the render — a grid-legal frame count, a
               model key the worker can resolve — and every way of getting one wrong fails
               deep in the sampler rather than here.

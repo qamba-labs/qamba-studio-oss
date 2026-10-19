@@ -11,10 +11,35 @@
 // the numbers were simply never read outside GenComposer, so every other
 // duration control in the app quoted H3's grid at whatever was selected.
 import type { ModelCatalogRow } from "./db/types";
+import { gridLimits, gridOf, videoLimits } from "../../director/video_capabilities.js";
 
-/** H3's own ceiling, and the fallback for a row that declares no
- *  `max_seconds`. 365 is the frame count invariant #5 tops out at. */
+/** The fallback ceiling for a row that declares no `max_seconds`: the H3
+ *  pipeline's 365-frame planning cap, which snaps DOWN to 362 on H3's own grid
+ *  (365 itself is not a legal 17n+5 count). Rows the capability contract knows
+ *  never reach it — their ceiling comes from the contract (COSTU-20). */
 export const DEFAULT_MAX_FRAMES = 365;
+
+/** The capability contract's range for this row, in frames — the model's own
+ *  limit, not the catalog's rounded seconds (H3 local is 362 frames = 15.083 s,
+ *  not "15 s"; LTX 2.5 is 241 frames; an Atlas row is its endpoint's schema).
+ *  Null when the contract does not know the row, which then keeps the
+ *  catalog's declared values. */
+function contractFrames(model?: ModelCatalogRow | null, fps = 24): { min: number; max: number } | null {
+  if (!model) return null;
+  try {
+    if (model.provider === "local") {
+      const id = gridOf(model);
+      const g = id ? gridLimits(id) : null;
+      return g ? { min: g.min_frames, max: g.max_frames } : null;
+    }
+    if (model.provider === "atlas" || model.provider === "minimax") {
+      const lim = videoLimits(model, model.modes?.[0] ?? "t2v");
+      if (lim.min_ms == null || lim.max_ms == null) return null;
+      return { min: Math.ceil((lim.min_ms * fps) / 1000), max: Math.floor((lim.max_ms * fps) / 1000) };
+    }
+  } catch { /* an unknown endpoint keeps the catalog's own values */ }
+  return null;
+}
 
 export interface FrameGrid {
   fps: number;
@@ -52,9 +77,11 @@ export function frameGrid(model?: ModelCatalogRow | null): FrameGrid {
   const rawRem = model?.frame_rem;
   const rem = typeof rawRem === "number" && Number.isFinite(rawRem) && rawRem >= 0
     ? Math.round(rawRem) : 5;
-  const ceiling = model?.max_seconds != null && model.max_seconds > 0
-    ? Math.floor(model.max_seconds * fps)
-    : DEFAULT_MAX_FRAMES;
+  const contract = contractFrames(model, fps);
+  const ceiling = contract ? contract.max
+    : model?.max_seconds != null && model.max_seconds > 0
+      ? Math.floor(model.max_seconds * fps)
+      : DEFAULT_MAX_FRAMES;
   // `fps` is declared by every row; `frame_base` is not, and its absence is
   // what `exact` records. An undeclared grid accepts any count.
   const exact = model?.frame_base != null;
@@ -64,6 +91,10 @@ export function frameGrid(model?: ModelCatalogRow | null): FrameGrid {
   // The shortest legal count: `rem` itself, unless that is zero frames — a
   // render of nothing — in which case the first real step.
   g.minFrames = g.rem > 0 ? g.rem : g.base;
+  const minimum = Number(model?.capabilities?.min_seconds);
+  if (Number.isFinite(minimum) && minimum > 0)
+    g.minFrames = snapFrames(g, Math.ceil(minimum * fps), "up");
+  if (contract && contract.min > g.minFrames) g.minFrames = snapFrames(g, contract.min, "up");
   g.maxFrames = Math.max(g.minFrames, snapFrames(g, ceiling, "down"));
   return g;
 }

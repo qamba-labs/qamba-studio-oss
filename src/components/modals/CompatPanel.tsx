@@ -19,7 +19,7 @@ import {
 } from "../../lib/compat";
 import { openExternal } from "../../lib/desktop";
 
-const INK_MUTE = "#5e6678";
+const INK_MUTE = "#7d869a";
 
 const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
 
@@ -66,7 +66,7 @@ export default function CompatPanel({ r, compact = false }: {
       {!compact && <span className="ws-mlabel" style={{ color }}>WILL THIS RUN HERE</span>}
       <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: compact ? 0 : 4 }}>
         <span className="mono" style={{
-          fontSize: 10, padding: "2px 7px", borderRadius: 6, flex: "none", marginTop: 1,
+          fontSize: 10.5, padding: "2px 7px", borderRadius: 6, flex: "none", marginTop: 1,
           color, background: `${color}1a`, border: `1px solid ${color}3d`,
         }}>{VERDICT_LABEL[r.verdict]}</span>
         <span style={{ fontSize: 12, lineHeight: 1.5 }}>{r.headline}</span>

@@ -93,3 +93,17 @@ test("dims keys stay {w,h} — the worker reads dims.w / dims.h", () => {
   assert.ok(dims, "RES_DIMS is gone");
   assert.match(dims[0], /\{ w: \d+, h: \d+ \}/);
 });
+
+test("the dialogue mode rides the block flags, RESOLVED, on both launch paths", () => {
+  // Absent, the worker resolves the mode from the PROJECT row — and the
+  // wizard's card can differ from that row for one session. Sent resolved
+  // (dialogueModeParams) inside blockParams, it reaches the plan job AND the
+  // tier-2 launch through episodeParams, which the tests above pin.
+  const b = block("const blockParams");
+  assert.match(b, /\.\.\.dialogueModeParams\(dialogueMode\)/);
+  // Unconditional: not behind a non-default test like `review` and `refine`.
+  assert.ok(!/\?\s*\{\s*\.\.\.dialogueModeParams|dialogueModeParams\([^)]*\)\s*:/.test(b));
+  // Saved with the draft, so a reopened session renders what it showed.
+  assert.match(SRC, /dialogueProvider, voicePlane, dialogueMode,\n\s*\}\)\)/);
+  assert.match(SRC, /if \(s\.dialogueMode\) setDialogueMode\(/);
+});

@@ -81,6 +81,17 @@ test("the below-collar trim matches a term's PLURAL, `\\bWORDs?\\b`", () => {
   }
 });
 
+test("a forearm accessory does not reach a face plate (the A21 hand-raise)", () => {
+  // H3 raised a hand into all 12 face plates of the A21 test to show "a battered
+  // black wrist console strapped to her left forearm"; the body below the neck
+  // is on the drop list in both twins now.
+  assert.equal(faceIdentity("dark brown eyes, and a battered black wrist console strapped to her left forearm"),
+               "dark brown eyes");
+  for (const w of ["hand", "arm", "leg", "knee"]) {
+    assert.equal(faceIdentity(`amber eyes, a scar across one ${w}`), "amber eyes");
+  }
+});
+
 test("`..` is collapsed EVERYWHERE, not just the first time", () => {
   // Python's `str.replace` is global and JS's string form replaces once. A
   // spec whose subject AND note both end in a period is the case that tells

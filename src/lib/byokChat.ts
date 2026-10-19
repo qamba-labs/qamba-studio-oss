@@ -27,6 +27,7 @@ import type { ChatTurnReq } from "./localDirector.ts";
 export interface TurnMessage {
   content?: string;
   thinking?: string;
+  provider_state?: { model: string; parts: unknown[] };
   tool_calls?: { function?: { name?: string; arguments?: unknown } }[];
 }
 
@@ -40,6 +41,7 @@ interface FnTool {
 interface NeutralMsg {
   role?: string;
   content?: string;
+  provider_state?: { model: string; parts: unknown[] };
   tool_calls?: { function?: { name?: string; arguments?: unknown } }[];
 }
 
@@ -122,8 +124,11 @@ export async function anthropicTurn(
   const body: Record<string, unknown> = {
     model: req.model,
     // Required by the API, unlike every other provider here — omitting it is
-    // a 400 that names the field rather than the key.
-    max_tokens: 4096,
+    // a 400 that names the field rather than the key. The reply's 4096 PLUS
+    // room to think (LLM-5): no `thinking` is sent, and on the current models
+    // that means adaptive thinking ON, spending from this same cap — sized for
+    // the answer alone, a long think cut the reply off.
+    max_tokens: 4096 + 8192,
     system: req.system,
     messages: anthropicMessages(req.messages as NeutralMsg[]),
   };
@@ -339,7 +344,7 @@ interface GeminiReply {
 /** Gemini's roles are `user` and `model`, and a tool result is a `user` turn
  *  carrying a `functionResponse` part. Names rather than ids, so the pairing
  *  is by NAME as well as by order. */
-export function geminiContents(convo: NeutralMsg[]): unknown[] {
+export function geminiContents(convo: NeutralMsg[], model?: string): unknown[] {
   const out: Record<string, unknown>[] = [];
   let pending: string[] = [];
   for (const m of convo) {
@@ -353,6 +358,11 @@ export function geminiContents(convo: NeutralMsg[]): unknown[] {
     }
     if (m.role === "assistant" && m.tool_calls?.length) {
       pending = m.tool_calls.map((c) => c.function?.name ?? "");
+      if (model && m.provider_state?.model === model) {
+        // Gemini 3 requires the original thought signatures on tool turns.
+        out.push({ role: "model", parts: m.provider_state.parts });
+        continue;
+      }
       const parts: unknown[] = [];
       if (m.content?.trim()) parts.push({ text: m.content });
       for (const c of m.tool_calls) {
@@ -374,7 +384,7 @@ export async function geminiTurn(req: ChatTurnReq, http = byokJson): Promise<Tur
     // `systemInstruction`, not a system message — Gemini has no system role,
     // and a system prompt sent as a user turn is one the model may argue with.
     systemInstruction: { parts: [{ text: req.system }] },
-    contents: geminiContents(req.messages as NeutralMsg[]),
+    contents: geminiContents(req.messages as NeutralMsg[], req.model),
   };
   if (req.tools?.length) {
     body.tools = [{
@@ -392,6 +402,7 @@ export async function geminiTurn(req: ChatTurnReq, http = byokJson): Promise<Tur
     content: parts.filter((p) => p.text).map((p) => p.text).join(""),
     tool_calls: parts.filter((p) => p.functionCall)
       .map((p) => ({ function: { name: p.functionCall?.name, arguments: p.functionCall?.args } })),
+    provider_state: {model:req.model,parts},
   };
 }
 
@@ -461,6 +472,9 @@ export const CHAT_MODELS: ChatModelDef[] = [
   { provider: "anthropic", api: "claude-opus-5",
     model: "Claude Opus 5", short: "Opus 5",
     hint: "The largest Claude model, billed per token on an Anthropic API key." },
+  { provider: "anthropic", api: "claude-opus-5-5",
+    model: "Claude Opus 5.5", short: "Opus 5.5",
+    hint: "Claude Opus 5.5 with adaptive thinking, using your Anthropic API key." },
   { provider: "anthropic", api: "claude-sonnet-5",
     model: "Claude Sonnet 5", short: "Sonnet 5",
     hint: "Faster and cheaper than Opus 5 for most editing turns, on the same "
@@ -482,6 +496,17 @@ export const CHAT_MODELS: ChatModelDef[] = [
     hint: "OpenAI's frontier model — 1.05M context, 128K output — on an "
         + "OpenAI-compatible API key. Tool turns go through its Responses "
         + "endpoint." },
+  // GPT-6 Sol and Luna (2026-09-22). "Sol" in GPT-6 is the MID tier — Astra
+  // is the flagship — so these are separate rows from GPT-5.6's Sol/Luna, and
+  // their `short` names must not collide with them.
+  { provider: "openai", api: "gpt-6-sol",
+    model: "GPT-6 Sol", short: "Sol 6",
+    hint: "OpenAI's GPT-6 mid tier for agentic work — 1.05M context, $2/$10 "
+        + "per million tokens — on an OpenAI-compatible API key." },
+  { provider: "openai", api: "gpt-6-luna",
+    model: "GPT-6 Luna", short: "Luna 6",
+    hint: "OpenAI's cheapest GPT-6 — $0.10/$0.50 per million tokens — on an "
+        + "OpenAI-compatible API key." },
   { provider: "openai", api: "gpt-5.6-luna",
     model: "GPT-5.6 Luna", short: "Luna",
     hint: "Runs on an OpenAI-compatible API key." },
@@ -516,7 +541,13 @@ export const CHAT_MODELS: ChatModelDef[] = [
  * carries.
  *
  * Ids the repo already names: `claude-opus-5` is `ANTHROPIC_MODEL`'s default
- * and `gpt-5.6-terra` is `DEFAULT_PIPELINE_MODEL`. Google's was NOT one this
+ * and `gpt-5.6-luna` is the hosted Director's (`openai-compat` in
+ * api/director/_backends.js). This is a DIRECTOR default, so it follows the
+ * Director's measurement rather than the planner's: it said `gpt-5.6-terra`
+ * ($2/$12) as "the pipeline model" until COSTU-60, when the pipeline moved to
+ * GPT-6 Luna and a director-loop benchmark kept the Director on GPT-5.6 Luna —
+ * GPT-6 Luna ran out of tool rounds on the multi-step edits (an outfit
+ * variant, a scene's ending) that GPT-5.6 Luna finished. Google's was NOT one this
  * repo had ever named and had gone stale (see `CHAT_MODELS` above), so it is
  * the GA Flash now rather than a Pro id the API no longer publishes — a
  * default is the one model nobody chose, so it should be the one least likely
@@ -524,7 +555,7 @@ export const CHAT_MODELS: ChatModelDef[] = [
  */
 export const DEFAULT_CHAT_MODEL: Record<ChatProvider, string> = {
   anthropic: "claude-opus-5",
-  openai: "gpt-5.6-terra",
+  openai: "gpt-5.6-luna",
   google: "gemini-3.8-flash",
 };
 

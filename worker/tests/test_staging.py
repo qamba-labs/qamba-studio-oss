@@ -56,8 +56,14 @@ STAGERS = [
     ("handlers/post.py", "_stage_for_comfy"),
     ("handlers/blocks.py", "_stage_asset"),
     ("handlers/blocks.py", "_stage_with_ops"),
+    # the reference envelope's 2 s pad of a short line clip (ref_envelope)
+    ("handlers/blocks.py", "_fit_ref_envelope"),
+    # the voice_timbre_max_ms cut of a staged timbre clip
+    ("handlers/blocks.py", "_cap_timbre"),
     ("handlers/images.py", "_stage_refs"),
     ("handlers/v2a.py", "_stage"),
+    # the finished take MMAudio watches for the effects bed under locked dialogue
+    ("dialogue_bed.py", "_stage_take"),
 ]
 
 

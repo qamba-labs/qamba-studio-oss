@@ -4,7 +4,7 @@
 // Data comes from useTimelineStore / usePlaybackStore exactly as before.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlignLeft, AudioLines, Clapperboard, Headphones, Link2, Lock, Move, Plus, Redo2, RefreshCw, Scissors, SlidersHorizontal, Trash2, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut,
+  AlignLeft, AudioLines, Clapperboard, Headphones, Link2, Lock, Magnet, Move, Plus, Redo2, RefreshCw, Scissors, SlidersHorizontal, Trash2, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import TimelineMenu from "../timeline/TimelineMenu";
@@ -20,24 +20,31 @@ import {
 } from "../../lib/mix";
 import { activeFx, describeFx, normalizeFx } from "../../lib/audioFx";
 import type { Asset, BlockTake, Clip, GenerationBlock, Track } from "../../lib/db/types";
-import { asArray, asNumberList } from "../../lib/jsonb";
+import { asArray } from "../../lib/jsonb";
 import AudioClipMenu from "../timeline/AudioClipMenu";
 import BlockContextMenu from "../timeline/BlockContextMenu";
 import BlockActionModal, { BlockModalMode } from "../timeline/BlockActionModal";
 import TrimFramePopover from "../timeline/TrimFramePopover";
 import { trimPatch, trimReadout, MIN_CLIP_MS } from "../../lib/clipFrames";
+import { fadeDrag, fadeOf, withFade } from "../../lib/layerLook";
+import { clipFade } from "../../lib/mix";
 import { isStill } from "../../lib/assetKind";
 import { displayBlockStatus } from "../../lib/staleBlocks";
 import { extractAndSaveClipFrame } from "../../lib/frameExtractor";
 import { blockFromClipBlocker, nearestLaneBlockId } from "../../lib/blockFromClip";
 import { blockKind, blockLabel, clipKindClass } from "../../lib/blockKind";
-import { nextCopyLabel, pasteTarget } from "../../lib/clipClipboard";
+import { groupTargets, nextCopyLabel } from "../../lib/clipClipboard";
 import {
   clipsInMarquee, edgeScroll, groupMove, isDrag, normalizeRect, type MarqueeBand,
 } from "../../lib/marquee";
-import { onTimelineNote } from "../../lib/timelineSignals";
+import { emitTimelineNote, onTimelineNote } from "../../lib/timelineSignals";
 import { queueBlockFromClip } from "../../lib/db/jobs";
 import SaveAsBlockModal, { type BlockPlacement } from "../timeline/SaveAsBlockModal";
+import { ClipWave } from "../timeline/ClipWave";
+import { ClipFilmstrip } from "../timeline/ClipFilmstrip";
+import { rulerStep, smpte, timelineFps } from "../../lib/timecode";
+import { MarkerEditor, MarkerLines, RulerMarkers } from "../timeline/TimelineMarkers";
+import type { TimelineMarker } from "../../lib/db/types";
 
 const LANE_LABEL_W = 120;
 const AUDIO_LANE_H = 54;
@@ -85,8 +92,43 @@ function LaneLabel({ track, tone, fallback, clips, audio = false, autoArmed = fa
   // lane anyone needs told about.
   const nFx = activeFx(normalizeFx(track.audio_fx)).length;
   const rackOpen = store.selectedTrackId === track.id;
+  // Mute and solo are on VIDEO lanes too. A block's audio is baked into the
+  // picture, `syncBlocksToTimeline` silently mutes V1 for a locked-audio music
+  // video, and soloing an audio lane silences the picture's audio as well —
+  // none of which had any UI at all, so the lane that carries the dialogue was
+  // the one lane whose sound could not be seen or switched.
+  const acts = (
+    <span className="ws-laneacts">
+      <button className={track.muted ? "on danger" : ""}
+              title={track.muted ? "Unmute lane" : audio ? "Mute lane" : "Mute this lane's clip audio"}
+              onClick={() => store.setTrackMuted(track.id, !track.muted)}>
+        {track.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+      </button>
+      <button className={track.solo ? "on solo" : ""}
+              title={track.solo ? "Un-solo lane" : "Solo lane — silences every lane that isn't soloed"}
+              onClick={() => store.setTrackSolo(track.id, !track.solo)}>
+        <Headphones size={12} />
+      </button>
+      <button className={track.locked ? "on warn" : ""}
+              title={track.locked ? "Unlock lane" : "Lock lane"}
+              onClick={() => {
+                useTimelineStore.setState((st) => ({
+                  tracks: st.tracks.map((t) => (t.id === track.id ? { ...t, locked: !t.locked } : t)),
+                }));
+                void updateTrack(track.id, { locked: !track.locked });
+              }}>
+        {track.locked ? <Lock size={11} /> : <Unlock size={11} />}
+      </button>
+      <button title={delTitle} onBlur={() => setArmed(false)}
+              className={armed ? "on danger" : ""}
+              style={{ opacity: sameKind <= 1 ? 0.35 : undefined }}
+              onClick={remove}>
+        <Trash2 size={11} />
+      </button>
+    </span>
+  );
   return (
-    <div className={"ws-lanelabel" + (audio ? " audio" : "")}>
+    <div className={"ws-lanelabel" + (audio ? " audio" : " video")}>
       <span className="ws-lanetop">
         <span className="k" style={{ color: tone }}
               title={LANE_ROLE[track.name ?? ""] ?? (audio ? "audio" : "video")}>
@@ -98,41 +140,15 @@ function LaneLabel({ track, tone, fallback, clips, audio = false, autoArmed = fa
             meter-less dB readout and M/S are all live state. It stays in the
             name's tooltip. */}
         <span className="d">{LANE_ROLE[track.name ?? ""] ?? (audio ? "audio" : "video")}</span>
-        {/* Mute and solo are on VIDEO lanes too. A block's audio is baked into
-            the picture, `syncBlocksToTimeline` silently mutes V1 for a
-            locked-audio music video, and soloing an audio lane silences the
-            picture's audio as well — none of which had any UI at all, so the
-            lane that carries the dialogue was the one lane whose sound could
-            not be seen or switched. */}
-        <span className="ws-laneacts">
-          <button className={track.muted ? "on danger" : ""}
-                  title={track.muted ? "Unmute lane" : audio ? "Mute lane" : "Mute this lane's clip audio"}
-                  onClick={() => store.setTrackMuted(track.id, !track.muted)}>
-            {track.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-          </button>
-          <button className={track.solo ? "on solo" : ""}
-                  title={track.solo ? "Un-solo lane" : "Solo lane — silences every lane that isn't soloed"}
-                  onClick={() => store.setTrackSolo(track.id, !track.solo)}>
-            <Headphones size={12} />
-          </button>
-          <button className={track.locked ? "on warn" : ""}
-                  title={track.locked ? "Unlock lane" : "Lock lane"}
-                  onClick={() => {
-                    useTimelineStore.setState((st) => ({
-                      tracks: st.tracks.map((t) => (t.id === track.id ? { ...t, locked: !t.locked } : t)),
-                    }));
-                    void updateTrack(track.id, { locked: !track.locked });
-                  }}>
-            {track.locked ? <Lock size={11} /> : <Unlock size={11} />}
-          </button>
-          <button title={delTitle} onBlur={() => setArmed(false)}
-                  className={armed ? "on danger" : ""}
-                  style={{ opacity: sameKind <= 1 ? 0.35 : undefined }}
-                  onClick={remove}>
-            <Trash2 size={11} />
-          </button>
-        </span>
+        {audio && acts}
       </span>
+      {/* A VIDEO lane has the height for a second row, and needs it: the name,
+          the role word and four 20px buttons asked for ~118px of a 96px
+          column, so the trash button painted over the clips. The buttons get
+          their own row; the role word, which the old row squeezed to nothing,
+          is visible again above them. An audio lane keeps them on the name
+          row — its second row is the mixer. */}
+      {!audio && acts}
 
       {audio && (
         <span className="ws-lanemix">
@@ -280,11 +296,6 @@ function AutomationLane({ track, total, armed }: { track: Track; total: number; 
   );
 }
 
-function fmtClock(ms: number) {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
 function getInsertionIndexAndMs(
   atMs: number,
   targetTrackId: string,
@@ -366,6 +377,7 @@ export default function WsTimeline({
   // clip on every frame of a group drag.
   const selSet = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
   const durationMs = useTimelineStore((s) => s.durationMs());
+  const tlFps = useTimelineStore((s) => timelineFps(s.timeline));
   const beginGesture = useTimelineStore((s) => s.beginGesture);
   const endGesture = useTimelineStore((s) => s.endGesture);
   // Subscribed to the DEPTH, not to the stacks: the arrays are replaced on
@@ -456,6 +468,12 @@ export default function WsTimeline({
 
   const total = frozenTotal ?? Math.max(1000, durationMs);
   const pct = (ms: number) => (ms / total) * 100;
+  /** The store's snap at this lane's real scale, with the playhead as a
+   *  target. The store's own `pxPerMs` is not this component's zoom, so the
+   *  tolerance was a different number of pixels at every zoom but one. */
+  const snapAt = (ms: number, o: { excludeClipId?: string; excludeIds?: readonly string[]; span?: number } = {}) =>
+    snap(ms, { ...o, pxPerMs: trackPx > 0 ? trackPx / total : undefined,
+               playheadMs: usePlaybackStore.getState().nowMs() });
 
   // Live playhead without re-rendering the tree — moved by TRANSFORM, not
   // `left`. A percentage `left` write is a layout pass per frame, and the
@@ -467,6 +485,13 @@ export default function WsTimeline({
   const headWrapRef = useRef<HTMLDivElement>(null);
   const headWrapW = useRef(0);
   const lastHeadMs = useRef(0);
+  /** The track area's width in STATE, for the few things drawn per pixel
+   *  (an audio clip's waveform pools its peaks to its own width). Quantised
+   *  to 8 px so a resize does not re-render the lanes on every pixel; the
+   *  playhead keeps reading the exact ref above. */
+  const [trackPx, setTrackPx] = useState(0);
+  /** The marker whose editor is open, and where its diamond was on screen. */
+  const [markerEdit, setMarkerEdit] = useState<{ marker: TimelineMarker; anchor: DOMRect } | null>(null);
   useEffect(() => {
     const place = () => {
       if (headRef.current) {
@@ -478,8 +503,10 @@ export default function WsTimeline({
     let ro: ResizeObserver | null = null;
     if (wrap) {
       headWrapW.current = wrap.clientWidth;
+      setTrackPx(Math.round(wrap.clientWidth / 8) * 8);
       ro = new ResizeObserver(() => {
         headWrapW.current = wrap.clientWidth;
+        setTrackPx(Math.round(wrap.clientWidth / 8) * 8);
         place();
       });
       ro.observe(wrap);
@@ -522,16 +549,25 @@ export default function WsTimeline({
     ["generation_blocks", "block_takes"], [blockIds.join(",")]
   );
 
-  // ruler ticks every 10s major / 5s minor
+  // Ruler ticks from the zoom: labels far enough apart to read, frames when
+  // the lane is zoomed onto a cut, SMPTE at the timeline's own rate. Counted
+  // in whole steps rather than accumulated, so 1000/24 does not drift a tick
+  // off its frame by the end of a long cut.
   const ticks = useMemo(() => {
     const out: { at: number; major: boolean; label?: string }[] = [];
-    const step = total > 240000 ? 30000 : total > 90000 ? 20000 : 10000;
-    for (let t = 0; t <= total; t += step / 2) {
-      const major = t % step === 0;
-      out.push({ at: t, major, label: major ? fmtClock(t) : undefined });
+    const { major, minor } = rulerStep(trackPx / total, tlFps);
+    const per = Math.max(1, Math.round(major / minor));
+    const n = Math.floor(total / minor + 1e-6);
+    // A cut longer than the ruler can sensibly hold (ticks beyond ~2000) is
+    // only possible at a zoom the ladder has already coarsened for.
+    for (let i = 0; i <= n && i < 4000; i++) {
+      const at = i * minor;
+      const isMajor = i % per === 0;
+      out.push({ at, major: isMajor,
+                 label: isMajor ? smpte(at, tlFps, { short: total < 3600000 }) : undefined });
     }
     return out;
-  }, [total]);
+  }, [total, trackPx, tlFps]);
 
   const divisorPct = 100 / (total / 10000) / ws.divisor;
 
@@ -689,9 +725,13 @@ export default function WsTimeline({
     // pressed. Collapsing here instead would mean a group could never be
     // dragged by any of its own members. A press outside replaces it.
     const inSel = st0.selectedClipIds.includes(c.id);
-    const group = inSel && st0.selectedClipIds.length > 1;
-    if (group) selectMany(st0.selectedClipIds, { primary: c.id });
+    if (inSel && st0.selectedClipIds.length > 1) selectMany(st0.selectedClipIds, { primary: c.id });
     else select(c.id);
+    // A LINK GROUP selects as one (lib/linkGroups), so this press may have
+    // just made a multi-clip selection out of a single clip — ask the store,
+    // not `selSet`, which is the selection from before the press.
+    const picked = new Set(useTimelineStore.getState().selectedClipIds);
+    const group = picked.size > 1;
     if (!ws.inspOpen) ws.set("inspOpen", true);
     if (ws.tool === "blade") {
       const lane = (e.currentTarget as HTMLElement).parentElement!;
@@ -714,7 +754,7 @@ export default function WsTimeline({
     if (group && !ws.autoAlign) {
       const locked = new Set(tracks.filter((t) => t.locked).map((t) => t.id));
       const movers = clips
-        .filter((x) => selSet.has(x.id) && !locked.has(x.track_id))
+        .filter((x) => picked.has(x.id) && !locked.has(x.track_id))
         .map((x) => ({ id: x.id, t_start_ms: x.t_start_ms }));
       if (!movers.length) return;
       const laneEl = (e.currentTarget as HTMLElement).parentElement!;
@@ -732,7 +772,8 @@ export default function WsTimeline({
         // would let them drift apart onto different beats.
         const rawDelta = ((ev.clientX - startX) / laneW) * scale;
         const want = Math.max(0, c.t_start_ms + rawDelta);
-        const snapped = ws.snap ? snap(want, { excludeClipId: c.id }) : want;
+        const snapped = ws.snap
+          ? snapAt(want, { excludeIds: movers.map((m) => m.id), span: c.duration_ms }) : want;
         useTimelineStore.getState()
           .moveClips(groupMove(movers, snapped - c.t_start_ms), { undoable: false });
       };
@@ -796,7 +837,8 @@ export default function WsTimeline({
         // `undoable: false` through the drag — one undo entry is committed on
         // release. Patching undoably per pointermove filled the 60-deep stack
         // with one gesture, so ⌘Z could not reach past the last drag.
-        patchClip(d.id, { t_start_ms: Math.round(ws.snap ? snap(raw, { excludeClipId: d.id }) : raw) },
+        patchClip(d.id, { t_start_ms: Math.round(ws.snap
+                    ? snapAt(raw, { excludeClipId: d.id, span: c.duration_ms }) : raw) },
                   { undoable: false });
       }
     };
@@ -860,7 +902,7 @@ export default function WsTimeline({
     const move = (ev: PointerEvent) => {
       const dMs = ((ev.clientX - startX) / laneW) * scale;
       let edge = orig.t_start_ms + (side === "l" ? 0 : orig.duration_ms) + dMs;
-      if (ws.snap) edge = snap(edge, { excludeClipId: orig.id });
+      if (ws.snap) edge = snapAt(edge, { excludeClipId: orig.id });
       patchClip(orig.id, trimPatch(orig, side, edge, asset), { undoable: false });
     };
     const up = () => {
@@ -885,6 +927,79 @@ export default function WsTimeline({
             onPointerDown={(e) => onTrimDown(e, c, "r")} />
     </>
   );
+
+  /** A FADE HANDLE (ED-4): the diamond at the clip's top edge sits where its
+   *  fade-in ends (or its fade-out begins); dragging it inward lengthens the
+   *  ramp. It writes the one `fade` op the render reads for picture and sound
+   *  alike (lib/layerLook), and the whole drag is ONE undo step — the patches
+   *  in flight are not undoable and `endGesture` records the difference, the
+   *  trim's own shape. Nothing re-scales under the pointer: a fade never
+   *  changes the clip's length, so the timeline's total cannot move. */
+  const onFadeDown = (e: React.PointerEvent, c: Clip, side: "in" | "out") => {
+    if (e.button !== 0 || ws.tool !== "select") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const track = tracks.find((t) => t.id === c.track_id);
+    if (track?.locked) return;
+    select(c.id);
+    const laneEl = (e.currentTarget as HTMLElement).closest(".ws-track") as HTMLElement | null;
+    if (!laneEl) return;
+    const laneW = laneEl.getBoundingClientRect().width;
+    const scale = total;
+    const orig = { ...c };
+    const f0 = fadeOf(orig.ops);
+    const anchor = side === "in" ? orig.t_start_ms + f0.in_ms
+      : orig.t_start_ms + orig.duration_ms - f0.out_ms;
+    const startX = e.clientX;
+    beginGesture("Fade");
+    const move = (ev: PointerEvent) => {
+      const f = fadeDrag(orig, side, anchor + ((ev.clientX - startX) / laneW) * scale);
+      patchClip(orig.id, { ops: withFade(orig.ops, f) }, { undoable: false });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      endGesture();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const fadeHandles = (c: Clip) => {
+    // The ramps as the render clamps them, so the drawing is the fade you get.
+    const [fi, fo] = clipFade(c);
+    const dur = Math.max(1, c.duration_ms);
+    const s = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
+    const black = fadeOf(c.ops).kind === "black";
+    return (
+      <>
+        {fi > 0 && (
+          <svg className="ws-faderamp in" viewBox="0 0 1 1" preserveAspectRatio="none"
+               style={{ width: `${(fi / dur) * 100}%` }} aria-hidden>
+            <polygon points="0,0 1,0 0,1" />
+            <line x1="0" y1="1" x2="1" y2="0" />
+          </svg>
+        )}
+        {fo > 0 && (
+          <svg className="ws-faderamp out" viewBox="0 0 1 1" preserveAspectRatio="none"
+               style={{ width: `${(fo / dur) * 100}%` }} aria-hidden>
+            <polygon points="0,0 1,0 1,1" />
+            <line x1="0" y1="0" x2="1" y2="1" />
+          </svg>
+        )}
+        <span className={"ws-fadeh in" + (fi > 0 ? " set" : "")}
+              style={{ left: `${(fi / dur) * 100}%` }}
+              title={fi > 0 ? `Fade in ${s(fi)}${black ? " from black" : ""} — drag to change`
+                : "Drag right to fade in"}
+              onPointerDown={(e) => onFadeDown(e, c, "in")} />
+        <span className={"ws-fadeh out" + (fo > 0 ? " set" : "")}
+              style={{ right: `${(fo / dur) * 100}%` }}
+              title={fo > 0 ? `Fade out ${s(fo)}${black ? " to black" : ""} — drag to change`
+                : "Drag left to fade out"}
+              onPointerDown={(e) => onFadeDown(e, c, "out")} />
+      </>
+    );
+  };
 
   /** The frame card for a trim in flight.
    *
@@ -918,7 +1033,7 @@ export default function WsTimeline({
     const track = (e.currentTarget as HTMLElement).querySelector(".ws-track");
     const r = (track ?? (e.currentTarget as HTMLElement)).getBoundingClientRect();
     const raw = Math.max(0, ((e.clientX - r.left) / r.width) * total);
-    return Math.round(ws.snap ? snap(raw) : raw);
+    return Math.round(ws.snap ? snapAt(raw) : raw);
   };
 
   const dropBlock = async (blockId: string, track: Track, atMs: number, insertIndex?: number) => {
@@ -1064,11 +1179,19 @@ export default function WsTimeline({
    *  work and hands back a sentence when there is something to say — a paste
    *  that landed somewhere other than the playhead, or could not run at all.
    *  Silence means it did exactly what the label promised. */
+  /** The clips an action on `clip` means: the whole selection when the
+   *  clicked clip is part of a bigger one, else that clip alone. */
+  const actOn = (clip: Clip): string[] => {
+    const ids = store.getState().selectedClipIds;
+    return ids.length > 1 && ids.includes(clip.id) ? ids : [clip.id];
+  };
   const clipCopy = (clip: Clip) => {
-    const ok = store.getState().copyClip(clip.id);
-    setDropNote(ok
-      ? `Copied “${clip.label ?? "clip"}”${clip.linked_clip_id ? " and its linked half" : ""}.`
-      : "Couldn't copy that clip.");
+    const ids = actOn(clip);
+    const ok = store.getState().copyClips(ids);
+    const n = store.getState().clipboard?.entries.length ?? 0;
+    setDropNote(!ok ? "Couldn't copy that clip."
+      : n > 1 ? `Copied ${n} clips — ⌘V pastes them at the playhead, spacing kept.`
+      : `Copied “${clip.label ?? "clip"}”${clip.linked_clip_id ? " and its linked half" : ""}.`);
   };
   const clipPaste = (clip: Clip) => {
     void store.getState().pasteClip(clip.track_id, usePlaybackStore.getState().nowMs())
@@ -1078,7 +1201,7 @@ export default function WsTimeline({
       });
   };
   const clipDuplicate = (clip: Clip) => {
-    void store.getState().duplicateClip(clip.id)
+    void store.getState().duplicateClips(actOn(clip))
       .then((note) => note && setDropNote(note), (err) => {
         console.error("duplicate failed", err);
         setDropNote(`Couldn't duplicate: ${(err as Error)?.message ?? err}`);
@@ -1090,7 +1213,7 @@ export default function WsTimeline({
   const pasteBlockerFor = (clip: Clip): string | null => {
     const cb = clips.length ? store.getState().clipboard : null;
     if (!cb) return "Nothing has been copied yet.";
-    const t = pasteTarget(cb, tracks, clip.track_id);
+    const t = groupTargets(cb, tracks, clip.track_id);
     return "error" in t ? t.error : null;
   };
 
@@ -1242,7 +1365,10 @@ export default function WsTimeline({
         className={"ws-clip" + (selSet.has(c.id) ? " on" : "")
           + (selSet.size > 1 && selectedClipId === c.id ? " pri" : "")
           + (status === "planned" ? " planned" : "")
+          + (c.disabled ? " off" : "")
           + (kind ? clipKindClass(kind) : "")}
+        data-group={c.link_group_id ? "1" : undefined}
+        title={c.disabled ? "Off — stays on the cut and does not play (shift-E turns it on)" : undefined}
         style={{ left: `${pct(c.t_start_ms)}%`, width: `${pct(c.duration_ms)}%` }}
         onPointerDown={(e) => onClipDown(e, c)}
         onDoubleClick={() => c.block_id && ws.openModal({ kind: "takes", blockId: c.block_id })}
@@ -1267,13 +1393,10 @@ export default function WsTimeline({
       >
         <div className="body">
           {status !== "planned" && (
-            <div className="strip">
-              {[0, 1, 2].map((i) => (
-                <span key={i} style={{
-                  background: `linear-gradient(160deg, ${["#2c3a58", "#26334f", "#2f3a52"][i]}, #121a29)`,
-                }} />
-              ))}
-            </div>
+            // The frames this clip PLAYS, windowed to its trim (lib/filmstrip);
+            // the plain strip until ingest has written the media's sprite.
+            <ClipFilmstrip meta={asset?.meta} inMs={c.in_ms} durationMs={c.duration_ms}
+                           ops={c.ops} px={(trackPx * c.duration_ms) / total} />
           )}
           {c.transition_in?.type === "xfade" && (
             <span className="ws-xfade mono">
@@ -1290,7 +1413,7 @@ export default function WsTimeline({
             {c.label ?? asset?.b2_key.split("/").pop() ?? "clip"}
           </span>
           <span className="sub" style={
-            status === "planned" ? { color: "#5e6678" } : undefined
+            status === "planned" ? { color: "#7d869a" } : undefined
           }>{sub}</span>
           {/* A silent picture has to say it is silent — otherwise "detach"
               reads as "the audio vanished". */}
@@ -1304,6 +1427,7 @@ export default function WsTimeline({
           )}
         </div>
         {takeChips(c)}
+        {fadeHandles(c)}
         {trimHandles(c)}
       </div>
     );
@@ -1386,6 +1510,17 @@ export default function WsTimeline({
                 }}>
           <AlignLeft size={14} />AUTO ALIGN
         </button>
+        {/* Its own switch since snap stopped being Auto Align's other name:
+            edges, markers, the playhead and beats catch a drag, and a drag
+            nothing catches lands on a frame. */}
+        <button className={"ws-pillbtn" + (ws.snap ? " on" : "")} style={{ padding: "0 11px" }}
+                aria-pressed={ws.snap} aria-label="Snap"
+                title={ws.snap
+                  ? "Snap is on — clip edges, markers, the playhead and beats catch a drag, and positions land on frames"
+                  : "Snap is off — drags land wherever they are let go"}
+                onClick={() => ws.toggle("snap")}>
+          <Magnet size={14} />
+        </button>
         {/* Icon + count: this row already overflows below ~1000px, and a
             second worded pill was what pushed the drop note off the end. */}
         <button className="ws-pillbtn" disabled={!attachedBlockClips.length}
@@ -1427,13 +1562,21 @@ export default function WsTimeline({
           {/* ruler */}
           <div className="ws-ruler">
             <div className="ws-lanelabel">TC</div>
-            <div className="ws-rulertrack" onPointerDown={startScrub}>
+            <div className="ws-rulertrack" onPointerDown={startScrub}
+                 title="Drag to scrub · double-click to add a marker (M at the playhead)"
+                 onDoubleClick={(e) => {
+                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                   const at = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * total;
+                   void store.getState().addMarker(at).then(emitTimelineNote);
+                 }}>
               {ticks.map((t, i) => (
                 <React.Fragment key={i}>
                   <span className={"ws-tick" + (t.major ? "" : " minor")} style={{ left: `${pct(t.at)}%` }} />
                   {t.label && <span className="ws-ticklabel" style={{ left: `${pct(t.at)}%` }}>{t.label}</span>}
                 </React.Fragment>
               ))}
+              <RulerMarkers pct={pct} fps={tlFps}
+                            onEdit={(marker, anchor) => setMarkerEdit({ marker, anchor })} />
             </div>
           </div>
 
@@ -1500,13 +1643,15 @@ export default function WsTimeline({
                      style={{ ["--div" as string]: `${divisorPct}%` }}>
                   {laneClips.map((c) => {
                     const a = assets.get(c.asset_id);
-                    const peaks = asNumberList(a?.meta?.peaks).slice(0, 120);
                     return (
                       <div key={c.id}
                            className={"ws-aclip" + (dialogue ? " dlg" : "")
                              + (selSet.has(c.id) ? " on" : "")
                              + (selSet.size > 1 && selectedClipId === c.id ? " pri" : "")
-                             + (c.linked_clip_id ? " linked" : "")}
+                             + (c.linked_clip_id ? " linked" : "")
+                             + (c.disabled ? " off" : "")}
+                           data-group={c.link_group_id ? "1" : undefined}
+                           title={c.disabled ? "Off — stays on the cut and does not play (shift-E turns it on)" : undefined}
                            style={{ left: `${pct(c.t_start_ms)}%`, width: `${pct(c.duration_ms)}%` }}
                            onPointerDown={(e) => onClipDown(e, c)}
                            onContextMenu={(e) => {
@@ -1515,15 +1660,12 @@ export default function WsTimeline({
                              select(c.id);
                              setAudioMenu({ clip: c, x: e.clientX, y: e.clientY });
                            }}>
-                        {!!peaks.length && (
-                          <svg viewBox="0 0 120 24" preserveAspectRatio="none"
-                               style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: dialogue ? 0.75 : 0.6 }}>
-                            <path
-                              d={peaks.map((p, k) => `M${k} 24V${Math.max(1, 24 - p * 22)}`).join("")}
-                              stroke={dialogue ? "#6fd08c" : "#8b93a7"} strokeWidth="1.6" strokeLinecap="round"
-                            />
-                          </svg>
-                        )}
+                        {/* The window of the file THIS clip plays, not the
+                            head of the file (lib/waveform.ts). */}
+                        <ClipWave peaks={a?.meta?.peaks} peaksMs={a?.meta?.peaks_ms}
+                                  assetMs={a?.duration_ms} inMs={c.in_ms} durationMs={c.duration_ms}
+                                  ops={c.ops} px={(trackPx * c.duration_ms) / total}
+                                  color={dialogue ? "#6fd08c" : "#8b93a7"} opacity={dialogue ? 0.75 : 0.6} />
                         <span className="lbl">{c.label ?? a?.b2_key.split("/").pop()}</span>
                         {/* An effect chain is otherwise invisible unless the
                             clip happens to be selected. */}
@@ -1540,6 +1682,7 @@ export default function WsTimeline({
                             <Link2 size={9} />
                           </span>
                         )}
+                        {fadeHandles(c)}
                         {trimHandles(c)}
                       </div>
                     );
@@ -1571,6 +1714,7 @@ export default function WsTimeline({
             {beatsMs.filter((_, i) => i % 8 === 0).map((b) => (
               <span key={b} className="ws-beatline" style={{ left: `${pct(b)}%`, opacity: 0.25 }} />
             ))}
+            <MarkerLines pct={pct} />
             <div className={"ws-playhead" + (scrubbing ? " grabbing" : "")} ref={headRef} style={{ left: 0 }}>
               <i />
               <b title="Drag to scrub" onPointerDown={startScrub} />
@@ -1697,6 +1841,11 @@ export default function WsTimeline({
           nextClip={blockModal.nextClip}
           onClose={() => setBlockModal(null)}
         />
+      )}
+
+      {markerEdit && (
+        <MarkerEditor key={markerEdit.marker.id} marker={markerEdit.marker} anchor={markerEdit.anchor}
+                      fps={tlFps} onClose={() => setMarkerEdit(null)} />
       )}
 
       {saveBlock && (

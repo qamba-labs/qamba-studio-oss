@@ -238,3 +238,31 @@ def test_context_save_noop_off_h3():
     before = json.loads(json.dumps(g))
     assert R._wire_context_save(g, {"prefix": "h3_context/blk1/clip"}) is False
     assert g == before
+
+
+def test_a_block_with_its_own_recorded_lines_pins_the_picture_only():
+    """The node's timeline audio mode continues the predecessor's tail sound.
+    Undertow b9 (seed 42, with and without the speech close) opened on six
+    seconds of babble continuing block 8's talking tail."""
+    g = _h3_graph()
+    R._wire_motion_context(g, {"video": "ctx.mp4", "context_length": 22, "audio": False,
+                               "latent_file": "/data/out/h3_context/b1/clip_00001_.safetensors",
+                               "spec": MC_SPEC_V020})
+    mc = _node(g, "MiniMaxH3MotionContext")
+    for k in ("context_audio", "audio_vae", "context_latent"):
+        assert k not in mc["inputs"], k
+    assert "context_frames" in mc["inputs"]
+    assert not [n for n in g.values() if n["class_type"] == "MiniMaxH3MotionContextLoadLatent"]
+    # the default still carries the sound across the join
+    g2 = _h3_graph()
+    R._wire_motion_context(g2, {"video": "ctx.mp4", "context_length": 22, "spec": MC_SPEC_V020})
+    assert "audio_vae" in _node(g2, "MiniMaxH3MotionContext")["inputs"]
+
+
+def test_the_master_pass_drops_the_sound_when_it_stages_lines():
+    import os
+    src = open(os.path.join(os.path.dirname(__file__), "..", "handlers", "blocks.py")).read()
+    i = src.index('"audio": not (_own_lines or _pred_talks),')
+    assert 'in ("line", "exchange", "exchange_portion")' in src[i - 900:i]
+    # and never the predecessor's speaking tail (A16)
+    assert "_pred_talks = _pred_tail_talks(block)" in src[i - 900:i]

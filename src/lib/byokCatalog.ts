@@ -25,12 +25,13 @@
 // point rather than as the set.
 import type { ModelCatalogRow } from "./db/types.ts";
 import type { FalVideoSpec } from "./falVideo.ts";
+import type { FalImageSpec } from "./falImage.ts";
 
 /** How to call one hosted row. */
 export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
-    | "wan-queue" | "minimax-video" | "gemini-video";
+    | "atlas-video" | "wan-queue" | "minimax-video" | "gemini-video";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -42,6 +43,10 @@ export interface HostedSpec {
    *  this mirrors the `local_files.fal` block on the same catalog row, which
    *  is what the POD reads; `byokCatalog.test.ts` pins the two together. */
   fal?: FalVideoSpec;
+  /** A fal IMAGE model whose modes are separate endpoints (Seedream 5's
+   *  `text-to-image` and `edit`) — mirrors `local_files.fal_image`. See
+   *  `falImage.ts`. */
+  falImage?: FalImageSpec;
 }
 
 /**
@@ -56,6 +61,7 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // Model strings are the ones the pod's own rows carry in `local_files`.
   "gpt-image-2": { adapter: "openai-image", model: "gpt-image-2" },
   "gpt-image-1.5": { adapter: "openai-image", model: "gpt-image-1.5" },
+  "gpt-image-2.5-flare": { adapter: "openai-image", model: "gpt-image-2.5-flare" },
   "nano-banana-2": { adapter: "gemini-image", model: "gemini-3.1-flash-image" },
   "nano-banana-2-lite": { adapter: "gemini-image", model: "gemini-3.1-flash-lite-image" },
   "nano-banana-pro": { adapter: "gemini-image", model: "gemini-3-pro-image" },
@@ -65,37 +71,87 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // A VIDEO row carries `fal`, an image row does not: the image endpoints are
   // one url with one reference list, while a video model's modes are separate
   // endpoints that disagree about field names. See `falVideo.ts`.
+  //
+  // EVERY DIALECT HERE IS THE CATALOG ROW'S, field for field —
+  // `byokCatalog.test.ts` compares each against the `dialects` section the
+  // real Python writes into `hosted_video_bodies.json`, and
+  // `scripts/validate_catalog_live.py` checks the catalog copy against fal's
+  // own published schemas. Edit the row, regenerate, then mirror it here.
+  //
+  // H3 on fal: THREE endpoints, found live by the validator — the single id
+  // this row shipped with (`fal-ai/minimax/hailuo-3`) was never published.
+  // Per-list reference ceilings (9 images, 3 videos, 3 audio), a chain through
+  // `end_image_url`, and the prompt rewrite pinned OFF: fal's default
+  // `prompt_expansion_mode` is "balanced", i.e. every compiled H3 envelope
+  // rewritten server-side (invariant #6, broken by somebody else).
   "fal-h3-2k": {
-    adapter: "fal-queue", endpoint: "fal-ai/minimax/hailuo-3",
+    adapter: "fal-queue",
     fal: {
-      endpoints: { t2v: "fal-ai/minimax/hailuo-3", i2v: "fal-ai/minimax/hailuo-3",
-                   r2v: "fal-ai/minimax/hailuo-3" },
-      duration: "int", start: "image_url",
-      images: "reference_image_urls", maxRefs: 9,
+      endpoints: {
+        // aspect_ratio is per endpoint: t2v's enum is six ratios and no free
+        // value (default 16:9 — a portrait t2v rendered landscape without it),
+        // r2v adds "adaptive", i2v declares none (the frame decides).
+        t2v: { id: "minimax/h3/text-to-video", images: null, videos: null, audios: null,
+               aspect: true, aspectFallback: null },
+        i2v: { id: "minimax/h3/image-to-video", images: null, videos: null, audios: null },
+        flf: { id: "minimax/h3/image-to-video", images: null, videos: null, audios: null },
+        r2v: { id: "minimax/h3/reference-to-video", aspect: true, aspectFallback: "adaptive" },
+      },
+      duration: "int",
+      durations: Array.from({ length: 11 }, (_, i) => String(i + 5)),
+      resolutions: ["2K"], aspect: false,
+      start: "image_url", end: "end_image_url",
+      images: "reference_image_urls", videos: "reference_video_urls",
+      audios: "reference_audio_urls",
+      maxImages: 9, maxVideos: 3, maxAudios: 3,
+      pin: { prompt_expansion_mode: "disabled" },
     },
   },
-  "seedream-5-pro": { adapter: "fal-queue", endpoint: "fal-ai/bytedance/seedream/v5/pro" },
-  "seedream-5-lite": { adapter: "fal-queue", endpoint: "fal-ai/bytedance/seedream/v5/lite" },
+  // Seedream 5: `text-to-image` and `edit` are separate endpoints, and `edit`
+  // REQUIRES the reference list the other one does not declare — the
+  // references decide which is called. See falImage.ts.
+  "seedream-5-pro": {
+    adapter: "fal-queue",
+    falImage: {
+      endpoints: { t2i: "bytedance/seedream/v5/pro/text-to-image",
+                   edit: "bytedance/seedream/v5/pro/edit" },
+      size: "image_size", images: "image_urls",
+    },
+  },
+  "seedream-5-lite": {
+    adapter: "fal-queue",
+    falImage: {
+      endpoints: { t2i: "bytedance/seedream/v5/lite/text-to-image",
+                   edit: "bytedance/seedream/v5/lite/edit" },
+      size: "image_size", images: "image_urls",
+    },
+  },
   // Seedance 2.5 — the one fal row that can do a CHAIN, because its
   // image-to-video endpoint declares `end_image_url`.
   "seedance-2.5": {
     adapter: "fal-queue",
     fal: {
       endpoints: {
-        t2v: "bytedance/seedance-2.5/text-to-video",
+        // text-to-video declares no reference lists and no seed.
+        t2v: { id: "bytedance/seedance-2.5/text-to-video",
+               images: null, videos: null, audios: null },
         // THE i2v ENDPOINT HAS NO REFERENCE LIST — `image_url` and
         // `end_image_url` and nothing else. A model-level `image_urls` written
         // here is dropped by fal, and the extend silently loses the identity
         // sheets staged for it. Wan 3.0 is the row that does both at once.
+        // Nor a ratio: `aspect_ratio` is `const: "auto"` there (the frame
+        // decides), so none is sent.
         i2v: { id: "bytedance/seedance-2.5/image-to-video",
-               images: null, videos: null, audios: null },
+               images: null, videos: null, audios: null, aspect: false },
         flf: { id: "bytedance/seedance-2.5/image-to-video",
-               images: null, videos: null, audios: null },
-        r2v: "bytedance/seedance-2.5/reference-to-video",
+               images: null, videos: null, audios: null, aspect: false },
+        // The only Seedance endpoint that declares a seed.
+        r2v: { id: "bytedance/seedance-2.5/reference-to-video", seed: true },
       },
       duration: "string",
       durations: ["auto", ...Array.from({ length: 27 }, (_, i) => String(i + 4))],
-      resolutions: ["480p", "720p"], aspect: true, audioFlag: "generate_audio",
+      resolutions: ["480p", "720p", "1080p"], aspect: true, audioFlag: "generate_audio",
+      seed: false,
       start: "image_url", end: "end_image_url",
       images: "image_urls", videos: "video_urls", audios: "audio_urls",
       maxRefs: 50,
@@ -104,10 +160,14 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   "seedance-2-fast": {
     adapter: "fal-queue",
     fal: {
-      endpoints: { t2v: "bytedance/seedance-2.0/text-to-video",
-                   i2v: "bytedance/seedance-2.0/image-to-video" },
-      duration: "string", resolutions: ["480p", "720p", "1080p"],
-      aspect: true, start: "image_url", maxRefs: 4,
+      // fal's FAST endpoints (480p/720p). This pointed at the standard 2.0
+      // ones — up to 2.8x the price — under a "Fast" name (COSTU-40).
+      endpoints: { t2v: "bytedance/seedance-2.0/fast/text-to-video",
+                   i2v: "bytedance/seedance-2.0/fast/image-to-video" },
+      duration: "string",
+      durations: ["auto", ...Array.from({ length: 12 }, (_, i) => String(i + 4))],
+      resolutions: ["480p", "720p"],
+      aspect: true, seed: false, start: "image_url", maxRefs: 4,
     },
   },
   // t2v only, and that is a documentation fact rather than a model limit —
@@ -118,9 +178,13 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
     adapter: "fal-queue",
     fal: {
       endpoints: { t2v: "blackforestlabs/flux-3/text-to-video" },
-      duration: "string",
+      // fal publishes `duration` as "auto" plus INTEGER seconds, so a length
+      // goes as an int snapped onto 5..20 — a string "7" was a 422 unless
+      // fal coerced it.
+      duration: "int",
       durations: ["auto", ...Array.from({ length: 16 }, (_, i) => String(i + 5))],
       resolutions: ["720p", "1080p"], aspect: true, audioFlag: "generate_audio",
+      seed: false,
     },
   },
 
@@ -198,7 +262,20 @@ export const customId = (endpoint: string) => `${BYOK_PREFIX}fal/${endpoint}`;
  */
 export function endpointAlreadyOffered(endpoint: string): string | null {
   const e = endpoint.trim();
-  return Object.entries(HOSTED_SPECS).find(([, s]) => s.endpoint === e)?.[0] ?? null;
+  return Object.entries(HOSTED_SPECS).find(([, s]) => specEndpoints(s).includes(e))?.[0] ?? null;
+}
+
+/** Every endpoint id a spec can send to — its single `endpoint` and every one
+ *  its video or image dialect names per mode. A row whose modes are separate
+ *  endpoints is still ONE model, so each of them is "already offered". */
+export function specEndpoints(s: HostedSpec): string[] {
+  const out = new Set<string>();
+  if (s.endpoint) out.add(s.endpoint);
+  for (const entry of Object.values(s.fal?.endpoints ?? {})) {
+    out.add(typeof entry === "string" ? entry : entry.id);
+  }
+  for (const id of Object.values(s.falImage?.endpoints ?? {})) out.add(id);
+  return [...out];
 }
 
 /** An endpoint id the queue path can be built from.

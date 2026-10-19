@@ -57,7 +57,7 @@ function EpisodeMenu({
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 12.5 }}>{epName(e)}</span>
                 {e.title && (
-                  <span style={{ display: "block", fontSize: 10.5, color: "#5e6678",
+                  <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
                                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {e.title}
                   </span>
@@ -89,7 +89,7 @@ export default function LoreWhenPicker({
 
   if (!episodes.length) {
     return (
-      <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
         no episodes yet — lore applies to everything
       </span>
     );
@@ -106,7 +106,7 @@ export default function LoreWhenPicker({
                 onClick={() => onChange(EVERGREEN)}>
           Always true
         </button>
-        <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>or from</span>
+        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>or from</span>
         <EpisodeMenu episodes={episodes} value={value.from} allowNone noneLabel="the start"
                      onPick={(id) => onChange(
                        // One click sets both: an ordinary fact is established
@@ -122,26 +122,26 @@ export default function LoreWhenPicker({
       {open && !evergreen && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 2 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", minWidth: 92 }}>
+            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", minWidth: 92 }}>
               revealed in
             </span>
             <EpisodeMenu episodes={episodes} value={value.revealed} allowNone
                          noneLabel="never stated"
                          onPick={(id) => onChange({ ...value, revealed: id })} />
             {retcon && (
-              <span className="mono" style={{ fontSize: 10, color: "#e8c268" }}>
+              <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
                 retcon — true earlier than it is known
               </span>
             )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className="mono" style={{ fontSize: 10.5, color: "#5e6678", minWidth: 92 }}>
+            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", minWidth: 92 }}>
               stops being true
             </span>
             <EpisodeMenu episodes={episodes} value={value.until} allowNone noneLabel="never"
                          onPick={(id) => onChange({ ...value, until: id })} />
           </div>
-          <div style={{ fontSize: 11, lineHeight: 1.6, color: "#5e6678" }}>
+          <div style={{ fontSize: 11, lineHeight: 1.6, color: "#7d869a" }}>
             {retcon
               ? "Before it is revealed, the world behaves as though this holds — events and "
                 + "consequences follow it — but no character may state, explain or discover it."

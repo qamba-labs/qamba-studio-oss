@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  LOCAL_LLMS, bestLlm, blockedReason, daemonAction, hasModel,
-  installedDirectorModel, versionNote, type OllamaStatus,
+  DIRECTOR_NUM_CTX, LOCAL_LLMS, bestLlm, blockedReason, daemonAction, hasModel,
+  installedDirectorModel, numCtxFor, offloadNote, versionNote, workingSetGb,
+  type OllamaStatus,
 } from "./ollamaLocal.ts";
 
 const status = (over: Partial<OllamaStatus> = {}): OllamaStatus => ({
@@ -61,7 +62,11 @@ test("an unknown budget blocks nothing — a missing probe is not a refusal", ()
 test("the recommendation is the biggest row that fits", () => {
   assert.equal(bestLlm(64)?.name, "qwen3.8:27b");
   assert.equal(bestLlm(9.6)?.name, "qwen3:8b");
-  assert.equal(bestLlm(12)?.name, "qwen3:14b");
+  // The 14B carries its 16K director window now (~2.7GB of KV cache), so it
+  // wants 13GB: a 12GB budget is recommended the 8B rather than a 14B that
+  // would swap the moment a conversation grew.
+  assert.equal(bestLlm(13)?.name, "qwen3:14b");
+  assert.equal(bestLlm(12)?.name, "qwen3:8b");
   assert.equal(bestLlm(2), null);
 });
 
@@ -137,4 +142,30 @@ test("nothing anywhere offers Install; a healthy one of ours offers Stop", () =>
 test("a healthy daemon the USER started is left alone — no Stop for someone else's process", () => {
   const ok = daemonAction(status({ foreign: true, ours: false }));
   assert.equal(ok.kind, "none");
+});
+
+test("a row's working set is derived from its window, so a window change moves it", () => {
+  // Qwen3 8B: 5.0GB of weights + 16K x 144KiB of KV + the runtime.
+  assert.equal(workingSetGb(5_000, 16_384, 144), 9);
+  assert.equal(workingSetGb(5_000, 8_192, 144), 8);
+  assert.ok(workingSetGb(5_000, 32_768, 144) > 9.6, "a 32K window does not fit a 16GB Mac");
+  for (const m of LOCAL_LLMS) {
+    assert.equal(m.vram_gb, workingSetGb(m.size_mb, m.num_ctx, m.kv_kib_per_token), m.name);
+    assert.ok(m.num_ctx >= 16_384, `${m.name}: the tool block alone is ~6.5K tokens`);
+  }
+});
+
+test("every turn names its window — a known tag its row's, anything else the default", () => {
+  assert.equal(numCtxFor("qwen3:8b"), 16_384);
+  assert.equal(numCtxFor("QWEN3:8B"), 16_384);
+  assert.equal(numCtxFor("someone-elses:model"), DIRECTOR_NUM_CTX);
+});
+
+test("a model that spilled onto the CPU is said, and one that fits is not", () => {
+  assert.equal(offloadNote(status()), null);
+  assert.equal(offloadNote(status({ offload: [] })), null);
+  const note = offloadNote(status({
+    offload: [{ name: "qwen3.8:27b", size_mb: 21_000, vram_mb: 12_000 }],
+  }));
+  assert.ok(note?.includes("43% on the CPU"), note ?? "");
 });

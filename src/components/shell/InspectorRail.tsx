@@ -14,7 +14,7 @@
 // `clips.post` and are cashed in by tl_render.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check, ChevronDown, ChevronRight, Clock, Crop, FlipHorizontal2,
+  Blend, Check, ChevronDown, ChevronRight, Clock, Crop, FlipHorizontal2,
   FlipVertical2, FolderOpen, Frame, Gauge, RefreshCw, Rewind, Ruler,
   Scissors, Slice, Snowflake, Upload, Wand2, X,
 } from "lucide-react";
@@ -25,12 +25,13 @@ import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
 import { displayBlockStatus } from "../../lib/staleBlocks";
 import { sourceBox } from "../../lib/clipCrop";
+import { fadeOf, withFade, type Fade } from "../../lib/layerLook";
 import {
   clipRate, freezeSourceMs, maxClipMs, retimeGeometry, MIN_CLIP_MS, SPLIT_EDGE_MS,
 } from "../../lib/clipFrames";
 import { assetUrl } from "../../lib/db/assets";
 import { uploadAndAddTake } from "../../lib/db/director";
-import { enqueueJob } from "../../lib/db/jobs";
+import PatchRangeModal from "../timeline/PatchRangeModal";
 import AudioFxPanel from "../timeline/AudioFxPanel";
 import Dropdown from "../ui/Dropdown";
 import PostChainToggles from "../ui/PostChainToggles";
@@ -58,7 +59,7 @@ function Row({ k, children }: { k: string; children: React.ReactNode }) {
 }
 
 /* ── effects toolbar ─────────────────────────────────────────────────────── */
-type EffectTool = "cut" | "trim" | "transform" | "crop" | "retime" | "slice";
+type EffectTool = "cut" | "trim" | "transform" | "crop" | "retime" | "slice" | "fade";
 
 const TOOLS: { id: EffectTool; icon: React.ReactNode; label: string; title: string }[] = [
   { id: "cut", icon: <Scissors size={15} />, label: "Cut", title: "Split the clip at the playhead" },
@@ -67,13 +68,14 @@ const TOOLS: { id: EffectTool; icon: React.ReactNode; label: string; title: stri
   { id: "crop", icon: <Crop size={15} />, label: "Crop", title: "Re-frame the shot" },
   { id: "retime", icon: <Gauge size={15} />, label: "Retime", title: "Speed, reverse and freeze" },
   { id: "slice", icon: <Slice size={15} />, label: "Slice", title: "Split the clip into equal segments" },
+  { id: "fade", icon: <Blend size={15} />, label: "Fade", title: "Fade the clip in and out" },
 ];
 
 /** What an AUDIO clip is offered. The three that are missing are not hidden
  *  for tidiness: transform and crop are picture-only, and `retime` writes a
  *  speed op that the audio mixing path in worker/handlers/render.py does not
  *  read — a control that cannot reach the render is worse than no control. */
-const AUDIO_TOOLS = new Set<EffectTool>(["cut", "trim", "slice"]);
+const AUDIO_TOOLS = new Set<EffectTool>(["cut", "trim", "slice", "fade"]);
 
 type TransformOp = Extract<ClipOp, { op: "transform" }>;
 type CropOp = Extract<ClipOp, { op: "crop" }>;
@@ -164,12 +166,12 @@ function PostSection({ clip, projectChain, onChange }: {
                     : "This clip overrides the project's defaults"}>
             <span className="ws-model-select-title">
               {inherit ? "Inherit project settings" : "Custom"}
-              <span className="mono" style={{ color: ops.length ? "#8fc2ff" : "#5e6678", marginLeft: 6, fontSize: 10.5 }}>
+              <span className="mono" style={{ color: ops.length ? "#8fc2ff" : "#7d869a", marginLeft: 6, fontSize: 10.5 }}>
                 · {describeChain(chain)}
               </span>
             </span>
             <ChevronDown size={13} style={{
-              flex: "none", color: "#5e6678",
+              flex: "none", color: "#7d869a",
               transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.15s ease",
             }} />
           </button>
@@ -183,7 +185,7 @@ function PostSection({ clip, projectChain, onChange }: {
                 <span style={{ display: "block", fontSize: 12.5, fontWeight: inherit ? 600 : 400 }}>
                   Inherit project settings
                 </span>
-                <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678", marginTop: 1 }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
                   {describeChain(projectChain)}
                 </span>
               </span>
@@ -195,7 +197,7 @@ function PostSection({ clip, projectChain, onChange }: {
                 <span style={{ display: "block", fontSize: 12.5, fontWeight: !inherit ? 600 : 400 }}>
                   Custom
                 </span>
-                <span className="mono" style={{ display: "block", fontSize: 10, color: "#5e6678", marginTop: 1 }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
                   pick the passes for this clip
                 </span>
               </span>
@@ -248,6 +250,8 @@ export default function InspectorRail({ clip, track, projectId }: {
   const [railUploading, setRailUploading] = useState(false);
   const railUploadRef = useRef<HTMLInputElement>(null);
   const [effect, setEffect] = useState<EffectTool | null>(null);
+  /** The FLF patch's range picker is open. */
+  const [patching, setPatching] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [customRetime, setCustomRetime] = useState<boolean | null>(null);
 
@@ -380,6 +384,18 @@ export default function InspectorRail({ clip, track, projectId }: {
   };
 
   const tf = ops.find(isTf);
+  /** The transform op with `patch` over it — every other field it carries
+   *  (position, opacity) rides along, or moving one slider resets the rest. */
+  const tfWith = (patch: Partial<TransformOp>): TransformOp =>
+    ({ ...(tf ?? { op: "transform" as const }), ...patch, op: "transform" });
+  const fade = fadeOf(clip.ops);
+  /** One fade edit. A slider coalesces its sweep into one undo, as the
+   *  transform sliders do; the op disappears when both ramps reach zero. */
+  const setFade = (patch: Partial<Fade>) =>
+    tlStore.patchClip(clip.id, { ops: withFade(clip.ops, patch) },
+                      { coalesceKey: `op:fade:${clip.id}` });
+  const fadeMax = Math.max(0, Math.min(clip.duration_ms, 10000));
+  const tlFrame = { w: tlStore.timeline?.width || 1920, h: tlStore.timeline?.height || 1080 };
   const crop = ops.find(isCrop);
   const speed = ops.find((o): o is SpeedOp => o.op === "speed");
   const rate = clipRate(clip);
@@ -602,22 +618,39 @@ export default function InspectorRail({ clip, track, projectId }: {
                       <span>Scale</span>
                       <input type="range" min={0.25} max={2} step={0.05}
                              value={tf?.scale ?? 1}
-                             onChange={(e) => applyOp("transform", {
-                               op: "transform", scale: +e.target.value,
-                               rotate: tf?.rotate ?? 0, tx: tf?.tx, ty: tf?.ty,
-                             }, { drag: true })} />
+                             onChange={(e) => applyOp("transform",
+                               tfWith({ scale: +e.target.value }), { drag: true })} />
                       <b>{((tf?.scale ?? 1) * 100).toFixed(0)}%</b>
                     </label>
                     <label className="ws-fx-slider">
                       <span>Rotate</span>
                       <input type="range" min={-180} max={180} step={1}
                              value={tf?.rotate ?? 0}
-                             onChange={(e) => applyOp("transform", {
-                               op: "transform", rotate: +e.target.value,
-                               scale: tf?.scale ?? 1, tx: tf?.tx, ty: tf?.ty,
-                             }, { drag: true })} />
+                             onChange={(e) => applyOp("transform",
+                               tfWith({ rotate: +e.target.value }), { drag: true })} />
                       <b>{Math.round(tf?.rotate ?? 0)}°</b>
                     </label>
+                    {/* Opacity: real alpha over the lane below; on the lowest
+                        lane, over the black the stage has there. */}
+                    <label className="ws-fx-slider">
+                      <span>Opacity</span>
+                      <input type="range" min={0} max={1} step={0.01}
+                             value={tf?.opacity ?? 1}
+                             onChange={(e) => applyOp("transform",
+                               tfWith({ opacity: +e.target.value }), { drag: true })} />
+                      <b>{Math.round((tf?.opacity ?? 1) * 100)}%</b>
+                    </label>
+                    {/* Position in TIMELINE pixels from the centred place —
+                        the unit the render moves a layer in. The box on the
+                        stage drags the same numbers. */}
+                    <div style={{ display: "flex", gap: 7 }}>
+                      <NumField label="X" value={tf?.tx ?? 0} step={1}
+                                min={-(tlFrame.w)} max={tlFrame.w} suffix="px"
+                                onCommit={(v) => applyOp("transform", tfWith({ tx: Math.round(v) }))} />
+                      <NumField label="Y" value={tf?.ty ?? 0} step={1}
+                                min={-(tlFrame.h)} max={tlFrame.h} suffix="px"
+                                onCommit={(v) => applyOp("transform", tfWith({ ty: Math.round(v) }))} />
+                    </div>
                     <div className="ws-fx-chips">
                       <button className={(ops.some((o) => isFlip(o) && o.dir === "h") ? "on" : "")}
                               onClick={() => toggleFlip("h")}>
@@ -628,11 +661,58 @@ export default function InspectorRail({ clip, track, projectId }: {
                         <FlipVertical2 size={12} /> Flip V
                       </button>
                     </div>
-                    {(tf?.scale && tf.scale !== 1) || tf?.rotate ? (
+                    {(tf?.scale && tf.scale !== 1) || tf?.rotate || tf?.tx || tf?.ty
+                      || (tf?.opacity != null && tf.opacity < 1) ? (
                       <button className="ws-fx-rowbtn" onClick={() => applyOp("transform", null)}>
                         <RefreshCw size={12} /> Reset transform
                       </button>
                     ) : null}
+                  </div>
+                )}
+
+                {effect === "fade" && (
+                  <div className="ws-fx-col">
+                    <label className="ws-fx-slider">
+                      <span>Fade in</span>
+                      <input type="range" min={0} max={fadeMax} step={50}
+                             value={Math.min(fade.in_ms, fadeMax)}
+                             onChange={(e) => setFade({
+                               in_ms: Math.min(+e.target.value, Math.max(0, clip.duration_ms - fade.out_ms)),
+                             })} />
+                      <b>{(fade.in_ms / 1000).toFixed(2)}s</b>
+                    </label>
+                    <label className="ws-fx-slider">
+                      <span>Fade out</span>
+                      <input type="range" min={0} max={fadeMax} step={50}
+                             value={Math.min(fade.out_ms, fadeMax)}
+                             onChange={(e) => setFade({
+                               out_ms: Math.min(+e.target.value, Math.max(0, clip.duration_ms - fade.in_ms)),
+                             })} />
+                      <b>{(fade.out_ms / 1000).toFixed(2)}s</b>
+                    </label>
+                    {/* What the PICTURE fades to. The sound always fades to
+                        silence; on the lowest video lane the two choices are
+                        the same pixels, since the stage under it is black. */}
+                    {!isAudio && (
+                      <div className="ws-fx-chips">
+                        <button className={fade.kind === "alpha" ? "on" : ""}
+                                title="Reveal the lane below — black on the lowest lane"
+                                onClick={() => setFade({ kind: "alpha" })}>
+                          To lane below
+                        </button>
+                        <button className={fade.kind === "black" ? "on" : ""}
+                                title="Fade the picture to black on any lane"
+                                onClick={() => setFade({ kind: "black" })}>
+                          To black
+                        </button>
+                      </div>
+                    )}
+                    <p className="ws-fx-hint">Drag the diamonds on the clip's top corners to fade from the timeline.</p>
+                    {(fade.in_ms > 0 || fade.out_ms > 0) && (
+                      <button className="ws-fx-rowbtn" onClick={() => setFade({ in_ms: 0, out_ms: 0 })}>
+                        <RefreshCw size={12} /> Remove fades
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -772,8 +852,8 @@ export default function InspectorRail({ clip, track, projectId }: {
                   const st = displayBlockStatus(block.status, !!block.active_take_id);
                   return (
                     <span className="mono chip" style={{ color: ST[st] ?? "#8b93a7",
-                                                         borderColor: `${ST[st] ?? "#5b6478"}55`,
-                                                         background: `${ST[st] ?? "#5b6478"}1f` }}>
+                                                         borderColor: `${ST[st] ?? "#7d869a"}55`,
+                                                         background: `${ST[st] ?? "#7d869a"}1f` }}>
                       {st === "generated" ? "kept" : st}
                     </span>
                   );
@@ -827,12 +907,12 @@ export default function InspectorRail({ clip, track, projectId }: {
                 <button className="ws-actbtn" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
                   <RefreshCw size={12} />Retake
                 </button>
+                {/* It used to send the take's first four seconds, always — a
+                    glitch at 6s could not be patched, and a clip trimmed to
+                    start 3s in patched three seconds nobody sees. The picker
+                    brackets any span, in the take's own time. */}
                 <button className="ws-actbtn" title="Bracket a range and regenerate just that span"
-                        onClick={() => enqueueJob({
-                          kind: "patch_flf", lane: "gpu", priority: 10,
-                          payload: { block_id: block.id, take_id: block.active_take_id,
-                                     in_ms: 0, out_ms: Math.min(4000, clip.duration_ms) },
-                        }).then(() => reload())}
+                        onClick={() => setPatching(true)}
                         disabled={!block.active_take_id}>
                   <Scissors size={12} />FLF Patch
                 </button>
@@ -911,7 +991,7 @@ export default function InspectorRail({ clip, track, projectId }: {
                 </span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>Take {i + 1}</span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#5e6678" }}>
+                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                     {t.kind} · {t.state}{a?.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
                   </span>
                 </span>
@@ -956,7 +1036,7 @@ export default function InspectorRail({ clip, track, projectId }: {
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 12, fontWeight: 600 }}>{j.kind}</span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#5e6678" }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                   {new Date(j.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                   {j.model_id ? ` · ${j.model_id}` : ""}
                 </span>
@@ -966,6 +1046,10 @@ export default function InspectorRail({ clip, track, projectId }: {
           ))}
           {!data?.jobs.length && <div className="ws-empty">No jobs touched this clip yet.</div>}
         </div>
+      )}
+      {patching && block?.active_take_id && (
+        <PatchRangeModal blockId={block.id} takeId={block.active_take_id} clip={clip} asset={asset}
+                         onClose={() => setPatching(false)} onQueued={() => reload()} />
       )}
     </aside>
   );

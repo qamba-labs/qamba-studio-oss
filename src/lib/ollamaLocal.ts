@@ -46,6 +46,9 @@ export interface OllamaStatus {
   version_ok: boolean;
   min_version: string;
   models: OllamaModelInfo[];
+  /** loaded models partly on the CPU (`size_vram` below `size`) — empty, or
+   *  absent on an older build, when everything fits */
+  offload?: { name: string; size_mb: number; vram_mb: number }[];
   port: number;
   root: string;
 }
@@ -68,9 +71,14 @@ export interface LocalLlm {
   role: LlmRole;
   /** download size, from the registry manifest rather than the model card */
   size_mb: number;
-  /** working set: weights plus the KV cache the daemon pre-allocates. Erring
+  /** the context window this row is run at — every turn sends it (LLM-3) */
+  num_ctx: number;
+  /** KV cache per token of context at f16, from the model's own config */
+  kv_kib_per_token: number;
+  /** working set: weights plus the KV cache at `num_ctx`, DERIVED by
+   *  `workingSetGb` rather than hand-set, so a window change moves it. Erring
    *  HIGH costs a row that says "won't fit" on a machine where it might;
-   *  erring LOW costs a swap-to-death mid-turn, so it errs high. */
+   *  erring LOW costs a swap-to-death mid-turn, so it rounds up. */
   vram_gb: number;
   blurb: string;
   /** the row a fresh machine should take first — the one this build is
@@ -81,41 +89,86 @@ export interface LocalLlm {
 // Sizes measured off the registry manifests (`/v2/<repo>/manifests/<tag>`),
 // not read off the model cards — the cards round to whole GB and the 27B's
 // card says "18GB" for a 17.7GB set.
+/** The window a director turn runs at. The tool block alone is ~6.5K tokens
+ *  and the system prompt and history ride on top; the daemon's own default
+ *  below 24GB of VRAM is 4K, so a turn left to it dropped the front of its own
+ *  prompt — the tool list first — and answered 200. Fixed per model, because
+ *  a model asked for a different window is a model reloaded. */
+export const DIRECTOR_NUM_CTX = 16_384;
+
+/** The compute graph and runtime beside the weights and the cache. */
+const RUNTIME_GB = 0.8;
+
+/** Weights + KV cache at the window + runtime, rounded UP to a whole GB. Pure. */
+export function workingSetGb(sizeMb: number, numCtx: number, kvKibPerToken: number): number {
+  const kvGb = (numCtx * kvKibPerToken * 1024) / 1e9;
+  return Math.ceil(sizeMb / 1000 + kvGb + RUNTIME_GB);
+}
+
+function llm(row: Omit<LocalLlm, "vram_gb">): LocalLlm {
+  return { ...row, vram_gb: workingSetGb(row.size_mb, row.num_ctx, row.kv_kib_per_token) };
+}
+
 export const LOCAL_LLMS: LocalLlm[] = [
-  {
+  llm({
     name: "qwen3.8:27b",
     label: "Qwen3.8 27B",
     role: "director",
     size_mb: 17_700,
-    vram_gb: 20,
+    num_ctx: DIRECTOR_NUM_CTX,
+    // A hybrid: only its 16 full-attention layers keep a KV cache (the linear
+    // ones hold a fixed state). An ESTIMATE from that layout, not read off a
+    // config this repo has — the other two rows are.
+    kv_kib_per_token: 64,
     recommended: true,
     blurb:
       "The model this build's director prompts are written against — 27.3B at " +
       "Q4_K_M, 256K context, tools and thinking. Needs a big machine, and there " +
       "is no smaller Qwen3.8: every tag in the family is 27B.",
-  },
-  {
+  }),
+  llm({
     name: "qwen3:8b",
     label: "Qwen3 8B",
     role: "director",
     size_mb: 5_000,
-    vram_gb: 7,
+    num_ctx: DIRECTOR_NUM_CTX,
+    // 36 layers x 8 KV heads x 128 dims x K and V x 2 bytes.
+    kv_kib_per_token: 144,
     blurb:
       "The laptop option, one generation back. Runs comfortably in 16GB where " +
       "the 27B cannot load at all, and is weaker at long instructions — see " +
       "`localDirectorRules`, which recovers the tool calls it drops.",
-  },
-  {
+  }),
+  llm({
     name: "qwen3:14b",
     label: "Qwen3 14B",
     role: "director",
     size_mb: 9_000,
-    vram_gb: 11,
+    num_ctx: DIRECTOR_NUM_CTX,
+    // 40 layers x 8 KV heads x 128 dims x K and V x 2 bytes.
+    kv_kib_per_token: 160,
     blurb:
       "The middle rung. Wants 32GB to be comfortable; on 16GB it is right at " +
       "the edge of the budget and will lean on swap.",
-  },
+  }),
 ];
+
+/** The window to send for `model`: its row's, or the director default for a
+ *  tag this table does not know. */
+export function numCtxFor(model: string): number {
+  const norm = (s: string) => (s.includes(":") ? s : `${s}:latest`).toLowerCase();
+  return LOCAL_LLMS.find((m) => norm(m.name) === norm(model))?.num_ctx ?? DIRECTOR_NUM_CTX;
+}
+
+/** A warning when a resident model runs partly on the CPU (LLM-8), or null.
+ *  It still answers — at a crawl — which otherwise reads as a hung director. */
+export function offloadNote(status: OllamaStatus | null): string | null {
+  const spill = status?.offload?.[0];
+  if (!spill) return null;
+  const pct = Math.round((1 - spill.vram_mb / spill.size_mb) * 100);
+  return `${spill.name} is ${pct}% on the CPU — it did not fit in GPU memory, so every ` +
+    `turn will be slow. A smaller model, or closing other apps, fixes it.`;
+}
 
 /* ─────────────────────────────────────────────────── pure, and tested ── */
 
@@ -256,14 +309,22 @@ export const ollamaRemove = (model: string) => invokeStrict<null>("ollama_remove
 export const onOllamaProgress = (fn: (p: OllamaProgress) => void) =>
   listen<OllamaProgress>("ollama://progress", fn);
 
-/** One non-streaming turn. `think: false` and the `thinking` fallback both live
- *  in the Rust command — see its doc comment for why saying nothing about
- *  thinking is opting IN. */
+/** One non-streaming turn -> the reply's text. `think: false` and the
+ *  `thinking` fallback both live in the Rust command — see its doc comment for
+ *  why saying nothing about thinking is opting IN. The command returns the
+ *  whole MESSAGE object (a director turn needs its `tool_calls`); this was
+ *  typed as a string, and the rewrite path called `.trim()` on the object. */
 export const ollamaChat = (req: {
   system: string;
   messages: { role: string; content: string }[];
   model: string;
-}) => invokeStrict<string>("ollama_chat", { req });
+}) => invokeStrict<{ content?: string } | string>("ollama_chat", {
+  req: { ...req, num_ctx: numCtxFor(req.model) },
+}).then((m) => (typeof m === "string" ? m : m?.content ?? ""));
+
+/** Unload every model the daemon holds, before a render needs the memory
+ *  (LLM-2). Never throws: a daemon that is not running holds nothing. */
+export const ollamaEvict = () => invoke<number>("ollama_evict").catch(() => 0);
 
 /** How much of this machine an LLM may have.
  *

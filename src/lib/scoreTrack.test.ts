@@ -57,6 +57,14 @@ test("locked is read off the BLOCKS, not off the project's medium", () => {
   assert.match(FN, /from\("generation_blocks"\)[\s\S]*?audio_mode", "locked"/);
 });
 
+test("only a locked MUSIC master mutes the picture — a dialogue lock is speech", () => {
+  // `locked_kind` defaults to "music" (every music video planned before the
+  // spine existed), and a dialogue-locked block carries the film's own lines.
+  assert.match(FN, /select\("id,params"\)/, "the lock's kind is not read");
+  assert.match(FN, /locked_kind \?\? "music"\) === "music"/,
+    "a dialogue-locked block mutes the film again");
+});
+
 test("a score is laid at a bed level, not at unity over the dialogue", () => {
   assert.match(FN, /gain_db: isLocked \? 0 : SCORE_BED_DB/);
   const bed = SRC.match(/const SCORE_BED_DB = (-?\d+)/);

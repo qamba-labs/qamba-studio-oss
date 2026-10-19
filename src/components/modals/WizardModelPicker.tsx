@@ -30,7 +30,7 @@ const FIX_LABEL: Record<NonNullable<WizardBlock["fix"]>, string> = {
 };
 
 export default function WizardModelPicker({
-  label, offers, value, onPick, onFix, admin, blurbs,
+  label, offers, value, onPick, onFix, cloudOpen, blurbs,
 }: {
   /** the `.ws-mlabel` above the whole group ("Video model") */
   label: string;
@@ -48,7 +48,7 @@ export default function WizardModelPicker({
    * answer — and `/ui/wizmodels` needs to show both accounts side by side,
    * which a hook read from a session it does not have cannot do.
    */
-  admin: boolean;
+  cloudOpen: boolean;
   /**
    * What each section says under its heading, where the shared one is wrong.
    *
@@ -73,8 +73,9 @@ export default function WizardModelPicker({
     .filter((g) => g.rows.length);
 
   return (
-    <div data-picker={label} style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#5e6678" }}>{label}</span>
+    <div data-picker={label} role="radiogroup" aria-label={label}
+         style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>{label}</span>
       {groups.map((g) => (
         <React.Fragment key={g.tier}>
           <div className="wz-tier">
@@ -89,8 +90,8 @@ export default function WizardModelPicker({
                 refused: a member whose own key already unlocked one row is
                 still not able to spend the studio's, and a chip reading
                 "studio account" there says the opposite. */}
-            <em className={g.tier === "cloud" && !admin ? "soon" : undefined}>
-              {g.tier === "cloud" && !admin
+            <em className={g.tier === "cloud" && !cloudOpen ? "soon" : undefined}>
+              {g.tier === "cloud" && !cloudOpen
                 ? (g.tierBlock?.chip ?? "coming soon")
                 : TIER_META[g.tier].cost}
             </em>
@@ -113,7 +114,7 @@ export default function WizardModelPicker({
             </div>
           )}
           {g.rows.map((o) => (
-            <Row key={o.pick} o={o} on={o.pick === value}
+            <Row key={o.pick} o={o} on={o.pick === value} groupName={label}
                  onPick={() => onPick(o.pick)} onFix={onFix} />
           ))}
         </React.Fragment>
@@ -122,15 +123,17 @@ export default function WizardModelPicker({
   );
 }
 
-function Row({ o, on, onPick, onFix }: {
+function Row({ o, on, onPick, onFix, groupName }: {
   o: WizardOffer; on: boolean;
+  groupName: string;
   onPick: () => void;
   onFix: (tab: NonNullable<WizardBlock["fix"]>) => void;
 }) {
   const note = o.blocked;
   const fix = note?.fix;
+  const select = () => { if (!o.blocked) onPick(); };
   return (
-    <label className={"wz-card" + (on ? " on" : "") + (o.blocked ? " off" : "")}
+    <div className={"wz-card" + (on ? " on" : "") + (o.blocked ? " off" : "")}
            data-model={o.id} data-tier={o.tier} data-pick={o.pick}
            data-blocked={o.blocked ? "1" : undefined}
            // A BLOCKED CARD IS INERT, and its fix is the button rather than
@@ -138,8 +141,10 @@ function Row({ o, on, onPick, onFix }: {
            // because a 34px menu row has no room for a control; a card with a
            // radio in it reads as "select me", and navigating away from a
            // modal the user was choosing in is not what that gesture means.
-           onClick={() => { if (!o.blocked) onPick(); }}>
-      <span className="wz-radio">{on && <i />}</span>
+           onClick={select}>
+      <input className="wz-radio" type="radio" name={`wizard-model-${groupName}`}
+             aria-label={o.price ? `${o.name}, ${o.price}` : o.name} checked={on} disabled={!!o.blocked}
+             onChange={select} onClick={(e) => e.stopPropagation()} />
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="wz-name">
           <b>{o.name}</b>
@@ -158,6 +163,6 @@ function Row({ o, on, onPick, onFix }: {
           </span>
         )}
       </span>
-    </label>
+    </div>
   );
 }

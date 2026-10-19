@@ -10,6 +10,7 @@
 // which matters more here than in most places because the local backend is
 // explicitly uncensored and the text is untrusted by construction.
 import React from "react";
+import { INLINE_RE } from "./markdownInline";
 
 /** How an `asset:` image is drawn. Supplied by the caller rather than resolved
  *  here: turning an asset UUID into a thumbnail needs a row lookup, and this
@@ -23,10 +24,9 @@ interface Opts { asset?: AssetRenderer }
  *  Applied in that order so a URL inside backticks stays literal. */
 function inline(text: string, key: string, opts: Opts = {}): React.ReactNode[] {
   const out: React.ReactNode[] = [];
-  // One pass, longest-delimiter-first, so ** wins over *. The image
-  // alternative precedes the link one so `![a](b)` is taken whole rather than
-  // as a literal `!` followed by a link.
-  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\n]+\*)|(_[^_\n]+_)|(!\[[^\]]*\]\([^)\s]+\))|(\[[^\]]+\]\([^)\s]+\))/g;
+  // The tokenizer lives in markdownInline.ts (tested there): longest delimiter
+  // first, and underscore emphasis never inside a word.
+  const re = new RegExp(INLINE_RE.source, INLINE_RE.flags);
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;

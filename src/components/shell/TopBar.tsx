@@ -77,6 +77,12 @@ export default function TopBar({
 
   const isProjectSelected = hasProject ?? Boolean(project);
 
+  // The queue badge. No timer: realtime-driven on `jobs`, which during a
+  // render pass means a job-progress write every few seconds — and the count
+  // changes on almost none of them (a job being queued, starting or ending
+  // does; its progress does not). So it is throttled: at most one read per
+  // 2.5 s however fast the ticks come, and none while the page cannot be seen
+  // (see hooks/liveSchedule.ts).
   const { data } = useLiveQuery(
     async () => {
       const [{ count }, { count: queued }] = await Promise.all([
@@ -86,7 +92,7 @@ export default function TopBar({
       ]);
       return { active: count ?? 0, queued: queued ?? 0 };
     },
-    ["jobs"], []
+    ["jobs"], [], 400, 0, { minIntervalMs: 2500 }
   );
   const { data: projects } = useLiveQuery(
     () => (menu === "project" ? loadProjects() : Promise.resolve(null)), ["projects"], [menu]);
@@ -148,7 +154,7 @@ export default function TopBar({
             : <Tv size={13} style={{ color: "#9aa4b6" }} />}
           <span className="t">{project?.title ?? "Projects"}</span>
           {project && <span className="chip">{MEDIUM_CHIP[project.medium] ?? project.medium}</span>}
-          <ChevronDown size={13} style={{ color: "#5e6678" }} />
+          <ChevronDown size={13} style={{ color: "#7d869a" }} />
         </button>
         <Menu open={menu === "project"} onClose={() => setMenu(null)} width={300}>
           <div className="ws-menu-label">Projects</div>
@@ -169,10 +175,10 @@ export default function TopBar({
           {projects && !projects.length && <div className="ws-menu-empty">No projects yet.</div>}
           <div className="ws-menu-sep" />
           <button className="ws-menu-row" onClick={() => { setMenu(null); nav("/"); }}>
-            <LayoutList size={13} style={{ color: "#5e6678" }} />All projects
+            <LayoutList size={13} style={{ color: "#7d869a" }} />All projects
           </button>
           <button className="ws-menu-row" onClick={() => { setMenu(null); ws.openModal({ kind: "newProject" }); }}>
-            <Plus size={13} style={{ color: "#5e6678" }} />New project…
+            <Plus size={13} style={{ color: "#7d869a" }} />New project…
           </button>
         </Menu>
       </div>
@@ -183,7 +189,7 @@ export default function TopBar({
                   title={`Switch episode — ${episode.code}${episode.title ? ` · ${episode.title}` : ""}`}
                   onClick={() => setMenu((m) => (m === "episode" ? null : "episode"))}>
             <span className="ep-badge">{episode.code}</span>
-            <ChevronDown size={13} style={{ color: "#5e6678", flex: "none" }} />
+            <ChevronDown size={13} style={{ color: "#7d869a", flex: "none" }} />
           </button>
           <Menu open={menu === "episode"} onClose={() => setMenu(null)} width={280}>
             <div className="ws-menu-label">Episodes</div>
@@ -210,7 +216,7 @@ export default function TopBar({
                     nav(`/project/${project.id}/ep/${newEp.id}/${view === "projects" ? "timeline" : view}`);
                   }}
                 >
-                  <Plus size={13} style={{ color: "#5e6678" }} />New episode…
+                  <Plus size={13} style={{ color: "#7d869a" }} />New episode…
                 </button>
               </>
             )}
@@ -258,7 +264,7 @@ export default function TopBar({
                     ? "A ComfyUI on this machine is answering — renders run here, on your GPU"
                     : "No local engine is running — click to install or start one"}
                   onClick={() => ws.openModal({ kind: "engine" })}>
-            <span className="ns-dot" style={{
+            <span aria-hidden="true" style={{
               width: 6, height: 6, borderRadius: "50%", background: "currentColor",
               boxShadow: "0 0 8px currentColor",
             }} />
@@ -272,6 +278,7 @@ export default function TopBar({
             `local_files` is withheld from members to avoid handing over. */}
         {isAdmin && (
           <button className="ws-icobtn" title="Civitai hub — import workflows and LoRAs"
+                  aria-label="Civitai hub"
                   onClick={() => ws.openModal({ kind: "civitai", projectId: project?.id ?? null })}>
             <Globe size={14} />
           </button>
@@ -291,7 +298,10 @@ export default function TopBar({
 
         {/* One-shot plans an episode AND queues its renders — the single most
             expensive button in the app. A viewer's insert would be refused by
-            RLS several screens in, after the interview. */}
+            RLS several screens in, after the interview. Like the director, it
+            works inside a project: on Projects it could only ever be a faded
+            button with no project to act on (COSTU-54), so it is not shown. */}
+        {view !== "projects" && (
         <button
           className="ws-btn-purple"
           onClick={() => ws.openModal({ kind: "wizard" })}
@@ -304,14 +314,21 @@ export default function TopBar({
         >
           <Sparkles size={13} /> One-shot
         </button>
+        )}
 
-        <button
-          className={"ws-icobtn" + (ws.chatOpen ? " on" : "")}
-          title="Director"
-          onClick={() => ws.toggle("chatOpen")}
-        >
-          <PanelRight size={14} />
-        </button>
+        {/* The director lives inside a project, so its toggle does too — on
+            the Projects page it would open nothing (COSTU-54). */}
+        {view !== "projects" && (
+          <button
+            className={"ws-icobtn" + (ws.chatOpen ? " on" : "")}
+            title={ws.chatOpen ? "Hide the director" : "Show the director"}
+            aria-label={ws.chatOpen ? "Hide the director" : "Show the director"}
+            aria-pressed={ws.chatOpen}
+            onClick={() => ws.toggle("chatOpen")}
+          >
+            <PanelRight size={14} />
+          </button>
+        )}
 
       </div>
     </header>

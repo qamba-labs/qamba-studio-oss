@@ -94,7 +94,33 @@ test("putting a picture on a shot marks its blocks stale", () => {
   // changes the render with nothing saying to re-render is the failure the
   // director's tools note calls the main way this goes wrong, and CLEARING a
   // picture has always marked it, so the two disagreed.
-  assert.match(sceneFn("setBeatStill"), /markSceneBlocksStale\(scene\.id\)/);
+  // Every edit in the editor marks through one helper now (`markStale`), so
+  // the check is that this path calls it AND that it still reaches the rows.
+  assert.match(sceneFn("setBeatStill"), /markStale\(\)/);
+  assert.match(sceneFn("markStale"), /markSceneBlocksStale\(scene\.id\)/);
+});
+
+test("every beat edit that changes the render marks the scene's blocks stale", () => {
+  // The action text, dialogue and sfx saved WITHOUT marking, and a second
+  // footer button ("Done · mark for re-render") existed to catch them — two
+  // ways out of the editor that differed by a mark nothing on screen shows.
+  // Each save marks at the edit now, so closing is not a decision.
+  for (const [what, re] of [
+    ["the action", /saveBeat\(b\.id, \{ action: e\.target\.value \}\)\s*\.then\(\(\) => \{ void markStale\(\); reload\(\); \}\)/],
+    ["the sfx", /saveBeat\(b\.id, \{ sfx: e\.target\.value \|\| null \}\)\s*\.then\(\(\) => \{ void markStale\(\); reload\(\); \}\)/],
+  ] as const) assert.match(SCENE, re, `${what} saves without marking the blocks stale`);
+  // Each dialogue save, from the call to the end of its `.then(` handler's
+  // first statement — enough to see whether it marks.
+  const dialogueSaves = [...SCENE.matchAll(/saveBeat\(b\.id, \{\s*dialogue:/g)]
+    .map((m) => SCENE.slice(m.index, SCENE.indexOf(";", SCENE.indexOf(".then(", m.index)) + 1));
+  assert.ok(dialogueSaves.length >= 5, "the dialogue edits moved — update this test");
+  // Adding an EMPTY line is the one that may skip it: nothing renders from a
+  // line until it has words, and writing them is an edit that marks.
+  const unmarked = dialogueSaves.filter((s) => !/markStale\(\)/.test(s));
+  assert.equal(unmarked.length, 1, `dialogue saves without the mark: ${unmarked.join(" | ")}`);
+  assert.match(unmarked[0], /line: "" \}/);
+  assert.doesNotMatch(SCENE, /mark for re-render/,
+                      "the footer grew a second close button that marks again");
 });
 
 test("it writes the slot through the shared rule, not by hand", () => {

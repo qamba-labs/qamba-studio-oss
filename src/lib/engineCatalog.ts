@@ -198,6 +198,31 @@ export interface ModelVariant {
    * the preference explicitly rather than hoping a heuristic lands on it.
    */
   preferred?: boolean;
+  /**
+   * The family whose best rung should be recommended INSTEAD of this one,
+   * whenever that family fits too — the catalogue's own "take the other one".
+   *
+   * `bestFor` compares families by `vram_gb`, and that proxy breaks when a
+   * bigger model is squeezed into a quantisation its own note calls a bad
+   * trade: Klein 9B's Q3_K_M (8GB) says "take the 4B instead", and without
+   * this it outranked Klein 4B's near-lossless Q5_K_M (7GB) on a 16GB Mac —
+   * a visibly lossy, non-commercial first pick over an Apache one. Named
+   * rather than inferred from the prose, the `preferred` rule one level up.
+   *
+   * Cross-family only: inside its own family this rung is still the best that
+   * family can do, so `bestVariant` ignores it.
+   */
+  yieldsTo?: string;
+  /**
+   * H3 only: which AdaLN layout this rung's checkpoint carries, read off its
+   * header rather than its name. "table" is the pruned release (an
+   * `adaln_t_table` [1025, 8] feeding every `adaln_proj`); "full" feeds them
+   * the 2688-wide time embedding — the unpruned set AND every GGUF rung (the
+   * Q4_K_M header lists `time_embedder.*`). An adapter trained on the other
+   * layout loses its AdaLN part here unless it is converted
+   * (`worker/lora_adaln.py`; `loraProbe.ts` reads which layout it has).
+   */
+  adaln?: "table" | "full";
 }
 
 /**
@@ -445,6 +470,24 @@ const QWEN = `${HF}/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files`;
  *  qwen_image`, 1934 tensors, GGUF v3 — the architecture city96's
  *  `UnetLoaderGGUF` handles and the installer already provides. */
 const QWENEQ = `${HF}/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main`;
+/** Qwen Image 2.1 (COSTU-44): Comfy-Org's repack, the same repo the pod's
+ *  `fetch_models.sh qwen21` reads. Every file here answered 206 to an
+ *  anonymous ranged GET on 2026-09-28. */
+const QWEN21 = `${HF}/Comfy-Org/Qwen-Image-2.1/resolve/main`;
+/** unsloth's GGUFs of the official weights, PINNED to a commit (STU-491: the
+ *  open build downloads from a neutrally named repository). Checked by header
+ *  on 2026-10-18 rather than taken on trust: the same 265 tensors, under the
+ *  same names, as the bf16 above, prefixed `model.diffusion_model.` (which the
+ *  GGUF loader strips). No `general.architecture`, so the loader detects
+ *  `qwen_image21` from the keys, the same way it does for every sd.cpp file.
+ *  Every 1-D tensor is kept F32 or BF16, so no rung depends on a 1-D dequant.
+ *  Filenames are identical to the rungs these replace, so nothing downstream
+ *  is renamed. Sizes are this tree's own. */
+const QWEN21Q = `${HF}/unsloth/Qwen-Image-2.1-GGUF/resolve/2c31ccd392b367a6637841a143813320a02dff55`;
+/** Qwen Research License: non-commercial, so every file stays upstream — the
+ *  studio mirrors permissive licences only. Same treatment as YuE2's. */
+const QWEN21_NO_MIRROR = "Qwen Research License weights (non-commercial) — the studio "
+  + "never redistributes them; they download from Hugging Face straight to this machine";
 const MUSIC3 = `${HF}/Comfy-Org/MiniMax-Music-3/resolve/main`;
 // Kijai's safetensors repack of MMAudio. MIT, ungated — verified by an
 // anonymous ranged GET (206) rather than taken from the model card, the
@@ -488,6 +531,12 @@ void _LTX_UNGATED_MIRROR;
 const ANIMA = `${HF}/Gazingstars123/Anima-2.9B/resolve/main`;
 const HIDREAM = `${HF}/Comfy-Org/HiDream-O1-Image/resolve/main`;
 const ACE = `${HF}/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main/split_files`;
+/** Pinned: a moved `main` would be a different checkpoint under the same name,
+ *  and model_map records THIS revision's sha256. */
+const YUE2 = `${HF}/Comfy-Org/YuE2/resolve/2f76ca75e6ee094169de899cc7fc99d6887e2196/checkpoints`;
+const YUE2_NO_MIRROR = "CC BY-NC 4.0 weights — the studio never redistributes them; "
+  + "they download from Hugging Face straight to this machine, and a commercial "
+  + "use by a company needs the authors' written licence";
 const FLUX2G = `${HF}/city96/FLUX.2-dev-gguf/resolve/main`;
 const FLUX2 = `${HF}/Comfy-Org/flux2-dev/resolve/main/split_files`;
 
@@ -887,6 +936,92 @@ export const FAMILIES: ModelFamily[] = [
     ],
   },
 
+  {
+    // QWEN IMAGE 2.1 (COSTU-44). Generation, reference compose and edit in one
+    // checkpoint, up to ten references, and an RGBA-native VAE (transparent
+    // PNG on request). NON-COMMERCIAL (Qwen Research License), so nothing here
+    // is mirrored and the card says so.
+    //
+    // THE GGUF RUNGS NEED leejet's ComfyUI-GGUF, not city96's. These files are
+    // stable-diffusion.cpp conversions with no `general.architecture`, so the
+    // loader has to recognise them from tensor names, and only the fork has the
+    // `qwen_image21` template (city96's answers "Unknown model architecture!").
+    // The installer pins the fork (`GGUF_NODE_URL`), and an engine installed at
+    // the old pack is refreshed by the update card (`nodes_stale`).
+    //
+    // THE ENCODER IS THE int8 BUILD, and that is measured rather than assumed.
+    // On the pod, 2026-09-28, one prompt at one seed, 1024x1024, 40 steps:
+    //
+    //   rung              encoder   peak VRAM   cold    warm
+    //   bf16 (pod's)      bf16      30.2 GiB    64s     9s
+    //   Q8_0              bf16      22.6 GiB    40s     10s
+    //   Q4_K_M            bf16      20.0 GiB    43s     13s
+    //   Q4_K_M            int8      13.0 GiB    28s     13s
+    //
+    // (every peak with the encoder and the diffusion weights BOTH resident, on
+    // a 96GB card that never had to evict either). Q8_0 renders the same
+    // picture as bf16; Q4_K_M keeps the composition and grade and changes small
+    // details (a hood up or down, a lamp post there or not). The int8 encoder
+    // did not move the picture toward worse — its Q4 render sat closer to the
+    // bf16 one than the bf16-encoder Q4 did — and it halves the download. A
+    // text encoder runs on the CPU on a Mac, where int8 works.
+    //
+    // `vram_gb` is DERIVED (the diffusion weights plus ~5GB of working room, the
+    // Krea 2 row's rule), hence `vramEstimated`: the measured peaks above are
+    // on a card with no reason to free anything, and say little about how low
+    // a small card can go.
+    id: "qwen21", name: "Qwen Image 2.1", media: "image",
+    license: "Qwen Research (non-commercial)",
+    licenseUrl: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
+    blurb: "Generation and editing in one model, with up to ten reference images named "
+      + "<image1>, <image2>\u2026 in the prompt, and transparent PNGs on request. "
+      + "Non-commercial use only.",
+    recipe: "40 steps · cfg 1 · up to 10 references",
+    shared: [
+      { url: `${QWEN21}/text_encoders/qwen3vl_8b_int8_convrot.safetensors`,
+        filename: "qwen3vl_8b_int8_convrot.safetensors", dir: "text_encoders",
+        size_mb: 8918, noMirror: QWEN21_NO_MIRROR },
+      // NOT qwen_image_vae: 2.1's decoder is RGBA-native (64 channels).
+      { url: `${QWEN21}/vae/qwen_image_2.1_vae_bf16.safetensors`,
+        filename: "qwen_image_2.1_vae_bf16.safetensors", dir: "vae",
+        size_mb: 644, noMirror: QWEN21_NO_MIRROR },
+    ],
+    swappable: ["qwen21-bf16", "qwen21-int8", "qwen21-q8", "qwen21-q6", "qwen21-q5", "qwen21-q4"],
+    variants: [
+      { id: "qwen21-bf16", label: "bf16", precision: "fp16", vram_gb: 19, vramEstimated: true,
+        quality: "the full model — what the studio cloud renders on", tag: "matches the cloud",
+        files: [{ url: `${QWEN21}/diffusion_models/qwen_image_2.1_bf16.safetensors`,
+          filename: "qwen_image_2.1_bf16.safetensors", dir: "diffusion_models",
+          size_mb: 13571, noMirror: QWEN21_NO_MIRROR }] },
+      { id: "qwen21-int8", label: "int8 convrot", precision: "int8", vram_gb: 12,
+        vramEstimated: true,
+        quality: "half the weights of bf16 on an NVIDIA card",
+        files: [{ url: `${QWEN21}/diffusion_models/qwen_image_2.1_int8_convrot.safetensors`,
+          filename: "qwen_image_2.1_int8_convrot.safetensors", dir: "diffusion_models",
+          size_mb: 6921, noMirror: QWEN21_NO_MIRROR }] },
+      { id: "qwen21-q8", label: "Q8_0", precision: "gguf", vram_gb: 13, vramEstimated: true,
+        quality: "the closest to bf16 at half the size — these files not yet rendered here",
+        files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q8_0.gguf`,
+          "qwen-image-2.1-Q8_0.gguf", 7287), noMirror: QWEN21_NO_MIRROR }] },
+      { id: "qwen21-q6", label: "Q6_K", precision: "gguf", vram_gb: 11, vramEstimated: true,
+        quality: "between Q8 and Q4 — not rendered here, so judge it by those two",
+        files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q6_K.gguf`,
+          "qwen-image-2.1-Q6_K.gguf", 5981), noMirror: QWEN21_NO_MIRROR }] },
+      { id: "qwen21-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 10, vramEstimated: true,
+        quality: "between Q8 and Q4 — not rendered here, so judge it by those two",
+        files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q5_K_M.gguf`,
+          "qwen-image-2.1-Q5_K_M.gguf", 5141), noMirror: QWEN21_NO_MIRROR }] },
+      { id: "qwen21-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 10, vramEstimated: true,
+        quality: "the smallest rung offered — these files not yet rendered here",
+        tag: "recommended",
+        files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q4_K_M.gguf`,
+          "qwen-image-2.1-Q4_K_M.gguf", 4005), noMirror: QWEN21_NO_MIRROR }] },
+      // The vram_gb figures above were derived for the previous files, which
+      // were within ~0.4GB of these at every rung; they are estimates either
+      // way (`vramEstimated`). Nothing below Q4_K_M is offered.
+    ],
+  },
+
   /* ── video ─────────────────────────────────────────────────────────── */
   {
     id: "qwen-edit", name: "Qwen-Image-Edit 2511", media: "image",
@@ -1073,7 +1208,7 @@ export const FAMILIES: ModelFamily[] = [
     // tier; `benchmark_results.md` records which cells were run.
     swappable: ["h3-int8", "h3-int8-studio", "h3-q5", "h3-q4", "h3-q3"],
     variants: [
-      { id: "h3-int8", label: "int8 convrot (pruned)", precision: "int8",
+      { id: "h3-int8", label: "int8 convrot (pruned)", precision: "int8", adaln: "table",
         vram_gb: 8, ram_gb: 48, preferred: true, tag: "recommended",
         refCheckpoint: H3_REF.pruned,
         quality: "the official weights at full quality — and the best-measured rung: it "
@@ -1090,7 +1225,7 @@ export const FAMILIES: ModelFamily[] = [
       // lookup table (`adaln_t_table`; 932 tensors against the unpruned file's
       // 1035, read off the safetensors headers). Comfy-Org ships both, and the
       // benchmark found no quality difference and a large capacity one.
-      { id: "h3-int8-studio", label: "int8 convrot (unpruned)", precision: "int8",
+      { id: "h3-int8-studio", label: "int8 convrot (unpruned)", precision: "int8", adaln: "full",
         vram_gb: 16, ram_gb: 59, tag: "matches the cloud", refCheckpoint: H3_REF.studio,
         quality: "byte-identical to what the studio cloud loads. 24GB more download and "
           + "11GB more RAM than the pruned rung, and it needs a 16GB card rather than an "
@@ -1142,7 +1277,7 @@ export const FAMILIES: ModelFamily[] = [
       // nvfp4 dequantises on Turing and Ampere through comfy kitchen's
       // `dequantize_nvfp4` — verified by rendering on a T4. It has no Blackwell
       // requirement, which is the thing that made this substitution possible.
-      { id: "h3-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 6, ram_gb: 31,
+      { id: "h3-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 6, ram_gb: 31, adaln: "full",
         refCheckpoint: H3_REF.q5,
         quality: "the closest quantisation to the int8 weights — and it renders inside a "
           + "hard 6GB where the int8 rung needs 8, because a GGUF streams. It is LARGER on "
@@ -1151,7 +1286,7 @@ export const FAMILIES: ModelFamily[] = [
           gguf(`${H3Q}/unet/MiniMax-H3-FL2VA-Q5_K_M.gguf`, "MiniMax-H3-FL2VA-Q5_K_M.gguf", 22781),
           H3_TE_NVFP4,
         ] },
-      { id: "h3-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 6, ram_gb: 27,
+      { id: "h3-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 6, ram_gb: 27, adaln: "full",
         refCheckpoint: H3_REF.q4,
         tag: "best per gigabyte",
         quality: "some loss on fine detail, and 21GB less system RAM than the int8 rung — "
@@ -1164,7 +1299,7 @@ export const FAMILIES: ModelFamily[] = [
       // tables are identical to the _K_M files and so is the sha256 of the
       // tensor DATA REGION — one artifact published under two labels in each
       // case. Only Q4_K_S genuinely differs, and by 10MB.
-      { id: "h3-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 6, ram_gb: 23,
+      { id: "h3-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 6, ram_gb: 23, adaln: "full",
         refCheckpoint: H3_REF.q3,
         tag: "fits a 6GB card",
         quality: "lossy on a model whose whole point is fidelity, and slow — but it is the "
@@ -1563,7 +1698,7 @@ export const FAMILIES: ModelFamily[] = [
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q4_K_M.gguf`,
           "flux-2-klein-9b-Q4_K_M.gguf", 5636)] },
       { id: "klein9b-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 8,
-        vramEstimated: true, tag: "fits a 12GB card",
+        vramEstimated: true, tag: "fits a 12GB card", yieldsTo: "flux2-klein-4b",
         quality: "visibly lossy — take the 4B instead unless you need 9B's prompt "
           + "adherence",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q3_K_M.gguf`,
@@ -1781,6 +1916,41 @@ export const FAMILIES: ModelFamily[] = [
           dir: "diffusion_models", size_mb: 2386 }] },
     ],
   },
+  {
+    // LOCAL ONLY (owner decision, 2026-09-24). YuE2's weights are CC BY-NC 4.0 with a
+    // GitHub rider that frees INDIVIDUAL creators to monetise outputs and excludes
+    // companies, who need a written commercial licence from the authors. So the studio
+    // never mirrors or hosts it: every file below is `noMirror`, and the engine window
+    // fetches it from Hugging Face onto the user's own machine. It renders through the
+    // studio's own Python (`music_gen`, family `yue2`) from a SCORE — see
+    // worker/yue2_score.py — which is why it has no `localGraphs` recipe: a composer
+    // prompt is not what it is for.
+    id: "yue2", name: "YuE2 3B", media: "audio",
+    license: "CC BY-NC 4.0 (individual creators may monetise outputs; companies need a commercial licence)",
+    licenseUrl: "https://github.com/multimodal-art-projection/YuE/blob/main/MODEL_LICENSE",
+    tag: "score → music",
+    blurb: "Renders a written SCORE — melody and chords in ABC — so a theme written once can "
+      + "be restated, retimed and reharmonised across every cue of an episode and checked "
+      + "as notes. It has no instrumental switch: cues are written with a silent vocal line "
+      + "and listened to for leaks. Runs on your machine only.",
+    recipe: "32 steps · dpm_2/sgm_uniform · the score sets the length",
+    shared: [],
+    swappable: ["yue2-int8", "yue2-bf16"],
+    variants: [
+      { id: "yue2-int8", label: "int8 convrot", precision: "int8", vram_gb: 10,
+        vramEstimated: true,
+        quality: "ComfyUI's own default for YuE2",
+        files: [{ url: `${YUE2}/yue2_3b_int8_convrot.safetensors`,
+          filename: "yue2_3b_int8_convrot.safetensors", dir: "checkpoints", size_mb: 3778,
+          noMirror: YUE2_NO_MIRROR }] },
+      { id: "yue2-bf16", label: "bf16", precision: "fp16", vram_gb: 14,
+        vramEstimated: true,
+        quality: "the reference precision, twice the download",
+        files: [{ url: `${YUE2}/yue2_3b_bf16.safetensors`,
+          filename: "yue2_3b_bf16.safetensors", dir: "checkpoints", size_mb: 7439,
+          noMirror: YUE2_NO_MIRROR }] },
+    ],
+  },
   // THE ONE FAMILY HERE THAT DOES NOT RENDER THROUGH `localGraphs`. It scores
   // a clip you already have rather than making one from a prompt, and its tail
   // — mux, publish a derived take, re-anchor the block — is the studio's own
@@ -1862,6 +2032,10 @@ export const FAMILIES: ModelFamily[] = [
 export interface PostTool {
   id: string; name: string; blurb: string; files: EngineFile[];
   vram_gb: number; license: string; note?: string;
+  /** The checkpoint's precision, where it decides whether the tool can run on
+   *  this machine's GPU at all (`precisionBlocker`). Absent is "not refused",
+   *  the same default an unmeasured `ram_gb` has. */
+  precision?: Precision;
 }
 
 const SEEDVR2 = `${HF}/Comfy-Org/SeedVR2/resolve/main`;
@@ -1880,6 +2054,9 @@ export const POST_PROCESS: PostTool[] = [
     // Its note was wrong too: SeedVR2 has been CORE since ComfyUI v0.28.0.
     // The pack it named is a different project with different node ids.
     id: "seedvr2-3b", name: "SeedVR2 3B — video upscale", vram_gb: 12,
+    // int8_convrot, like every Comfy-Org SeedVR2 file — `aten::_int_mm`, which
+    // an Apple silicon GPU cannot run (`precisionBlocker`).
+    precision: "int8",
     license: "Apache 2.0",
     blurb: "A diffusion RESTORE for video, temporally consistent. The enlarge is a plain "
       + "lanczos resize and this re-detects detail at the target size — which is why "
@@ -1912,6 +2089,7 @@ export const POST_PROCESS: PostTool[] = [
   // is the standing lesson about understating it.
   {
     id: "seedvr2-7b", name: "SeedVR2 7B — video upscale", vram_gb: 24,
+    precision: "int8",
     license: "Apache 2.0",
     blurb: "The larger restore. Everything the 3B does, on 8.0GB of weights instead of "
       + "3.2 — slower per frame, and on anime footage the 3B tested sharper, so try both on your own. "
@@ -1927,6 +2105,7 @@ export const POST_PROCESS: PostTool[] = [
   },
   {
     id: "seedvr2-7b-sharp", name: "SeedVR2 7B (sharp) — video upscale", vram_gb: 24,
+    precision: "int8",
     license: "Apache 2.0",
     blurb: "ByteDance's SECOND 7B checkpoint, published alongside the first and described "
       + "as the sharper of the two — a different file, not a setting. Same size and same "
@@ -2204,31 +2383,126 @@ export function allDownloadables(): { key: string; files: EngineFile[] }[] {
 }
 
 /**
- * Whether a machine can run this rung — on BOTH axes.
+ * The machine a rung is judged against, beyond its two budgets — the facts that
+ * change what a rung COSTS, or whether it runs at all, rather than how much room
+ * there is. `desktop.machineHost` derives it from the hardware probe.
  *
- * `ramGb` defaults to unbounded so every existing two-argument call means what
- * it always did; a row with no measured `ram_gb` is never refused on RAM,
- * because "nobody measured it" is not "it needs nothing".
+ * Absent (or all false) means a discrete card, which is what every number in
+ * this catalogue was measured on — so a call that passes no host means exactly
+ * what it did before this existed.
  */
-export const fits = (v: ModelVariant, budgetGb: number, ramGb = Infinity) =>
-  v.vram_gb <= budgetGb && (v.ram_gb ?? 0) <= ramGb;
+export interface FitHost {
+  /** The GPU's memory IS system memory (Apple silicon), so `machineBudgetGb`
+   *  and `machineRamGb` are two views of one pool rather than two pools. */
+  unified?: boolean;
+  /** PyTorch's MPS backend, i.e. Apple's GPU — which cannot execute this
+   *  engine's quantised fp8 or int8 layers. See `MPS_CANNOT_RUN`. */
+  mps?: boolean;
+}
+
+/**
+ * The precisions this engine cannot execute on Apple's GPU, at any memory size.
+ *
+ * MEASURED on the M3 Air's own engine (2026-09-27 — ComfyUI 0.33.0 as the
+ * installer pins it, torch 2.13.0), not read off a model card:
+ *  · fp8 — MPS can STORE a float8_e4m3fn tensor and cannot CAST one
+ *    ("Undefined type Float8_e4m3fn"), and neither can comfy_kitchen's
+ *    dequantize. Every fp8 rung here is a PER-LAYER quantised file — Krea 2,
+ *    Klein 4B and Qwen carry `_quantization_metadata`, HiDream and Qwen carry
+ *    `comfy_quant` keys, Wan 14B is a legacy `scaled_fp8` that
+ *    `convert_old_quants` turns into the same thing (headers read 2026-09-27).
+ *    For those ComfyUI sets `weight_dtype = None`, so `unet_dtype`'s
+ *    upcast-to-16-bit branch is never reached: it keeps the fp8 storage and
+ *    dequantises inside every Linear, which is exactly the cast MPS refuses.
+ *    ComfyUI's own quantised Linear failed that way with its weights resident
+ *    on MPS and with them offloaded to the CPU (the cast moves them first).
+ *  · int8 — the convrot rungs are `int8_tensorwise` layers (Anima, Music 3 and
+ *    H3's headers say so), which ComfyUI never marks as emulated, so they take
+ *    the native int8 matmul — `aten::_int_mm`, which MPS does not implement.
+ *    The engine does not set PYTORCH_ENABLE_MPS_FALLBACK for ComfyUI, so that
+ *    is an error at the first sampling step, not a slow CPU path.
+ * GGUF and 16-bit rungs are unaffected: this Mac's engine log shows Wan 2.2 5B
+ * Q6_K/Q8_0 and Klein 4B Q4_K_M rendering end to end. So are text encoders —
+ * ComfyUI moves a TE whose dtypes MPS cannot cast to the CPU, which is where
+ * the fp8 umt5 in that same log ran.
+ *
+ * NOT DONE: a full render of an fp8 or int8 checkpoint on a Mac. The failure
+ * was reproduced in ComfyUI's own layer with these files' real per-layer
+ * configs, not in a sampled image. A newer torch or ComfyUI is what would
+ * change it, so re-run that probe before relaxing this. And a PLAIN fp8 file
+ * (no per-layer metadata, none listed today) would take the upcast branch and
+ * run at its 16-bit footprint — this rule refuses it anyway, conservatively.
+ */
+export const MPS_CANNOT_RUN: ReadonlySet<Precision> = new Set<Precision>(["fp8", "int8"]);
+
+/**
+ * The same rule for anything that carries a precision and is not a rung — a
+ * post-process tool, a pipeline model_map entry — without the "take another
+ * rung" advice, which only a family with a ladder can follow.
+ *
+ * ONE RULE IN THREE LANGUAGES. The bundled pipeline decides the same thing in
+ * `worker/resolve.py` (`MPS_CANNOT_RUN`) and `src-tauri/src/planner.rs`
+ * (`MPS_CANNOT_RUN`), and `desktopPlanner.test.ts` pins all three to this set.
+ */
+export function precisionBlocker(
+  precision: Precision | undefined, host?: FitHost,
+): string | null {
+  if (precision && host?.mps && MPS_CANNOT_RUN.has(precision)) {
+    return `${precision} weights don't run on Apple silicon's GPU in this engine`;
+  }
+  return null;
+}
+
+/** Why this rung cannot run on this host at ANY memory size, or null. */
+export function hostBlocker(v: ModelVariant, host?: FitHost): string | null {
+  const why = precisionBlocker(v.precision, host);
+  return why && `${why} — take a GGUF or 16-bit rung`;
+}
+
+/**
+ * The system memory a rung needs on this host, in GB — 0 where nobody measured
+ * it, because unmeasured never refuses.
+ *
+ * ON UNIFIED MEMORY IT IS BOTH FIGURES, SUMMED. `ram_gb` was measured on a
+ * DISCRETE card: the render held `vram_gb` on the card and streamed the rest of
+ * its weights through `ram_gb` of separate host memory. A Mac has no separate
+ * host memory — `machineRamGb` is the whole pool less the OS's headroom, and
+ * the GPU's share comes out of the same pool — so reading the two figures
+ * independently is how a 32GB Mac was offered H3 Q4_K_M: 6GB "on the card"
+ * and 27GB "of RAM", against 28GB that are both of them.
+ *
+ * THE SUM IS AN ASSUMPTION, NOT A MEASUREMENT: H3 has never been rendered on
+ * unified memory. It errs high where a discrete render kept a host copy of
+ * weights it also streamed to the card (one pool needs one copy), and it
+ * cannot see whether the text encoder and the sampler peak together. It is the
+ * only rule these numbers support — replace it with a figure measured on a Mac
+ * when there is one.
+ */
+export const ramNeedGb = (v: ModelVariant, host?: FitHost): number =>
+  v.ram_gb == null ? 0 : host?.unified ? v.vram_gb + v.ram_gb : v.ram_gb;
+
+/**
+ * Whether a machine can run this rung — on BOTH axes, on this kind of GPU.
+ *
+ * `ramGb` defaults to unbounded and `host` to a discrete card, so every call
+ * that passes neither means what it always did; a row with no measured
+ * `ram_gb` is never refused on RAM, because "nobody measured it" is not "it
+ * needs nothing".
+ */
+export const fits = (v: ModelVariant, budgetGb: number, ramGb = Infinity, host?: FitHost) =>
+  !hostBlocker(v, host) && v.vram_gb <= budgetGb && ramNeedGb(v, host) <= ramGb;
 
 /** The best variant of a family this machine can run, or null. */
 export const bestVariant = (
-  fam: ModelFamily, budgetGb: number, ramGb = Infinity,
+  fam: ModelFamily, budgetGb: number, ramGb = Infinity, host?: FitHost,
 ): ModelVariant | null => {
-  const ok = (v: ModelVariant) => fits(v, budgetGb, ramGb);
+  const ok = (v: ModelVariant) => fits(v, budgetGb, ramGb, host);
   // The rung the family NOMINATES wins when it fits — see `ModelVariant.
   // preferred`. Biggest-that-fits is the fallback, not the rule.
   return fam.variants.find((v) => v.preferred && ok(v))
     ?? [...fam.variants].sort((a, b) => b.vram_gb - a.vram_gb).find(ok)
     ?? null;
 };
-
-/** The smallest a family can possibly be, for the "needs at least" line on a
- *  family nothing here can run. */
-export const minVram = (fam: ModelFamily) =>
-  Math.min(...fam.variants.map((v) => v.vram_gb));
 
 /**
  * Why a whole family is out of reach, phrased for the pill that says so.
@@ -2239,23 +2513,37 @@ export const minVram = (fam: ModelFamily) =>
  * unobvious: every H3 rung clears a 12GB card and the leanest still wants 23GB
  * of system RAM. Quoting the VRAM figure there sends someone to buy the wrong
  * thing.
+ *
+ * A rung the GPU cannot execute (`hostBlocker`) says nothing about memory, so
+ * the sentence is built from the rungs that could run on this host at all —
+ * otherwise a Mac would be told H3 needs "8GB", the int8 rung it can never use.
  */
 export function familyBlocker(
-  fam: ModelFamily, budgetGb: number, ramGb = Infinity,
+  fam: ModelFamily, budgetGb: number, ramGb = Infinity, host?: FitHost,
 ): string | null {
-  if (bestVariant(fam, budgetGb, ramGb)) return null;
-  const vramOk = fam.variants.filter((v) => fits(v, budgetGb));
-  if (vramOk.length) {
-    const need = Math.min(...vramOk.map((v) => v.ram_gb ?? 0));
-    return `needs ~${need}GB of system RAM · not this machine`;
+  if (bestVariant(fam, budgetGb, ramGb, host)) return null;
+  const runnable = fam.variants.filter((v) => !hostBlocker(v, host));
+  if (!runnable.length) {
+    const kinds = [...new Set(fam.variants.map((v) => v.precision))].join("/");
+    return `${kinds} only · not on Apple silicon's GPU`;
   }
+  const vramOk = runnable.filter((v) => v.vram_gb <= budgetGb);
+  if (vramOk.length) {
+    const need = Math.min(...vramOk.map((v) => ramNeedGb(v, host)));
+    // On unified memory what refuses is the POOL — the card and the RAM are the
+    // same memory there, so "system RAM" would name the wrong thing to buy.
+    return host?.unified
+      ? `needs ~${need}GB of memory · not this machine`
+      : `needs ~${need}GB of system RAM · not this machine`;
+  }
+  const least = Math.min(...runnable.map((v) => v.vram_gb));
   // Same rule as `fitNote`: a family whose every rung is an ESTIMATE has not
   // been refused by evidence, it has been refused by arithmetic over file
   // sizes. "not this machine" is a verdict and this one has not been earned.
-  if (fam.variants.every((v) => v.vramEstimated)) {
-    return `~${minVram(fam)}GB estimated · untested on a card this size`;
+  if (runnable.every((v) => v.vramEstimated)) {
+    return `~${least}GB estimated · untested on a card this size`;
   }
-  return `needs ~${minVram(fam)}GB of VRAM · not this machine`;
+  return `needs ~${least}GB of VRAM · not this machine`;
 }
 
 /** The best family+variant of a medium this machine can run.
@@ -2278,31 +2566,103 @@ export function familyBlocker(
  * recommended a laptop a model it could not download — the exact reason this
  * catalogue drops gated families rather than listing them hopefully. Pass the
  * mirror index and a family the studio hosts becomes eligible again.
+ *
+ * A RUNG THAT SAYS "TAKE THE OTHER ONE" IS TAKEN AT ITS WORD (`yieldsTo`), and
+ * it had to be once a Mac stopped being offered fp8: Klein 9B's Q3_K_M (8GB)
+ * then outranked Klein 4B's Q5_K_M (7GB) on a 16GB Mac by one gigabyte of
+ * `vram_gb`, the proxy this ranks on. The deferral applies before that proxy,
+ * so it can only ever swap a yielding rung for the family it names. On a
+ * discrete card it changes nothing at any budget — 9B's Q3 is its best rung only
+ * below 10GB, where Klein 4B's fp8 ties it and already wins on catalogue order
+ * (`desktop.test.ts` compares every budget against the old rule).
+ *
+ * `host` is the machine's kind (`desktop.machineHost`) — absent means a
+ * discrete card, and the arithmetic is then exactly what it always was.
  */
 export function bestFor(
   media: Media, budgetGb: number, mirror: MirrorIndex | null = null, ramGb = Infinity,
+  host?: FitHost,
 ): { family: ModelFamily; variant: ModelVariant } | null {
-  let best: { family: ModelFamily; variant: ModelVariant } | null = null;
+  const picks: { family: ModelFamily; variant: ModelVariant }[] = [];
   for (const family of FAMILIES.filter((f) => f.media === media)) {
-    const variant = bestVariant(family, budgetGb, ramGb);
+    const variant = bestVariant(family, budgetGb, ramGb, host);
     if (!variant) continue;
     if (blockedFiles(family, variant, mirror).length) continue;
     if (family.studioDefaultFor) return { family, variant };
-    if (!best || variant.vram_gb > best.variant.vram_gb) best = { family, variant };
+    picks.push({ family, variant });
+  }
+  const offered = new Set(picks.map((p) => p.family.id));
+  const kept = picks.filter((p) => !(p.variant.yieldsTo && offered.has(p.variant.yieldsTo)));
+  let best: { family: ModelFamily; variant: ModelVariant } | null = null;
+  // `kept` is never empty when `picks` is not — a rung only yields to a family
+  // that is itself a pick, and no yield target yields back (tested) — but a
+  // catalogue edit that broke that must not turn "something fits" into null.
+  for (const p of kept.length ? kept : picks) {
+    if (!best || p.variant.vram_gb > best.variant.vram_gb) best = p;
   }
   return best;
 }
 
+/**
+ * The studio's own video model, refused on MEMORY rather than on the card —
+ * the leanest RAM figure it would need, or null when that is not the story.
+ *
+ * This is the least obvious result of the H3 tier benchmark and the one most
+ * worth putting on the first screen: a 12GB card clears every H3 rung on VRAM,
+ * and the leanest of them still wants ~23GB of system RAM because ComfyUI
+ * answers a small card by streaming weights out of host memory. Such a machine
+ * silently gets offered Wan instead — a worse model, for a reason that is
+ * nowhere on screen, next to a page of graphics-card figures. Someone reading
+ * that goes and buys a bigger GPU, which would not help.
+ *
+ * It asks about the STUDIO DEFAULT specifically rather than "any video model",
+ * because Wan carries no measured `ram_gb` and therefore always fills the
+ * video slot — making the general question always answer "no". Unset means
+ * unmeasured, and unmeasured must never become a refusal.
+ *
+ * ON UNIFIED MEMORY THERE IS NO CARD TO CONTRAST WITH THE RAM, so this is
+ * null there, whatever the numbers say. The floors were measured on discrete
+ * cards — a VRAM ceiling BESIDE separate host RAM — and the only reason a
+ * unified machine's "card" clears one is that the same memory is counted
+ * twice: 60% of a 16GB M3 as the card (`machineBudgetGb`) and all but 4GB of
+ * it again as the RAM (`machineRamGb`). "This card could run it; more RAM would unlock it,
+ * a bigger GPU would not" is false on every clause there, and the Memory row
+ * on the same screen already says what binds.
+ */
+export function studioVideoRamGap(budgetGb: number, ramGb: number, unified: boolean): number | null {
+  if (unified) return null;
+  const fam = FAMILIES.find((f) => f.media === "video" && f.studioDefaultFor);
+  if (!fam) return null;
+  const onCard = fam.variants.filter((v) => fits(v, budgetGb));
+  if (!onCard.length || onCard.some((v) => fits(v, budgetGb, ramGb))) return null;
+  const needs = onCard.filter((v) => v.ram_gb != null).map((v) => v.ram_gb as number);
+  return needs.length ? Math.min(...needs) : null;
+}
+
 /** Why a variant will not run, in a sentence — the point of listing it anyway. */
-export function fitNote(v: ModelVariant, budgetGb: number, ramGb = Infinity): string | null {
-  if (fits(v, budgetGb, ramGb)) return null;
+export function fitNote(
+  v: ModelVariant, budgetGb: number, ramGb = Infinity, host?: FitHost,
+): string | null {
+  if (fits(v, budgetGb, ramGb, host)) return null;
+  // THE GPU CANNOT EXECUTE IT, which no amount of memory changes — so that is
+  // said first, instead of a memory figure that would read as the reason.
+  const blocked = hostBlocker(v, host);
+  if (blocked) return blocked;
   // RAM FIRST, because it is the answer nobody expects and the one a bigger
   // graphics card does not fix. A machine refused here is being told to add
   // memory, not to buy a GPU — and the H3 rungs that fit a small card are
   // exactly the ones that want the most of it.
-  if ((v.ram_gb ?? 0) > ramGb) {
-    return `needs ~${v.ram_gb}GB of system RAM — this machine has `
-      + `${ramGb === Infinity ? "less" : `${Math.round(ramGb)}GB`}`;
+  const need = ramNeedGb(v, host);
+  if (need > ramGb) {
+    const has = ramGb === Infinity ? "less" : `${Math.round(ramGb)}GB`;
+    // On unified memory the number is the POOL the rung needs — its GPU share
+    // and its RAM together (`ramNeedGb`) — because `ram_gb` alone would name a
+    // figure this machine has, beside a sentence saying it cannot run.
+    if (host?.unified) {
+      return `needs ~${need}GB of shared memory (${v.vram_gb}GB + ${v.ram_gb}GB RAM, `
+        + `measured on a separate card) — this machine has ${has}`;
+    }
+    return `needs ~${v.ram_gb}GB of system RAM — this machine has ${has}`;
   }
   const over = v.vram_gb / Math.max(budgetGb, 0.1);
   // AN ESTIMATE DOES NOT GET TO SAY "out of reach". That verdict is earned by

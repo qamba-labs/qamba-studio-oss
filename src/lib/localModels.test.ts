@@ -144,6 +144,85 @@ test("a GGUF without city96's loader is listed and DISABLED, with the reason", (
   assert.equal(localModelRows(s2)[0].enabled, true);
 });
 
+/* ── a rung this GPU cannot run ─────────────────────────────────────────── */
+//
+// The recommender stopped PICKING fp8 and int8 rungs on Apple silicon, where
+// neither runs in this engine (`engineCatalog.MPS_CANNOT_RUN` says why). These
+// pin the other half: the rung somebody already HAS, which the composer would
+// otherwise offer as pickable and ComfyUI would refuse at the first step.
+
+const MAC = { unified: true, mps: true } as const;
+
+test("an fp8 or int8 rung already on a Mac's disk is listed and DISABLED, with the reason", () => {
+  for (const [f, v] of [["flux2-klein-4b", "klein4b-fp8"], ["minimax-h3", "h3-int8"]] as const) {
+    const [row] = localModelRows(status([[f, v]]), undefined, MAC);
+    assert.ok(row, `${f}/${v} is listed, not hidden — the gigabytes are on disk`);
+    assert.equal(row.enabled, false, `${f}/${v} cannot be picked on Apple silicon`);
+    assert.match(String(row.capabilities.blocked), /Apple silicon/);
+    // …and `rowBlocked` says it, with no fix to offer — there is none here.
+    assert.match(rowBlocked(row, true)?.why ?? "", /Apple silicon/);
+    // The same disk with no host (a discrete card, or before the profile
+    // lands) is exactly what it always was.
+    assert.equal(localModelRows(status([[f, v]]))[0].enabled, true);
+  }
+});
+
+test("a GGUF or 16-bit rung on the same Mac is unaffected", () => {
+  for (const [f, v] of [["flux2-klein-4b", "klein4b-q4"], ["flux2-klein-4b", "klein4b-bf16"]] as const) {
+    const [row] = localModelRows(status([[f, v]]), undefined, MAC);
+    assert.equal(row.enabled, true, `${f}/${v}`);
+    assert.equal(row.capabilities.blocked, undefined, `${f}/${v}`);
+  }
+});
+
+test("on a Mac the offer quotes the cheapest rung it can RUN, not the cheapest rung", () => {
+  // HiDream's fp8 is the smaller file and the one a Mac cannot use — quoting
+  // it advertises a download that will not render here.
+  for (const id of ["hidream-o1", "anima"]) {
+    const fam = family(id);
+    const runs = fam.variants.filter((v) => v.precision !== "fp8" && v.precision !== "int8");
+    const all = Math.min(...fam.variants.map((v) => variantMb(fam, v))) / 1024;
+    const mac = Math.min(...runs.map((v) => variantMb(fam, v))) / 1024;
+    assert.ok(mac > all, `${id} must have a cheaper rung a Mac cannot run`);
+    const why = (offers: ModelCatalogRow[]) => String((offers
+      .find((r) => r.capabilities.localFamily === id)!.capabilities as { desktopWhy: string })
+      .desktopWhy);
+    assert.match(why(localOfferRows(status([]), MAC)), new RegExp(`from ${mac.toFixed(1)}GB`));
+    assert.match(why(localOfferRows(status([]))), new RegExp(`from ${all.toFixed(1)}GB`));
+  }
+});
+
+test("every family the composer can render has a rung a Mac can run", () => {
+  // Which is what keeps the offer's "no runnable rung" branch unreachable
+  // today. A family added fp8/int8-only would be offered as a download a Mac
+  // could never use — this names it rather than letting that ship quietly.
+  for (const fam of FAMILIES) {
+    if (!localRecipe(fam.id)) continue;
+    assert.ok(fam.variants.some((v) => v.precision !== "fp8" && v.precision !== "int8"),
+      `${fam.id} has no rung Apple silicon can run`);
+  }
+});
+
+test("the composer's rows are judged against THIS machine's GPU", () => {
+  // `useLocalEngine` builds the picker list; a host it does not pass is a Mac
+  // offered an fp8 it cannot run. Parsed, because the hook reaches React.
+  const src = fs.readFileSync(path.join(import.meta.dirname, "../hooks/useLocalEngine.ts"), "utf8");
+  assert.match(src, /localModelRows\(s\.status, undefined, host\)/);
+  assert.match(src, /localOfferRows\(s\.status, host\)/);
+  assert.match(src, /machineHost\(hw\)/);
+});
+
+test("the local runner refuses an unrunnable rung BEFORE it stages anything", () => {
+  // A job can predate the disabled row, or name the rung from a project
+  // default; ComfyUI would answer at the first sampling step, after every
+  // reference had been uploaded. Parsed, because the runner reaches Supabase.
+  const src = fs.readFileSync(path.join(import.meta.dirname, "localRender.ts"), "utf8");
+  const body = src.slice(src.indexOf("export async function runLocalJob"));
+  const refuse = body.indexOf("hostBlocker(here.variant");
+  assert.ok(refuse > 0, "runLocalJob asks hostBlocker");
+  assert.ok(refuse < body.indexOf("await stage("), "…before the first stage()");
+});
+
 /* ── what a download would add ─────────────────────────────────────────── */
 //
 // A picker that listed only what had finished downloading answered "what can I
@@ -595,3 +674,20 @@ test("the older refusals are unchanged", () => {
   assert.equal(rowBlocked(row()), null);
 });
 
+/* ── COSTU-44: a GGUF the installed loader cannot identify ──────────────── */
+
+test("a Qwen 2.1 GGUF is refused, with the reason, on city96's loader — and only there", async () => {
+  const { ggufArchBlocker } = await import("./localModels.ts");
+  const city96 = ["flux", "sd3", "wan", "qwen_image"];
+  const leejet = [...city96, "krea2", "minimax", "qwen_image21"];
+  const gguf = { precision: "gguf" };
+  const why = ggufArchBlocker("qwen21", "Qwen Image 2.1", gguf, city96);
+  assert.ok(why && why.includes("qwen_image21") && why.includes("leejet"));
+  assert.equal(ggufArchBlocker("qwen21", "Qwen Image 2.1", gguf, leejet), null);
+  // could not look is not a refusal; a safetensors rung is never asked about
+  assert.equal(ggufArchBlocker("qwen21", "Qwen Image 2.1", gguf, []), null);
+  assert.equal(ggufArchBlocker("qwen21", "Qwen Image 2.1", gguf, undefined), null);
+  assert.equal(ggufArchBlocker("qwen21", "Qwen Image 2.1", { precision: "fp16" }, city96), null);
+  // a family whose GGUFs declare an architecture needs no template check
+  assert.equal(ggufArchBlocker("qwen-edit", "Qwen-Image-Edit", gguf, city96), null);
+});

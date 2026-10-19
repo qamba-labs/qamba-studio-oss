@@ -39,6 +39,8 @@ import json
 import math
 import re
 
+from h3_timing import MAX_CONTENT_MS
+
 # ---------------------------------------------------------------- timing ----
 WORDS_PER_SEC = 2.0          # H3's generated speaking pace (pauses ride inside lines)
 LINE_PAD_MS = 1200           # breath before/after a line inside its shot —
@@ -77,12 +79,60 @@ def dialogue_ms(lines):
     return total
 
 
+# A SHOT WHOSE ACTION COMES BEFORE ITS LINE NEEDS TIME FOR BOTH
+# (OWNER_DECISIONS_v2 item 2c). On Undertow EP01 v2 on-screen lines started
+# 2.3-3.8 s after the 0.7 s they were told, and a told onset moved a line in
+# one block of four: the three that did not move all asked for something
+# first — "finally looks up … as he answers", "stays very still" — and H3
+# performed it before the line whatever it was told. So such a shot is sized
+# for the action AND the line: this much more room than the line alone needs.
+ACTION_LEAD_MS = 1500
+_LEAD_SPEECH = (r"(?:says?|said|answers?|answered|repl(?:y|ies|ied)|asks?|asked|shouts?|"
+                r"whispers?|calls?|tells?|speaks?|responds?|murmurs?|mutters?|adds?|"
+                r"admits?|snaps?|begins? to (?:speak|talk))")
+_BEFORE_LINE = re.compile(
+    # sequenced: "…, then answers", "finally answers", "only then does he speak"
+    rf"\b(?:then|finally|at last|before|only then)\b[^.;]*?\b{_LEAD_SPEECH}\b"
+    # a held stillness or pause written into a speaking shot
+    rf"|\b(?:stays?|remains?|holds?|sits?|stands?) (?:very |perfectly |completely )?"
+    rf"(?:still|silent|motionless|frozen)\b"
+    rf"|\bafter (?:a|an|the) (?:long )?(?:beat|moment|pause|breath|silence)\b"
+    # an action clause that the speech is hung on: "looks up … as he answers"
+    rf"|\b(?:looks? up|glances? (?:up|over|back)|turns?|lowers?|raises?|sets? down|puts? "
+    rf"down|pauses?|exhales?|swallows?|takes? a breath|straightens?)\b[^.;]*?"
+    rf"\b(?:as|before|and then|then)\b[^.;]*?\b{_LEAD_SPEECH}\b", re.I)
+
+
+def action_before_line(action):
+    """Does a shot's action ask for something BEFORE its line? Pure. Word
+    order is the test: an action that is merely SIMULTANEOUS ("answers as he
+    looks up") is not one — H3 can speak through it."""
+    t = str(action or "")
+    m = _BEFORE_LINE.search(t)
+    if not m:
+        return False
+    # "answers as he looks up": the speech comes first in the sentence, so the
+    # action it is hung on happens DURING the line
+    first_speech = re.search(rf"\b{_LEAD_SPEECH}\b", t, re.I)
+    return not (first_speech and first_speech.start() < m.start()
+                and not re.search(r"\b(?:still|silent|motionless|frozen)\b", m.group(0), re.I))
+
+
+def action_lead_ms(shot):
+    """The extra room `ACTION_LEAD_MS` for a speaking shot whose action comes
+    first, else 0. Pure."""
+    if not (shot.get("dialogue") or []):
+        return 0
+    return ACTION_LEAD_MS if action_before_line(shot.get("action")) else 0
+
+
 def shot_floor_ms(shot):
     # A breath shot has no dialogue, so the generic floor would let the fitter
     # squeeze it to SHOT_MIN_MS and undo the pause it exists to create.
     if ((shot.get("meta") or {}).get("breath")):
         return BREATH_FLOOR_MS
-    return max(SHOT_MIN_MS, dialogue_ms(shot.get("dialogue")))
+    lines = dialogue_ms(shot.get("dialogue"))
+    return max(SHOT_MIN_MS, lines + (action_lead_ms(shot) if lines else 0))
 
 
 def fit_shot_durations(scenes, target_ms):
@@ -138,13 +188,18 @@ asks for a slower push, the camera prose is rewritten. If it asks for someone to
 leave the frame, they come out of `cast` AND out of the action.
 
 Return JSON and nothing else:
-{"shots": [{"n": 1, "action": "...", "camera": "...", "dialogue": [
+{"requests": ["...", "..."],
+ "shots": [{"n": 1, "action": "...", "camera": "...", "dialogue": [
    {"speaker": "Name", "line": "...", "delivery": "..."}], "cast": ["Name"],
    "sfx": "..."}],
  "drop_shots": [2, 3],
  "summary": "one sentence naming what you changed"}
 
 Rules:
+- `requests` is the director's note split into its separate asks, each in the
+  note's own words, one per item (e.g. ["remove the standing water", "make it
+  one continuous shot"]). Do not add asks the note does not make. Each one is
+  checked against the shots you return.
 - `n` is the shot number as given. Include a shot ONLY if it changes, and
   inside it only the keys that change. Omitting a key keeps it.
 - `action` is concrete physical action, present tense, one shot's worth. No
@@ -376,6 +431,14 @@ def revise_beats(beats, revision, block_ms, *, dropped=()):
             if cast != list(meta.get("cast") or []):
                 meta["cast"] = cast
                 patch["meta"] = meta
+        # A3: the shot's written end state described the OLD action. A
+        # rewritten action or cast makes it stale, and a stale state is worse
+        # than none — the compiler falls back to the positions instead.
+        if ("action" in patch or "meta" in patch) and \
+                ((patch.get("meta") or beat.get("meta") or {}).get("state_after")):
+            meta = dict(patch.get("meta") or beat.get("meta") or {})
+            meta.pop("state_after", None)
+            patch["meta"] = meta
         if isinstance(entry.get("dialogue"), list):
             old = beat.get("dialogue") or []
             lines = []
@@ -438,6 +501,296 @@ BREATH_MS = 2250             # a held, wordless beat before a location cut
 BREATH_FLOOR_MS = 1750       # …and the least it may be squeezed to
 
 
+# A breath beat's action says nothing about speech (director-prompting.md A2
+# Change 5). The old filler — "A held, wordless beat: no one speaks and nothing
+# new enters the frame" — put "speaks" into a clip with no lines, where the
+# compiler's summary repeats the action and _NO_SPEECH adds a third mention;
+# the one Undertow block that carried it came back with unscripted speech.
+# Silence is the compiler's to state, once.
+BREATH_ACTION = "A held pause on the space just left; only ambient motion continues."
+
+# A verb that puts words in someone's mouth. Used to keep speech out of the
+# prose a SILENT block reads (A16 Change 4), and by the checks that ask whether
+# a line-free block still mentions speaking.
+_SPEECH_VERB = re.compile(
+    r"\b(says?|said|speaks?|spoke|asks?|asked|answers?|answered|repl(?:y|ies|ied)|"
+    r"whispers?|whispered|shouts?|shouted|tells?|told|mutters?|muttered|murmurs?|"
+    r"murmured|explains?|explained|talks?|talking|calls? out)\b", re.I)
+_QUOTED = re.compile(r"[\"\u201c][^\"\u201d]*[\"\u201d]?")
+_CLAUSE = re.compile(r"(,\s*|;\s*|(?<=[.!?])\s+|\s+(?:and|as|while|then)\s+)")
+
+
+def speechless(action):
+    """The action with every quoted span, and every clause carrying a speech
+    verb, removed. Pure. "Jonah looks back at Mira and answers hoarsely" ->
+    "Jonah looks back at Mira"; a quote the cut landed inside goes with it."""
+    parts = _CLAUSE.split(_QUOTED.sub("", action or ""))[::2]
+    return ", ".join(p.strip(" ,;.") for p in parts
+                     if p.strip(" ,;.") and not _SPEECH_VERB.search(p))
+
+
+# A clause whose SUBJECT is a light or an effect (the light word within its first
+# four words) and which lands that light on a person: a face, skin, eyes, or
+# "across the siblings". Measured on Undertow EP01 v2 b19: the preceding block's
+# final action ended "…; Veil light slides across her face", the next block's
+# prompt carried it as "The preceding clip ended as …", its style block defines
+# the Veil as "a translucent sheet of pale cyan hard light" — and the take opened
+# on a close-up of Mira with a glowing translucent band fixed over her face for
+# 4.5 s. The eight other v2 blocks that inherited a light clause kept theirs in
+# the windows, the screens or the sky, and none came back with an artifact.
+_LIGHT_WORD = (r"(?:light|lights|glow|glows|beam|beams|shimmer|flash|flashes|lightning|"
+               r"sparks?|flares?|reflections?|neon|halo|sheen|gleam)")
+_LIGHT_ON_PERSON = re.compile(
+    rf"^\W*(?:\S+\s+){{0,3}}?{_LIGHT_WORD}\b.*?\b(?:faces?|skin|cheeks?|eyes|brow|forehead|"
+    rf"(?:across|over|onto)\s+(?:the\s+)?(?:seated\s+|two\s+)?(?:siblings|pair|them|him|her)\b)",
+    re.I)
+
+
+def unlit(action):
+    """The action without the clauses that put a light or an effect ON a person.
+    Pure. Returns the text unchanged, punctuation and all, when nothing is
+    dropped. "Mira hurries down the staircase, the bun in her fist; Veil light
+    slides across her face" -> "Mira hurries down the staircase, the bun in her
+    fist". Light that stays in the space ("lightning flares in the tall windows")
+    is kept: it is the scene's, and a cut into the same scene still has it."""
+    parts = _CLAUSE.split(action or "")[::2]
+    if not any(_LIGHT_ON_PERSON.search(p.strip(" ,;.")) for p in parts):
+        return action or ""
+    return ", ".join(p.strip(" ,;.") for p in parts
+                     if p.strip(" ,;.") and not _LIGHT_ON_PERSON.search(p.strip(" ,;.")))
+
+
+# A TITLE is not what prose calls a person ("the director walks in" is not
+# Director Helene Sato), so a title never stands for the name on its own.
+_TITLES = {"director", "doctor", "dr", "captain", "master", "auntie", "aunt",
+           "uncle", "mr", "mrs", "ms", "miss", "professor", "engineer", "officer",
+           "sergeant", "commander", "lady", "lord", "sir", "madam", "chief",
+           "agent", "detective", "inspector", "the"}
+
+
+def name_forms(name):
+    """The spellings prose uses for one person: the full name, the name before a
+    variant's " — ", and each capitalised part of it that is not a title (the
+    cinematographer writes "Sato", the bible files "Director Helene Sato").
+    Pure; case-sensitive forms, longest first."""
+    base = str(name or "").split(" — ")[0].strip()
+    forms = {f for f in (str(name or "").strip(), base) if f}
+    words = base.split()
+    while words and words[0].strip(".,").lower() in _TITLES:
+        words = words[1:]
+    if len(words) > 1:
+        forms.add(" ".join(words))
+    for part in base.split():
+        p = part.strip(".,")
+        if len(p) >= 3 and p[:1].isupper() and p.lower() not in _TITLES:
+            forms.add(p)
+    return sorted(forms, key=len, reverse=True)
+
+
+_UNIT = re.compile(r"(;\s*|(?<=[.!?])\s+|,\s+(?:and|then|while|but)\s+)")
+
+
+def _split_forms(names, keep):
+    """(forms to scrub, forms to protect). A FULL name outranks someone else's
+    fragment, and a fragment two people share belongs to neither: with "Guide
+    Rei" staged and "Rei" not, a bare "Rei" is the unstaged Rei, and "Guide
+    Rei" stays whole."""
+    full_n = {str(n).strip() for n in names if n} | {str(n).split(" — ")[0].strip() for n in names if n}
+    full_k = {str(n).strip() for n in keep if n} | {str(n).split(" — ")[0].strip() for n in keep if n}
+    frag_n = {f for n in names for f in name_forms(n)} - full_n
+    frag_k = {f for n in keep for f in name_forms(n)} - full_k
+    scrub = (full_n - full_k) | (frag_n - frag_k - full_k)
+    protect = full_k | (frag_k - frag_n - full_n)
+    return scrub, protect
+
+
+def _names_re(names, keep=()):
+    forms = sorted(_split_forms(names, keep)[0], key=len, reverse=True)
+    if not forms:
+        return None
+    return re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(f) for f in forms)
+                      + r")(?:'s|’s)?(?![\w-])")
+
+
+def _mask(text, names, keep):
+    """Hide every spelling of the STAGED people before matching, so a shared
+    fragment cannot eat part of their name ("Rei" inside "Guide Rei")."""
+    forms = sorted(_split_forms(names, keep or ())[1], key=len, reverse=True)
+    saved = []
+    for f in forms:
+        rx = re.compile(r"(?<![\w-])" + re.escape(f) + r"(?![\w-])")
+
+        def _hold(m, _saved=saved):
+            _saved.append(m.group(0))
+            return f"\ue000{len(_saved) - 1}\ue001"
+        text = rx.sub(_hold, text)
+    return text, saved
+
+
+def _unmask(text, saved):
+    return re.sub("\ue000(\\d+)\ue001", lambda m: saved[int(m.group(1))], text)
+
+
+def unnamed(text, names, keep=()):
+    """The text without the clauses that name any of `names`. Pure; the text is
+    returned unchanged, punctuation and all, when nothing is dropped.
+
+    A prompt that MENTIONS a person it has no picture of is an instruction to
+    draw one. Measured on Undertow EP01 v2: b88 staged only a hologram, its
+    carried context said Jonah "closes his eyes as a tear runs into his beard",
+    and both seeds drew an unreferenced bearded man in a lab coat in front of
+    it; b122's positions line said Mira was "facing Jonah Okafor" with only her
+    sheet staged, and the render drew Jonah as a second Mira. `remote_speakers`
+    and `featured_cast` already cover a speaker and a panel; this covers the
+    carried context and the state handoff."""
+    rx = _names_re(names, keep)
+    if not rx or not text:
+        return text or ""
+    text, saved = _mask(text, names, keep)
+    if not rx.search(text):
+        return _unmask(text, saved)
+    # A person who is only a direction ("grips the rail beside Jonah", "turns
+    # toward Jonah") loses the phrase, not the clause — the staged person's
+    # action is the continuity worth keeping.
+    rel = re.compile(r"\s*,?\s*\b(?:beside|behind|next to|near|toward|towards|facing|"
+                     r"opposite|across from|with|at|to)\s+(?:the\s+)?(?:" + rx.pattern
+                     + r")(?:\s*(?:,|and|&)\s*(?:" + rx.pattern + r"))*")
+    text = rel.sub("", text)
+    if not rx.search(text):
+        return _unmask(text.strip(), saved)
+    # Whole clauses: "Jonah closes his eyes as a tear runs into his beard" goes
+    # as one, pronoun tail and all. A bare "and"/"as" does not split.
+    parts = _UNIT.split(text)[::2]
+    kept = [p.strip(" ,;.") for p in parts if p.strip(" ,;.") and not rx.search(p)]
+    return _unmask("; ".join(kept), saved)
+
+
+def unnamed_position(text, names, keep=()):
+    """A position phrase with its references to unstaged people replaced by
+    "out of frame", never dropped: "at the table, facing Mira and Jonah" ->
+    "at the table, facing out of frame". A position is where the STAGED person
+    is and which way they look, and both still hold when the person they look
+    at is not in the picture. Pure."""
+    rx = _names_re(names, keep)
+    if not rx or not text:
+        return text or ""
+    text, saved = _mask(text, names, keep)
+    if not rx.search(text):
+        return _unmask(text, saved)
+    joined = re.compile(r"(?:" + rx.pattern + r")(?:\s*(?:,|and|&)\s*(?:" + rx.pattern + r"))*")
+    # "facing Guide Rei and Rei" with only Guide Rei staged is "facing Guide
+    # Rei": an unstaged name riding a staged one is simply dropped.
+    text = re.sub("(\ue001)\\s*(?:,|and|&)\\s*" + joined.pattern, r"\1", text)
+    text = re.sub(joined.pattern + "\\s*(?:,|and|&)\\s*(\ue000)", r"\1", text)
+    out = joined.sub("__OFF__", text)
+    out = re.sub(r"\b(?:the|a|an)\s+__OFF__", "__OFF__", out)
+    out = re.sub(r"\b(facing|toward|towards|beside|behind|near|opposite|across from|"
+                 r"next to|in front of|at|with|to)\s+__OFF__", r"\1 out of frame", out)
+    out = out.replace("__OFF__", "someone out of frame")
+    out = re.sub(r"\b(at|with|to|in front of|next to|across from)\s+out of frame", "out of frame", out)
+    return _unmask(out, saved)
+
+
+# A STATE CLAUSE IN A DESIGN LANGUAGE holds only where the scene is in that
+# state. A story's world bible describes its effects once, whole — "The Veil is
+# a translucent sheet of pale cyan hard light rippling with slow hexagonal
+# patterns; failing, it stutters into crackling red-orange seams" — and every
+# block compiled all of it, so the moment the siblings RESTORE the Veil the
+# renders reached for the failure colour: b125-b130 of Undertow EP01 v2 filled
+# windows and restored walls with red seams (top-half red-minus-blue -30 -> -7
+# in b127), and the episode's last shot ends in the red crackle. A clause that
+# opens on a condition ("failing, …", "when overloaded, …", "if damaged, …")
+# is kept only when the block's own text names that condition.
+_COND_LEAD = re.compile(
+    r"^\s*(?:(?:when|if|once|whenever|while|as soon as)\s+(?P<a>[^,]{2,60})|"
+    r"(?P<b>(?:[a-z]+ly\s+)?[a-z]+(?:ing|ed|en))),\s*", re.I)
+_STATE_WORDS = ("alarm", "warning", "emergency", "failing", "failure", "danger",
+                "distress", "critical", "breach", "overload")
+
+
+def _stems(phrase):
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", (phrase or "").lower())
+            if w not in ("when", "once", "while", "soon", "they", "their", "with", "into")}
+
+
+def _names_state(stems, scene_text):
+    t = (scene_text or "").lower()
+    return any(st in t for st in stems)
+
+
+def stated_design(design, scene_text):
+    """The design language with every CONDITIONAL clause the block does not
+    call for dropped. Pure; unchanged when nothing is conditional."""
+    if not design:
+        return design or ""
+    parts = re.split(r"(;\s*|(?<=[.!?])\s+)", design)
+    out, dropped = [], False
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        m = _COND_LEAD.match(seg or "")
+        cond = (m.group("a") or m.group("b")) if m else None
+        if cond and not _names_state(_stems(cond), scene_text):
+            dropped = True
+            continue
+        out.append(seg)
+    if not dropped:
+        return design
+    return "; ".join(p.strip(" ;") for p in out if p and p.strip(" ;"))
+
+
+def stated_palette(palette, scene_text):
+    """A palette without its ALARM colours unless the block is in that state
+    ("navy, screen cyan, alarm red, brushed steel" in a relief scene). Only
+    entries carrying an explicit state word are ever dropped. Pure."""
+    if not palette:
+        return palette or ""
+    items = [x.strip() for x in re.split(r",\s*|\s+and\s+", palette) if x.strip()]
+    t = (scene_text or "").lower()
+    keep = [x for x in items
+            if not any(w in x.lower() for w in _STATE_WORDS)
+            or any(w[:5] in t for w in _STATE_WORDS if w in x.lower())]
+    if len(keep) == len(items):
+        return palette
+    return ", ".join(keep)
+
+
+# A SEAM STATE (research/maestro2/director-prompting.md A3): what is VISIBLE
+# when a shot ends — who is where, facing which way, holding what — handed to
+# the block that follows instead of the last ACTION, which invites a second
+# performance. It is scrubbed of speech, quotes and anything still in motion.
+_UNFINISHED = re.compile(r"\b(?:begins? to|starts? to|starting to|beginning to|"
+                         r"(?:is|are)? ?about to|will|going to)\b", re.I)
+
+
+def seam_state(text, max_words=40):
+    """A state sentence fit to hand across a seam, or "" when nothing survives.
+    Pure."""
+    t = speechless(text or "")
+    parts = [p.strip(" ,;.") for p in _CLAUSE.split(t)[::2] if p.strip(" ,;.")]
+    parts = [p for p in parts if not _UNFINISHED.search(p)]
+    words = " ".join(parts).split()
+    if not words:
+        return ""
+    if len(words) > max_words:
+        out, n = [], 0
+        for p in parts:
+            k = len(p.split())
+            if n + k > max_words:
+                break
+            out.append(p)
+            n += k
+        parts = out
+    return "; ".join(parts)
+
+
+def state_after_fallback(positions, cast=None):
+    """'<Name> is <position>' for each person the shot places — purely visual,
+    so it cannot preview anything. Pure."""
+    pos = positions or {}
+    names = [n for n in pos if not cast or n in cast]
+    return "; ".join(f"{n} is {str(pos[n]).strip(' .')}" for n in names if pos.get(n))
+
+
 def add_breath_shot(scene, shots):
     """Append a wordless held shot to the end of a scene.
 
@@ -463,14 +816,15 @@ def add_breath_shot(scene, shots):
     where = (last.get("positions") or {})
     shots.append({
         "camera": "the camera holds a static shot on the space just left",
-        "action": "A held, wordless beat: no one speaks and nothing new enters "
-                  "the frame; only ambient motion continues.",
+        "action": BREATH_ACTION,
         "dialogue": [],
         "duration_ms": BREATH_MS,
         "positions": where,
         "cast": list(last.get("cast") or []),
         "beat": last.get("beat"),
         "meta": {**(last.get("meta") or {}), "breath": True},
+        # A pause holds the arrangement the line ended on.
+        **({"state_after": last["state_after"]} if last.get("state_after") else {}),
     })
     return shots
 
@@ -491,6 +845,79 @@ _CAM_NORM = re.compile(r"[^a-z ]+")
 
 def _cam_key(camera):
     return _CAM_NORM.sub("", str(camera or "").lower()).strip()
+
+
+# THE CAMERA FRAMES THE PERSON WHO IS TALKING (A9). H3 syncs whichever mouth is
+# largest in frame, so a speaking shot whose camera is ABOUT someone else ("a
+# close-up on Osei" while Mara speaks) or sits behind the speaker ("an
+# over-the-shoulder close-up behind Mara" while Mara speaks shows her back)
+# plants WRONG_SPEAKER in the plan. A deliberate cutaway is expressible (the
+# line's `offscreen: true`), so on-screen speech with the camera elsewhere is a
+# planning error. The focus patterns are Maestro's narrow set
+# (`_speaker_is_camera_focus`): a mere mention is not focus.
+_FOCUS_BEFORE = (r"(?:close[- ]?up|close shot|single|insert|(?:medium|extreme)\s+close[- ]?up)"
+                 r"\s+(?:on|of)\s+(?:the\s+)?")
+_FOCUS_VERB = r"(?:focus(?:es)?|settles?|lands?|lingers?)\s+on\s+(?:the\s+)?"
+_FOCUS_PUSH = r"(?:push(?:es)?\s+in|pushing\s+in|dolly\s+in)\s+(?:on|toward|towards)\s+(?:the\s+)?"
+_FOCUS_RACK = r"racks?\s+focus\s+to\s+(?:the\s+)?"
+_NAME_WORD = re.compile(r"[A-Za-z][A-Za-z'-]{2,}")
+_TITLE_WORDS = {"the", "and", "of", "director", "doctor", "dr", "captain", "mister", "mr",
+                "mrs", "ms", "miss", "auntie", "uncle", "old", "young"}
+
+
+def _name_forms(name, cast_names):
+    """The ways a camera line names a person: the full base name, and any word
+    of it (3+ letters, not a title) that no one else in the cast shares."""
+    base = str(name or "").split(" — ")[0].strip()
+    if not base:
+        return []
+    others = [str(n).split(" — ")[0].strip() for n in cast_names
+              if str(n).split(" — ")[0].strip().lower() != base.lower()]
+    taken = {w.lower() for o in others for w in _NAME_WORD.findall(o)}
+    forms = [base] + [w for w in _NAME_WORD.findall(base)
+                      if w.lower() not in _TITLE_WORDS and w.lower() not in taken]
+    return list(dict.fromkeys(forms))
+
+
+def camera_focus(camera, forms):
+    """Is this person the camera's SUBJECT (not merely named) in the line?"""
+    cam = str(camera or "")
+    for f in forms:
+        n = re.escape(f)
+        pats = (rf"{_FOCUS_BEFORE}{n}\b", rf"{_FOCUS_VERB}{n}\b", rf"{_FOCUS_PUSH}{n}\b",
+                rf"{_FOCUS_RACK}{n}\b", rf"\b{n}(?:'s\s+face)?\s+fills\s+the\s+frame",
+                rf"\b{n}\s+(?:is\s+dominant|dominates)")
+        if any(re.search(p, cam, re.I) for p in pats):
+            return True
+    return False
+
+
+def speaker_framing_issues(shots, cast_names):
+    """Speaking shots whose camera centres someone else, or sits behind the
+    speaker, as re-ask instructions."""
+    issues = []
+    names = list(dict.fromkeys(str(n) for n in cast_names if n))
+    for i, sh in enumerate(shots, 1):
+        onscreen = {str(d.get("speaker") or "").split(" — ")[0].strip()
+                    for d in sh.get("dialogue") or [] if not d.get("offscreen")}
+        onscreen.discard("")
+        if len(onscreen) != 1:
+            continue
+        who = next(iter(onscreen))
+        cam = sh.get("camera") or ""
+        mine = _name_forms(who, names + [who])
+        other = next((n.split(" — ")[0].strip() for n in names
+                      if n.split(" — ")[0].strip().lower() != who.lower()
+                      and camera_focus(cam, _name_forms(n, names + [who]))), None)
+        behind = any(re.search(rf"\b(?:behind|over)\s+(?:the\s+)?{re.escape(f)}\b(?:'s)?", cam, re.I)
+                     for f in mine)
+        if other and not camera_focus(cam, mine):
+            issues.append(f"shot {i}: the camera centres {other} while {who} speaks — frame "
+                          f"{who}, or mark the line offscreen and keep the cutaway")
+        elif behind:
+            issues.append(f"shot {i}: the camera is behind {who} while {who} speaks — turn the "
+                          f"reverse so {who}'s face is toward camera")
+    return issues
 
 
 def camera_issues(shots):
@@ -533,6 +960,41 @@ def camera_issues(shots):
                           "setup at a low or high angle, overhead, or "
                           "over-the-shoulder where the drama supports it")
     return issues
+
+
+# BACKGROUND VOICES IN THE ACTION (A7). The sound field is scrubbed of voice
+# sources at compile time (h3_prompt.sanitize_sound); the action prose is not,
+# and "the crowd murmurs behind them" there asks for the same unscripted speech
+# the reviewer flags as EXTRA_SPEECH. Rewriting prose at compile time is not the
+# compiler's job, so the cinematographer is asked, in the batched re-ask.
+# Deliberately NARROWER than the sound rule: action prose has the cast shouting
+# and talking all the time, and a check that fires on correct prose is a re-ask
+# every run. So bare "shouts"/"talks" (the cast's own verbs) are not patterns,
+# and a clause that names anyone in the scene is never flagged.
+_ACTION_CROWD = (r"(?:crowds?|people|vendors|customers|patrons|guests|passengers|onlookers|"
+                 r"audience|diners|shoppers|workers|bystanders|strangers|others)")
+_BACKGROUND_VOICES = re.compile(
+    r"(?i)\b(?:chatter(?:ing|s)?|babbl(?:e|es|ing)|"
+    r"(?:distant|background|indistinct|muffled|faint|overlapping|murmuring|low|excited|worried)"
+    r"\s+voices?|"
+    r"voices\s+(?:rise|rises|carry|drift|swell|murmur|chatter|overlap)|"
+    rf"{_ACTION_CROWD}\s+(?:\w+\s+)?(?:murmur\w*|talking|chattering|arguing|shouting|yelling|"
+    r"call(?:s|ing)?\s+out|whispering)|"
+    rf"(?:murmur|hubbub)\w*\s+of\s+(?:voices|conversations?|the\s+crowd|{_ACTION_CROWD}))\b")
+_NAME_STOP = {"the", "and", "of", "a", "an"}
+
+
+def background_voice_shots(shots, names=()):
+    """The phrase in each shot's ACTION that asks for voices nobody scripted."""
+    known = {w for n in names if n for w in re.findall(r"[a-z][a-z'-]{2,}", n.lower())} - _NAME_STOP
+    hits = []
+    for s in shots:
+        for clause in re.split(r"[.;,]|\s+and\s+|\s+while\s+|\s+as\s+", s.get("action") or ""):
+            m = _BACKGROUND_VOICES.search(clause)
+            if m and not known & set(re.findall(r"[a-z][a-z'-]{2,}", clause.lower())):
+                hits.append(m.group(0))
+                break
+    return hits
 
 
 def scene_shot_issues(scene, shots):
@@ -580,6 +1042,17 @@ def scene_shot_issues(scene, shots):
         if len(shots) >= 3 and len(slow) > len(shots) / 2:
             issues.append("most action shots run past 5s — exchanges cut at "
                           "2000-3500ms; long holds are for aftermath only")
+    names = list(scene.get("cast") or []) + [n for sh in shots for n in (sh.get("cast") or [])]
+    names += [str(d.get("speaker")) for sh in shots for d in (sh.get("dialogue") or [])
+              if d.get("speaker")]
+    issues.extend(speaker_framing_issues(shots, names))
+    voiced = background_voice_shots(shots, names)
+    if voiced:
+        issues.append(f'{len(voiced)} shot(s) put unscripted voices in the action '
+                      f'("{voiced[0]}") — the render performs them as speech nobody '
+                      f"wrote; show the crowd visually (heads turning, gestures, "
+                      f"movement) and give any words that matter to a named speaker "
+                      f"as a dialogue line")
     issues.extend(camera_issues(shots))
     return issues
 
@@ -756,6 +1229,9 @@ def split_shot(shot):
     second_action = (parts[1] if len(parts) > 1 else
                      f"The moment lands; the reaction is held. {first_action}"[:200])
     a = {**shot, "duration_ms": dur // 2, "action": first_action}
+    # The shot's end state belongs to the half that ends it; the first half's
+    # end is unknown and falls back to positions at compile time.
+    a.pop("state_after", None)
     b = {**shot, "duration_ms": dur - dur // 2, "camera": second_cam,
          "action": second_action, "dialogue": []}
     # dialogue stays with the first half unless it does not fit there
@@ -792,6 +1268,45 @@ class PlanError(ValueError):
     pass
 
 
+#: Upper bound on one scene's LoRA plan. Matches the pickers' `maxLoras`
+#: ceiling for H3 — a stack larger than the UI can express is one nobody can
+#: review, and stacking adapters compounds their side effects.
+MAX_SCENE_LORAS = 4
+
+
+def normalize_scene_loras(raw):
+    """A scene's LoRA plan -> [{key, strength?, purpose?}] or [].
+
+    The plan is KEYS (model_map `style_loras` names), never filenames — the
+    same convention every picker and `resolve.lora_stack` follow, so a key the
+    model does not declare is dropped at render time with a log line rather
+    than reaching ComfyUI as a missing file. Strength is clamped to 0..2 (the
+    loaders accept more; nothing here has been measured above 1.2). Pure.
+    """
+    out, seen = [], set()
+    for item in (raw if isinstance(raw, list) else []):
+        if isinstance(item, str):
+            item = {"key": item}
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        entry = {"key": key}
+        try:
+            if item.get("strength") is not None:
+                entry["strength"] = max(0.0, min(2.0, float(item["strength"])))
+        except (TypeError, ValueError):
+            pass
+        if item.get("purpose"):
+            entry["purpose"] = str(item["purpose"])[:160]
+        out.append(entry)
+        if len(out) >= MAX_SCENE_LORAS:
+            break
+    return out
+
+
 def normalize_story(data):
     """Validate + tidy the writer/editor artifact in place."""
     if not isinstance(data, dict) or not isinstance(data.get("scenes"), list) or not data["scenes"]:
@@ -813,6 +1328,13 @@ def normalize_story(data):
         s["duration_ms"] = int(s.get("duration_ms") or 12000)
         if not isinstance(s.get("vfx_ref"), dict) or not (s.get("vfx_ref") or {}).get("prompt"):
             s["vfx_ref"] = None
+        # Optional per-scene controls, carried through verbatim when valid and
+        # dropped otherwise (a malformed flag must not become a truthy one).
+        if "fight" in s and not isinstance(s.get("fight"), bool):
+            s.pop("fight")
+        s["loras"] = normalize_scene_loras(s.get("loras"))
+        if not s["loras"]:
+            s.pop("loras")
         beats = [b for b in (s.get("beats") or []) if isinstance(b, dict)]
         if not beats:
             # A scene with prose but no beats still planable: one beat from the purpose.
@@ -883,10 +1405,27 @@ def normalize_shots(cine, story):
                       "action": b["action"], "dialogue": list(b.get("dialogue") or []),
                       "cast": list(scene.get("cast") or []), "sfx": None}
                      for b in scene["beats"]]
-        for sh in shots:
+        for k, sh in enumerate(shots):
             sh["action"] = (sh.get("action") or "").strip()
             sh["camera"] = (sh.get("camera") or "").strip() or None
             sh["duration_ms"] = int(sh.get("duration_ms") or 4000)
+            # A13: a shot that is the previous shot's camera setup running on
+            # without a cut. A block that OPENS on such a shot opens on its
+            # predecessor's final frame (`blocks._chain_cuts` reads
+            # beats.meta.continues); every other chained block cuts. A scene's
+            # first shot follows a scene change, which is always a cut.
+            if k and coerce_offscreen(sh.get("continues")):
+                sh["continues"] = True
+            else:
+                sh.pop("continues", None)
+            # A3: the visible arrangement the shot ends on — scrubbed of
+            # speech, quotes and motion here, and of anyone out of the shot
+            # once its cast is settled below.
+            st = seam_state(sh.get("state_after") if isinstance(sh.get("state_after"), str) else "")
+            if st:
+                sh["state_after"] = st
+            else:
+                sh.pop("state_after", None)
             cast = [n for n in (sh.get("cast") or []) if isinstance(n, str)]
             kept = [n for n in cast if n in known or n in (scene.get("cast") or [])]
             # UNION, not a fallback. This was `kept or [names in the action]`,
@@ -923,6 +1462,12 @@ def normalize_shots(cine, story):
                                 if isinstance(v, str) and v.strip()
                                 and str(k) in sh["cast"]}
                                if isinstance(pos, dict) else {})
+            if sh.get("state_after"):
+                off = [n for n in (scene.get("cast") or []) + sorted(known)
+                       if n not in sh["cast"]]
+                sh["state_after"] = unnamed(sh["state_after"], off, keep=sh["cast"]) or None
+                if not sh["state_after"]:
+                    sh.pop("state_after", None)
         reconcile_dialogue(scene, shots)
         attach_beats(scene, shots)
         out[scene["slug"]] = shots
@@ -1013,6 +1558,10 @@ Environments are PLACES, not backdrops: every one gets scale, named anchor
 features, background_life, its own light and its own sound — the
 cinematographer will stage positions against your named features, and
 background_life is what makes a space feel inhabited on screen.
+Sound is nonverbal: an environment's `sound` and the `soundscape` name
+things that make no words (rain, sirens, a kettle, footsteps). Words heard
+from a radio, TV or PA are dialogue lines, with that device's voice as the
+speaker.
 One environment is ONE SETUP. Its reference plates are four angles on the
 same view, so a place seen BOTH from outside and from within is two
 environments, named "<PLACE> — EXTERIOR" and "<PLACE> — INTERIOR", each with
@@ -1168,7 +1717,22 @@ For every scene, decompose each narrative beat into 1-4 shots. Return ONLY:
                      camera is elsewhere — a listener reaction, an insert of
                      the thing discussed — and its speaker is deliberately
                      out of this shot. The line plays as voice-over."}],
-      "sfx": "diegetic sound of this shot"}
+      "continues": "true ONLY when this shot is the SAME camera setup running
+       on from the previous shot with no cut (one long take the plan divides);
+       any cut, new angle or new size is false. Omit when false.",
+      "state_after": "one present-tense sentence, at most 30 words, of what is
+       VISIBLE when this shot ends: where each person in frame is, which way
+       they face, what they hold, and the state of anything this shot changed
+       ('the watch case lies open on the counter'). Only people in this shot.
+       No dialogue, no sound, no camera words, nothing still in motion or yet
+       to happen ('begins to', 'about to', 'will' are not states). The next
+       shot opens on exactly this: posture, what hands hold, props, damage and
+       doors carry across a cut, and a cut may show the same moment from
+       another angle but never replays an impact.",
+      "sfx": "diegetic NONVERBAL sound of this shot — objects, weather,
+       machines, footsteps; never voices, chatter or announcements (words
+       from a radio, TV or PA are a dialogue line with that device as the
+       speaker)"}
    ]}
 ]}
 Craft rules:
@@ -1198,7 +1762,7 @@ Craft rules:
   and speed stated when meaningful. Pick the move that serves the beat's
   intent — a push-in is earned by revelation or resolve, not a default.
 - Dialogue: place each line in the shot where it is spoken; a shot holding a
-  line must be long enough to say it (~2.4 words/sec plus a breath). Prefer
+  line must be long enough to say it (~2 words/sec plus about a second). Prefer
   cutting to the listener DURING a long line over stretching one angle — and
   the cut does not wait for the words to stop: put the later lines of a long
   explanation in the LISTENER's shot, or in an insert of the thing being
@@ -1208,6 +1772,11 @@ Craft rules:
   shot's `cast` nor its `action`; and a speaker's FIRST line in a scene is
   never offscreen — the audience sees who is talking before the camera
   leaves them.
+- A line HUNG ON AN ACTION is spoken DURING it: write "answers as he looks
+  up", never "looks up, then answers". A shot whose action must come first
+  ("stays very still", "finally sets the mug down") gets time for the action
+  AND the line — the model performs a first-written action before the line
+  whatever moment it is told to speak.
 - Action beats (type=action): one physical exchange per shot — intention →
   strike → impact → consequence — and the exchange plays at FIGHT SPEED,
   written into both fields. Action text uses fast, weighted verbs (drives,
@@ -1258,11 +1827,46 @@ def voice_messages(story):
     return [{"role": "user", "content": json.dumps(doc, ensure_ascii=False)}]
 
 
-def merge_voice_pass(story, data):
+# A POLISH MUST NOT MAKE A LINE SOUND WRITTEN (A14). The rewrite stages are
+# asked for speech and routinely hand back prose: "It smelled like a gym bag"
+# comes back "It possessed an odor that was consequently volatile". The guard is
+# RELATIVE on purpose — a rewrite is refused only when it adds two or more
+# markers of written register the line it replaces did not carry, so a
+# character who already speaks formally keeps that voice. Qamba's own list:
+# each word is the formal stand-in for a plain one (start, use, help, try, find
+# out, later, still, so, also, about, need, enough, many, end, ask, get, have).
+_FORMAL_WORDS = re.compile(
+    r"\b(?:commenc\w*|utili[sz]\w*|facilitat\w*|endeavou?r\w*|ascertain\w*|"
+    r"subsequent(?:ly)?|henceforth|nevertheless|nonetheless|notwithstanding|"
+    r"consequently|furthermore|moreover|therefore|thereby|thus|hence|whilst|"
+    r"whereby|wherein|shall|accordingly|regarding|pertain\w*|optimal\w*|"
+    r"imperative|inherent(?:ly)?|fundamental(?:ly)?|comprehend\w*|inquir\w*|"
+    r"procur\w*|possess\w*|sufficient(?:ly)?|adequate(?:ly)?|numerous|"
+    r"approximately|terminat\w*|assistance|individuals)\b", re.I)
+_FORMAL_PHRASES = re.compile(
+    r"\b(?:it would appear|one might|one must|i must say|if you will|as it were|"
+    r"in order to|with regard to|in light of|prior to|at this juncture|allow me to|"
+    r"the fact of the matter)\b", re.I)
+
+
+def formality(text):
+    """How many markers of written register a line carries."""
+    t = str(text or "")
+    return len(_FORMAL_WORDS.findall(t)) + len(_FORMAL_PHRASES.findall(t))
+
+
+def formalizes(old, new):
+    """True when a rewrite adds two or more written-register markers to the
+    line it replaces."""
+    return formality(new) - formality(old) >= 2
+
+
+def merge_voice_pass(story, data, stats=None):
     """Fold the dialogue polish back into the story, defensively: a beat's
     rewrite is applied only when it names the same speakers in the same order
-    and stays within the length bounds the shot timing depends on. Returns
-    the number of lines changed."""
+    and stays within the length bounds the shot timing depends on, and a line
+    whose rewrite reads as written prose (`formalizes`) keeps its old words.
+    Returns the number of lines changed; `stats["formal"]` counts refusals."""
     changed = 0
     by_slug = {s["slug"]: s for s in story.get("scenes") or []}
     for sc in (data or {}).get("scenes") or []:
@@ -1294,6 +1898,10 @@ def merge_voice_pass(story, data):
             if not ok:
                 continue
             for n, o in zip(new, old):
+                if formalizes(o.get("line"), n["line"]):
+                    if stats is not None:
+                        stats["formal"] = stats.get("formal", 0) + 1
+                    continue
                 if n["line"].strip() != (o.get("line") or "").strip():
                     changed += 1
                 o["line"] = n["line"]
@@ -1335,6 +1943,12 @@ _INTERRUPTED = re.compile(r"[—–]\s*$|--\s*$|[—–]")
 
 COMPLETE_RATE_MAX = 0.85   # above this, an exchange reads as composed
 MIN_LINES_FOR_VOICE = 5    # fewer than this and a name cannot establish one
+# ONE LINE FITS ONE RENDER (A14). A line longer than one block can speak is
+# either split across two renders (each speaks a fragment) or cut off inside
+# one: Undertow's 25-word "Tideworks owes me four…" rendered in a 13.6 s block
+# at 48% coverage, DIALOGUE_CUTOFF. Two line pads, so the floor clears a
+# render with room either side (23 words at today's constants).
+LINE_WORDS_MAX = int((MAX_CONTENT_MS - 2 * LINE_PAD_MS) / 1000 * WORDS_PER_SEC)
 
 
 def dialogue_issues(story):
@@ -1354,6 +1968,16 @@ def dialogue_issues(story):
                  for d in b.get("dialogue") or [] if (d.get("line") or "").strip()]
     if not all_lines:
         return issues
+
+    # -- per line: a line no render can hold
+    for d, s in all_lines:
+        n = words(d["line"])
+        if n > LINE_WORDS_MAX:
+            who = (d.get("speaker") or "someone").strip()
+            issues.append(
+                f"{s['slug']}: {who}'s line \"{d['line'].strip()[:40]}…\" is {n} "
+                f"words, and one shot speaks at most {LINE_WORDS_MAX}. Shorten it "
+                f"to {LINE_WORDS_MAX} words or fewer, keeping what it says")
 
     # -- per scene: composed-sounding exchanges, and exchanges with no seams
     for s in scenes:
@@ -1982,10 +2606,27 @@ def _has(text, words):
     return [w for w in words if w in low]
 
 
+def is_fight_scene(scene):
+    """Whether a scene is a FIGHT — the choreographer's and the combat
+    adapter's business.
+
+    An explicit boolean `fight` on the scene wins both ways; absent, a scene
+    of type `action` is a fight, which is what every plan before the flag
+    assumed. The flag exists because `action` is broader than a fight: a
+    skiff chase, a climb or a wave breaking are action scenes with no strike
+    in them, and handing those to the choreographer (whose checks demand
+    strikes and consequences) or to the combat adapter (trained on melee)
+    rewrites or restyles a scene that was never a fight. Pure.
+    """
+    f = scene.get("fight")
+    if isinstance(f, bool):
+        return f
+    return str(scene.get("type") or "").lower() == "action"
+
+
 def fight_scenes(story):
-    """The scenes this stage owns: type == action, and they have shots."""
-    return [s for s in (story.get("scenes") or [])
-            if str(s.get("type") or "").lower() == "action"]
+    """The scenes this stage owns: fights (see `is_fight_scene`)."""
+    return [s for s in (story.get("scenes") or []) if is_fight_scene(s)]
 
 
 def fight_issues(story, shots_by_slug):
@@ -2383,11 +3024,12 @@ def character_messages(story, name):
     return [{"role": "user", "content": json.dumps(doc, ensure_ascii=False)}]
 
 
-def merge_character_pass(story, data, name):
+def merge_character_pass(story, data, name, stats=None):
     """Fold a per-character rewrite back in, replacing only that character's
     lines. Defensive in the same way as merge_voice_pass: a beat is applied
     only when the rewrite returns that speaker's lines in the same count and
-    within the length bounds the shot timing depends on."""
+    within the length bounds the shot timing depends on, and a line whose
+    rewrite reads as written prose keeps its old words."""
     changed = 0
     low = name.strip().lower()
     by_slug = {s["slug"]: s for s in story.get("scenes") or []}
@@ -2417,6 +3059,10 @@ def merge_character_pass(story, data, name):
             if not ok:
                 continue
             for n, j in zip(new, mine_pos):
+                if formalizes(old_all[j].get("line"), n["line"]):
+                    if stats is not None:
+                        stats["formal"] = stats.get("formal", 0) + 1
+                    continue
                 if n["line"].strip() != (old_all[j].get("line") or "").strip():
                     changed += 1
                 old_all[j]["line"] = n["line"]
@@ -2688,6 +3334,92 @@ def merge_duplicate_cast(story):
     return len(pairs)
 
 
+def _one_edit(a, b):
+    """Exactly one edit apart: an insertion, a deletion, a substitution, or two
+    adjacent letters swapped (Damerau: a swap counts once)."""
+    a, b = str(a).lower(), str(b).lower()
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                  and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    if len(a) > len(b):
+        a, b = b, a
+    return any(b[:i] + b[i + 1:] == a for i in range(len(b)))
+
+
+def phantom_speakers(story):
+    """(phantom, keep) pairs: a speaker who is a misspelling of a character the
+    scene is showing (A14). Merged, the lines stay with the person on screen;
+    left alone, cast completeness gives the typo a face sheet of its own and
+    the render draws the principal twice.
+
+    Evidence-bound, the way duplicate_cast is. A name qualifies only if it
+    never appears in any scene's `cast` (only as a speaker); it has 4+ letters
+    and is one edit from exactly ONE character's full name, first word or last
+    word; and in every beat where it speaks that character is in the scene's
+    cast and either the beat's action or camera names them or they are the
+    scene's only cast member. A beat whose action or camera names the phantom
+    itself is a person the writer meant, so that is never merged. Anything
+    ambiguous is left for the re-ask."""
+    chars = [str(c.get("name") or "").strip() for c in story.get("characters") or []]
+    chars = [c for c in chars if c]
+    known = {c.lower() for c in chars}
+    listed = {str(n).strip().lower() for sc in story.get("scenes") or []
+              for n in sc.get("cast") or []}
+    where = {}
+    for sc in story.get("scenes") or []:
+        for b in sc.get("beats") or []:
+            for d in b.get("dialogue") or []:
+                nm = (d.get("speaker") or "").strip()
+                if nm and nm.lower() not in known and nm.lower() not in listed:
+                    where.setdefault(nm, []).append((sc, b))
+
+    def named(text, forms):
+        return any(re.search(rf"\b{re.escape(f)}\b", str(text or ""), re.I) for f in forms)
+
+    pairs = []
+    for ph, beats in where.items():
+        if len(re.sub(r"[^A-Za-z]", "", ph)) < 4:
+            continue
+        cands = []
+        for c in chars:
+            base = c.split(" — ")[0].strip()
+            ws = base.split()
+            if ws and any(_one_edit(ph, f) for f in {base, ws[0], ws[-1]}):
+                cands.append(c)
+        if len(cands) != 1:
+            continue
+        keep = cands[0]
+        forms = _name_forms(keep, chars)
+        ok = True
+        for sc, b in beats:
+            cast = [str(n).strip().lower() for n in sc.get("cast") or []]
+            text = f"{b.get('action') or ''} {b.get('camera') or ''}"
+            if keep.lower() not in cast or named(text, [ph]) \
+                    or not (len(cast) == 1 or named(text, forms)):
+                ok = False
+                break
+        if ok:
+            pairs.append((ph, keep))
+    return pairs
+
+
+def merge_phantom_speakers(story):
+    """Apply phantom_speakers: every line the misspelling speaks goes to the
+    character it misspells. Returns the (phantom, keep) pairs."""
+    pairs = phantom_speakers(story)
+    fix = dict(pairs)
+    for sc in story.get("scenes") or []:
+        for b in sc.get("beats") or []:
+            for d in b.get("dialogue") or []:
+                nm = (d.get("speaker") or "").strip()
+                if nm in fix:
+                    d["speaker"] = fix[nm]
+    return pairs
+
+
 def cine_messages(story, scene_slugs=None, revision_note=""):
     """What the DP is shown. `revision_note` is the director's note for a
     re-plan, and withholding it here was a hole in the pipeline rather than a
@@ -2740,28 +3472,50 @@ def repair_request(story, shots_by_slug, issues_by_slug):
 # --------------------------------------------------------------- pipeline ---
 def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                  skip_editor=False, revision_note="", medium=None,
-                 want_score=True, comedy=False):
+                 want_score=True, comedy=False, story=None,
+                 keep_dialogue=False, checkpoint=None, resumed=False):
     """Run writer → editor → cinematographer over injected `ask`.
 
     ask(stage, system_suffix, messages, max_tokens) -> text
     note(stage_label) -> None (progress reporting)
 
+    `story` IMPORTS a script: a story object already in WRITER_CONTRACT's
+    shape (hand-written, or planned elsewhere) replaces the writer and the
+    story editor, and everything downstream — cast and location completeness,
+    blocking, the cinematographer, the choreographer, the composer, the shot
+    floors — runs on it exactly as it would on the writer's own output. With
+    `keep_dialogue` the authored lines are final: the voice, per-character and
+    punch-up rewrites are skipped, since their whole job is to change words
+    somebody has deliberately chosen.
+
+    `checkpoint(stage, obj)` is called with the finished STORY (after every
+    writing stage, before blocking) so a retried plan resumes there instead of
+    paying for the writer again (A15); a resumed run passes that story back
+    with `resumed` and `keep_dialogue`. A checkpoint that fails to write never
+    costs the plan.
+
     Returns (story, shots_by_slug, editor_notes)."""
     from llm import json_repair  # local import: llm imports this module too
 
-    note("Writer: story structure")
-    text = ask("writer", WRITER_CONTRACT, writer_messages(brief_json, treatment), 16000)
-    try:
-        story = normalize_story(json_repair(text))
-    except Exception as e:  # noqa: BLE001 — one repair attempt
-        note(f"Writer: repairing ({str(e)[:60]})")
-        text = ask("writer", WRITER_CONTRACT,
-                   writer_messages(brief_json, treatment) + [
-                       {"role": "assistant", "content": text[:12000]},
-                       {"role": "user", "content":
-                           f"That was invalid ({str(e)[:120]}). Reply with ONLY the "
-                           f"corrected complete JSON object."}], 16000)
-        story = normalize_story(json_repair(text))
+    if story is not None:
+        note("Resuming from the plan's story checkpoint" if resumed
+             else "Script import: using the supplied story")
+        story = normalize_story(json.loads(json.dumps(story)))
+        skip_editor = True
+    else:
+        note("Writer: story structure")
+        text = ask("writer", WRITER_CONTRACT, writer_messages(brief_json, treatment), 16000)
+        try:
+            story = normalize_story(json_repair(text))
+        except Exception as e:  # noqa: BLE001 — one repair attempt
+            note(f"Writer: repairing ({str(e)[:60]})")
+            text = ask("writer", WRITER_CONTRACT,
+                       writer_messages(brief_json, treatment) + [
+                           {"role": "assistant", "content": text[:12000]},
+                           {"role": "user", "content":
+                               f"That was invalid ({str(e)[:120]}). Reply with ONLY the "
+                               f"corrected complete JSON object."}], 16000)
+            story = normalize_story(json_repair(text))
 
     editor_notes = []
     if not skip_editor:
@@ -2779,6 +3533,8 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     # story object, so anyone added earlier would be silently dropped. Every
     # on-screen name gets a full character (a supporting player without an
     # identity line renders with a different face every block).
+    for ph, keep in merge_phantom_speakers(story):
+        note(f"Continuity: merged misspelled speaker {ph} into {keep}")
     missing = missing_cast(story)
     if missing:
         note(f"Writer: describing {len(missing)} unnamed cast")
@@ -2881,11 +3637,17 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     # personality to write against) and BEFORE the cinematographer (lines are
     # placed into shots downstream, and shot floors are computed from the
     # final words). Advisory: a failure keeps the writer's lines.
-    if any(b.get("dialogue") for s in story["scenes"] for b in s.get("beats") or []):
+    #
+    # Skipped outright for an imported script whose dialogue is to be kept:
+    # every stage below this one exists to REWRITE lines.
+    if keep_dialogue:
+        note("Dialogue: authored lines kept verbatim")
+    elif any(b.get("dialogue") for s in story["scenes"] for b in s.get("beats") or []):
+        formal = {}
         note("Dialogue pass: sharpening voices")
         try:
             vtext = ask("voice", VOICE_CONTRACT, voice_messages(story), 12000)
-            n_changed = merge_voice_pass(story, json_repair(vtext))
+            n_changed = merge_voice_pass(story, json_repair(vtext), formal)
             if n_changed:
                 note(f"Dialogue pass: {n_changed} line(s) sharpened")
         except Exception as e:  # noqa: BLE001 — the writer's lines stand
@@ -2910,7 +3672,7 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
             try:
                 ctext = ask("character", CHARACTER_VOICE_CONTRACT,
                             character_messages(story, nm), 8000)
-                n_c = merge_character_pass(story, json_repair(ctext), nm)
+                n_c = merge_character_pass(story, json_repair(ctext), nm, formal)
                 if n_c:
                     note(f"Voice of {nm}: {n_c} line(s) rewritten")
             except Exception as e:  # noqa: BLE001 — one voice failing keeps the rest
@@ -2932,7 +3694,7 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                         "\n\nFix exactly these. Resend ONLY the beats you "
                         "change, same JSON shape. Same speakers, same line "
                         "counts, same intent per line."}], 10000)
-                n_fix = merge_voice_pass(story, json_repair(rtext))
+                n_fix = merge_voice_pass(story, json_repair(rtext), formal)
                 left = dialogue_issues(story)
                 note(f"Dialogue: {n_fix} line(s) revised, "
                      f"{len(probs) - len(left)} issue(s) resolved")
@@ -2948,7 +3710,7 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
             note("Punch-up: comedy pass")
             try:
                 ptext = ask("punchup", PUNCHUP_CONTRACT, punchup_messages(story), 12000)
-                n_p = merge_voice_pass(story, json_repair(ptext))
+                n_p = merge_voice_pass(story, json_repair(ptext), formal)
                 note(f"Punch-up: {n_p} line(s) sharpened")
             except Exception as e:  # noqa: BLE001 — the voice pass's lines stand
                 note(f"Punch-up: skipped ({str(e)[:60]})")
@@ -2965,12 +3727,26 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                                       "\n\nFix exactly these. Resend ONLY the "
                                       "beats you change, same JSON shape. Same "
                                       "speakers, same line counts."}], 10000)
-                    n_c2 = merge_voice_pass(story, json_repair(ctext2))
+                    n_c2 = merge_voice_pass(story, json_repair(ctext2), formal)
                     cleft = comedy_issues(story)
                     note(f"Punch-up: {n_c2} line(s) revised, "
                          f"{len(cprobs) - len(cleft)} issue(s) resolved")
                 except Exception as e:  # noqa: BLE001 — advisory
                     note(f"Punch-up revision skipped ({str(e)[:60]})")
+
+        if formal.get("formal"):
+            note(f"Dialogue: kept {formal['formal']} line(s) whose rewrite read as "
+                 f"written prose")
+
+    # THE STORY IS FINISHED HERE (A15): every stage above writes it, every
+    # stage below stages and shoots it. Checkpointed so a failure in the
+    # blocking, the cinematographer or the storyboard writes resumes from this
+    # point on a retry instead of re-running the writer's room.
+    if checkpoint and not resumed:
+        try:
+            checkpoint("story", {"story": story, "editor_notes": editor_notes})
+        except Exception as e:  # noqa: BLE001 — a checkpoint never costs a plan
+            note(f"Checkpoint skipped ({str(e)[:60]})")
 
     # Blocking BEFORE the cinematographer: the continuity director fixes the
     # geography (positions, facing, entrances per beat), the DP then chooses
@@ -3009,7 +3785,19 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                     "Your blocking for these scenes contradicts the script:\n"
                     + "\n".join(lines) +
                     "\n\nResend ONLY these scenes, fixed, same JSON shape."}], 8000)
-            fixed = normalize_blocking(json_repair(rtext))
+            # The revision goes through the same forgiving parser as the first
+            # pass. It used `normalize_blocking(json_repair(...))`, which
+            # RAISES on a reply that will not parse — and this `try` then
+            # dropped the blocking of EVERY scene, not just the ones being
+            # revised. Measured on a 21-scene import (gpt-6-sol, 2026-09-23):
+            # one scene sent back for revision, an unparseable reply, and 20
+            # correct scenes of blocking discarded with it. A revision that
+            # cannot be read is a revision that did not happen: the scenes it
+            # was for lose their blocking below, the rest keep theirs.
+            fixed = parse_blocking(rtext, json_repair)
+            if not fixed:
+                note(f"Continuity: revision unreadable — dropping blocking for "
+                     f"{len(bad)} scene(s), keeping the rest")
             for slug in bad:
                 if slug in fixed and not blocking_issues(
                         next(s for s in story["scenes"] if s["slug"] == slug),

@@ -397,7 +397,7 @@ def handle_orbit_sheet(job):
         role = roles[i] if i < len(roles) else "ref"
         view = view_names[i] if i < len(view_names) else f"view {i}"
         key = f"refs/v2/{entry_id}/orbit_{jid}_{i}.png"
-        media.b2_put(path, key, content_type="image/png")
+        media.b2_put(path, key, content_type="image/png", ai="generated")
         asset = sb.register_asset(
             key, "image", project_id=entry["project_id"],
             content_type="image/png", source_job_id=jid, origin="generated",
@@ -412,7 +412,7 @@ def handle_orbit_sheet(job):
 
     if sheets and sheet_role:
         key = f"refs/v2/{entry_id}/orbit_{jid}_sheet.png"
-        media.b2_put(sheets[0], key, content_type="image/png")
+        media.b2_put(sheets[0], key, content_type="image/png", ai="generated")
         asset = sb.register_asset(
             key, "image", project_id=entry["project_id"],
             content_type="image/png", source_job_id=jid, origin="generated",
@@ -440,7 +440,7 @@ def handle_orbit_sheet(job):
     voice = _fetch_all(outs, "53", tmp, "voice")
     if voice and entry["kind"] == "character":
         key = f"refs/v2/{entry_id}/orbit_{jid}_voice{os.path.splitext(voice[0])[1]}"
-        media.b2_put(voice[0], key, content_type="audio/flac")
+        media.b2_put(voice[0], key, content_type="audio/flac", ai="generated")
         va = sb.register_asset(
             key, "audio", project_id=entry["project_id"],
             content_type="audio/flac", source_job_id=jid, origin="generated",

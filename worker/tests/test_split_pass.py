@@ -177,6 +177,60 @@ def test_stage_one_keeps_full_strength(build):
     assert 1.0 in fulls, "one stage must still run at full strength"
 
 
+# --- a pick's own tail strength ---------------------------------------------
+
+def _strengths(g, name):
+    return sorted(round(float(n["inputs"]["strength_model"]), 3) for n in g.values()
+                  if n.get("class_type") == "LoraLoaderModelOnly"
+                  and n["inputs"].get("lora_name") == name)
+
+
+def test_a_pick_can_set_its_own_tail_strength(build):
+    """One global factor is right for one kind of adapter at most: a motion
+    adapter wants turning well down in the tail, a style one barely at all."""
+    g = build(split_pass=True, loras=[{"key": "combat", "strength": 1.0, "stage2": 0.3}])
+    assert _strengths(g, "h3_combat_v2.safetensors") == [0.3, 1.0]
+
+
+def test_the_tail_is_per_pick_and_the_rest_keep_the_recipe(build, mm):
+    cam = mm["minimax-h3"]["style_loras"]["camera"]
+    cam = cam["fl2va"] if isinstance(cam, dict) else cam   # a mode-keyed pick; the build is t2v
+    g = build(split_pass=True, loras=[{"key": "combat", "strength": 1.0, "stage2": 0.2},
+                                      {"key": "camera", "strength": 0.8}])
+    assert _strengths(g, "h3_combat_v2.safetensors") == [0.2, 1.0]
+    assert _strengths(g, cam) == [0.52, 0.8]     # 0.8 x the recipe's 0.65
+
+
+def test_a_pick_tail_never_touches_the_distillation(build):
+    g = build("minimax-h3-turbo", split_pass=True,
+              loras=[{"key": "combat", "strength": 1.0, "stage2": 0.3}])
+    turbo = [n for n in g.values() if "Turbo" in (n.get("class_type") or "")
+             and "strength" in (n.get("inputs") or {})]
+    assert sorted(round(float(n["inputs"]["strength"]), 3) for n in turbo) == [0.29, 1.0]
+    assert _strengths(g, "h3_combat_v2.safetensors") == [0.3, 1.0]
+
+
+def test_a_multi_file_pick_scales_its_set_in_the_tail(mm):
+    """`stage2` is in the pick's own units: on a pick of several files it
+    multiplies the author's ratio, exactly as `strength` does."""
+    # No adapter in this build's map is published as a pair, so the pick is
+    # made here: two files at the author's 1.0 / 0.35 ratio.
+    entry = [{"file": "pair_stills.safetensors", "strength": 1.0},
+             {"file": "pair_motion.safetensors", "strength": 0.35}]
+    h3 = {**mm["minimax-h3"], "style_loras": {**mm["minimax-h3"]["style_loras"], "pair": entry}}
+    tails = {}
+    R.lora_stack(h3, [{"key": "pair", "strength": 1.0, "stage2": 0.5}],
+                 "t2v", stage2=tails)
+    for part in entry:
+        assert tails[part["file"]] == pytest.approx(part.get("strength", 1.0) * 0.5)
+
+
+def test_an_unusable_tail_value_falls_back_to_the_recipe(build):
+    for bad in ("soft", -1, None, float("nan")):
+        g = build(split_pass=True, loras=[{"key": "combat", "strength": 1.0, "stage2": bad}])
+        assert _strengths(g, "h3_combat_v2.safetensors") == [0.65, 1.0], bad
+
+
 def test_both_stages_read_the_same_conditioning(build):
     g = build(split_pass=True)
     conds = {tuple(g[gid]["inputs"]["conditioning"]) for gid in of(g, "BasicGuider")}
@@ -246,6 +300,18 @@ def test_the_hybrid_keeps_the_h3_grid_and_both_second_passes(mm):
         assert e[k] == base[k], k
     assert "split_pass" in e and "refine" in e
     assert e["style_loras"].keys() == base["style_loras"].keys()
+
+
+def test_the_b30_hybrid_differs_from_the_b25_only_in_its_checkpoint(mm):
+    """The b30-49 merge is a sibling file of the same family, added for the
+    dialogue A/B (a community report credits it with cleaner audio than pure
+    ref2va). Anything else differing would be a second variable in that A/B."""
+    a, b = mm["minimax-h3-hybrid"], mm["minimax-h3-hybrid-b30"]
+    assert b["modes"]["r2v"]["checkpoint"] == "minimax_h3_hybrid_fl2va_ref2va_b30-49.safetensors"
+    strip = lambda e: {k: v for k, v in e.items() if k != "modes"}
+    assert strip(a) == strip(b)
+    assert list(b["modes"]) == ["r2v"]
+    assert b["modes"]["r2v"]["workflow"] == a["modes"]["r2v"]["workflow"]
 
 
 def test_the_hybrid_declares_no_turbo(mm):

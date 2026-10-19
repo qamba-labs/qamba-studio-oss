@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  AUTO_MAX_DB, AUTO_MIN_DB, addPoint, clipVolume, dbToFrac, elementVolume, fracToDb,
+  AUTO_MAX_DB, AUTO_MIN_DB, addPoint, clipFade, clipVolume, dbToFrac, elementVolume, fadeGainAt, fracToDb,
   gainAtMs, hitPoint, isAudible, linearGain, movePoint, removePoint, soloActive,
   trackGainDbAt,
 } from "./mix.ts";
@@ -144,4 +144,18 @@ test("hitPoint finds the nearest point inside the radius and nothing outside", (
   const toXY = (p: { t_ms: number }) => ({ x: p.t_ms / 10, y: 20 });
   assert.equal(hitPoint(pts, { x: 98, y: 21 }, toXY), 1);
   assert.equal(hitPoint(pts, { x: 50, y: 20 }, toXY), -1);
+});
+
+// Audio clip fades (COSTU-59) — shared case table with worker/tests/test_mix_fade.py.
+const FADE_CLIP = { t_start_ms: 1000, duration_ms: 4000,
+                    ops: [{ op: "fade", in_ms: 1000, out_ms: 2000 }] };
+const FADE_CASES: [number, number][] = [[999, 0.0], [1000, 0.0], [1500, 0.5], [2000, 1.0], [3000, 1.0], [4000, 0.5], [5000, 0.0], [5001, 0.0]];
+
+test("a clip's fade ramps linearly on both ends, like ffmpeg afade", () => {
+  for (const [ms, want] of FADE_CASES) {
+    assert.ok(Math.abs(fadeGainAt(FADE_CLIP, ms) - want) < 1e-9, `${ms}`);
+  }
+  assert.equal(fadeGainAt({ t_start_ms: 0, duration_ms: 1000 }, 500), 1);
+  assert.deepEqual(clipFade({ duration_ms: 1000, ops: [{ op: "fade", in_ms: 1500, out_ms: 500 }] }),
+                   [750, 250]);
 });

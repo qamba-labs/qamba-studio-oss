@@ -542,7 +542,7 @@ export default function PanelRegenModal({
                             onClick={() => { close(); setSeedMode("roll"); setSeed(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>Roll a new one</span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#5e6678", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
                           A genuinely different picture. Written on queue.
                         </span>
                       </span>
@@ -558,7 +558,7 @@ export default function PanelRegenModal({
                         <span style={{ display: "block", fontSize: 12.5 }}>
                           Hold this panel's{canHold ? ` (${heldSeed(asset.meta)})` : ""}
                         </span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#5e6678", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
                           Same roll — only your changes move.
                         </span>
                       </span>

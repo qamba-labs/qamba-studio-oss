@@ -3,8 +3,9 @@
 // helpers, stores and job contracts — this is a presentation layer only.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
-  Camera, Check, Clapperboard, ClipboardPaste, CopyPlus, Eye, EyeOff, FileText, FileUp,
+  Camera, Check, Clapperboard, ClipboardPaste, Columns2, CopyPlus, Eye, EyeOff, FileText, FileUp,
   FolderOpen, Image as ImageIcon, Loader2, Maximize2, Music,
   Pause, Play, Plus, RotateCcw, PictureInPicture2, SkipBack, SkipForward,
   SlidersHorizontal, Sparkles, Trash2, Tv, Upload, X,
@@ -21,6 +22,10 @@ import { PreviewFrame } from "../components/shell/JobPreview";
 import InspectorRail from "../components/shell/InspectorRail";
 import PlayerDock from "../components/shell/PlayerDock";
 import StoryboardView from "../components/shell/StoryboardView";
+import ProjectsView from "../components/shell/ProjectsView";
+import BatchCompare from "../components/shell/BatchCompare";
+import { groupByBatch, outputContext } from "../lib/batchGen";
+import { BATCH_SCAN_MAX, loadBatchMembers } from "../lib/db/batchAssets";
 import { setStageAnchor } from "../lib/stageAnchor";
 import AssetDetailModal from "../components/modals/AssetDetailModal";
 import AssetPickerModal from "../components/modals/AssetPickerModal";
@@ -49,6 +54,7 @@ import VideoPreviewThumb from "../components/ui/VideoPreviewThumb";
 import { useWorkspaceStore } from "../stores/useWorkspaceStore";
 import { emitTimelineNote, pasteClaimed } from "../lib/timelineSignals";
 import { useTimelineStore } from "../stores/useTimelineStore";
+import { smpte, timelineFps } from "../lib/timecode";
 import { usePlaybackStore } from "../stores/usePlaybackStore";
 import { subscribeTables, useLiveQuery } from "../hooks/useLiveQuery";
 import { useTimelineKeys } from "../hooks/useTimelineKeys";
@@ -87,6 +93,7 @@ import { supabase, mediaUrl } from "../lib/supabase";
 import { deleteMedia, uploadMedia } from "../lib/upload";
 import type { Asset, Clip, ClipOp, Episode, Medium } from "../lib/db/types";
 import "../styles/workspace.css";
+import "../styles/workspace-responsive.css";
 import "../styles/timeline.css";
 
 // Lazy where its siblings are not: this one inlines every ComfyUI template
@@ -99,9 +106,11 @@ import { needsFirstRun } from "../components/modals/FirstRunSetupModal";
 import { startLocalWorker } from "../lib/localWorker";
 const EngineModal = React.lazy(() => import("../components/modals/EngineModal"));
 
+/** SMPTE at the open cut's own rate: a cut is made on a frame, and tenths of
+ *  a second (the old readout) named 2.4 of them at once. Read at call time,
+ *  so the per-tick write below costs a property read and nothing else. */
 function fmtTc(ms: number) {
-  const s = Math.max(0, ms) / 1000;
-  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+  return smpte(ms, timelineFps(useTimelineStore.getState().timeline));
 }
 
 /* ═══════════════════════════════════════════════════════ timeline view ══ */
@@ -112,6 +121,8 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
   const toggle = usePlaybackStore((s) => s.toggle);
   const seek = usePlaybackStore((s) => s.seek);
   const onTick = usePlaybackStore((s) => s.onTick);
+  /** The J/L shuttle's speed — changes on a keypress, never per tick. */
+  const shuttle = usePlaybackStore((s) => (s.playing ? s.rate : 1));
   const [sbId, setSbId] = useState<string | null>(null);
   const tcRef = useRef<HTMLSpanElement>(null);
   const syncSig = React.useRef<string>("");
@@ -194,12 +205,31 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
   // the timeline and the player only on reload. reconcile() merges without
   // stepping on an edit in progress.
   const tlId = store.timeline?.id;
+  // Markers join the subscription only once a markers read has SUCCEEDED —
+  // i.e. the table exists. A frontend can ship before its migration, and
+  // binding a table the publication does not carry silently kills realtime
+  // for the whole app (realtimeTables.ts).
+  const markersLive = store.markersReady;
   useEffect(() => {
     if (!tlId) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const off = subscribeTables(["clips", "tracks", "timelines"], () => {
+    const tables = ["clips", "tracks", "timelines", ...(markersLive ? ["timeline_markers"] : [])];
+    const off = subscribeTables(tables, () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { void useTimelineStore.getState().reconcile(); }, 250);
+    });
+    return () => { if (timer) clearTimeout(timer); off(); };
+  }, [tlId, markersLive]);
+  // An upload's length, filmstrip and preview proxy land on its ASSET row after
+  // the clip is already on the cut (ingest). `assets` changes on every render
+  // the studio registers, so this re-reads only the rows the cut plays — one
+  // query per burst, and nothing re-renders unless one of them changed.
+  useEffect(() => {
+    if (!tlId) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const off = subscribeTables(["assets"], () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void useTimelineStore.getState().refreshAssets(); }, 1000);
     });
     return () => { if (timer) clearTimeout(timer); off(); };
   }, [tlId]);
@@ -283,7 +313,7 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
                                         postRef: string | null,
                                         postRefMode: "source" | "asset",
                                         postOptions: PostOptions,
-                                        postRefStrength: number) => {
+                                        postRefStrength: number, stems = false) => {
     if (!tl) return;
     setRendering(true);
     void (async () => {
@@ -300,6 +330,7 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
         await queueTimelineRender({
           timelineId: tl.id, clips: videoClips(store.tracks, store.clips),
           projectId, episodeId: episode.id, output, projectChain: chain,
+          stems,
         });
         setRenderOpen(false);
       } finally {
@@ -378,8 +409,13 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
                 </button>
                 <span className="ws-tc">
                   <span ref={tcRef}>{fmtTc(usePlaybackStore.getState().nowMs())}</span>
+                  {shuttle !== 1 && (
+                    <b className="ws-shuttle" title="J/L shuttle — K or Space to stop">
+                      {shuttle < 0 ? "◀◀" : "▶▶"} {Math.abs(shuttle)}×
+                    </b>
+                  )}
                   {selected && (
-                    <span style={{ color: "#5e6678", fontWeight: 400 }}>
+                    <span style={{ color: "#7d869a", fontWeight: 400 }}>
                       {" / "}{(selected.duration_ms / 1000).toFixed(1)}s
                     </span>
                   )}
@@ -470,190 +506,6 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
 }
 
 /* ═══════════════════════════════════════════════════════ projects view ══ */
-function ProjectsView() {
-  const nav = useNavigate();
-  const ws = useWorkspaceStore();
-  const { data, loading } = useLiveQuery(
-    async () => {
-      // Covers, blocks, storyboards and episodes are mutually independent —
-      // this was five sequential rounds on the screen you land on.
-      const [projects, { data: blocks }, { data: sbs }, { data: eps }] = await Promise.all([
-        loadProjects(),
-        supabase.from("generation_blocks").select("id,status,storyboard_id"),
-        supabase.from("storyboards").select("id,episode_id"),
-        supabase.from("episodes").select("id,project_id,code,title,status"),
-      ]);
-      const cover = await loadProjectCovers(projects.map((p) => p.id));
-      const sbEp = new Map((sbs ?? []).map((s) => [s.id, s.episode_id]));
-      const epProj = new Map((eps ?? []).map((e) => [e.id, e.project_id]));
-      const stats = new Map<string, { kept: number; total: number }>();
-      for (const b of blocks ?? []) {
-        const pid = epProj.get(sbEp.get(b.storyboard_id) ?? "") as string | undefined;
-        if (!pid) continue;
-        const s = stats.get(pid) ?? { kept: 0, total: 0 };
-        s.total++; if (b.status === "generated") s.kept++;
-        stats.set(pid, s);
-      }
-      const epCount = new Map<string, number>();
-      for (const e of eps ?? []) epCount.set(e.project_id!, (epCount.get(e.project_id!) ?? 0) + 1);
-      return { projects, cover, stats, epCount };
-    },
-    ["projects", "assets", "generation_blocks"], []
-  );
-  const projects = data?.projects ?? [];
-
-  return (
-    <>
-      <div className="ws-viewhead">
-        <span className="ws-h1">Projects</span>
-        <span className="ws-mlabel">{projects.length} total</span>
-        <span style={{ flex: 1 }} />
-        <button className="ws-primary" onClick={() => ws.openModal({ kind: "newProject" })}>
-          <Plus size={14} /> New project
-        </button>
-      </div>
-      {loading && !projects.length && (
-        <div className="ws-empty" style={{ display: "flex", alignItems: "center",
-                                           justifyContent: "center", gap: 9 }}>
-          <Loader2 size={15} className="ns-spin" /> Loading projects…
-        </div>
-      )}
-      <div className="ws-projgrid">
-        {projects.map((p) => {
-          const cover = data?.cover.get(p.id);
-          const st = data?.stats.get(p.id);
-          const openProj = async () => {
-            const ep = await mainEpisode(p.id);
-            nav(ep ? `/project/${p.id}/ep/${ep.id}/timeline` : `/project/${p.id}`);
-          };
-          return (
-            <div
-              key={p.id}
-              className="ws-projcard"
-              role="button"
-              tabIndex={0}
-              onClick={openProj}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  void openProj();
-                }
-              }}
-            >
-              <span className="ws-projcover">
-                <span className="ws-badge">
-                  <i className="ns-dot" style={{
-                    width: 5, height: 5, borderRadius: "50%",
-                    background: st?.kept ? "#6fd08c" : "#5b6478",
-                  }} />
-                  {p.medium.replace("_", " ")}
-                </span>
-                <span className="ws-projactions">
-                  <button
-                    type="button"
-                    className="ws-projaction-btn delete"
-                    title="Delete project"
-                    aria-label={`Delete ${p.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      ws.openModal({ kind: "deleteProject", projectId: p.id, title: p.title });
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </span>
-                {cover
-                  ? <ProjectCoverArt cover={cover} />
-                  : p.medium === "music_video" ? <Music size={22} />
-                  : p.medium === "series" ? <Tv size={22} /> : <Clapperboard size={22} />}
-              </span>
-              <span className="ws-projbody">
-                <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: "-0.015em" }}>{p.title}</span>
-                <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>
-                  {data?.epCount.get(p.id) ?? 0} episode{(data?.epCount.get(p.id) ?? 0) === 1 ? "" : "s"}
-                  {p.style ? ` · ${p.style}` : ""}
-                </span>
-                {p.logline && (
-                  <span style={{ fontSize: 12.5, color: "#9aa4b6", lineHeight: 1.55,
-                                 display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                    {p.logline}
-                  </span>
-                )}
-                {st && st.total > 0 && (
-                  <>
-                    <span className="ws-bar"><i style={{ width: `${(st.kept / st.total) * 100}%` }} /></span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
-                      {st.kept}/{st.total} blocks generated
-                    </span>
-                  </>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
-/**
- * The picture on a project card.
- *
- * A `<video>` THAT HAS NEVER PLAYED AND NEVER BEEN SEEKED PAINTS NOTHING, and
- * it does not have the courtesy to fail — this was a bare
- * `<video src muted preload="metadata">`, and the grid rendered a black box for
- * every project that HAD a cover while the projects that had none at least drew
- * their medium icon. That is exactly what the home grid showed.
- *
- * Measured rather than assumed, because the obvious reading is wrong twice
- * over. It is not a load failure and it is not thrift: mounting the four covers
- * this studio's data resolves, cold, reports `readyState 4 · buffered 1 · no
- * error` on all four — Chrome fetched every one of those files IN FULL (~20MB
- * for four cards) and then declined to decode a frame for any of them. One such
- * element on its own does paint, which is presumably how this shipped.
- *
- * So the still is what paints. It is the take's own last frame, extracted and
- * registered by the worker at render time (`loadProjectCovers` says where), and
- * as a `poster` it lands at `readyState 0 · buffered 0` — the picture arrives
- * and not one byte of video is fetched. Same four covers, same cold cache: four
- * blank boxes and 20MB before, four frames and 3MB of png after.
- *
- * The take is still mounted, at `preload="none"`, so hovering plays the shot
- * and nothing loads until then. Without a still there is nothing to paint until
- * a frame is decoded, so that one element has to ask for one — `#t=0.1` is a
- * media fragment, i.e. a seek, which is the thing a never-seeked element is
- * missing. (One take of 491 here has no still, so this is the rare path.)
- */
-function ProjectCoverArt({ cover }: { cover: ProjectCover }) {
-  const ref = useRef<HTMLVideoElement | null>(null);
-
-  if (!cover.video) {
-    return cover.still ? <img src={cover.still} alt="" /> : null;
-  }
-  return (
-    <video
-      ref={ref}
-      src={cover.still ? cover.video : `${cover.video}#t=0.1`}
-      poster={cover.still ?? undefined}
-      preload={cover.still ? "none" : "metadata"}
-      muted
-      loop
-      playsInline
-      aria-hidden="true"
-      onPointerEnter={() => { void ref.current?.play().catch(() => {}); }}
-      onPointerLeave={() => {
-        const v = ref.current;
-        if (!v) return;
-        v.pause();
-        // Back to the top rather than back to the poster: once playback has
-        // begun the poster is gone for good, and frame 0 is the nearest thing
-        // to it that does not cost a re-fetch.
-        try { v.currentTime = 0; } catch { /* not seekable yet */ }
-      }}
-    />
-  );
-}
-
 /* ═══════════════════════════════════════════════════ lore documents ══ */
 /** The retrieval half of the Bible, under the entry grid on the Lore tab.
  *
@@ -696,7 +548,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 600 }}>Documents</span>
-        <span className="mono" style={{ fontSize: 11, color: "#5e6678" }}>
+        <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
           {docs.length ? `${docs.length} · retrieved a passage at a time` : "retrieved a passage at a time"}
         </span>
         <span style={{ flex: 1 }} />
@@ -727,7 +579,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
                                  textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {d.title}
                   </span>
-                  <span className="mono" style={{ fontSize: 10.5, color: "#5e6678" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
                     {d.kind} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}
                     {d.source ? ` · ${d.source}` : ""}
                   </span>
@@ -763,7 +615,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
 }
 
 /* ═════════════════════════════════════════════════════════ bible view ══ */
-function BibleView({ projectId }: { projectId: string }) {
+export function BibleView({ projectId }: { projectId: string }) {
   const ws = useWorkspaceStore();
   const [kind, setKind] = useState<"character" | "environment" | "prop" | "lore">("character");
   const [selId, setSelId] = useState<string | null>(null);
@@ -786,32 +638,37 @@ function BibleView({ projectId }: { projectId: string }) {
 
   return (
     <>
-      <div className="ws-viewhead">
+      <div className="ws-viewhead ws-biblehead">
         <span className="ws-h2">Bible</span>
         <div className="ws-nav" style={{ margin: 0 }}>
           {(["character", "environment", "prop", "lore"] as const).map((k) => (
             <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setSelId(null); }}>
-              {k[0].toUpperCase() + k.slice(1)}s
+              {/* "Lore", not "Lores": it is not a count noun. */}
+              {{ character: "Characters", environment: "Environments", prop: "Props", lore: "Lore" }[k]}
               <span className="mono" style={{ opacity: 0.6, fontSize: 11 }}>
                 {(data?.entries ?? []).filter((e) => e.kind === k).length}
               </span>
             </button>
           ))}
         </div>
-        <span style={{ flex: 1 }} />
-        <button className="ws-ghost" title="Style guide and default models"
-                onClick={() => ws.openModal({ kind: "projectSettings", projectId })}>
-          <SlidersHorizontal size={13} /> Style &amp; models
-        </button>
-        {isLore && (
-          <button className="ws-ghost" title="Import a world bible, treatment, script or notes"
-                  onClick={() => ws.openModal({ kind: "loreImport", projectId })}>
-            <FileUp size={13} /> Import document
+        {/* ONE GROUP, pushed right, so when the tabs leave no room it WRAPS
+            onto its own line as a unit — and stays right-aligned there —
+            instead of running "New entry" off the edge of the view. */}
+        <div className="ws-viewacts">
+          <button className="ws-ghost" title="Style guide and default models"
+                  onClick={() => ws.openModal({ kind: "projectSettings", projectId })}>
+            <SlidersHorizontal size={13} /> Style &amp; models
           </button>
-        )}
-        <button className="ws-primary" onClick={() => ws.openModal({ kind: "newEntry", entryKind: kind })}>
-          <Plus size={14} /> New entry
-        </button>
+          {isLore && (
+            <button className="ws-ghost" title="Import a world bible, treatment, script or notes"
+                    onClick={() => ws.openModal({ kind: "loreImport", projectId })}>
+              <FileUp size={13} /> Import document
+            </button>
+          )}
+          <button className="ws-primary" onClick={() => ws.openModal({ kind: "newEntry", entryKind: kind })}>
+            <Plus size={14} /> New entry
+          </button>
+        </div>
       </div>
       <div className="ws-biblewrap">
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -858,7 +715,7 @@ function BibleView({ projectId }: { projectId: string }) {
                         </span>
                       </span>
                       <span className="ln">{e.summary ?? "no summary — the planner sees this line"}</span>
-                      <span className="mono cnt" style={{ color: "#5e6678" }}>
+                      <span className="mono cnt" style={{ color: "#7d869a" }}>
                         {words ? `${words.toLocaleString()} words` : "summary only"}
                       </span>
                     </span>
@@ -905,7 +762,7 @@ function BibleView({ projectId }: { projectId: string }) {
                       </span>
                     </span>
                     <span className="ln">{e.identity_line ?? e.summary ?? "no identity line yet"}</span>
-                    <span className="mono cnt" style={{ color: mine.length ? "#5e6678" : "#e8c268" }}>
+                    <span className="mono cnt" style={{ color: mine.length ? "#7d869a" : "#e8c268" }}>
                       {mine.length ? `${mine.length} ref${mine.length === 1 ? "" : "s"}`
                                    : "no refs — identity will drift"}
                     </span>
@@ -991,7 +848,7 @@ type LibSel =
  *  comes into view. See the IntersectionObserver effect in LibraryView. */
 const LIB_PAGE = 160;
 
-function LibraryView({ projectId }: { projectId: string | null }) {
+export function LibraryView({ projectId }: { projectId: string | null }) {
   const ws = useWorkspaceStore();
   const role = useProjectRole(projectId);
   const [sel, setSel] = useState<LibSel>(projectId ? { mode: "project" } : { mode: "kind", kind: null });
@@ -1072,6 +929,26 @@ function LibraryView({ projectId }: { projectId: string | null }) {
   // than a second count query per facet, and self-correcting: landing exactly
   // on a page boundary just costs one extra, empty-handed page.
   const hasMore = (assets?.length ?? 0) >= visibleCount;
+  // BATCHES (COSTU-23): outputs of one local batch carry `meta.batch`, which
+  // is durable — so a comparison is reachable from the grid after the batch
+  // panel was dismissed or the app reloaded. `batchOnly` narrows the grid to
+  // batch outputs; single outputs keep browsing exactly as before.
+  const [batchOnly, setBatchOnly] = useState(false);
+  const [compare, setCompare] = useState<{ id: string; projectId: string | null } | null>(null);
+  useEffect(() => { setBatchOnly(false); }, [selKey, scopeKey]);
+  const batchGroups = useMemo(() => groupByBatch((assets ?? []) as Asset[]), [assets]);
+  const gridAssets = useMemo(
+    () => (batchOnly ? (assets ?? []).filter((a) => outputContext(a as Asset).batchId) : assets ?? []),
+    [assets, batchOnly]);
+  // The grid holds one page of one filter, so the comparison reads the
+  // batch's WHOLE membership, bounded to the batch's own project
+  // (lib/db/batchAssets — plain eq/is/range, supported on both planes).
+  const { data: compareRows, loading: compareLoading, error: compareError } = useLiveQuery(
+    async () => (compare
+      ? loadBatchMembers<Asset>(compare.id, compare.projectId, (t) => supabase.from(t))
+      : { members: [] as Asset[], truncated: false }),
+    ["assets"], [compare?.id, compare?.projectId]);
+  const compareAssets = (compareRows?.members ?? []) as Asset[];
   useEffect(() => { loadingMoreRef.current = false; }, [assets]);
   // The sentinel below only exists in the DOM while there's more to fetch, so
   // this re-subscribes whenever `hasMore` flips or a page lands — deliberately
@@ -1345,6 +1222,30 @@ function LibraryView({ projectId }: { projectId: string | null }) {
           {counts?.trashed ? ` · ${counts.trashed} binned` : ""}
         </span>
         <span style={{ flex: 1 }} />
+        {(batchGroups.length > 0 || batchOnly) && sel.mode !== "trash" && (
+          <button className={"ws-ghost" + (batchOnly ? " on" : "")} aria-pressed={batchOnly}
+                  onClick={() => setBatchOnly((v) => !v)}
+                  title="Show only outputs made in a batch; each has a Compare button">
+            <Columns2 size={13} />
+            {batchOnly ? "All media" : `Batches in view · ${batchGroups.length}`}
+          </button>
+        )}
+        {compare && (
+          <>
+          {compareRows?.truncated && createPortal(
+            // Above the comparison, which portals to <body>: said here rather
+            // than inside Darryl's component. Only a project with 5000+ live
+            // files can reach it.
+            <div className="ws-batchtrunc" role="status">
+              This comparison may be missing outputs: the project has at least {BATCH_SCAN_MAX} media
+              files and only the newest {BATCH_SCAN_MAX} were checked for this batch.
+            </div>, document.body)}
+          <BatchCompare batchId={compare.id} assets={compareAssets}
+                        loading={compareLoading} loadError={compareError}
+                        urlFor={(x) => assetUrl(x as Asset) ?? null}
+                        onClose={() => setCompare(null)} />
+          </>
+        )}
         {openColl && (
           <button className="ws-ghost" onClick={() => void toggleHidden()}
                   title={openColl.hidden
@@ -1534,13 +1435,13 @@ function LibraryView({ projectId }: { projectId: string | null }) {
                                  textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#8fc2ff" }}>
                     {p.payload?.prompt?.slice(0, 60) || "generating…"}
                   </span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#5e6678" }}>
+                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                     {p.progress_note || p.model_id || p.kind}
                   </span>
                 </span>
               </div>
             ))}
-            {(assets ?? []).map((a) => (
+            {gridAssets.map((a) => (
               // The card is a button, so "reuse" cannot live inside it — it
               // sits over the thumb as a sibling in the grid cell.
               <div key={a.id} className="ws-libcell">
@@ -1566,7 +1467,7 @@ function LibraryView({ projectId }: { projectId: string | null }) {
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {a.b2_key.split("/").pop()}
                     </span>
-                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#5e6678", marginTop: 3 }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 3 }}>
                       {a.kind}{a.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
                       {a.width ? ` · ${a.width}×${a.height}` : ""}
                     </span>
@@ -1575,6 +1476,19 @@ function LibraryView({ projectId }: { projectId: string | null }) {
                 {/* Only a generation has a recipe: an upload has no job behind
                     it, and a derived asset (a grabbed frame, a transcode) has
                     one that isn't a generation. */}
+                {(() => {
+                  const bc = outputContext(a as Asset);
+                  if (!bc.batchId || a.deleted_at) return null;
+                  const g = batchGroups.find((x) => x.batchId === bc.batchId);
+                  return (
+                    <button className="ws-libbatch" onClick={() => setCompare({ id: bc.batchId!, projectId: (a as Asset).project_id ?? projectId ?? null })}
+                            aria-label={`Compare batch outputs (output ${(bc.index ?? 0) + 1} of ${bc.count ?? g?.count ?? "?"})`}
+                            title="Compare this batch's outputs side by side">
+                      <Columns2 size={12} />
+                      <span>{(bc.index ?? 0) + 1}/{bc.count ?? g?.count ?? "?"}</span>
+                    </button>
+                  );
+                })()}
                 {a.origin === "generated" && a.source_job_id && !a.deleted_at && (
                   <button className="ws-libreuse" disabled={reusing === a.id}
                           title="Reuse this recipe — prompt, model, input type, references, LoRAs, size and seed, loaded into the composer below"
@@ -1626,7 +1540,7 @@ function LibraryView({ projectId }: { projectId: string | null }) {
           </div>
           {hasMore && (
             <div ref={sentinelRef} style={{ display: "flex", justifyContent: "center", padding: "10px 0" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#5e6678",
+              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a",
                                                display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Loader2 size={12} className="ns-spin" />Loading more…
               </span>
@@ -1749,7 +1663,12 @@ export default function Workspace({ view }: { view: WsView }) {
             attachments and in-flight reply all have to be reset at once —
             forcing a remount is simpler and more complete than hand-tracking
             every field in an effect. */}
-        <DirectorDock key={project?.id ?? "none"} project={project ?? null} episode={episode ?? null} />
+        {/* Not on Projects (COSTU-54): the director works INSIDE a project,
+            so the list page gave a whole column to "open a project first".
+            Threads live on their project and are untouched by this. */}
+        {view !== "projects" && (
+          <DirectorDock key={project?.id ?? "none"} project={project ?? null} episode={episode ?? null} />
+        )}
       </div>
       {/* mounted once, outside the view switch: the preview keeps playing
           while you browse the storyboard, bible or library */}

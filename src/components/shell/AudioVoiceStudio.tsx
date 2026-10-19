@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import { enqueueJob, USER_PRIORITY } from "../../lib/db/jobs";
-import { loadAssets, registerAsset } from "../../lib/db/assets";
+import { loadAssets, loadAssetsByIds, registerAsset } from "../../lib/db/assets";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import {
   createVoiceClone, deleteVoiceClone, loadVoiceClones,
@@ -898,12 +898,22 @@ export function AudioVoiceStudio({
       if (r.cfg) setV2aCfg(r.cfg);
       // The SOURCE is part of the recipe here, and it is the part you most
       // want back — a prompt with no clip cannot be re-rendered at all.
-      const src = r.source_asset_id ? assetById?.get(r.source_asset_id) : null;
-      if (src) setV2aSource(src);
+      //
+      // Looked up by id when the map does not hold it. The map is only what
+      // the other panels happen to have loaded (the context panel no longer
+      // fetches every take of the episode to be sure of containing it), so a
+      // miss there is not a missing clip.
+      const id = r.source_asset_id;
+      const found = id ? assetById?.get(id) ?? null : null;
       setTab("v2a");
-      say(src ? "Loaded into the composer — change something and generate again."
-        : "Loaded the prompt. Its source clip is not in this view — pick it again.",
-        !src);
+      const land = (src: Asset | null) => {
+        if (src) setV2aSource(src);
+        say(src ? "Loaded into the composer — change something and generate again."
+          : "Loaded the prompt. Its source clip could not be found — pick it again.",
+          !src);
+      };
+      if (found || !id) { land(found); return; }
+      void loadAssetsByIds([id]).then((m) => land(m.get(id) ?? null), () => land(null));
       return;
     }
     if (into === "music") {

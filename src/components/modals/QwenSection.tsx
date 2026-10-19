@@ -89,7 +89,7 @@ export default function QwenSection() {
         {busy && prog && (
           <div style={{ marginTop: 8 }}>
             <Bar pct={prog.pct} />
-            <div className="mono" style={{ fontSize: 10, color: MUTE, marginTop: 4 }}>
+            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
               {prog.label} {prog.detail}
             </div>
           </div>

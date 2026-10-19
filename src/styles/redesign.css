@@ -1,0 +1,496 @@
+/* UI redesign (COSTU-47/52/53/54/55/56). Contract:
+   hive/ui-redesign/design-contract.md. Tokens only (tokens.css); every
+   transition names its properties; every focusable thing has a ring. */
+
+/* ── Projects (COSTU-54) ───────────────────────────────────────────────── */
+.pj { display: flex; flex-direction: column; gap: var(--gap-group); padding: 8px 12px 24px; max-width: 1600px; width: 100%; }
+.pj-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.pj-title { display: flex; align-items: baseline; gap: 12px; }
+.pj-title h1 { margin: 0; line-height: 1.1; }
+.pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pj-search {
+  flex: 1 1 280px; max-width: 460px; display: flex; align-items: center; gap: 8px; height: 34px;
+  padding: 0 10px; border-radius: var(--radius-ctl); border: 1px solid #6b7488; background: var(--surface); color: var(--mid);
+}
+.pj-search:focus-within { border-color: var(--blue); }
+.pj-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--hi); font: 400 13px var(--font-ui); }
+.pj-search input::placeholder { color: var(--low); }
+.pj-search button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; background: none; color: var(--mid); cursor: pointer; border-radius: 5px; }
+.pj-search button:hover { color: var(--hi); }
+.pj-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-ctl); border: 1px solid #6b7488; background: var(--surface); }
+.pj-seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--mid); font: 500 12px var(--font-ui); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease; }
+.pj-seg button:hover { color: var(--hi); }
+.pj-seg button.on { background: var(--blue-dim); color: var(--hi); }
+.pj-sort { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.pj-sort select { height: 32px; padding: 0 8px; border-radius: var(--radius-ctl); border: 1px solid #6b7488; background: var(--surface); color: var(--hi); font: 500 12px var(--font-ui); }
+.pj-state { display: flex; align-items: center; gap: 10px; padding: 18px; color: var(--mid); font-size: 13px; border: 1px dashed var(--line2); border-radius: var(--radius-card); }
+.pj-state.err { color: var(--red); border-color: rgba(255, 90, 90, 0.3); background: var(--red-dim); }
+.pj-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 32px; max-width: 520px; border: 1px dashed var(--line2); border-radius: var(--radius-card); color: var(--mid); }
+.pj-empty .t { color: var(--hi); font-size: 16px; font-weight: 600; }
+.pj-empty .d { font-size: 13px; line-height: 1.55; }
+.pj-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.pj-card { position: relative; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); overflow: hidden; transition: border-color var(--dur-fast) ease; }
+.pj-card:hover { border-color: rgba(90, 162, 255, 0.4); }
+.pj-card:focus-within { border-color: var(--blue); }
+.pj-open { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.pj-open:focus-visible { outline: none; }
+.pj-cover { position: relative; aspect-ratio: 16 / 9; background: #0b0e14; overflow: hidden; display: grid; place-items: center; color: var(--low); transition: transform var(--dur-fast) var(--ease-out); }
+.pj-cover video, .pj-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pj-body { display: flex; flex-direction: column; gap: 7px; padding: 12px 14px 14px; min-width: 0; }
+.pj-name { font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; color: var(--hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: var(--fs-xs); color: var(--mid); }
+.pj-meta .med { text-transform: capitalize; }
+/* Location badge on the cover: one fixed corner, words not just an icon. */
+.pj-loc {
+  position: absolute; left: 10px; top: 10px; z-index: 1;
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 7px;
+  border-radius: 999px; background: rgba(7, 9, 14, 0.78); border: 1px solid rgba(255, 255, 255, 0.12);
+  font: 600 var(--fs-2xs)/1 var(--font-ui); color: var(--body-dim); white-space: nowrap;
+}
+.pj-loc.local { color: var(--hi); border-color: rgba(111, 208, 140, 0.45); }
+.pj-loc.local svg { color: var(--st-generated); }
+/* Loading skeleton: the card's own shape, still tone blocks. The breathing is
+   decoration and stops under reduced motion. */
+.pj-skel { pointer-events: none; }
+.pj-skel .pj-cover { background: linear-gradient(140deg, #141a26, #0e121a); }
+.pj-skel .pj-body i { display: block; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); }
+.pj-skel .pj-body i:first-child { height: 14px; background: rgba(255, 255, 255, 0.09); }
+@media (prefers-reduced-motion: no-preference) {
+  .pj-skel { animation: pj-breathe 1.6s ease-in-out infinite; }
+}
+@keyframes pj-breathe { 50% { opacity: 0.55; } }
+.pj-log { font-size: var(--fs-sm); line-height: 1.5; color: var(--mid); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pj-foot { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: var(--fs-2xs); color: var(--low); font-variant-numeric: tabular-nums; }
+.pj-foot .ws-bar { width: 64px; flex: 0 0 auto; }
+.pj-ago { margin-left: auto; white-space: nowrap; }
+.pj-acts { position: absolute; top: 10px; right: 10px; display: inline-flex; gap: 6px; opacity: 0; transition: opacity var(--dur-fast) ease; }
+.pj-card:hover .pj-acts, .pj-card:focus-within .pj-acts { opacity: 1; }
+@media (hover: none) { .pj-acts { opacity: 1; } }
+.pj-act { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-ctl); border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(7, 9, 14, 0.78); color: var(--body-dim); cursor: pointer; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.pj-act:hover { color: var(--blue); border-color: rgba(90, 162, 255, 0.55); }
+.pj-act.danger:hover { color: var(--red); border-color: rgba(255, 90, 90, 0.55); }
+.pj-search button:focus-visible, .pj-seg button:focus-visible, .pj-sort select:focus-visible,
+.pj-act:focus-visible, .pj-state button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .pj-head { align-items: center; }
+  .pj-sort { margin-left: 0; }
+  .pj-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pj-open:active .pj-cover { transform: scale(0.99); }
+  .pj-act:active, .sr-act:active { transform: scale(0.97); }
+}
+@media (pointer: coarse) {
+  .pj-act, .pj-search button { width: 44px; height: 44px; }
+  .pj-seg button, .pj-sort select { min-height: 44px; }
+}
+
+/* ── Shots sidebar (COSTU-53) ─────────────────────────────────────────── */
+.ws-shot.sr { padding: 0; gap: 0; position: relative; }
+.sr-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 6px;
+  border: 0; background: none; color: inherit; text-align: left; cursor: pointer; border-radius: 11px; font: inherit;
+}
+.sr-main:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.ws-shot.sr.on { border-color: rgba(90, 162, 255, 0.55); background: var(--blue-dim); }
+.ws-shot.sr.on .nm { color: var(--hi); }
+/* Selected is a bar AND a tint AND aria-current — never the tint alone. */
+.ws-shot.sr.on::before {
+  content: ""; position: absolute; left: -1px; top: 7px; bottom: 7px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--blue);
+}
+.ws-shot.sr .th { width: 56px; height: 32px; }
+.ws-shot.sr .sr-main .mt { display: flex; align-items: center; gap: 8px; color: var(--mid); font-variant-numeric: tabular-nums; min-width: 0; overflow: hidden; }
+.ws-shot.sr .sr-main .mt .tc { white-space: nowrap; }
+.sr-st { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sr-st i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.sr-st.st-generating { color: var(--blue); }
+.sr-st.st-failed { color: var(--red); }
+.sr-st.st-generated { color: #8fdca6; }
+/* Row actions. With a pointer that hovers they OVERLAY the row's tail and
+   the text fades out beneath them (a mask, so no backdrop colour has to match
+   the row) — reserving their width on every row clipped "Generated" to
+   "Generate" on rows that were not even hovered. On touch they are always
+   there, in flow, and the text truncates instead. */
+.sr-acts { display: inline-flex; gap: 4px; padding-right: 6px; }
+@media (hover: hover) {
+  .ws-shot.sr .sr-acts {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%); padding: 0;
+    opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) ease;
+  }
+  .ws-shot.sr:hover .sr-acts, .ws-shot.sr:focus-within .sr-acts,
+  .ws-shot.sr:has(.sr-act.armed) .sr-acts { opacity: 1; pointer-events: auto; }
+  .ws-shot.sr:hover .sr-txt, .ws-shot.sr:focus-within .sr-txt {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 78px), transparent calc(100% - 60px));
+    mask-image: linear-gradient(90deg, #000 calc(100% - 78px), transparent calc(100% - 60px));
+  }
+  /* Armed: fade only up to the 88px confirm, so the status word it is asking
+     about ("Failed") stays readable beside it. */
+  .ws-shot.sr:has(.sr-act.armed) .sr-txt {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 98px), transparent calc(100% - 90px));
+    mask-image: linear-gradient(90deg, #000 calc(100% - 98px), transparent calc(100% - 90px));
+  }
+}
+.sr-act {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-ctl);
+  border: 1px solid #6b7488; background: var(--surface); color: var(--mid); cursor: pointer;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.sr-act:hover { color: var(--hi); border-color: var(--blue); }
+.sr-act.bad { color: var(--red); border-color: rgba(255, 128, 128, 0.5); }
+/* 88px wide: exactly the footprint of the three row icons it replaces, so the
+   retry icon's spot is under it (where the double-click guard catches a
+   second click) and nothing new is covered. */
+.sr-act.armed { width: auto; padding: 0 5px; font: 600 11px/1 var(--font-ui); white-space: nowrap;
+  background: rgba(255, 128, 128, 0.12); border-color: var(--red); }
+.sr-act:focus-visible { outline: var(--focus-ring); outline-offset: 1px; opacity: 1; }
+/* Touch: the row's three actions collapse into one 44px menu (ContextPanel).
+   This block has to come AFTER the base rules: in an earlier coarse-pointer
+   block the 26px `.sr-act` above won on source order, which is how the row
+   buttons stayed 26px on phones. */
+.sr-more { display: none; }
+@media (pointer: coarse) {
+  .ws-shot.sr .sr-acts { display: none; }
+  .sr-more { display: inline-flex; padding-right: 6px; }
+  .sr-more .sr-act { width: 44px; height: 44px; }
+  .sr-main { min-height: 44px; }
+  .sr-menu .ws-menu-row { min-height: 44px; }
+  /* The menu sits in flow beside the text, so nothing overlays it to fade. */
+  .ws-shot.sr .sr-txt, .ws-shot.sr:hover .sr-txt, .ws-shot.sr:focus-within .sr-txt {
+    -webkit-mask-image: none; mask-image: none;
+  }
+}
+
+/* ── Project settings sidebar (COSTU-52) ──────────────────────────────── */
+.ps { display: flex; flex-direction: column; gap: var(--gap-group); }
+.ps-intro { margin: 0; font-size: 12px; line-height: 1.5; color: var(--mid); }
+.ps-group { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ps-group h3 { margin: 0 0 2px; }
+.ps-field { display: flex; flex-direction: column; gap: var(--gap-item); }
+.ps-label { font-size: 12px; font-weight: 600; color: var(--hi); }
+.ps-scope { font-size: 11.5px; line-height: 1.45; color: var(--mid); }
+/* Read-only facts (Timing): label left, value right, one line each. */
+.ps-facts { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.ps-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line); }
+.ps-facts dt { font-size: 12px; color: var(--mid); }
+.ps-facts dd { margin: 0; font: 600 12px/1.2 var(--font-ui); color: var(--hi);
+  font-variant-numeric: tabular-nums; text-align: right; }
+.ps-adv { border-top: 1px solid var(--line); padding-top: 12px; }
+.ps-adv > summary {
+  list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 28px;
+  border-radius: var(--radius-ctl);
+}
+.ps-adv > summary::-webkit-details-marker { display: none; }
+.ps-adv > summary::before {
+  content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--mid); border-bottom: 1.5px solid var(--mid);
+  transform: rotate(-45deg); transition: transform var(--dur-fast) var(--ease-out);
+}
+.ps-adv[open] > summary::before { transform: rotate(45deg); }
+.ps-adv > summary:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.ps-sumtext { font-size: 12px; color: var(--mid); }
+.ps-count { margin-left: auto; font: 500 11px var(--font-mono); color: var(--mid); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line2); }
+.ps-adv-body { display: flex; flex-direction: column; gap: 9px; padding-top: 10px; }
+@media (pointer: coarse) { .ps-adv > summary { min-height: 44px; } }
+
+/* ── Storyboard (COSTU-55) ────────────────────────────────────────────── */
+.sb-headmeta { font-size: 11px; color: var(--mid); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sb-tools { display: inline-flex; gap: 6px; flex-wrap: nowrap; max-width: 100%; }
+/* On a phone the three tools do not fit one line; wrapping keeps the last
+   one whole instead of clipping it at the viewport edge. */
+@media (max-width: 480px) { .sb-tools { flex-wrap: wrap; row-gap: 6px; } }
+.sb-tools .ws-ghost, .ws-viewhead .ws-render { white-space: nowrap; height: 32px; }
+.sb-stagebar { display: flex; align-items: center; gap: 12px; padding: 0 4px; }
+.sb-stages { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12px; color: var(--mid); }
+.sb-stages.compact { font: 500 10.5px var(--font-mono); gap: 4px 10px; white-space: nowrap; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.sb-stages.compact b { font-weight: 500; }
+.sb-viewhead { flex-wrap: wrap; row-gap: 8px; }
+.sb-stage { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.sb-stage b { color: var(--hi); font-weight: 600; }
+/* Each stage is its own SHAPE (StageLine): picture, film, check. */
+.sb-stage svg { flex: none; opacity: 0.8; }
+.sb-stage.full svg { opacity: 1; }
+.sb-stage.img { color: #b9a6f5; }
+.sb-stage.vid { color: #8fb8ff; }
+.sb-stage.take { color: #8fdca6; }
+.sb-stage.run { color: var(--st-generating); }
+.sb-quote { font-size: 11px; color: var(--hi); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line2); }
+/* IN A COLLAPSED ROW THE COUNTS DO NOT SHRINK. Given any share of a shortfall
+   they wrapped whole items onto a hidden line while the cast beside them still
+   had room to give, so a row read "0/2 images" with video and accepted gone.
+   The cast yields first (its flex-shrink is 200), a long name is capped, and
+   below a width where the counts cannot fit at all they go together: absent
+   means "open the scene", partial would misstate it. Container queries, not
+   the viewport — beside the side panel the storyboard is far narrower than the
+   window. */
+.sb-collapsed .sb-stages.compact { flex: none; gap: 4px 9px; }
+.sb-stages.compact .sb-stage { gap: 4px; }
+@container sb-scenes (max-width: 560px) { .sb-collapsed .sb-stages.compact { display: none; } }
+
+/* ── Scene editor (COSTU-56) ──────────────────────────────────────────── */
+.sc-step {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  font: 600 10.5px var(--font-mono); color: var(--blue); border: 1px solid var(--blue);
+}
+/* Paired with `.ws-input`, which it refines — so it is written as the pair:
+   a bare `.sc-brieftext` TIED `.ws-input`, and its padding and size were
+   whichever file loaded later. Focus is `.ws-input:focus`'s ring like every
+   other field; the extra outline this used to add tied that rule too, so it
+   drew a second focus signal in some builds and not others. */
+.ws-input.sc-brieftext { width: 100%; resize: vertical; min-height: 64px; font: 400 13px/1.5 var(--font-ui); padding: 8px 10px; }
+.sc-adv { flex-shrink: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.02); }
+.sc-adv .ws-card { background: none; border: 0; padding: 0; }
+
+/* Layout. Beats take the wide column, the brief/references rail the narrow
+   one; each scrolls on its own so the brief stays in view while you work down
+   the shots. Below 900px the modal is one scrolling column with the rail
+   FIRST — brief, then references, then the shots it describes. */
+.se-body { flex: 1; min-height: 0; display: flex; gap: 18px; padding: 14px 22px 4px; }
+.se-beats { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
+.se-rail { flex: 0 0 auto; width: 314px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 14px; }
+.se-gripcol { width: 34px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; padding-top: 2px; }
+/* 148px, not 132: at 132 the look / start-frame switch wrapped "start frame"
+   onto two lines inside a 22px pill and clipped it. */
+.se-thumbcol { width: 148px; flex-shrink: 0; display: flex; flex-direction: column; gap: 7px; }
+.se-beatmain { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 900px) {
+  .se-body { flex-direction: column; overflow-y: auto; padding: 12px 14px 4px; gap: 14px; }
+  .se-beats, .se-rail { overflow: visible; flex: 0 0 auto; }
+  .se-rail { width: auto; order: -1; }
+}
+/* The footer's one line about how an edit reaches the video: quiet until an
+   edit makes it true that the takes on screen are older than the shots. */
+.se-foothint { color: var(--low); }
+.se-foothint.on { color: var(--mid); }
+/* A scene that failed to load, or no longer exists: a sentence and the two
+   ways forward in the footer, never a spinner that cannot finish. */
+.se-loadfail {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 24px 22px; font-size: 13.5px; line-height: 1.5; color: var(--mid);
+}
+.se-loadfail svg { flex: none; margin-top: 2px; color: #e0a23c; }
+/* Below 720px the footer wraps and the summary takes the first row, which
+   leaves nothing to push Done to the end of the second; it keeps its place
+   on the right, away from Delete. */
+@media (max-width: 720px) { .se-done { margin-left: auto; } }
+/* The beat card and block ruler halves of this layout live in workspace.css,
+   after their base rules: at the same specificity here they only applied
+   where this file happened to load later. */
+@media (max-width: 560px) {
+  .se-gripcol { flex-direction: row; width: auto; padding-top: 0; }
+  .se-thumbcol { width: 100%; max-width: 260px; }
+  .se-beatmain { flex-basis: 100%; }
+}
+
+/* ── Library batch access (COSTU-23 reopening) ────────────────────────── */
+.ws-libbatch {
+  position: absolute; right: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer;
+  font: 600 10.5px/1 var(--font-mono); font-variant-numeric: tabular-nums;
+  color: #dcd3ff; background: rgba(9, 13, 21, 0.84); border: 1px solid rgba(185, 166, 245, 0.55);
+  transition: background-color var(--dur-fast) ease;
+}
+.ws-libbatch:hover { background: rgba(185, 166, 245, 0.22); }
+.ws-libbatch:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+@media (pointer: coarse) { .ws-libbatch { height: 44px; } }
+.ws-viewhead .ws-ghost.on { color: var(--hi); border-color: var(--blue); background: var(--blue-dim); }
+
+/* ── Storyboard: each panel beside its own shot (QST-2 / COSTU-55) ──────
+   One grid per block, one ROW per shot: the DOM interleaves panel, beat,
+   panel, beat, the head and the beats claim column 2 and the panels column
+   1, and auto-placement puts each panel in its own beat's row. No row gap, so
+   the bracket — each column-2 item's own left border — draws unbroken down
+   the block. */
+.sb-scene.sb-scene-perblock { grid-template-columns: minmax(0, 1fr); }
+.sb-blockrow {
+  display: grid; grid-template-columns: minmax(150px, 200px) minmax(0, 1fr);
+  column-gap: 14px; row-gap: 0; align-items: start;
+}
+.sb-blockrow > .sb-blockhead {
+  grid-column: 2; padding: 0 0 8px 12px;
+  border-left: 2px solid var(--acc-line, rgba(90, 162, 255, 0.35));
+}
+/* Stretched to the ROW, not its own text: a panel is usually taller than a
+   one-line shot, and a beat that stopped at its content left a gap in the
+   bracket beside every such panel. */
+.sb-blockrow > .sb-beat {
+  grid-column: 2; padding-left: 12px; align-self: stretch;
+  border-left: 2px solid var(--acc-line, rgba(90, 162, 255, 0.35));
+}
+/* 10px down, so the picture's top edge meets the beat's first line of text
+   (the beat carries 10px of padding above its separator). */
+.sb-blockrow > .sb-beatpanel { grid-column: 1; min-width: 0; padding-top: 10px; }
+.sb-beatpanel .sb-panel img:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+/* (0,3,0), not a bare `.sb-redraw`: that TIED `.ws-microbtn`'s 26px height,
+   so it was 28px wherever this file loaded later (production, the /ui harness)
+   and 26px under the dev server, where workspace.css loads last — a head row
+   of one short button beside three tall ones. It also lost `flex` outright to
+   `.ws-microbtn.accent`'s `flex: 1` (0,2,0) in every build. */
+.sb-headacts .ws-microbtn.sb-redraw { height: 28px; white-space: nowrap; flex: 0 0 auto; }
+/* Against the scene LIST's width, not the window's: the storyboard sits
+   between the icon rail and a side panel that opens and closes, so a wide
+   window can still leave it narrow (the collapsed row's container rules,
+   workspace.css, reason the same way). */
+@container sb-scenes (max-width: 600px) {
+  /* One column: the same DOM order reads as picture, then its shot. The
+     separator moves up to the picture, or it would split a shot from its own
+     panel; the panel joins the bracket so the block stays one piece. */
+  .sb-blockrow { grid-template-columns: minmax(0, 1fr); }
+  .sb-blockrow > .sb-blockhead, .sb-blockrow > .sb-beat, .sb-blockrow > .sb-beatpanel { grid-column: 1; }
+  .sb-blockrow > .sb-beatpanel {
+    padding: 10px 0 0 12px; border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-left: 2px solid var(--acc-line, rgba(90, 162, 255, 0.35));
+  }
+  .sb-blockrow > .sb-beatpanel .sb-panelgrid { max-width: 320px; }
+  .sb-blockrow > .sb-beat { border-top: 0; padding-top: 8px; }
+}
+
+/* The scene head's two text actions — Retake and Edit scene. They were bare
+   26px icons (a circular arrow and a film strip), and one of them spends GPU
+   time. Same height as the Re-draw button beside them. */
+.sb-textbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border-radius: var(--radius-ctl, 8px); border: 1px solid #222a39; background: #11151e;
+  color: #c8cfdb; font: 600 12px/1 var(--font-ui); white-space: nowrap; flex: 0 0 auto;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    transform var(--dur-press, 120ms) var(--ease-out);
+}
+.sb-textbtn svg { flex: none; color: #9aa4b6; }
+.sb-textbtn:hover { color: #eaeef6; border-color: rgba(90, 162, 255, 0.45); }
+.sb-textbtn:hover svg { color: inherit; }
+.sb-textbtn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.sb-textbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (prefers-reduced-motion: no-preference) { .sb-textbtn:active:not(:disabled) { transform: scale(0.97); } }
+.sb-headacts .sb-iconbtn { height: 28px; width: 28px; }
+
+.ws-batchtrunc {
+  position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 400; max-width: min(560px, calc(100vw - 32px));
+  padding: 9px 14px; border-radius: var(--radius-card); font-size: 12.5px; line-height: 1.45;
+  color: var(--amber); background: #1a1508; border: 1px solid rgba(255, 180, 84, 0.5);
+}
+
+/* ── Storyboard selection + launch confirm (COSTU-55) ──────────────────── */
+.sb-pick {
+  display: grid; place-items: center; width: 24px; height: 24px; flex: none; cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.sb-pick input {
+  appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0; cursor: pointer;
+  border-radius: 5px; border: 1.5px solid var(--line-ctl); background: rgba(7, 9, 14, 0.6);
+  display: grid; place-items: center;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.sb-pick input::after {
+  content: ""; width: 8px; height: 4px; margin-top: -2px; transform: rotate(-45deg) scale(0.6);
+  border-left: 2px solid var(--on-blue); border-bottom: 2px solid var(--on-blue); opacity: 0;
+  transition: opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out);
+}
+.sb-pick input:checked { background: var(--blue); border-color: var(--blue); }
+.sb-pick input:checked::after { opacity: 1; transform: rotate(-45deg) scale(1); }
+.sb-pick input:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.sb-pick:hover input:not(:checked) { border-color: #8a93a6; }
+.sb-collapsed.picked { border-color: rgba(90, 162, 255, 0.55); background: rgba(90, 162, 255, 0.07); }
+.sb-selbar {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
+  margin: 0 0 12px; padding: 8px 10px 8px 14px; border-radius: var(--r-lg);
+  background: #121a2a; border: 1px solid rgba(90, 162, 255, 0.4);
+}
+.sb-selcount { font-size: var(--fs-sm); color: var(--body-dim); }
+.sb-selcount b { color: var(--hi); font-variant-numeric: tabular-nums; }
+.sb-selmeta { font-size: var(--fs-2xs); color: var(--low); }
+.sb-selbar .ws-ghost { height: 30px; padding: 0 12px; font-size: var(--fs-xs); }
+.sb-launchconfirm { height: 34px; padding: 0 5px 0 12px; font-size: var(--fs-2xs); }
+.sb-launchconfirm button { height: 26px; padding: 0 10px; }
+@media (pointer: coarse) { .sb-pick { width: 44px; height: 44px; } }
+
+/* ── Engine window at narrow widths (COSTU-51) ─────────────────────────── */
+/* Five tabs do not fit 390px: they scroll sideways rather than wrapping
+   "Local LLM" onto two lines and pushing "API keys" off the edge. */
+.en-tabs { overflow-x: auto; scrollbar-width: none; }
+.en-tabs::-webkit-scrollbar { display: none; }
+@media (max-width: 560px) {
+  .en-install { flex-direction: column; }
+  .en-install > :last-child { width: 100%; }
+}
+
+/* ── Wizard brief panel ("picked up so far") ─────────────────────────────
+   A SUMMARY of the interview, so it reads quietly: neutral tags, constraints
+   as plain rows with a lock (they were red boxes, which read as errors), open
+   gaps as dashed outlines, the room's notes with a colour dot instead of six
+   rainbow capitals, and every list capped with "+N more". The drop control is
+   there on hover and focus, and always on touch. */
+/* Two columns, wide and narrow, so a row pairs a long list with a short one
+   (rules beside gaps, motifs beside references); one column once the panel
+   is narrow. Auto-fit made three thin columns at this width, one tag per row. */
+.bp-listwrap { container-type: inline-size; }
+.bp-lists { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px 32px; align-items: start; }
+@container (max-width: 600px) { .bp-lists { grid-template-columns: minmax(0, 1fr); } }
+.bp-label { display: flex; align-items: baseline; gap: 7px; font-size: 10.5px; color: var(--low); margin-bottom: 8px; }
+.bp-count { font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--low); opacity: 0.75; }
+.bp-tags, .bp-rules { list-style: none; margin: 0; padding: 0; }
+.bp-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.bp-tags .bp-item {
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-height: 26px;
+  padding: 3px 5px 3px 10px; border-radius: 8px; font-size: 12px; line-height: 1.35; color: var(--mid);
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bp-tags .bp-text { min-width: 0; overflow-wrap: anywhere; }
+.bp-list[data-kind="gaps"] .bp-item {
+  background: none; border-style: dashed; border-color: rgba(232, 194, 104, 0.34); color: #d6c08e;
+}
+.bp-rules { display: flex; flex-direction: column; gap: 8px; }
+.bp-rules .bp-item { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; line-height: 1.5; color: #c8cfdb; }
+.bp-rules .bp-lock { flex: none; margin-top: 4px; color: var(--low); }
+/* In full: a rule clipped to two lines was a rule nobody could read once the
+   list was short enough to have no "+N more". The cap is on the COUNT. */
+.bp-rules .bp-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bp-drop {
+  position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--low); cursor: pointer;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+/* The glyph is small; the hit area is not. */
+.bp-drop::after { content: ""; position: absolute; inset: -4px; }
+.bp-drop:hover { color: #ff8080; background: rgba(255, 128, 128, 0.1); }
+.bp-drop:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+@media (hover: hover) {
+  .bp-drop { opacity: 0; }
+  .bp-item:hover .bp-drop, .bp-card:hover .bp-drop, .bp-drop:focus-visible { opacity: 1; }
+}
+@media (pointer: coarse) { .bp-drop::after { inset: -13px; } }
+.bp-more {
+  margin-top: 8px; padding: 2px 0; border: 0; background: none; cursor: pointer;
+  color: #8fc2ff; font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.4;
+}
+.bp-more:hover { color: #b7d6ff; }
+.bp-more:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+@media (pointer: coarse) { .bp-more { min-height: 44px; } }
+
+.bp-roomhead { display: flex; align-items: baseline; gap: 12px; }
+.bp-roomhead .bp-label { margin-bottom: 8px; }
+.bp-roomhead .bp-more { margin: 0 0 0 auto; }
+.bp-notes { margin: 0; display: flex; flex-direction: column; gap: 9px; }
+.bp-note { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 14px; align-items: baseline; }
+.bp-note dt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mid); }
+.bp-note dt i { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.bp-note dd {
+  margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--mid); overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.bp-notes.full .bp-note dd { display: block; }
+@media (max-width: 560px) {
+  .bp-note { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+
+/* The scene editor's video card: one line when the scene's blocks are on
+   something other than the project's default, with the way back beside it. */
+.se-vmdrift {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-size: 11.5px; line-height: 1.45; color: #e0a23c;
+}
+.se-vmdrift span { flex: 1 1 auto; min-width: 0; }
+.se-vmdrift b { font-weight: 600; }
+.se-vmdrift .ws-microbtn { flex: none; height: 24px; }

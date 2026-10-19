@@ -8,6 +8,7 @@
 // plausible asset and hands it to a generator as "what the shot ends on" —
 // nothing errors, the bridge is just built between the wrong two frames.
 import { asArray } from "./jsonb.ts";
+import { splitFades } from "./layerLook.ts";
 import type { Asset, Clip, ClipOp } from "./db/types";
 
 /** Assumed when the asset row records no fps. 24 is this studio's grid
@@ -488,17 +489,21 @@ export function splitGeometry(
   // second — where the in-point advanced by exactly this much. Which half is
   // WHICH is what reverse swaps, and that is already decided above.
   const [keepOps, cutOps] = partitionFreezes(clip, cut - head);
+  // A fade is on the TIMELINE clock, so whichever half is earlier on the lane
+  // keeps the fade-in and the later one the fade-out — reverse or not (ED-4).
   if (rev) {
+    const [l, r] = splitFades(cutOps, keepOps);
     return {
       rel,
-      left: { in_ms: cut, duration_ms: rel, out_ms: end, ops: cutOps },
-      right: { t_start_ms: t, in_ms: head, duration_ms: dur - rel, out_ms: cut, ops: keepOps },
+      left: { in_ms: cut, duration_ms: rel, out_ms: end, ops: l },
+      right: { t_start_ms: t, in_ms: head, duration_ms: dur - rel, out_ms: cut, ops: r },
     };
   }
+  const [l, r] = splitFades(keepOps, cutOps);
   return {
     rel,
-    left: { duration_ms: rel, out_ms: cut, ops: keepOps },
-    right: { t_start_ms: t, in_ms: cut, duration_ms: dur - rel, out_ms: end, ops: cutOps },
+    left: { duration_ms: rel, out_ms: cut, ops: l },
+    right: { t_start_ms: t, in_ms: cut, duration_ms: dur - rel, out_ms: end, ops: r },
   };
 }
 

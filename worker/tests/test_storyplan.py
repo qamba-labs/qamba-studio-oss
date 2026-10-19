@@ -764,3 +764,97 @@ def test_small_scenes_are_left_alone():
         "a wide shot at eye level", "a close-up at eye level",
         "a medium shot at eye level", "an insert at eye level"]))
     assert not any("flat eye level" in i for i in issues), issues
+
+
+# ----------------------------------------- background voices in the action ---
+def test_background_voices_in_the_action_are_sent_back():
+    scene = {"slug": "MARKET", "duration_ms": 9000, "type": "dialogue", "cast": ["Mira Sato"]}
+    shots = [{"camera": "a wide shot; static shot", "duration_ms": 3000, "dialogue": [],
+              "cast": ["Mira Sato"], "action": "Mira threads the stalls while vendors call out prices"},
+             {"camera": "a close-up; the camera pushes in at slow speed", "duration_ms": 3000,
+              "dialogue": [], "cast": ["Mira Sato"],
+              "action": "Rain drips off the awning; the crowd murmurs behind her"},
+             {"camera": "an insert on the ledger; static shot", "duration_ms": 3000, "dialogue": [],
+              "cast": [], "action": "Background chatter swells as the page turns"}]
+    assert sp.background_voice_shots(shots, ["Mira Sato"]) == \
+        ["vendors call out", "crowd murmurs", "chatter"]
+    probs = " ".join(sp.scene_shot_issues(scene, shots))
+    assert "3 shot(s) put unscripted voices in the action" in probs
+
+
+def test_the_casts_own_voices_are_not_flagged():
+    shots = [{"action": "Mira shouts over the rain and Jonah talks her down"},
+             {"action": "Their voices echo off the tiles as Mira argues with Jonah"},
+             {"action": "Rui's voice rises; the radio crackles"},
+             {"action": "Mira and the vendors argue about the price"},
+             {"action": "The gulls call over the harbour and the kettle sings"}]
+    assert sp.background_voice_shots(shots, ["Mira Sato", "Jonah Okafor", "Rui"]) == []
+
+
+def test_the_contracts_say_sound_is_nonverbal():
+    assert "Words heard\nfrom a radio, TV or PA are dialogue lines" in sp.WRITER_CONTRACT
+    assert "diegetic NONVERBAL sound of this shot" in sp.CINE_CONTRACT
+
+
+# ------------------------------------------------ A13: the DP's `continues` ---
+def test_continues_is_a_real_flag_and_never_opens_a_scene():
+    story = {"characters": [{"name": "Ash"}],
+             "scenes": [{"slug": "VAULT", "cast": ["Ash"],
+                         "beats": [{"label": "b0", "action": "x", "dialogue": []}]}]}
+    cine = {"scenes": [{"slug": "VAULT", "shots": [
+        {"beat": "b0", "camera": "a wide shot", "action": "Ash walks in", "continues": True},
+        {"beat": "b0", "camera": "a wide shot", "action": "Ash keeps walking", "continues": "true"},
+        {"beat": "b0", "camera": "a close-up", "action": "Ash stops", "continues": "false"},
+        {"beat": "b0", "camera": "a close-up", "action": "Ash looks up"}]}]}
+    shots = sp.normalize_shots(cine, story)["VAULT"]
+    assert [sh.get("continues") for sh in shots] == [None, True, None, None]
+
+
+def test_the_contract_asks_for_continues_and_the_beat_row_keeps_it():
+    assert '"continues": "true ONLY when this shot is the SAME camera setup' in sp.CINE_CONTRACT
+    src = open("llm.py", encoding="utf-8").read()
+    assert '**({"continues": True} if sh.get("continues") else {}),' in src
+
+
+# ----------------------------------------- A9: the camera frames the speaker ---
+def _speaking(camera, speaker, offscreen=False):
+    return {"camera": camera, "dialogue": [{"speaker": speaker, "line": "It stopped at three.",
+                                             **({"offscreen": True} if offscreen else {})}]}
+
+
+CAST = ["Mara Vale", "Osei Kofi", "Director Helene Sato"]
+
+
+def test_a_close_up_on_the_listener_while_the_speaker_talks_is_sent_back():
+    issues = sp.speaker_framing_issues([_speaking("a close-up on Osei at eye level", "Mara Vale")], CAST)
+    assert issues == ["shot 1: the camera centres Osei Kofi while Mara Vale speaks — frame Mara Vale, "
+                      "or mark the line offscreen and keep the cutaway"]
+    # a title-first name is matched by its own words, never by the title
+    assert sp.speaker_framing_issues(
+        [_speaking("a medium close-up on Sato at a slight low angle", "Mara Vale")], CAST)
+
+
+def test_the_camera_behind_the_speaker_is_sent_back_and_a_reverse_is_not():
+    behind = sp.speaker_framing_issues(
+        [_speaking("an over-the-shoulder close-up behind Mara", "Mara Vale")], CAST)
+    assert behind and "behind Mara Vale while Mara Vale speaks" in behind[0]
+    assert sp.speaker_framing_issues(
+        [_speaking("an over-the-shoulder medium shot over Osei's shoulder onto Mara", "Mara Vale")], CAST) == []
+
+
+def test_a_mention_is_not_focus_but_dominance_is():
+    """Maestro's docstring case: 'George is dominant and gestures toward Joey' is focus on George."""
+    cast = ["George", "Joey"]
+    assert sp.speaker_framing_issues(
+        [_speaking("a medium two-shot; George is dominant and gestures toward Joey", "Joey")], cast)
+    assert sp.speaker_framing_issues(
+        [_speaking("a medium two-shot of George and Joey at the counter", "Joey")], cast) == []
+
+
+def test_an_offscreen_line_and_a_speaker_in_focus_pass():
+    assert sp.speaker_framing_issues(
+        [_speaking("a close-up on Osei", "Mara Vale", offscreen=True)], CAST) == []
+    assert sp.speaker_framing_issues(
+        [_speaking("a close-up on Mara as she turns to Osei", "Mara Vale")], CAST) == []
+    assert sp.speaker_framing_issues(
+        [_speaking("the camera pushes in on Mara; Osei's hand fills the frame edge", "Mara Vale")], CAST) == []

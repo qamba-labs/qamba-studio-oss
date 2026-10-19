@@ -47,9 +47,12 @@ interface Props {
   onOpen?: (beat: Beat) => void;
   /** Clicking an empty panel tile to pick an asset (e.g. in the scene editor). */
   onFill?: (beat: Beat) => void;
+  /** The "S2" corner tag. Off where the grid is one block's panels beside that
+   *  block (the storyboard page) — the scene is already named above it. */
+  showTag?: boolean;
 }
 
-export default function ScenePanelGrid({ beats, sceneNo, assetOf, busy, onOpen, onFill }: Props) {
+export default function ScenePanelGrid({ beats, sceneNo, assetOf, busy, onOpen, onFill, showTag = true }: Props) {
   return (
     <div className="sb-panelgrid"
          style={{ "--cols": beats.length <= 1 ? 1 : 2 } as React.CSSProperties}>
@@ -88,7 +91,12 @@ export default function ScenePanelGrid({ beats, sceneNo, assetOf, busy, onOpen, 
                onClick={fill && b ? () => onFill(b) : undefined}
                title={titleText}>
             {img && (
-              <img src={assetUrl(img) ?? undefined} alt=""
+              <img src={assetUrl(img) ?? undefined} alt={b ? `Shot ${b.idx + 1} panel` : ""}
+                   tabIndex={!isBusy && onOpen && b ? 0 : undefined}
+                   role={!isBusy && onOpen && b ? "button" : undefined}
+                   onKeyDown={!isBusy && onOpen && b ? (e) => {
+                     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(b); }
+                   } : undefined}
                    onClick={!isBusy && onOpen && b ? () => onOpen(b) : undefined}
                    style={{
                      cursor: !isBusy && onOpen ? "zoom-in" : undefined,
@@ -112,7 +120,7 @@ export default function ScenePanelGrid({ beats, sceneNo, assetOf, busy, onOpen, 
           </div>
         );
       })}
-      <span className="tag">S{sceneNo}</span>
+      {showTag && <span className="tag">S{sceneNo}</span>}
     </div>
   );
 }

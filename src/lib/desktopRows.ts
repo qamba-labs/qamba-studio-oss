@@ -174,6 +174,8 @@ export interface RenderableModel {
   missing: string[];
   /** the precision rung this machine would use, when not the declared one */
   rung?: string | null;
+  /** this machine's GPU cannot run it at all — `DesktopRenderModel.unrunnable` */
+  unrunnable?: string | null;
 }
 
 /**
@@ -216,6 +218,12 @@ export function markDesktopImageRows(
     // does not own it), so the row is left exactly as it was: the studio's,
     // which is where it can actually run. See `render_models_from`.
     if (!m.ready && !m.missing.length) continue;
+    // UNRUNNABLE HERE is the same answer from the other side: an fp8 or int8
+    // checkpoint this machine's GPU cannot run, whatever is downloaded. Not an
+    // offer (a download would not help) and not a block (nothing about the
+    // machine will change), so the row stays the studio's — which is the one
+    // place it CAN render.
+    if (m.unrunnable) continue;
     const c = (row.capabilities ?? {}) as DesktopCaps & Record<string, unknown>;
     const verdict = imageVerdict(m, ctx);
     c.desktop = verdict.mark;

@@ -39,7 +39,7 @@ export const VOICE_CHIPS = 6;
 
 export default function CastWorldVoiceBar({
   pending, drawing, done, engine, engineName, blocked, offers, onPick, onFix,
-  admin, blurbs, queuing, onGenerate, onOpen,
+  cloudOpen, blurbs, queuing, onGenerate, onOpen,
 }: {
   /** speaks, has no clip, and has nothing in flight — what the button records */
   pending: SpeakingRole[];
@@ -54,7 +54,7 @@ export default function CastWorldVoiceBar({
   offers: WizardOffer[];
   onPick: (id: string) => void;
   onFix: (tab: NonNullable<WizardBlock["fix"]>) => void;
-  admin: boolean;
+  cloudOpen: boolean;
   blurbs?: Record<string, string>;
   queuing: boolean;
   onGenerate: () => void;
@@ -156,11 +156,11 @@ export default function CastWorldVoiceBar({
                       background: "rgba(255,255,255,.02)" }}>
           <WizardModelPicker label="Voice engine" offers={offers} value={engine}
                              onPick={(id) => { onPick(id); setOpenPick(false); }}
-                             onFix={onFix} admin={admin} blurbs={blurbs} />
+                             onFix={onFix} cloudOpen={cloudOpen} blurbs={blurbs} />
           {/* Said here rather than only on the Models step, because this is
               where it is spent: the same pick records these clips AND casts
               every line of dialogue, so changing it later re-records both. */}
-          <div style={{ marginTop: 10, fontSize: 11.5, lineHeight: 1.5, color: "#5e6678" }}>
+          <div style={{ marginTop: 10, fontSize: 11.5, lineHeight: 1.5, color: "#7d869a" }}>
             This is the same choice as the Models step's Dialogue voice — one engine
             records the whole cast, so every take is compared against a baseline that
             means the same thing.

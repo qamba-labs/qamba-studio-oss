@@ -24,6 +24,7 @@
 // the frame — and the preview now says so instead of showing a full-width
 // picture the render will not produce.
 import { asArray } from "./jsonb.ts";
+import { stageScale } from "./layerGeometry.ts";
 import type { Clip, ClipOp } from "./db/types";
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -86,7 +87,7 @@ function fitted(aspect: number, box: Box): Box {
 /** How many times each axis is mirrored. Parity, not presence: two `flip h`
  *  ops are the identity, and the clip window has to agree with the transform
  *  about that or it lands on the wrong half of the picture. */
-function mirrors(ops: ClipOp[]) {
+export function mirrors(ops: ClipOp[]) {
   let x = 0, y = 0;
   for (const o of ops) {
     if (o.op !== "flip") continue;
@@ -95,20 +96,61 @@ function mirrors(ops: ClipOp[]) {
   return { x: x % 2 === 1, y: y % 2 === 1 };
 }
 
-/** CSS transform for the ops that need no geometry — flip and transform, in
- *  stored order. Unchanged from PreviewPlayer's original `opsTransform`; it
- *  moved here so every op that paints a layer is decided (and tested) in one
- *  place instead of half in a component. */
-export function opsTransform(ops: ClipOp[]): string {
+/** The clip's transform ops composed into one move — scales and opacities
+ *  multiply, angles and offsets add — exactly as the render composes them
+ *  (`render._compose_transform` for the base lane, `compositor.layer_look`
+ *  above it). The inspector writes one; a list holding several means the same
+ *  thing on both sides. */
+export function composedTransform(ops: ClipOp[]): {
+  scale: number; rotate: number; tx: number; ty: number; opacity: number; present: boolean;
+} {
+  const m = { scale: 1, rotate: 0, tx: 0, ty: 0, opacity: 1, present: false };
+  for (const o of ops) {
+    if (o?.op !== "transform") continue;
+    const t = o as { scale?: number; tx?: number; ty?: number; rotate?: number; opacity?: number };
+    m.present = true;
+    m.scale *= Number(t.scale ?? 1) || 1;
+    m.rotate += Number(t.rotate) || 0;
+    m.tx += Math.trunc(Number(t.tx) || 0);
+    m.ty += Math.trunc(Number(t.ty) || 0);
+    if (t.opacity != null) m.opacity *= Math.min(1, Math.max(0, Number(t.opacity)));
+  }
+  return m;
+}
+
+/** CSS transform for the ops that need no crop geometry: the move, then the
+ *  flips. `k` is CSS px per TIMELINE px (`layerGeometry.stageScale`) — `tx`/`ty`
+ *  are stored in timeline pixels, the unit the render moves a layer in, so the
+ *  stage has to convert them; 1 keeps raw pixels for a caller with no frame.
+ *
+ *  THE FLIPS GO LAST IN THE LIST, which is FIRST on the picture: CSS applies a
+ *  transform list right to left, and the render mirrors the source before it
+ *  moves the fitted frame. In stored order, a clip flipped and then rotated
+ *  previewed its rotation mirrored — the wrong way round — and an offset went
+ *  the wrong way too. */
+export function opsTransform(ops: ClipOp[], k = 1): string {
+  return (moveTransform(ops, k) + flipTransform(ops)).trim();
+}
+
+/** The move alone: offset, scale, rotation — about the layer's centre. */
+export function moveTransform(ops: ClipOp[], k = 1): string {
+  const m = composedTransform(ops);
+  if (!m.present) return "";
+  // Rotation was rendered and never previewed, so a turned clip sat upright
+  // on the stage. CSS `rotate()` and ffmpeg's `rotate` are both clockwise
+  // for a positive angle; the render applies it to the fitted frame too.
+  const r = (n: number) => Math.round(n * 100) / 100;
+  return `translate(${r(m.tx * k)}px, ${r(m.ty * k)}px) scale(${m.scale})`
+    + (m.rotate ? ` rotate(${m.rotate}deg)` : "");
+}
+
+/** Just the flips, in the order stored (their parity is all that matters). */
+function flipTransform(ops: ClipOp[]): string {
   let t = "";
   for (const o of ops) {
-    if (o.op === "flip") t += (o as FlipOp).dir === "v" ? " scaleY(-1)" : " scaleX(-1)";
-    if (o.op === "transform") {
-      const { scale = 1, tx = 0, ty = 0 } = o as { scale?: number; tx?: number; ty?: number };
-      t += ` translate(${tx}px, ${ty}px) scale(${scale})`;
-    }
+    if (o?.op === "flip") t += (o as FlipOp).dir === "v" ? " scaleY(-1)" : " scaleX(-1)";
   }
-  return t.trim();
+  return t;
 }
 
 const px = (n: number) => `${Math.round(n * 100) / 100}px`;
@@ -126,10 +168,16 @@ export interface LayerStyle { transform?: string; clipPath?: string }
  *  layout would silently collapse).
  *
  *  A zero box means "not measured yet": the crop is skipped for that one frame
- *  rather than divided by. */
-export function layerStyle(ops: Clip["ops"], src: Box, box: Box): LayerStyle {
+ *  rather than divided by.
+ *
+ *  `frame` is the TIMELINE's own size. A layer's offset is stored in timeline
+ *  pixels (the render moves it in them), so without the frame the stage would
+ *  move a layer by the same NUMBER of CSS pixels — a different distance on
+ *  every screen. Omitted, offsets are drawn raw, as they always were. */
+export function layerStyle(ops: Clip["ops"], src: Box, box: Box, frame?: Box | null): LayerStyle {
   const list = asArray<ClipOp>(ops);
-  const inner = opsTransform(list);
+  const kf = stageScale(frame, box);
+  const inner = opsTransform(list, kf);
   const raw = cropOf(list);
   const rect = raw && src.w > 0 && src.h > 0 ? clampCrop(raw, src) : null;
   if (!rect || box.w <= 0 || box.h <= 0) return inner ? { transform: inner } : {};
@@ -158,7 +206,14 @@ export function layerStyle(ops: Clip["ops"], src: Box, box: Box): LayerStyle {
   // grows it about that point, exactly filling one axis of the stage.
   const dx = (box.w - pic.w) / 2 + (rect.x + rect.w / 2) * sp - box.w / 2;
   const dy = (box.h - pic.h) / 2 + (rect.y + rect.h / 2) * sp - box.h / 2;
-  const transform = `scale(${Math.round(k * 10000) / 10000}) `
-    + `translate(${px(-dx)}, ${px(-dy)})` + (inner ? ` ${inner}` : "");
+  // The MOVE goes in front of the centring, so it is applied to the window
+  // after it has been centred and fitted — about the window's own centre, as
+  // the render scales and moves the fitted window. Behind it, a scale grew the
+  // window about the ELEMENT's centre and walked an off-centre crop away from
+  // the middle by (s - 1) times its offset. The flips stay last (first on the
+  // picture), carrying the mirrored clip window back as above.
+  const move = moveTransform(list, kf);
+  const transform = (move ? `${move} ` : "") + `scale(${Math.round(k * 10000) / 10000}) `
+    + `translate(${px(-dx)}, ${px(-dy)})` + flipTransform(list);
   return { transform, clipPath };
 }

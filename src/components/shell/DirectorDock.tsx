@@ -35,6 +35,7 @@ import { enqueueJob } from "../../lib/db/jobs";
 import StaleBlocksModal from "../modals/StaleBlocksModal";
 import RevertTurnDialog from "../modals/RevertTurnDialog";
 import { changesOf } from "../../lib/directorRevert";
+import { turnActions, type TurnActions } from "../../lib/directorTurns";
 import { turnFromRow, unansweredTurnId } from "../../lib/directorRetry";
 import { placeBlockPlaceholder } from "../../lib/blockPlaceholder";
 import { uploadMedia } from "../../lib/upload";
@@ -84,6 +85,9 @@ interface Block {
     error?: string;
     choice?: { question?: string; options?: ChoiceOption[] };
     assets?: Asset[];
+    /** paid work the pod's Director proposed instead of queueing (COSTU-28/58) */
+    needs_approval?: boolean;
+    proposal?: unknown;
   };
   /** asset_ref */
   asset_id?: string;
@@ -154,8 +158,14 @@ function CopyBtn({ text }: { text: string }) {
  *  (copy, revert) can be looked at without a session. */
 export function DirectorMsg(props: Parameters<typeof Msg>[0]) { return <Msg {...props} />; }
 
-function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry }: {
+function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onEdit, turn }: {
   m: ChatMessage;
+  /** USER messages only: put this message back in the composer to edit and
+   *  send again (COSTU-47). Nothing already done is undone by it. */
+  onEdit?: () => void;
+  /** USER messages only: what the turn that answered this message wrote.
+   *  Revert sits HERE, under the words that asked for the change. */
+  turn?: TurnActions;
   onOpenAsset: (id: string) => void;
   onOpenBlock: (id: string) => void;
   onPickChoice: (o: ChoiceOption, question: string) => void;
@@ -171,6 +181,11 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry }: {
 
   if (m.role === "user") {
     const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    // Every user message carries the same three buttons, so each names the
+    // message it acts on — "Edit this message" said nothing about WHICH to a
+    // screen reader walking the transcript.
+    const excerpt = text.trim().replace(/\s+/g, " ");
+    const about = excerpt ? `“${excerpt.length > 48 ? `${excerpt.slice(0, 47)}…` : excerpt}”` : "your message";
     return (
       <>
       <div className="ws-umsg">
@@ -195,12 +210,32 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry }: {
           this row before they stream, which is why its pictures are still
           here — so a failure the tab has forgotten (a reload, another
           machine) is still one click from running again. */}
-      {onRetry && (
-        <div className="ws-msg-acts end">
-          <button type="button" className="ws-msg-act" onClick={onRetry}
-                  title="Nothing answered this — ask again with the same words and pictures">
-            <RotateCcw size={11} /> Retry
-          </button>
+      {(onRetry || onEdit || (turn?.ops && onRevert)) && (
+        <div className="ws-msg-acts end" role="group" aria-label="Message actions">
+          {onRetry && (
+            <button type="button" className="ws-msg-act" onClick={onRetry}
+                    aria-label={`Retry ${about}`}
+                    title="Nothing answered this — ask again with the same words and pictures">
+              <RotateCcw size={11} aria-hidden /> Retry
+            </button>
+          )}
+          {onEdit && (
+            <button type="button" className="ws-msg-act" onClick={onEdit}
+                    aria-label={`Edit ${about}`}
+                    title="Put this message back in the composer to change and send again. Nothing already done is undone.">
+              <Pencil size={11} aria-hidden /> Edit
+            </button>
+          )}
+          {turn?.ops && onRevert && (
+            <button type="button" className="ws-msg-act danger"
+                    aria-label={`Revert the changes ${about} led to`}
+                    title={turn.isLast
+                      ? "Put back everything the reply changed, and return this message to the composer"
+                      : "Put back everything the reply changed. Later messages stay in the conversation."}
+                    onClick={() => onRevert(turn.ops!)}>
+              <RotateCcw size={11} aria-hidden /> Revert
+            </button>
+          )}
         </div>
       )}
       </>
@@ -283,25 +318,19 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry }: {
         }
         return null;
       })}
-      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "#5e6678" }} />}
+      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
       {/* Copy always; Revert only where the turn wrote something. The
           journal rides on the message, so a turn made in another tab or by
           the pod's own director is revertable here too. */}
       {!m.streaming && (() => {
         const prose = blocks.filter((b) => b.type === "text" && b.text?.trim())
           .map((b) => b.text!.trim()).join("\n\n");
-        const ops = changesOf(m.content);
-        if (!prose && !ops) return null;
+        // Revert moved UNDER THE USER'S MESSAGE (COSTU-47): the reply
+        // keeps Copy only, and a note that the change can be undone there.
+        if (!prose) return null;
         return (
           <div className="ws-msg-acts">
-            {prose && <CopyBtn text={prose} />}
-            {ops && onRevert && (
-              <button type="button" className="ws-msg-act danger"
-                      title="Put back everything this turn changed"
-                      onClick={() => onRevert(ops)}>
-                <RotateCcw size={11} /> Revert
-              </button>
-            )}
+            <CopyBtn text={prose} />
           </div>
         );
       })()}
@@ -431,7 +460,12 @@ export default function DirectorDock({
   const pendingRef = useRef<PendingTurn | null>(null);
   const [live, setLive] = useState<{ text: string; tools: { name: string; status: string }[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNoticeRaw] = useState<{ text: string; tone: "info" | "warn" } | null>(null);
+  /** A notice is a WARNING unless said otherwise — the fallbacks and failures
+   *  that use it are. A confirmation ("your message is back in the composer")
+   *  is `info`, and wore the warning triangle before. */
+  const setNotice = (text: string | null, tone: "info" | "warn" = "warn") =>
+    setNoticeRaw(text ? { text, tone } : null);
   /** true right after "New chat": suppresses the auto-select below so the blank
    *  thread survives until the first turn actually creates a row. */
   const [fresh, setFresh] = useState(false);
@@ -796,9 +830,21 @@ export default function DirectorDock({
     () => (live ? null : unansweredTurnId(messages ?? [])),
     [messages, live]);
 
-  /** The last message in the thread — a Revert takes the conversation back
-   *  only when its reply IS the last thing said. */
-  const lastId = messages?.length ? messages[messages.length - 1].id : null;
+  /** Each user message -> the replies that answered it and what they wrote,
+   *  so Edit and Revert can sit under the words that asked (COSTU-47). */
+  const turns = useMemo(() => turnActions(messages ?? [], changesOf), [messages]);
+
+  /** Edit a sent message: its words and pictures go back in the composer. An
+   *  unsent draft is KEPT above it rather than overwritten. */
+  const editFromRow = (m: ChatMessage) => {
+    const t = turnFromRow(m.content);
+    const merged = draft.trim() ? `${draft.trimEnd()}\n\n${t.text}` : t.text;
+    setDraft(merged);
+    if (project) setChatDraft(project.id, threadId, merged);
+    setAttachments((prev) => [...prev, ...(t.attachments as ChatAttachment[])]);
+    setNotice("Message copied into the composer — change it and send.", "info");
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
   /** A reverted turn's own message, handed back to be edited and sent again.
    *  The draft is persisted the way typing persists it, so this survives a
@@ -807,7 +853,7 @@ export default function DirectorDock({
     setDraft(turn.text);
     if (project) setChatDraft(project.id, threadId, turn.text);
     setAttachments(turn.attachments as ChatAttachment[]);
-    setNotice("Reverted — your message is back in the composer.");
+    setNotice("Reverted — your message is back in the composer.", "info");
     requestAnimationFrame(() => inputRef.current?.focus());
   };
 
@@ -882,7 +928,7 @@ export default function DirectorDock({
         const r = await prepareRetry(threadId, text, { failed: opts.sawFailure !== false });
         if (r.answered) {
           setLive(null);
-          setNotice("That turn was answered while you were away — nothing to retry.");
+          setNotice("That turn was answered while you were away — nothing to retry.", "info");
           reloadRef.current();
           return;
         }
@@ -1143,22 +1189,30 @@ export default function DirectorDock({
       </div>
 
       <div className="ws-thread ns-scroll" ref={scrollRef}>
-        {!project && <div className="ws-amsg" style={{ color: "#5e6678" }}>Open a project to talk to the director.</div>}
+        {!project && <div className="ws-amsg" style={{ color: "#7d869a" }}>Open a project to talk to the director.</div>}
         {project && !messages?.length && !live && (
           <div className="ws-amsg" style={{ color: "#8b93a7" }}>
             Brief me like a director. I can plan storyboards, design VFX frames,
             evolve the bible, and queue retakes or renders.
           </div>
         )}
-        {(messages ?? []).map((m) => (
-          <Msg key={m.id} m={m}
-               onOpenAsset={(assetId) => ws.openModal({ kind: "asset", assetId })}
-               onOpenBlock={(blockId) => ws.openModal({ kind: "takes", blockId })}
-               onPickChoice={pickChoice}
-               onRevert={live ? undefined
-                 : (ops) => setReverting({ ops, messageId: m.id, isLast: m.id === lastId })}
-               onRetry={m.id === unansweredId ? () => retryFromRow(m) : undefined} />
-        ))}
+        {(messages ?? []).map((m) => {
+          const turn = m.role === "user" ? turns.get(m.id) : undefined;
+          // Nothing is offered on a turn that is still being written: a
+          // half-streamed reply's journal is not the whole of what it did.
+          const settled = !live && !turn?.settling;
+          return (
+            <Msg key={m.id} m={m}
+                 onOpenAsset={(assetId) => ws.openModal({ kind: "asset", assetId })}
+                 onOpenBlock={(blockId) => ws.openModal({ kind: "takes", blockId })}
+                 onPickChoice={pickChoice}
+                 turn={settled ? turn : undefined}
+                 onEdit={m.role === "user" && settled ? () => editFromRow(m) : undefined}
+                 onRevert={!settled || !turn?.lastReplyId ? undefined
+                   : (ops) => setReverting({ ops, messageId: turn.lastReplyId!, isLast: turn.isLast })}
+                 onRetry={m.id === unansweredId ? () => retryFromRow(m) : undefined} />
+          );
+        })}
         {live && (
           <>
             {live.tools.map((t, i) => (
@@ -1170,15 +1224,20 @@ export default function DirectorDock({
               </div>
             ))}
             {live.text && <div className="ws-amsg"><Markdown text={live.text} /></div>}
-            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "#5e6678" }} />}
+            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "#7d869a" }} />}
           </>
         )}
         {notice && (
-          <div className="ws-tool-row" style={{ color: "#e8c268" }}>
-            <AlertTriangle size={12} /> {notice}
-            <button style={{ marginLeft: "auto", color: "inherit", opacity: .6, cursor: "pointer" }}
+          <div className="ws-tool-row" role="status"
+               style={{ color: notice.tone === "info" ? "var(--mid)" : "#e8c268" }}>
+            {notice.tone === "info"
+              ? <Check size={12} aria-hidden style={{ color: "#6fd08c" }} />
+              : <AlertTriangle size={12} aria-hidden />}
+            {notice.text}
+            <button type="button" aria-label="Dismiss"
+                    style={{ marginLeft: "auto", color: "inherit", opacity: .75, cursor: "pointer" }}
                     onClick={() => setNotice(null)}>
-              <X size={11} />
+              <X size={11} aria-hidden />
             </button>
           </div>
         )}
@@ -1203,7 +1262,7 @@ export default function DirectorDock({
         <StaleBlocksModal blocks={staleBlocks}
                           projectId={project?.id} episodeId={episode?.id}
                           onClose={() => setStaleOpen(false)}
-                          onQueued={(msg) => { setErr(null); setNotice(msg); }} />
+                          onQueued={(msg) => { setErr(null); setNotice(msg, "info"); }} />
       )}
       {reverting && (
         <RevertTurnDialog ops={reverting.ops} threadId={threadId}

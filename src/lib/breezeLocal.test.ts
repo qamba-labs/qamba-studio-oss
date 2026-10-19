@@ -183,7 +183,7 @@ test("which engine to ensure is the one the job names", () => {
 });
 
 test("the runner parks EVERY engine before a render, and one after", () => {
-  // The engines share one card. `parkSpeech` naming a subset is the failure
+  // The engines share one card. `parkForRender` naming a subset is the failure
   // `voice_engines.park_all` was written for on a pooled worker: the engine
   // nobody parked loads its weights beside the render and the OOM comes back
   // through the one that was not being watched. Measured there — a 9GB service
@@ -194,9 +194,9 @@ test("the runner parks EVERY engine before a render, and one after", () => {
   // claim a job.
   const lw = fs.readFileSync(
     path.join(process.cwd(), "src/lib/localWorker.ts"), "utf8").replace(/\r\n/g, "\n");
-  const park = lw.split("async function parkSpeech(")[1].split("\n}")[0];
+  const park = lw.split("async function parkForRender(")[1].split("\n}")[0];
   for (const cmd of ["breezePark(", "qwenPark("]) {
-    assert.ok(park.includes(cmd), `parkSpeech does not park ${cmd}`);
+    assert.ok(park.includes(cmd), `parkForRender does not park ${cmd}`);
   }
   // ...and every engine the app can START is one it can park. A command added
   // to Rust and not here is an engine that comes up and never goes away.
@@ -205,6 +205,6 @@ test("the runner parks EVERY engine before a render, and one after", () => {
     assert.match(rs, /pub fn \w+_park\(/, `${f} exposes no park command`);
   }
   // The decision and the call sit either side of `speechNeedOf`.
-  assert.match(lw, /if \(need === "park"\) await parkSpeech\(\);/);
+  assert.match(lw, /if \(need === "park"\) await parkForRender\(\);/);
   assert.match(lw, /else if \(need === "ensure"\) await ensureSpeech\(speechEngineOf\(job\)\);/);
 });

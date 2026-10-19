@@ -75,7 +75,10 @@ def test_handle_clip_gen_does_not_floor_the_frame_count():
     it cannot notice the clamp coming back — only reading the handler can."""
     expr = _frames_expr()
     assert "MIN_FRAMES" not in expr, expr
-    assert "MAX_FRAMES" in expr, "the ceiling is not the thing being removed"
+    # the ceiling stays: MAX_FRAMES, or h3_timing.max_frames(extended) since
+    # the experimental 30 s single pass made it a function of the flag
+    assert "MAX_FRAMES" in expr or "max_frames(" in expr, \
+        "the ceiling is not the thing being removed"
 
 
 def test_it_still_says_when_a_render_is_out_of_distribution():
@@ -104,3 +107,33 @@ def test_the_EPISODE_path_keeps_its_floor():
     plan = h3_timing.plan_block(500)
     assert plan.render_f >= h3_timing.MIN_FRAMES
     assert plan.trim_ms == 500
+
+
+# ---- COSTU-20: the capability contract's ceiling, refused not clamped -------
+# The H3 branch above is now the FALLBACK for an H3 key the model map gives no
+# grid. Every model with one goes through the contract: the count is padded
+# onto the model's own grid and a request past its largest legal count raises.
+import video_capabilities as VC  # noqa: E402
+
+
+def _contract_branch():
+    return LENGTH.split("_cgrid = VC.model_grid(model_key)")[1].split("elif \"h3\" in model_key.lower()")[0]
+
+
+def test_the_contract_branch_refuses_past_the_ceiling_instead_of_clamping():
+    branch = _contract_branch()
+    assert "raise ValueError" in branch
+    assert "want_ms > _clim[\"clip_max_ms\"]" in branch
+    assert "min(" not in branch, "a clamp delivers a shorter clip than the quote said"
+
+
+def test_the_contract_count_matches_the_measured_lengths_below_the_ceiling():
+    for ms, want_f in ((916, 22), (2333, 56), (208, 5), (1625, 39), (3041, 73), (15083, 362)):
+        assert VC.pad_frames("h3", VC.ms_to_frames_ceil(ms)) == want_f == frames_for(ms), ms
+
+
+def test_one_frame_past_the_ceiling_is_what_used_to_overshoot():
+    lim = VC.grid_limits("h3")
+    assert lim["clip_max_ms"] == 15083
+    # the old expression: 15084 ms padded to 379 frames, past the 365 cap
+    assert frames_for(lim["clip_max_ms"] + 1) == 379 > h3_timing.MAX_FRAMES

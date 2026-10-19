@@ -1,0 +1,13 @@
+[
+  {"why": "an uploaded or generated picture", "asset": {"kind": "image", "b2_key": "library/u/rei.png"}, "picture": true},
+  {"why": "an extracted frame is a picture too", "asset": {"kind": "frame", "b2_key": "frames/grab/x.png"}, "picture": true},
+  {"why": "a render is not", "asset": {"kind": "video", "b2_key": "library/gen/j1.mp4"}, "picture": false},
+  {"why": "a kind that says video is trusted over the filename", "asset": {"kind": "video", "b2_key": "library/gen/thumb.jpg"}, "picture": false},
+  {"why": "a voice sample is not", "asset": {"kind": "audio", "b2_key": "library/u/voice.wav"}, "picture": false},
+  {"why": "a kind that says audio is trusted over the content type", "asset": {"kind": "audio", "content_type": "image/png", "b2_key": "x/y"}, "picture": false},
+  {"why": "an unlabelled picture, by content type", "asset": {"kind": "file", "content_type": "image/png", "b2_key": "x/y"}, "picture": true},
+  {"why": "an unlabelled picture, by extension", "asset": {"kind": "file", "b2_key": "x/y.webp"}, "picture": true},
+  {"why": "an unlabelled video", "asset": {"kind": "file", "b2_key": "x/y.mp4"}, "picture": false},
+  {"why": "a timeline render", "asset": {"kind": "render", "content_type": "video/mp4", "b2_key": "renders/cut.mp4"}, "picture": false},
+  {"why": "a missing asset", "asset": null, "picture": false}
+]

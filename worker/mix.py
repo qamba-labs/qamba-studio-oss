@@ -118,6 +118,148 @@ def volume_filter(track, clip_gain_db=0.0, *, offset_ms=0):
     return "volume=volume='%s':eval=frame" % expr
 
 
+def clip_fade(clip):
+    """-> (in_ms, out_ms) of an AUDIO clip's `{op: "fade"}` op, clamped so the
+    two ramps never overlap past the clip's own length (scaled down together,
+    keeping their ratio). Twin of src/lib/mix.ts `clipFade`.
+
+    A fade is an op on the clip rather than a lane automation curve because it
+    belongs to the piece of sound — moving the clip moves its fade — and a cue
+    sheet places many clips on one lane whose automation is the ducking.
+    """
+    fi = fo = 0
+    for op in (clip or {}).get("ops") or []:
+        if isinstance(op, dict) and op.get("op") == "fade":
+            fi = max(0, int(_num(op.get("in_ms"))))
+            fo = max(0, int(_num(op.get("out_ms"))))
+    dur = max(0, int(_num((clip or {}).get("duration_ms"))))
+    if dur and fi + fo > dur:
+        k = dur / float(fi + fo)
+        fi, fo = int(fi * k), int(fo * k)
+    return fi, fo
+
+
+def fade_filters(clip):
+    """The clip's fade as ffmpeg `afade` filters on the CLIP's own clock —
+    placed after `asetpts` and before `adelay`, so t=0 is the clip's first
+    sample. `afade`'s default curve (tri) is a LINEAR amplitude ramp, which is
+    exactly what `fadeGainAt` multiplies into the preview's element volume."""
+    fi, fo = clip_fade(clip)
+    dur = max(0, int(_num((clip or {}).get("duration_ms"))))
+    out = []
+    if fi > 0:
+        out.append("afade=t=in:st=0:d=%.3f" % (fi / 1000.0))
+    if fo > 0 and dur:
+        out.append("afade=t=out:st=%.3f:d=%.3f" % (max(0, dur - fo) / 1000.0, fo / 1000.0))
+    return out
+
+
+def fade_gain_at(clip, ms):
+    """The fade's linear multiplier at TIMELINE `ms` (1 outside the ramps).
+    Used by tests to pin the twin; the render uses `fade_filters`."""
+    fi, fo = clip_fade(clip)
+    t0 = int(_num((clip or {}).get("t_start_ms")))
+    dur = max(0, int(_num((clip or {}).get("duration_ms"))))
+    x = ms - t0
+    if x < 0 or (dur and x > dur):
+        return 0.0
+    g = 1.0
+    if fi > 0 and x < fi:
+        g = min(g, x / float(fi))
+    if fo > 0 and dur and x > dur - fo:
+        g = min(g, max(0.0, (dur - x) / float(fo)))
+    return g
+
+
+#: Which stem a lane feeds when it does not say (COSTU-59). A VIDEO lane is
+#: the picture's own sound — H3 renders dialogue with its room, so it is the
+#: dialogue stem; anything unrecognised is effects, the stem a mix engineer
+#: would look in for a sound nobody labelled.
+STEM_WORDS = (("music", ("music", "score", "song", "theme")),
+              ("dialogue", ("dialogue", "dialog", "voice", "vo", "adr")),
+              ("effects", ("sfx", "fx", "foley", "ambience", "ambient", "effects",
+                           "room", "atmos")))
+STEMS = ("dialogue", "music", "effects")
+
+
+# THE MASTER'S CEILING: -1 dBTP (audio-voice.md §5.6). The final sum had no
+# limiter at all, so its peak was whatever the lanes happened to add up to —
+# Undertow's master measured -0.6 dBTP with the score at its old, too-quiet
+# level, and every dB the score gains (the level fixes around it) is headroom
+# it takes. Oversampled 4x so a SAMPLE-peak limiter holds TRUE peak. `level=0`
+# is load-bearing: alimiter's auto-level (on by default) divides by `limit`
+# afterwards, which puts the gain it removed straight back — `limit=0.5` alone
+# measured +6 dB LOUDER, no ceiling at all. Measured on the pod's ffmpeg 4.4.2:
+# a +1.8 dBFS tone comes out at -1.0 dBTP, integrated loudness of normal
+# programme untouched. Stems stay unlimited (they are the parts, not the file).
+#
+# AND THE LOOKAHEAD IS TAKEN BACK OFF. alimiter delays its output by `attack`
+# (5 ms: 960 samples at the 4x rate), and ffmpeg 4.4 — the pod's — has no
+# `latency` option to compensate, so the capped master played 5 ms behind its
+# own picture and its own stems: EP01 v2's export check found D+M+E matching
+# the master only at a -5 ms lag (-0.10 correlation at zero; v1's uncapped
+# master 0.99997). The trim drops the lookahead from the head and the pad puts
+# the same count back on the tail, so an impulse lands on its own sample and
+# the master keeps its input's exact length (test_master_limiter_ffmpeg.py).
+MASTER_TP_DB = -1.0
+MASTER_ATTACK_MS = 5
+_LOOKAHEAD = 192000 * MASTER_ATTACK_MS // 1000
+MASTER_LIMITER = ("aresample=192000,alimiter=limit=%.6f:attack=%d:release=50:level=0,"
+                  "atrim=start_sample=%d,asetpts=PTS-STARTPTS,apad=pad_len=%d,"
+                  "aresample=48000" % (10 ** (MASTER_TP_DB / 20.0), MASTER_ATTACK_MS,
+                                       _LOOKAHEAD, _LOOKAHEAD))
+
+
+def stem_of(track):
+    t = track or {}
+    s = str(t.get("stem") or "").lower()
+    if s in STEMS:
+        return s
+    if t.get("kind") == "video":
+        return "dialogue"
+    name = str(t.get("name") or "").lower()
+    words = set(w for w in __import__("re").split(r"[^a-z0-9]+", name) if w)
+    for stem, keys in STEM_WORDS:
+        if words & set(keys):
+            return stem
+    return "effects"
+
+
+def stem_graphs(base_mix, fparts, amaps, roles, *, has_base=False):
+    """-> {stem: filtergraph or None}. Every graph carries ALL the clip and
+    bus fragments (so each clip is processed exactly as in the master) and
+    sums only its own stem's labels into `[stem]`; every other label goes to
+    `anullsink`, because ffmpeg refuses a filtergraph with an unconnected
+    output. None = the stem has no sources (a silent track is written).
+    Each graph ends in `apad`: the caller bounds it with `-t` to the timeline."""
+    out = {}
+    for stem in STEMS:
+        mine = [l for l, r in zip(amaps, roles) if r == stem]
+        use_base = has_base and stem == "dialogue"
+        others = [l for l, r in zip(amaps, roles) if r != stem]
+        if not mine and not use_base:
+            out[stem] = None
+            continue
+        g = []
+        if base_mix:
+            g.append(base_mix)
+        g.extend(fparts)
+        if base_mix and not use_base:
+            others = ["[a0]"] + others
+        for i, l in enumerate(others):
+            g.append(f"{l}anullsink")
+        srcs = ("[a0]" if use_base else "") + "".join(mine)
+        n = len(mine) + (1 if use_base else 0)
+        # `apad` because a stem ENDS where its last source does: the caller's `-t` can
+        # cut a stem to the timeline but cannot lengthen one, and EP01 v2's effects stem
+        # (cues only at 7:02-9:48 of a 21:44 cut) came out 587 s long (COSTU-59). Every
+        # stem is the cut's length, so the three line up at zero in any editor. The
+        # caller MUST bound the output (-t), or this pads forever.
+        g.append(f"{srcs}amix=inputs={n}:normalize=0:duration=longest,apad[stem]")
+        out[stem] = ";".join(g)
+    return out
+
+
 def lane_bus(track, labels, out_label):
     """-> the filtergraph fragment that sums one lane through its own rack, or
     None when the lane has no rack and its clips go straight to the mix.

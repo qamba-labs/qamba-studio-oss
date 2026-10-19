@@ -63,6 +63,80 @@
           "scene_boost": 1.0
         }
       },
+      "qwen-image-2.1": {
+        "family": "qwen21",
+        "unet": "qwen_image_2.1_bf16.safetensors",
+        "text_encoder": "qwen3vl_8b_bf16.safetensors",
+        "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        "steps": 40,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "max_refs": 10,
+        "ref_resolution": 1024,
+        "min_comfy": "0.37.0",
+        "license": "Qwen Research License (non-commercial)"
+      },
+      "qwen-image-2.1-q8": {
+        "family": "qwen21",
+        "unet": "qwen-image-2.1-Q8_0.gguf",
+        "text_encoder": "qwen3vl_8b_bf16.safetensors",
+        "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        "steps": 40,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "max_refs": 10,
+        "ref_resolution": 1024,
+        "min_comfy": "0.37.0",
+        "pod_only": "a measurement rung of qwen-image-2.1 (COSTU-44) — the desktop reaches this file as one of that entry's own rungs, paired with the int8 encoder",
+        "license": "Qwen Research License (non-commercial)"
+      },
+      "qwen-image-2.1-q6": {
+        "family": "qwen21",
+        "unet": "qwen-image-2.1-Q6_K.gguf",
+        "text_encoder": "qwen3vl_8b_bf16.safetensors",
+        "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        "steps": 40,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "max_refs": 10,
+        "ref_resolution": 1024,
+        "min_comfy": "0.37.0",
+        "pod_only": "a measurement rung of qwen-image-2.1 (COSTU-44) — the desktop reaches this file as one of that entry's own rungs, paired with the int8 encoder",
+        "license": "Qwen Research License (non-commercial)"
+      },
+      "qwen-image-2.1-q5": {
+        "family": "qwen21",
+        "unet": "qwen-image-2.1-Q5_K_M.gguf",
+        "text_encoder": "qwen3vl_8b_bf16.safetensors",
+        "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        "steps": 40,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "max_refs": 10,
+        "ref_resolution": 1024,
+        "min_comfy": "0.37.0",
+        "pod_only": "a measurement rung of qwen-image-2.1 (COSTU-44) — the desktop reaches this file as one of that entry's own rungs, paired with the int8 encoder",
+        "license": "Qwen Research License (non-commercial)"
+      },
+      "qwen-image-2.1-q4": {
+        "family": "qwen21",
+        "unet": "qwen-image-2.1-Q4_K_M.gguf",
+        "text_encoder": "qwen3vl_8b_bf16.safetensors",
+        "vae": "qwen_image_2.1_vae_bf16.safetensors",
+        "steps": 40,
+        "cfg": 1.0,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "max_refs": 10,
+        "ref_resolution": 1024,
+        "min_comfy": "0.37.0",
+        "pod_only": "a measurement rung of qwen-image-2.1 (COSTU-44) — the desktop reaches this file as one of that entry's own rungs, paired with the int8 encoder",
+        "license": "Qwen Research License (non-commercial)"
+      },
       "qwen-edit": {
         "family": "qwen",
         "unet": "qwen_image_edit_2511_fp8mixed.safetensors",
@@ -475,6 +549,57 @@
           "precision": "fp16"
         }
       },
+      "minimax-h3-hybrid-b30": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "modes": {
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_hybrid_fl2va_ref2va_b30-49.safetensors"
+          }
+        },
+        "dim_step": 32,
+        "refine": {
+          "scale": 1.25,
+          "steps": 4,
+          "denoise": 0.2,
+          "scheduler": "beta",
+          "upscale_method": "lanczos",
+          "freeze_audio": true
+        },
+        "split_pass": {
+          "extend_steps": 3,
+          "extend_from": 0.65,
+          "extend_to": 0.28,
+          "spacing": "sine",
+          "split": 0.25,
+          "lora_scale": 0.65,
+          "turbo_scale": 0.29
+        },
+        "latent_upscale": {
+          "model": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+          "first_pass_mp": 0.35,
+          "denoise": 0.45,
+          "precision": "fp16"
+        }
+      },
       "ltx-ttgl": {
         "vae": "LTX23_video_vae_bf16.safetensors",
         "audio_vae": "LTX23_audio_vae_bf16.safetensors",
@@ -600,6 +725,217 @@
           "denoise": 0.45,
           "precision": "fp16"
         }
+      },
+      "minimax-h3-pdd-te4": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "modes": {
+          "i2v": {
+            "workflow": "minimax_h3_i2v.json",
+            "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+          },
+          "t2v": {
+            "workflow": "minimax_h3_t2v.json",
+            "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+          },
+          "flf": {
+            "workflow": "minimax_h3_flf.json",
+            "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+          },
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_ref2va_int8_convrot.safetensors"
+          }
+        },
+        "dim_step": 32,
+        "pdd": {
+          "fl2va": "MiniMax-H3-FL2VA-Acc-8Step.safetensors",
+          "ref2va": "MiniMax-H3-Ref2VA-Acc-8Step.safetensors",
+          "nfe": "8"
+        },
+        "extra_nodes": [
+          "https://github.com/Jalen-Brunson/ComfyUI-MiniMax-H3-PDD-Acc"
+        ],
+        "steps": 8,
+        "latent_upscale": {
+          "model": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+          "first_pass_mp": 0.35,
+          "denoise": 0.45,
+          "precision": "fp16"
+        }
+      },
+      "minimax-h3-lx2v-ref8": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "dim_step": 32,
+        "modes": {
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_ref2va_int8_convrot.safetensors"
+          }
+        },
+        "turbo_lora": "minimax_h3_lightx2v_ref2v_turbo_8step_v10_768p.safetensors",
+        "turbo_apply": "lora_bypass",
+        "turbo_strength": 1.0,
+        "steps": 8,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "shift": {
+          "video": 6.0,
+          "audio": 3.0
+        },
+        "experimental": "A/B only: lightx2v Ref2VA Turbo 8-step v1.0 768p (apache-2.0, 2026-09-10). Shift 6/3 and 8 NFE inferred from the FL2VA 8-step v1.0 768p row of ModelTC/Minimax-H3-Turbo (the ref2v file is not in that table yet)."
+      },
+      "minimax-h3-lx2v-ref8-bf16": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "dim_step": 32,
+        "modes": {
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_ref2va_bf16.safetensors"
+          }
+        },
+        "turbo_lora": "minimax_h3_lightx2v_ref2v_turbo_8step_v10_768p.safetensors",
+        "turbo_apply": "plain",
+        "turbo_strength": 1.0,
+        "steps": 8,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "shift": {
+          "video": 6.0,
+          "audio": 3.0
+        },
+        "experimental": "A/B only: the same lightx2v Ref2VA Turbo 8-step v1.0 768p LoRA, MERGED (LoraLoaderModelOnly) into the full bf16 ref2va checkpoint, the way lightx2v's own ref2v workflow loads it (Minimax-H3-Turbo example_workflows/video_minimax_h3_ref2v_lightx2v_turbo.json: UNETLoader minimax_h3_ref2va_bf16 + LoraLoaderModelOnly 1.0). The int8 row applies it as a core bypass LoRA and ghosted faces; this arm tells the loading apart from the LoRA. 66 GB checkpoint."
+      },
+      "minimax-h3-parasyte": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "dim_step": 32,
+        "modes": {
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_ref2va_int8_convrot.safetensors"
+          }
+        },
+        "turbo_lora": "H3-PK-Parasyte-Turbo.safetensors",
+        "turbo_apply": "lora_bypass",
+        "turbo_strength": 4.5,
+        "steps": 6,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "shift": {
+          "video": 8.0,
+          "audio": 3.0
+        },
+        "experimental": "A/B only: Plaguekind Parasyte Turbo (MIT), strength 4.5 in the card range 4-5, 6 NFE, shift 8/3 — the recipe the H3 Acceleration Arena ranked #1 on i2v. Its AdaLN group is released-trained (2688-wide)."
+      },
+      "minimax-h3-parasyte-s4": {
+        "vae": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "text_encoders": [
+          "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 17,
+        "frame_rem": 5,
+        "lora_strength": 1.0,
+        "style_loras": {
+          "combat": "h3_combat_v2.safetensors",
+          "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+        },
+        "lora_defaults": {
+          "camera": 0.9
+        },
+        "lora_triggers": {
+          "camera": "camera motion"
+        },
+        "dim_step": 32,
+        "modes": {
+          "r2v": {
+            "workflow": "minimax_h3_r2v.json",
+            "checkpoint": "minimax_h3_ref2va_int8_convrot.safetensors"
+          }
+        },
+        "turbo_lora": "H3-PK-Parasyte-Turbo.safetensors",
+        "turbo_apply": "lora_bypass",
+        "turbo_strength": 4.0,
+        "steps": 6,
+        "sampler": "euler",
+        "scheduler": "simple",
+        "shift": {
+          "video": 8.0,
+          "audio": 3.0
+        },
+        "experimental": "A/B only: Parasyte Turbo at 4.0, the low end of its card's 4-5 range: does the invented speech measured at 4.5 fall with strength? Everything else as minimax-h3-parasyte."
       }
     },
     "music_models": {
@@ -671,6 +1007,46 @@
         "lm_cfg": 2.0,
         "max_seconds": 300,
         "sample_rate": 48000
+      },
+      "yue2-3b": {
+        "family": "yue2",
+        "checkpoint": "yue2_3b_int8_convrot.safetensors",
+        "checkpoint_sha256": "96fe199377309001ed8cd26a944baeee8cc31a20ba7c36d1d3c0a7e1f4149db6",
+        "hf": {
+          "repo": "Comfy-Org/YuE2",
+          "revision": "2f76ca75e6ee094169de899cc7fc99d6887e2196",
+          "path": "checkpoints/yue2_3b_int8_convrot.safetensors",
+          "base_model": "m-a-p/YuE2-3B@14fc6c6f146441b1dd6363fcb2e01e82a6914cb7"
+        },
+        "steps": 32,
+        "cfg": 1.0,
+        "sampler": "dpm_2",
+        "scheduler": "sgm_uniform",
+        "max_seconds": 360,
+        "min_seconds": 8,
+        "sample_rate": 48000,
+        "local_only": true,
+        "license": "CC BY-NC 4.0 (YuE2 weights, m-a-p; individual-creator rider on GitHub). Companies need a written commercial license from the authors; until one is in hand this model is offered only where the user downloads the weights and renders on their own machine."
+      },
+      "yue2-3b-bf16": {
+        "family": "yue2",
+        "checkpoint": "yue2_3b_bf16.safetensors",
+        "checkpoint_sha256": "33765adbf9813c9a50318218760b2fd819a319862460a04884607581961c6fee",
+        "hf": {
+          "repo": "Comfy-Org/YuE2",
+          "revision": "2f76ca75e6ee094169de899cc7fc99d6887e2196",
+          "path": "checkpoints/yue2_3b_bf16.safetensors",
+          "base_model": "m-a-p/YuE2-3B@14fc6c6f146441b1dd6363fcb2e01e82a6914cb7"
+        },
+        "steps": 32,
+        "cfg": 1.0,
+        "sampler": "dpm_2",
+        "scheduler": "sgm_uniform",
+        "max_seconds": 360,
+        "min_seconds": 8,
+        "sample_rate": 48000,
+        "local_only": true,
+        "license": "CC BY-NC 4.0 (YuE2 weights, m-a-p; individual-creator rider on GitHub). Companies need a written commercial license from the authors; until one is in hand this model is offered only where the user downloads the weights and renders on their own machine."
       }
     },
     "sfx_models": {

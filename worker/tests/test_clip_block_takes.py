@@ -37,6 +37,10 @@ def test_motion_ctx_false_survives_the_recipe():
     assert B._clip_recipe({"prompt": "p", "motion_ctx": False})["motion_ctx"] is False
 
 
+def test_typed_video_refs_survive_the_recipe():
+    assert B._clip_recipe({"prompt": "p", "ref_video_asset_ids": ["v2", "v1"]})["ref_video_asset_ids"] == ["v2", "v1"]
+
+
 # ------------------------------------------------------- relaunch survival ---
 def _b(i, bid, params=None, status="generated"):
     return {"id": bid, "idx": i, "status": status, "params": params or {}}

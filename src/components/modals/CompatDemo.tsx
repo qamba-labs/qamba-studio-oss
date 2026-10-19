@@ -89,7 +89,7 @@ export default function CompatDemo() {
         {!env && <div className="ws-empty">Reading the machine…</div>}
         {reports.map(([label, r]) => (
           <div key={label}>
-            <div style={{ fontSize: 11.5, color: "#5e6678", marginBottom: 5 }}>{label}</div>
+            <div style={{ fontSize: 11.5, color: "#7d869a", marginBottom: 5 }}>{label}</div>
             <CompatPanel r={r} />
           </div>
         ))}

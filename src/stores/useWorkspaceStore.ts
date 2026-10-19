@@ -39,10 +39,14 @@ const DEFAULTS: Persisted = {
 function loadPersisted(): Persisted {
   try {
     const loaded = JSON.parse(localStorage.getItem(LS_KEY) ?? "{}") as Partial<Persisted>;
+    // Snap and Auto Align were one switch saved under two names, so the first
+    // load after they split reads `snap` as whatever that switch last said —
+    // nobody's snapping changes under them. After that they are independent.
     const autoAlign = loaded.autoAlign ?? loaded.snap ?? DEFAULTS.autoAlign;
+    const snap = loaded.snap ?? autoAlign;
     const panel = loaded.panel && ["shots", "refs", "audio", "queue", "models", "library"].includes(loaded.panel)
       ? loaded.panel : DEFAULTS.panel;
-    return { ...DEFAULTS, ...loaded, autoAlign, snap: autoAlign, panel };
+    return { ...DEFAULTS, ...loaded, autoAlign, snap, panel };
   } catch {
     return DEFAULTS;
   }
@@ -153,17 +157,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   set(k, v) {
     set({ [k]: v } as Partial<WorkspaceState>);
-    if (k === "autoAlign" || k === "snap") {
-      set({ autoAlign: Boolean(v), snap: Boolean(v) } as Partial<WorkspaceState>);
-    }
     persist(get());
   },
   toggle(k) {
-    if (k === "snap" || k === "autoAlign") {
-      set((s) => ({ snap: !s.autoAlign, autoAlign: !s.autoAlign }));
-    } else {
-      set((s) => ({ [k]: !s[k] } as Partial<WorkspaceState>));
-    }
+    // Snap is its own switch now: it used to be welded to Auto Align, so a
+    // free-arrangement cut (Auto Align off) could not snap at all, and an
+    // assembly lane could not be dragged without catching on every edge.
+    set((s) => ({ [k]: !s[k] } as Partial<WorkspaceState>));
     persist(get());
   },
   openModal(m) { set({ modal: m }); },
