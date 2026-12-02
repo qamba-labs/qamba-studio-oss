@@ -2,7 +2,10 @@ import schemas from '../../director/atlas_schemas.json' with { type: 'json' };
 import type { FalShot } from './falVideo.ts';
 import { checkAtlasMedia, VIDEO_CAPABILITY_VERSION } from '../../director/video_capabilities.js';
 type Field = { enum?: (string | number)[]; minimum?: number; maximum?: number; maxItems?: number };
-const SCHEMAS = schemas as Record<string, { fields: Record<string, Field>; usd_per_second: number }>;
+// An unpriced endpoint (Kling 4 video-edit) carries no rate at all: the
+// quote refuses it, and so does atlasCost below.
+const SCHEMAS = schemas as unknown as Record<string, { fields: Record<string, Field>; usd_per_second?: number;
+  usd_by_resolution?: Record<string, number>; min_seconds?: number; usd_per_input_image?: number }>;
 const MODES: Record<string,string> = {t2v:'text-to-video',i2v:'image-to-video',flf:'image-to-video',r2v:'reference-to-video',edit:'video-edit',extend:'video-extend'};
 export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mode?:string|null; seconds?:number|null; width?:number|null; height?:number|null; seed?:number|null}) {
   const mode = req.mode ?? 't2v', endpoint = model + '/' + (MODES[mode] ?? '');
@@ -55,8 +58,22 @@ export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mod
   }
   return b;
 }
+/** The worker's `atlas_pricing.seconds_cost`, line for line: a tiered
+ *  endpoint prices the tier the body asks for and refuses one with no verified
+ *  rate; input pictures are added where the vendor bills them. */
 export function atlasCost(body: Record<string,unknown>) {
-  return Number(body.duration ?? 0) * SCHEMAS[String(body.model)].usd_per_second;
+  const spec = SCHEMAS[String(body.model)];
+  let rate = spec.usd_per_second;
+  if (rate == null && !spec.usd_by_resolution) throw new Error(`Atlas ${String(body.model)} has no verified price`);
+  if (spec.usd_by_resolution) {
+    const r = spec.usd_by_resolution[String(body.resolution)];
+    if (r == null) throw new Error(`Atlas ${String(body.model)} at ${String(body.resolution)} has no verified price`);
+    rate = r;
+  }
+  const seconds = Math.max(Number(body.duration ?? 0), spec.min_seconds ?? 0);
+  const pics = (Array.isArray(body.reference_images) ? body.reference_images.length : 0)
+    + (body.image ? 1 : 0) + (body.last_image ? 1 : 0);
+  return Math.round((seconds * (rate as number) + pics * (spec.usd_per_input_image ?? 0)) * 1e6) / 1e6;
 }
 
 /** The capability contract's media check for a request that is about to be

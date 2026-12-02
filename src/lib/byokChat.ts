@@ -460,71 +460,63 @@ export interface ChatModelDef {
  * flagships.
  */
 export const CHAT_MODELS: ChatModelDef[] = [
-  // Checked against Anthropic's own model table on 2026-09-07: `claude-fable-5-1`
-  // is the API id AND the alias (dateless ids from the 4.6 generation on are
-  // their own pinned snapshot), $10/$50 per MTok, 1M context, 128K output,
-  // adaptive thinking always on at effort `high`. It sits above Opus 5 there,
-  // which is why it leads here.
-  { provider: "anthropic", api: "claude-fable-5-1",
-    model: "Claude Fable 5.1", short: "Fable 5.1",
+  // Checked against Anthropic's own model table on 2026-11-22: the 5.5 / 5.2
+  // generation replaced Fable 5.1, Opus 5, Sonnet 5 and Haiku 4.5 at the same
+  // or lower prices — Fable 5.2 $8/$40, Opus 5.5 $4/$20, Sonnet 5.5 $2/$10,
+  // Haiku 5.5 $0.10/$0.50 — all 1M context, 128K output, adaptive thinking.
+  { provider: "anthropic", api: "claude-fable-5-2",
+    model: "Claude Fable 5.2", short: "Fable 5.2",
     hint: "Anthropic's model for demanding reasoning and long-horizon agentic "
         + "work — the slowest and dearest of the four, on an Anthropic API key." },
-  { provider: "anthropic", api: "claude-opus-5",
-    model: "Claude Opus 5", short: "Opus 5",
-    hint: "The largest Claude model, billed per token on an Anthropic API key." },
   { provider: "anthropic", api: "claude-opus-5-5",
     model: "Claude Opus 5.5", short: "Opus 5.5",
-    hint: "Claude Opus 5.5 with adaptive thinking, using your Anthropic API key." },
-  { provider: "anthropic", api: "claude-sonnet-5",
-    model: "Claude Sonnet 5", short: "Sonnet 5",
-    hint: "Faster and cheaper than Opus 5 for most editing turns, on the same "
+    hint: "The largest Claude model, billed per token on an Anthropic API key." },
+  { provider: "anthropic", api: "claude-sonnet-5-5",
+    model: "Claude Sonnet 5.5", short: "Sonnet 5.5",
+    hint: "Faster and cheaper than Opus 5.5 for most editing turns, on the same "
         + "Anthropic API key." },
-  { provider: "anthropic", api: "claude-haiku-4-5-20251001",
-    model: "Claude Haiku 4.5", short: "Haiku 4.5",
+  { provider: "anthropic", api: "claude-haiku-5-5",
+    model: "Claude Haiku 5.5", short: "Haiku 5.5",
     hint: "The fastest Claude model with the full tool set — quick edits and "
         + "short turns, on the same Anthropic API key." },
-  // GPT-6 ASTRA'S TOOLS GO THROUGH /v1/responses, which is read off OpenAI's
-  // own model page rather than guessed: it serves both endpoints, its
-  // `reasoning.effort` takes low/medium/high/xhigh (max on Responses only)
-  // and REJECTS `none` — the exact value chat completions needs before it
-  // will accept function tools from a reasoning model. So the director's
-  // forty tools have no legal shape on chat completions here, and the vendor's
-  // own answer is the endpoint `openaiResponsesTurn` speaks.
-  { provider: "openai", api: "gpt-6-astra",
-    model: "GPT-6 Astra", short: "Astra",
+  // GPT-6.2 ASTRA'S TOOLS GO THROUGH /v1/responses, for GPT-6 Astra's reason:
+  // its `reasoning.effort` rejects `none`, the one value chat completions
+  // needs before it will accept function tools from a reasoning model.
+  // OpenAI standard tier 2026-11-22: GPT-6.2 Astra $8/$40 and Sol $2/$10
+  // replaced GPT-6 Astra $10/$50 and Sol $2/$10; GPT-6.1 Terra $1/$5
+  // replaced GPT-5.6 Terra $2/$12; GPT-5.6 Sol is gone (GPT-6.2 Sol costs
+  // less).
+  { provider: "openai", api: "gpt-6.2-astra",
+    model: "GPT-6.2 Astra", short: "Astra",
     toolTransport: "responses",
-    hint: "OpenAI's frontier model — 1.05M context, 128K output — on an "
-        + "OpenAI-compatible API key. Tool turns go through its Responses "
-        + "endpoint." },
-  // GPT-6 Sol and Luna (2026-09-22). "Sol" in GPT-6 is the MID tier — Astra
-  // is the flagship — so these are separate rows from GPT-5.6's Sol/Luna, and
-  // their `short` names must not collide with them.
-  { provider: "openai", api: "gpt-6-sol",
-    model: "GPT-6 Sol", short: "Sol 6",
-    hint: "OpenAI's GPT-6 mid tier for agentic work — 1.05M context, $2/$10 "
-        + "per million tokens — on an OpenAI-compatible API key." },
+    hint: "OpenAI's frontier model on an OpenAI-compatible API key. Tool turns "
+        + "go through its Responses endpoint." },
+  { provider: "openai", api: "gpt-6.2-sol",
+    model: "GPT-6.2 Sol", short: "Sol 6.2",
+    hint: "OpenAI's GPT-6.2 mid tier for agentic work — $2/$10 per million "
+        + "tokens — on an OpenAI-compatible API key." },
+  { provider: "openai", api: "gpt-6.1-terra",
+    model: "GPT-6.1 Terra", short: "Terra",
+    hint: "OpenAI's GPT-6.1 everyday tier — $1/$5 per million tokens — on an "
+        + "OpenAI-compatible API key." },
   { provider: "openai", api: "gpt-6-luna",
     model: "GPT-6 Luna", short: "Luna 6",
     hint: "OpenAI's cheapest GPT-6 — $0.10/$0.50 per million tokens — on an "
         + "OpenAI-compatible API key." },
   { provider: "openai", api: "gpt-5.6-luna",
     model: "GPT-5.6 Luna", short: "Luna",
-    hint: "Runs on an OpenAI-compatible API key." },
-  { provider: "openai", api: "gpt-5.6-sol",
-    model: "GPT-5.6 Sol", short: "Sol",
-    hint: "Runs on an OpenAI-compatible API key." },
-  { provider: "openai", api: "gpt-5.6-terra",
-    model: "GPT-5.6 Terra", short: "Terra",
-    hint: "Runs on an OpenAI-compatible API key." },
-  // Checked against Google's own model list on 2026-09-06. Two things that
-  // list settled: `gemini-3-pro` — this file's own default until now — is on
-  // it NOWHERE, so the default was already the stale-id 404 the comment below
-  // warns about; and the only Pro-tier Gemini 3 id published is a PREVIEW one,
-  // which is why the default here is the GA Flash rather than the flagship.
-  { provider: "google", api: "gemini-3.1-pro-preview",
-    model: "Gemini 3.1 Pro", short: "3.1 Pro",
-    hint: "Google's most capable Gemini — and a preview id, so it can be "
-        + "withdrawn without notice." },
+    hint: "The director's measured default: it finishes multi-step edits "
+        + "GPT-6 Luna runs out of tool rounds on." },
+  // Checked against Google's model list on 2026-11-22. Gemini 4 Carbon is the
+  // flagship (replacing the 3.1 Pro PREVIEW) and Hydrogen the lower-cost
+  // general model; 3.8 Flash stays as the GA default. Carbon's $2/$10 rises
+  // to $4/$20 on 2026-12-01.
+  { provider: "google", api: "gemini-4-carbon",
+    model: "Gemini 4 Carbon", short: "4 Carbon",
+    hint: "Google's strongest Gemini for demanding reasoning and coding." },
+  { provider: "google", api: "gemini-4-hydrogen",
+    model: "Gemini 4 Hydrogen", short: "4 Hydrogen",
+    hint: "Gemini 4 at a lower cost for everyday coding and agent work." },
   { provider: "google", api: "gemini-3.8-flash",
     model: "Gemini 3.8 Flash", short: "3.8 Flash",
     hint: "Generally available, and the Gemini Google builds for long agentic "
@@ -554,7 +546,7 @@ export const CHAT_MODELS: ChatModelDef[] = [
  * to be withdrawn.
  */
 export const DEFAULT_CHAT_MODEL: Record<ChatProvider, string> = {
-  anthropic: "claude-opus-5",
+  anthropic: "claude-opus-5-5",
   openai: "gpt-5.6-luna",
   google: "gemini-3.8-flash",
 };

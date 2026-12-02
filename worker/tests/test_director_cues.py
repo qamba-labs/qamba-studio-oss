@@ -92,12 +92,13 @@ def test_a_theme_edit_says_which_cues_follow_it(db):
     assert out["follows"] == ["mu-open", "mu-yue2"]
 
 
-def test_a_render_is_a_dry_run_until_confirmed_and_yue2_is_left_out_here(db):
+def test_a_render_is_a_dry_run_until_confirmed_and_yue2_renders_on_the_cloud(db):
     dry = run("run_cue_sheet", {"op": "render"})
     assert dry["confirm_required"] and dry["would_render"] == ["mu-open", "fx-door"]
+    assert dry["local_only_skipped"] == []
     assert db["jobs"] == []
     named = run("run_cue_sheet", {"op": "render", "cue_ids": ["mu-yue2"]})
-    assert named["would_render"] == [] and named["local_only_skipped"] == ["mu-yue2"]
+    assert named["would_render"] == ["mu-yue2"] and named["local_only_skipped"] == []
     ok = run("run_cue_sheet", {"op": "render", "confirm": True})
     table, row = db["jobs"][0]
     assert table == "jobs" and row["kind"] == "cue_sheet" and row["lane"] == "cpu"

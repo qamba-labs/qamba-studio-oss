@@ -11,8 +11,12 @@
 // "local"` has meant the studio's POD since before the desktop app existed, so
 // the id is what separates a local pick from a cloud one. See localModels.ts.
 import React from "react";
-import { Check, Cloud, Download, Globe, Laptop, Sliders, Sparkles } from "lucide-react";
-import { TIER_META, TIER_ORDER, tierOf, qualityTiers, rowBlocked,
+import { AudioWaveform, Bot, Brain, Brush, ChartNoAxesColumn, Check, Cloud, Download, Film, Gem,
+         Globe, Laptop, Palette, Sliders, Sparkles, Sprout, Wind, Zap } from "lucide-react";
+import { usePickerDetail } from "../../hooks/usePickerDetail";
+import BrandIcon from "./BrandIcon";
+import { brandForModel } from "../../lib/brands";
+import { ENGINE_ROWS_META, TIER_META, TIER_ORDER, isEngineRow, tierOf, qualityTiers, rowBlocked,
          type ModelTier, type Quality } from "../../lib/localModels";
 // Re-exported so the three components importing it from here are untouched by
 // the move — it is pure logic and lives beside `tierOf`, which it reads.
@@ -36,6 +40,36 @@ export function TierIcon({ tier }: { tier: ModelTier | null }) {
   return <C size={12} style={{ color: TIER_TINT[tier], flex: "none" }} />;
 }
 
+
+/** One glyph per model FAMILY, for the member's picker — the tile a row is
+ *  recognised by at a glance, the way a model gallery shows a maker's mark.
+ *  Keyed by family prefix so a new size of an existing family needs nothing. */
+const GLYPHS: [string, typeof Sparkles][] = [
+  ["minimax-h3", AudioWaveform], ["seedance", ChartNoAxesColumn], ["wan", Wind],
+  ["ltx", Film], ["gemini", Gem], ["openai", Bot], ["krea", Palette],
+  ["flux", Zap], ["qwen", Sparkles], ["sensenova", Brain], ["anima", Brush],
+  ["seedream", Sprout],
+];
+export function modelGlyph(m: ModelCatalogRow) {
+  const fam = (m.family ?? "").toLowerCase();
+  return GLYPHS.find(([k]) => fam.startsWith(k))?.[1] ?? Sparkles;
+}
+
+/** Two or three plain chips under a model's name — what a non-technical person
+ *  picks on: how big, how long, whether it edits. No mode codes, no LoRA count. */
+export function modelChips(m: ModelCatalogRow): string[] {
+  const out: string[] = [];
+  const sizes = m.sizes ?? [];
+  const top = sizes[sizes.length - 1]?.label;
+  if (top) out.push(top);
+  if (m.kind === "video" && m.max_seconds) out.push(`up to ${m.max_seconds}s`);
+  const modes = m.modes ?? [];
+  if (m.kind === "image" && modes.includes("edit")) out.push("edits images");
+  const refs = Number(m.capabilities?.multiRef ?? 0);
+  if (refs > 1) out.push(`${refs} references`);
+  if (m.kind === "video" && modes.includes("flf")) out.push("start + end frame");
+  return out.slice(0, 3);
+}
 
 /** What a row says about itself under its name. */
 function rowNote(m: ModelCatalogRow): string {
@@ -107,26 +141,49 @@ export default function TieredModelMenu({
   // `.ns-l3`'s backdrop-filter causes elsewhere in this app.
   const [openQ, setOpenQ] = React.useState<string | null>(null);
   const ws = useWorkspaceStore();
-  const grouped = TIER_ORDER
-    .map((t) => ({ tier: t, rows: models.filter((m) => tierOf(m) === t) }))
-    .filter((g) => g.rows.length);
+  // MEMBERS GET THE CLEAN VIEW of the studio cloud: an icon tile, the name and
+  // two or three plain chips, and none of the rows the studio cannot run (no
+  // provider key, not wired yet) — those are a staff concern, not a choice.
+  // Admins keep the full technical rows they use to debug a render.
+  const clean = usePickerDetail() === "simple";
+  // LOCAL WEIGHTS THAT ARE NOT DOWNLOADED GET THEIR OWN HEADING, after "On
+  // this machine" and before anything that needs a key (`isEngineRow`). Under
+  // "Needs a key" they told a first-time user to paste a key for a model no
+  // key can run.
+  type Group = { tier: ModelTier; key: string; rows: ModelCatalogRow[];
+                 meta: { label: string; blurb: string; cost: string } };
+  const grouped: Group[] = [];
+  for (const t of TIER_ORDER) {
+    const rows = models.filter((m) => tierOf(m) === t && !isEngineRow(m)
+      && !(clean && t === "cloud" && m.id !== value
+           && (!m.enabled || !!m.capabilities?.blocked)));
+    if (rows.length) grouped.push({ tier: t, key: t, meta: TIER_META[t], rows });
+    if (t === "local") {
+      const engineRows = models.filter((m) => isEngineRow(m));
+      if (engineRows.length) {
+        grouped.push({ tier: "local", key: "engine", meta: ENGINE_ROWS_META, rows: engineRows });
+      }
+    }
+  }
 
   return (
     <>
       {grouped.map((g) => (
-        <React.Fragment key={g.tier}>
+        <React.Fragment key={g.key}>
           <div className="gd-tier">
             {icon ? icon(g.tier) : <TierIcon tier={g.tier} />}
-            <b>{TIER_META[g.tier].label}</b>
+            <b>{g.meta.label}</b>
             {/* NO `where` HERE. It is a phrase ("a provider, on your key") in a
                 row that is mostly chip, so in a 260px menu it wrapped to four
                 lines and pushed the chip off the end. It still reads well as a
                 TOOLTIP, which is where the other callers use it; the blurb
                 under this header already says the same thing in a line that
                 has room for it. */}
-            <em>{TIER_META[g.tier].cost}</em>
+            <em>{g.meta.cost}</em>
           </div>
-          <div className="gd-tierblurb">{TIER_META[g.tier].blurb}</div>
+          {!(clean && g.tier === "cloud") && (
+            <div className="gd-tierblurb">{g.meta.blurb}</div>
+          )}
           {g.rows.map((m) => {
             // The CALLER's refusal outranks the row's own (see `refuse`).
             const refused = refuse?.(m);
@@ -158,8 +215,19 @@ export default function TieredModelMenu({
                           if (blocked) return;
                           close?.(); onPick(m.id);
                         }}>
+                  {clean && g.tier === "cloud" && (() => {
+                    // The maker's real logo where the studio has one; a
+                    // generic glyph for a community model it does not.
+                    const brand = brandForModel(m);
+                    const G = modelGlyph(m);
+                    return (
+                      <span className="tm-glyph" aria-hidden="true">
+                        {brand ? <BrandIcon brand={brand} size={17} /> : <G size={15} />}
+                      </span>
+                    );
+                  })()}
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: "block", fontSize: 12.5 }}>
+                    <span style={{ display: "block", fontSize: clean && g.tier === "cloud" ? 13 : 12.5 }}>
                       {m.display_name}
                       {/* The tier rides the NAME, so a shut menu still says
                           which one is in force — "GPT Image 2" and "GPT Image
@@ -170,6 +238,11 @@ export default function TieredModelMenu({
                         </span>
                       )}
                     </span>
+                    {clean && g.tier === "cloud" && !blocked ? (
+                      <span className="tm-chips">
+                        {modelChips(m).map((c) => <span key={c} className="tm-chip">{c}</span>)}
+                      </span>
+                    ) : (
                     <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
                       {/* A blocked row says ONE thing: what is wrong. The
                           caller's own note ("your key") beside "add your
@@ -177,6 +250,7 @@ export default function TieredModelMenu({
                       {blocked ? blocked.why
                         : [rowNote(m), noteFor?.(m)].filter(Boolean).join(" · ")}
                     </span>
+                    )}
                   </span>
                   {/* Opens the tier picker WITHOUT selecting the model or
                       shutting the menu — hence stopPropagation on a control

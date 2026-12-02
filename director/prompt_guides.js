@@ -356,6 +356,33 @@ and useful here, unlike the ~70-word SDXL budget.`,
     },
   },
 
+  "minimax-h3-image": {
+    label: "MiniMax-H3-Image",
+    kind: "image",
+    rules: `MiniMax-H3-Image was trained on LONG, dense captions: MiniMax's own
+workflow runs every short prompt through a prompt expander (H3-Image-Context-IR)
+before generating. So write the expanded caption yourself — 120-250 words of
+plain descriptive prose: the subject and what it is doing, the setting and its
+materials, the camera (shot size, height, angle, lens feel), the light (source,
+direction, quality, time of day) and the overall look. Concrete nouns beat
+adjectives; one picture, described as if it already exists.
+
+References are numbered by the order they are supplied and are written as
+<Picture 1>, <Picture 2> … in the prompt. Say what each one is FOR ("the woman
+from <Picture 1>, wearing the coat from <Picture 2>, in the room shown in
+<Picture 3>"). A reference the prompt never names is a picture the model has
+no instruction about.
+
+Put any lettering in double quotes and say where it sits — it renders text
+well. There is NO negative prompt: say what you want instead of what you do
+not. It generates natively at 4MP and above, so describe composition, not
+resolution.`,
+    modes: {
+      edit: "<Picture 1> is the image being edited. Say the one change in full, then list what stays exactly as it is — the people, their faces and clothes, the camera and framing, the light. Do not re-describe the whole picture.",
+      r2i: "Several references are supplied. Name each as <Picture N> by its role, then describe the single new frame they compose into.",
+    },
+  },
+
   seedream: {
     label: "Seedream",
     kind: "image",

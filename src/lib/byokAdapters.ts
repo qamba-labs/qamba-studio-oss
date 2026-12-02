@@ -1,4 +1,5 @@
 import { atlasBody, atlasCost, atlasMediaCheck } from './atlasVideo.ts';
+import { atlasImageBody, atlasImageCost } from './atlasImage.ts';
 import { VIDEO_CAPABILITY_VERSION } from '../../director/video_capabilities.js';
 // Calling a hosted model with the user's own key.
 //
@@ -150,7 +151,7 @@ interface OpenAiImageReply {
 }
 
 export async function openaiImage(req: ByokRequest, http: Transport): Promise<ByokOutput> {
-  const model = req.spec.model ?? "gpt-image-2";
+  const model = req.spec.model ?? "gpt-image-2.6-flare";
   const prompt = req.prompt.trim();
   if (!prompt) throw new ByokAdapterError("GPT Image needs a prompt.");
   const size = openaiSize(req.width, req.height);
@@ -643,6 +644,43 @@ export async function atlasVideo(req: ByokRequest, http: Transport): Promise<Byo
   throw new ByokAdapterError('Atlas timed out locally; reconcile task ' + id);
 }
 
+/** Seedream on Atlas. The same submit-then-poll shape as `atlasVideo`, one
+ *  endpoint over (`generateImage`); an image often comes back finished in the
+ *  submit reply itself, so that is checked before polling. */
+export async function atlasImage(req: ByokRequest, http: Transport): Promise<ByokOutput> {
+  const { body } = atlasImageBody(req.spec.atlasImage, {
+    prompt: req.prompt, mode: req.mode, width: req.width, height: req.height,
+    refs: req.shot?.images ?? req.refUrls ?? [],
+  }, req.spec.atlasPolicy);
+  const costUsd = atlasImageCost(body);
+  type Reply = { data?: { id?: string; status?: string; outputs?: string[]; error_code?: number } };
+  const done = (d: NonNullable<Reply["data"]>, id: string): ByokOutput => {
+    if (!d.outputs?.[0]?.startsWith("https://")) {
+      throw new ByokAdapterError("Atlas completed without a valid image URL");
+    }
+    return { kind: "image", url: d.outputs[0], contentType: "image/png", costUsd,
+             meta: { task_id: id, hosted_model: body.model, size: body.size, cost_estimate: true } };
+  };
+  const submitted = await http<Reply>("atlas", "/api/v1/model/generateImage", { method: "POST", body });
+  const id = submitted.data?.id;
+  if (!id) throw new ByokAdapterError("Atlas returned no task ID; do not automatically resubmit");
+  if (["completed", "succeeded"].includes((submitted.data?.status ?? "").toLowerCase())
+      && submitted.data?.outputs?.length) return done(submitted.data, id);
+  const sleep = req.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  for (let i = 0; i < 300; i++) {
+    if (await req.canceled?.()) throw new ByokAdapterError("Canceled locally; Atlas task may still complete: " + id);
+    const reply = await http<Reply>("atlas", "/api/v1/model/prediction/" + encodeURIComponent(id));
+    const d = reply.data ?? {}, state = (d.status ?? "").toLowerCase();
+    if (["completed", "succeeded"].includes(state)) return done(d, id);
+    if (["failed", "timeout", "canceled", "cancelled"].includes(state)) {
+      throw new ByokAdapterError(`Atlas task ${id} ${state} (code ${d.error_code ?? "unknown"})`);
+    }
+    req.note?.(0.4, "Atlas task " + id);
+    await sleep(2000);
+  }
+  throw new ByokAdapterError("Atlas timed out locally; reconcile task " + id);
+}
+
 /* ── the dispatcher ─────────────────────────────────────────────────────── */
 
 /** `async` so an unknown adapter arrives as a REJECTION like every other
@@ -654,6 +692,7 @@ export async function runAdapter(req: ByokRequest, http: Transport): Promise<Byo
     case "gemini-image": return geminiImage(req, http);
     case "fal-queue": return falQueue(req, http);
     case "atlas-video": return atlasVideo(req, http);
+    case "atlas-image": return atlasImage(req, http);
     case "wan-queue": return wanQueue(req, http);
     case "minimax-video": return minimaxVideo(req, http);
     case "gemini-video": return geminiVideo(req, http);

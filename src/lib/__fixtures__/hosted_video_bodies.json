@@ -1,23 +1,6 @@
 {
   "dialects": {
-    "image": {
-      "seedream-5-lite": {
-        "endpoints": {
-          "edit": "bytedance/seedream/v5/lite/edit",
-          "t2i": "bytedance/seedream/v5/lite/text-to-image"
-        },
-        "images": "image_urls",
-        "size": "image_size"
-      },
-      "seedream-5-pro": {
-        "endpoints": {
-          "edit": "bytedance/seedream/v5/pro/edit",
-          "t2i": "bytedance/seedream/v5/pro/text-to-image"
-        },
-        "images": "image_urls",
-        "size": "image_size"
-      }
-    },
+    "image": {},
     "video": {
       "fal-h3-2k": {
         "aspect": false,
@@ -108,36 +91,6 @@
           "1080p"
         ],
         "seed": false
-      },
-      "seedance-2-fast": {
-        "aspect": true,
-        "duration": "string",
-        "durations": [
-          "auto",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "10",
-          "11",
-          "12",
-          "13",
-          "14",
-          "15"
-        ],
-        "endpoints": {
-          "i2v": "bytedance/seedance-2.0/fast/image-to-video",
-          "t2v": "bytedance/seedance-2.0/fast/text-to-video"
-        },
-        "maxRefs": 4,
-        "resolutions": [
-          "480p",
-          "720p"
-        ],
-        "seed": false,
-        "start": "image_url"
       },
       "seedance-2.5": {
         "aspect": true,

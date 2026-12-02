@@ -344,6 +344,9 @@ def resolve_provider(want=None, log=print):
     and then ElevenLabs, and SAYS so: a silent swap would leave an episode
     cast in a voice nobody chose with nothing in the log to explain it."""
     want = (want or provider_default()).strip().lower()
+    if want in ENG.ENGINES and not ENG.can_design(want):
+        return None, (f"{want} speaks voices that already exist and cannot cast a "
+                      f"character from a description — pick Breeze, Qwen or ElevenLabs")
     if want in ENG.ENGINES:
         if ENG.serving(want):
             return want, None
@@ -423,6 +426,11 @@ def _speech_text(line, delivery, voice_id=None):
         # on the engine so a new one states its own answer instead of
         # inheriting Breeze's by accident.
         style = getattr(m, "EVENT_STYLE", "none")
+        if style == "brackets":
+            # Drama 3 reads ElevenLabs-style point tags where the event lands,
+            # so it takes the v3 spelling — delivery as one leading tag.
+            tag = tag_for(delivery)
+            return f"{tag} {VE.to_elevenlabs(line)}".strip()
         return VE.sanitize_events(line) if style == "native" else VE.strip_events(line)
     tag = tag_for(delivery)
     return f"{tag} {VE.to_elevenlabs(line)}".strip()

@@ -2433,6 +2433,50 @@ def resolve(model, mode, *, positive, negative, seed, width, height, length,
             if n.get("class_type") == "KSamplerSelect":
                 n["inputs"]["sampler_name"] = "euler"
 
+    # SOL ENGINE on one GPU. NVIDIA's Sol Video Inference Engine (2026-08-03)
+    # gets its 3.95x on H3 from three inference-time pieces and no retraining:
+    # fused kernels, a CROSS-STEP CACHE (reuse a step's residual when the
+    # schedule is only refining) and SOL-ATTN, a training-free sparse attention
+    # that keeps each query's exact key blocks by an adaptive threshold. Its
+    # own deployment is Diffusers across 8 GB200s; the two algorithmic pieces
+    # ship as CORE ComfyUI nodes since 0.46 — `BlockSparseAttention` (method
+    # sol-attn, with an H3 path that keeps the packed text/audio/reference rows
+    # exact) and `EasyCache` — so the row is a model_map entry, not a new
+    # dependency. The cache is refused on a distilled row: a 6-8 step schedule
+    # has no run of near-identical steps to skip, and skipping one of them
+    # skips a trained block boundary.
+    if m.get("sol"):
+        sol = m["sol"]
+        if not any(n.get("class_type", "").startswith("MiniMaxH3") for n in g.values()):
+            raise ResolveError(f"model '{model}' declares `sol` but mode '{mode}' "
+                               f"builds no MiniMax H3 graph")
+        attn = sol.get("attn")
+        if attn:
+            _splice_model_node(g, model, {"class_type": "BlockSparseAttention", "inputs": {
+                # DynamicCombo: the option is the bare key, its inputs ride
+                # namespaced under it (the autogrow convention)
+                "selection": "sol-attn",
+                "selection.tau": float(attn.get("tau", 1.3)),
+                "start_percent": float(attn.get("start_percent", 0.2)),
+                "end_percent": float(attn.get("end_percent", 1.0)),
+                "dense_blocks": str(attn.get("dense_blocks", "")),
+                "min_tokens": int(attn.get("min_tokens", 12288)),
+                "extra_tokens": int(attn.get("extra_tokens", 256)),
+                # keeps the generated audio's query rows dense
+                "sink_conditioning": attn.get("sink_conditioning", "exact_kv_and_rows"),
+                "verbose": False}})
+        cache = sol.get("cache")
+        if cache:
+            if m.get("pdd") or m.get("turbo_lora"):
+                raise ResolveError(
+                    f"model '{model}': the Sol cross-step cache is for the full "
+                    f"schedule — a distilled row has no near-identical steps to reuse")
+            _splice_model_node(g, model, {"class_type": "EasyCache", "inputs": {
+                "reuse_threshold": float(cache.get("reuse_threshold", 0.2)),
+                "start_percent": float(cache.get("start_percent", 0.15)),
+                "end_percent": float(cache.get("end_percent", 0.95)),
+                "verbose": False}})
+
     # Wan 2.2 is a two-expert MoE: high-noise makes the motion, low-noise the
     # detail. Patching a LoRA onto fp8_scaled weights makes ComfyUI hold a bf16
     # copy of every patched layer, so styling BOTH experts roughly doubles 14GB

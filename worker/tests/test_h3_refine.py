@@ -183,7 +183,7 @@ def test_every_local_h3_row_declares_a_recipe(mm):
     # The count is the tripwire: it exists so that ADDING an H3 row makes you
     # come and look at this list rather than silently shipping one more model
     # whose refine toggle does nothing. Bump it deliberately, never to make a
-    # red test green. ELEVEN here — the upstream's fourteen minus its three
+    # red test green. TWELVE here — the upstream's fifteen minus its three
     # adult-content rows, which are not part of this build.
     #
     # `minimax-h3-pdd` is the one DELIBERATE exemption below: refine and
@@ -197,8 +197,9 @@ def test_every_local_h3_row_declares_a_recipe(mm):
     # arm, minimax-h3-parasyte and its s4 arm) are 6-8 step distills on the
     # same argument as PDD, and A/B-only — no catalog row reaches them; so is
     # minimax-h3-pdd-te4, a PDD row. minimax-h3-hybrid-b30 is an ordinary
-    # 20-step row, so it carries both passes.
-    assert len(h3) == 11
+    # 20-step row, so it carries both passes; so is minimax-h3-sol, the plain
+    # model with Sol-Attn and a step cache spliced in (no distillation).
+    assert len(h3) == 12
     for k in h3:
         if "pdd" in mods[k] or mods[k].get("experimental"):
             assert not mods[k].get("refine") and not mods[k].get("split_pass"), k

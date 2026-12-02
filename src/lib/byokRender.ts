@@ -189,7 +189,7 @@ export async function runByokJob(
   // inline data instead. Written as a SET rather than as `!== "fal-queue"`,
   // which is what it was: the moment a second url-taking adapter landed, that
   // test silently started downloading every reference for it.
-  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video"]);
+  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video", "atlas-image"]);
   const wantsBytes = !URL_ADAPTERS.has(spec.adapter);
 
   /** One asset id -> its public url, or a failure that names WHICH one.

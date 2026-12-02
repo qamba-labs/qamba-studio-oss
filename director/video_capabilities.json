@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-04.1",
+  "version": "2026-11-22.1",
   "about": "One versioned video capability contract (COSTU-20), read by director/video_capabilities.js (browser, Director tools, Vercel functions) and worker/video_capabilities.py (worker). Limits only: an entry here is not generation acceptance. Atlas durations are read from director/atlas_schemas.json at runtime, never copied here.",
   "atlas_schema_snapshot": {
     "file": "director/atlas_schemas.json",
@@ -61,7 +61,10 @@
     "atlas-seedance2.5": "bytedance/seedance-2.5",
     "atlas-seedance2-mini": "bytedance/seedance-2.0-mini",
     "atlas-wan3": "alibaba/wan-3.0",
-    "atlas-omni1.1-flash": "google/gemini-omni-1.1-flash"
+    "atlas-kling4": "kwaivgi/kling-v4.0",
+    "atlas-kling4-flash": "kwaivgi/kling-v4.0-flash",
+    "atlas-seedance2.5-flash": "bytedance/seedance-2.5-flash",
+    "atlas-omni1.2-flash": "google/gemini-omni-1.2-flash"
   },
   "atlas_media": {
     "google/gemini-omni-1.1-flash/text-to-video": {
@@ -246,6 +249,221 @@
       ],
       "source": "reference_images up to 9; reference_videos up to 3, each [2,15]s, total <= 15s; reference_audios up to 3, each [2,15]s, total <= 15s, must include at least 1 reference video or image",
       "billing_note": "Reference-video seconds are quoted on top of output seconds (price_job, seedance family); Atlas receipts do not itemize them yet."
+    },
+    "kwaivgi/kling-v4.0/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "kwaivgi/kling-v4.0/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "kwaivgi/kling-v4.0/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 5
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "source": "Kling 4 schema (Atlas, 2026-11-22): reference_images up to 10, reference_videos up to 5 (4 when editing); clip lengths are checked by the provider at submit"
+    },
+    "kwaivgi/kling-v4.0/video-edit": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images"
+      ],
+      "source": "Kling 4 schema (Atlas, 2026-11-22): reference_images up to 10, reference_videos up to 5 (4 when editing); clip lengths are checked by the provider at submit; the 10 s source cap is conservative until Kling publishes one, and edit is not offered yet"
+    },
+    "kwaivgi/kling-v4.0-flash/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "kwaivgi/kling-v4.0-flash/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": false
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "kwaivgi/kling-v4.0-flash/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 5
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "source": "Kling 4 Flash schema (Atlas, 2026-11-22): reference_images up to 10, reference_videos up to 5 (4 when editing)"
+    },
+    "kwaivgi/kling-v4.0-flash/video-edit": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images"
+      ],
+      "source": "Kling 4 Flash schema (Atlas, 2026-11-22): reference_images up to 10, reference_videos up to 5 (4 when editing); the 10 s source cap is conservative until Kling publishes one, and edit is not offered yet"
+    },
+    "bytedance/seedance-2.5-flash/text-to-video": {
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.5-flash/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds"
+      ]
+    },
+    "bytedance/seedance-2.5-flash/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 5
+        },
+        "audio": {
+          "max": 5
+        }
+      },
+      "billable": [
+        "output_seconds",
+        "reference_video_seconds"
+      ],
+      "source": "Seedance 2.5 Flash schema (Atlas, 2026-11-22): reference_images up to 10, reference_videos up to 5, reference_audios up to 5"
+    },
+    "google/gemini-omni-1.2-flash/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "google/gemini-omni-1.2-flash/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "input_images"
+      ]
+    },
+    "google/gemini-omni-1.2-flash/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 3,
+          "max_s": 3
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "reference_videos"
+      ],
+      "source": "Omni 1.2 schema (Atlas, 2026-11-22): reference_images 1 to 10, reference_videos 1 to 3; the 3 s clip limit is carried over from Omni 1.1 until Atlas publishes 1.2's"
+    },
+    "google/gemini-omni-1.2-flash/video-edit": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "source_seconds"
+      ],
+      "source": "Omni 1.2 schema (Atlas, 2026-11-22); source length carried over from Omni 1.1"
+    },
+    "google/gemini-omni-1.2-flash/video-extend": {
+      "source_video": {
+        "max_s": 10
+      },
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 0
+        },
+        "audio": {
+          "max": 0
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_images",
+        "source_seconds"
+      ],
+      "source": "Omni 1.2 schema (Atlas, 2026-11-22); source length carried over from Omni 1.1"
     }
   }
 }

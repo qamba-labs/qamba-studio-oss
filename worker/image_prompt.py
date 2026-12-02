@@ -49,6 +49,9 @@ SHAPES = {
     # default, which is what silently handed them the SDXL contract.
     "google": "prose",
     "h3": "prose",          # H3-as-image-model reads its video-style prose
+    # MiniMax-H3-Image: its Qwen3-VL encoder reads instructions, and the node
+    # labels each staged picture `Picture N:` — see `_picture_bind`.
+    "h3img": "prose",
     # A unified multimodal model: it reads an instruction the way an LLM
     # does, and its own best-practices guide asks for natural language
     # naming each reference's ROLE plus an explicit keep/change split.
@@ -383,7 +386,25 @@ def compose(spec, family=None):
         bind = _qwen21_bind(spec)
         if bind:
             body = f"{body} {bind}"
+    elif family == "h3img":
+        bind = _picture_bind(spec)
+        if bind:
+            body = f"{body} {bind}"
     return body
+
+
+def _picture_bind(spec):
+    """'<Picture 1> is …' — MiniMax-H3-Image's own reference grammar (the node
+    tokenizes each staged picture under `Picture %d:`), in staged order, or ''
+    when nothing is staged. Pure."""
+    spec = spec if isinstance(spec, dict) else {}
+    labels = [_clean(str(r)) for r in (spec.get("refs") or []) if _clean(str(r))]
+    if not labels:
+        return ""
+    listed = "; ".join(f"<Picture {i + 1}> is {lab}" for i, lab in enumerate(labels[:16]))
+    return (f"References: {listed}. Keep each person's face, hair and wardrobe "
+            f"and each place's design exactly as in its picture; take the "
+            f"framing from this description, not from the pictures.")
 
 
 def _qwen21_bind(spec):

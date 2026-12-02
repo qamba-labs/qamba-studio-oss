@@ -26,12 +26,13 @@
 import type { ModelCatalogRow } from "./db/types.ts";
 import type { FalVideoSpec } from "./falVideo.ts";
 import type { FalImageSpec } from "./falImage.ts";
+import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
 
 /** How to call one hosted row. */
 export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
-    | "atlas-video" | "wan-queue" | "minimax-video" | "gemini-video";
+    | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -47,6 +48,13 @@ export interface HostedSpec {
    *  `text-to-image` and `edit`) — mirrors `local_files.fal_image`. See
    *  `falImage.ts`. */
   falImage?: FalImageSpec;
+  /** An Atlas image model's endpoint per mode (Seedream's text-to-image and
+   *  edit) — mirrors `local_files.endpoints` on the same catalog row. */
+  atlasImage?: AtlasImageEndpoints;
+  /** The row's resolution ladder / set size (`local_files.resolutions`,
+   *  `set_size`) — what the worker's `build_body` is handed beside the
+   *  endpoints, so the two twins pick the same tier and price the same. */
+  atlasPolicy?: AtlasImagePolicy;
 }
 
 /**
@@ -59,11 +67,9 @@ export interface HostedSpec {
  */
 export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // Model strings are the ones the pod's own rows carry in `local_files`.
-  "gpt-image-2": { adapter: "openai-image", model: "gpt-image-2" },
-  "gpt-image-1.5": { adapter: "openai-image", model: "gpt-image-1.5" },
-  "gpt-image-2.5-flare": { adapter: "openai-image", model: "gpt-image-2.5-flare" },
-  "nano-banana-2": { adapter: "gemini-image", model: "gemini-3.1-flash-image" },
-  "nano-banana-2-lite": { adapter: "gemini-image", model: "gemini-3.1-flash-lite-image" },
+  "gpt-image-2.6-sunburst": { adapter: "openai-image", model: "gpt-image-2.6-sunburst" },
+  "gpt-image-2.6-flare": { adapter: "openai-image", model: "gpt-image-2.6-flare" },
+  "nano-banana-2.1": { adapter: "gemini-image", model: "gemini-nano-banana-2.1" },
   "nano-banana-pro": { adapter: "gemini-image", model: "gemini-3-pro-image" },
   // The fal rows this repo's own adapters name. Everything else on fal is
   // user-added below.
@@ -107,25 +113,6 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
       pin: { prompt_expansion_mode: "disabled" },
     },
   },
-  // Seedream 5: `text-to-image` and `edit` are separate endpoints, and `edit`
-  // REQUIRES the reference list the other one does not declare — the
-  // references decide which is called. See falImage.ts.
-  "seedream-5-pro": {
-    adapter: "fal-queue",
-    falImage: {
-      endpoints: { t2i: "bytedance/seedream/v5/pro/text-to-image",
-                   edit: "bytedance/seedream/v5/pro/edit" },
-      size: "image_size", images: "image_urls",
-    },
-  },
-  "seedream-5-lite": {
-    adapter: "fal-queue",
-    falImage: {
-      endpoints: { t2i: "bytedance/seedream/v5/lite/text-to-image",
-                   edit: "bytedance/seedream/v5/lite/edit" },
-      size: "image_size", images: "image_urls",
-    },
-  },
   // Seedance 2.5 — the one fal row that can do a CHAIN, because its
   // image-to-video endpoint declares `end_image_url`.
   "seedance-2.5": {
@@ -157,19 +144,6 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
       maxRefs: 50,
     },
   },
-  "seedance-2-fast": {
-    adapter: "fal-queue",
-    fal: {
-      // fal's FAST endpoints (480p/720p). This pointed at the standard 2.0
-      // ones — up to 2.8x the price — under a "Fast" name (COSTU-40).
-      endpoints: { t2v: "bytedance/seedance-2.0/fast/text-to-video",
-                   i2v: "bytedance/seedance-2.0/fast/image-to-video" },
-      duration: "string",
-      durations: ["auto", ...Array.from({ length: 12 }, (_, i) => String(i + 4))],
-      resolutions: ["480p", "720p"],
-      aspect: true, seed: false, start: "image_url", maxRefs: 4,
-    },
-  },
   // t2v only, and that is a documentation fact rather than a model limit —
   // BFL's own endpoint takes a `mode`, but fal publishes the text-to-video
   // schema alone and the sibling ids are not documented anywhere this could be
@@ -199,7 +173,6 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   "wan3-video-prime": { adapter: "wan-queue", model: "wan3.0-video-prime" },
   "h3-api-768p": { adapter: "minimax-video", model: "MiniMax-H3" },
   "h3-api-2k": { adapter: "minimax-video", model: "MiniMax-H3" },
-  "gemini-omni-flash": { adapter: "gemini-video", model: "gemini-omni-1.1-flash" },
   // `h3-api-regen2k` is deliberately ABSENT. It declares `v2v`, which no
   // picker offers and which `minimax_api.py` does not implement either — a
   // spec here would put a row in front of someone whose only outcome is a

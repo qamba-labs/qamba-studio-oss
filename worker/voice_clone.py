@@ -94,6 +94,12 @@ def providers():
     # service answers — an unreachable server is reported, not assumed.
     import breeze_tts as BT
     out["breeze"] = (bool(BT.enabled() and BT.health()), BT.not_serving_reason())
+    # Drama 3 is zero-shot like Breeze. It is CONFIGURED rather than answering
+    # that counts here: the pod parks it before every render (it is ~37 GB),
+    # and `speak` brings a parked unit back up, so "not answering" is the
+    # normal state between voice jobs, not a reason to refuse a clone.
+    import drama_tts as DT
+    out["drama"] = (bool(DT.enabled()), DT.not_serving_reason())
     return out
 
 
@@ -162,7 +168,7 @@ def register(provider, *, name, sample_path, sample_text="", duration_ms=0):
     _require(provider)
     warning = check_sample(duration_ms)
 
-    if provider in ("fish-local", "breeze"):
+    if provider in ("fish-local", "breeze", "drama"):
         # Nothing to register: s2-pro and Breeze read the clip at synthesis
         # time. The sample has already been validated above, which is the
         # whole job here. (Breeze also needs the clip's TRANSCRIPT — `synth`
@@ -251,6 +257,11 @@ def synth(clone, text, *, sample_path=None, instruction=None):
             raise CloneError(f"'{clone.get('name')}' is a zero-shot clone and its "
                              f"reference clip is gone — re-upload it to use it")
         return _breeze_clone(clone, text, sample_path, instruction)
+    if provider == "drama":
+        if not sample_path:
+            raise CloneError(f"'{clone.get('name')}' is a zero-shot clone and its "
+                             f"reference clip is gone — re-upload it to use it")
+        return _drama_clone(clone, text, sample_path)
     rid = clone.get("reference_id")
     if provider in ("fish", "elevenlabs") and not rid:
         raise CloneError(f"'{clone.get('name')}' has no voice id yet — "
@@ -268,6 +279,41 @@ def synth(clone, text, *, sample_path=None, instruction=None):
         raise CloneError(f"'{clone.get('name')}' is a zero-shot clone and its "
                          f"reference clip is gone — re-upload it to use it")
     return _s2_local(text, sample_path, clone.get("sample_text") or "")
+
+
+def _clone_transcript(clone, sample_path):
+    """The clone's reference transcript, transcribed ONCE and saved when none
+    was typed — `_breeze_clone`'s rule, shared with Drama 3, which also clones
+    from the clip AND what it says."""
+    ref_text = (clone.get("sample_text") or "").strip()
+    if ref_text:
+        return ref_text
+    try:
+        from reviewer import audioqa
+        _words, ref_text = audioqa.transcribe(sample_path)
+        ref_text = (ref_text or "").strip()
+    except Exception as e:  # noqa: BLE001 — the message is the point
+        raise CloneError(f"'{clone.get('name')}' has no transcript and this box "
+                         f"cannot transcribe it ({e}) — type what the clip "
+                         f"says into the clone's sample text") from e
+    if not ref_text:
+        raise CloneError(f"'{clone.get('name')}': nothing intelligible was heard in "
+                         f"its reference clip — type its transcript by hand")
+    try:
+        sb.patch(f"voice_clones?id=eq.{clone['id']}", {"sample_text": ref_text})
+        clone["sample_text"] = ref_text
+    except Exception as e:  # noqa: BLE001 — advisory
+        log(f"voice_clone: transcript not saved on {clone.get('id')}: {e}")
+    return ref_text
+
+
+def _drama_clone(clone, text, sample_path):
+    """Zero-shot Fish Audio Drama 3 clone. Delivery arrives as point tags
+    already placed in `text` (`handle_tts._tagged`); Drama takes no separate
+    instruction."""
+    import drama_tts as DT
+    ref_text = _clone_transcript(clone, sample_path)
+    return DT.to_mp3(DT.speak(text, ref_audio_path=sample_path, ref_text=ref_text))
 
 
 def _breeze_clone(clone, text, sample_path, instruction=None):

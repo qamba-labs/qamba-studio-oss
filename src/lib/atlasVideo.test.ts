@@ -6,7 +6,7 @@ import {atlasVideo} from './byokAdapters.ts';
 test('Atlas chain preserves first and last frames and explicit minimum duration',()=>{
   const b=atlasBody('bytedance/seedance-2.0-mini',{start:'first',end:'last'},{prompt:'move',mode:'flf',seconds:2});
   assert.equal(b.image,'first');assert.equal(b.last_image,'last');assert.equal(b.duration,4);
-  assert.equal(atlasCost(b),0.044);
+  assert.equal(atlasCost(b),0.18);
 });
 test('Atlas rejects discarded references, unsupported audio and oversized requests',()=>{
   assert.throws(()=>atlasBody('alibaba/wan-3.0',{images:['img']},{prompt:'x',mode:'t2v'}));

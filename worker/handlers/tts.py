@@ -53,10 +53,10 @@ from status import log
 
 OPENAI_VOICES = ("alloy", "echo", "fable", "onyx", "nova", "shimmer")
 PROVIDERS = ("openai", "elevenlabs", "fish", "fish-local", "voxtral",
-             "breeze", "qwen")
+             "breeze", "qwen", "drama")
 # The providers whose voice is a designed CLIP on this box, dispatched through
 # `voice_engines` rather than a branch each — see that module's docstring.
-LOCAL_ENGINES = ("breeze", "qwen")
+LOCAL_ENGINES = ("breeze", "qwen", "drama")
 
 # Voxtral 4B TTS (mistralai/Voxtral-4B-TTS-2603). OpenAI-shaped
 # `/v1/audio/speech`, so it needs no client of its own — just a base URL,
@@ -304,7 +304,20 @@ def handle_tts(job):
             # prose — on an engine that can use one. `_local_line` drops it on
             # one that cannot, so nothing here has to know which.
             ins = ds._instruction(emotion) if emotion else None
-            if bz_voice:
+            if provider == "drama" and bz_voice:
+                # Drama 3 speaks the cast member's EXISTING voice: the clip a
+                # Breeze or Qwen design made is the reference it clones, so
+                # the same character sounds like themself through either.
+                drama_voice = ENG.voice_id("drama", ENG.asset_id(bz_voice))
+                sb.job_progress(job["id"], 0.15,
+                                note=f"drama · {payload.get('speaker') or 'cast voice'}")
+                data = ds._local_line(drama_voice, spoken, None)
+                voice = drama_voice
+            elif provider == "drama":
+                raise ValueError("Fish Audio Drama 3 speaks a voice that already "
+                                 "exists — pick a cloned voice, or a cast member "
+                                 "whose voice was recorded on Breeze or Qwen")
+            elif bz_voice:
                 sb.job_progress(job["id"], 0.15,
                                 note=f"{provider} · {payload.get('speaker') or 'cast voice'}"
                                      + (f" · {emotion}" if emotion else ""))
@@ -529,7 +542,7 @@ def handle_tts(job):
 # covers both (invariant #6 — the studio compiles the vendor format, never the
 # LLM). Fish's HOSTED API is not one of them: it applies the clone's own
 # prosody and reads a stray tag out loud.
-TAG_PROVIDERS = ("elevenlabs", "fish-local")
+TAG_PROVIDERS = ("elevenlabs", "fish-local", "drama")
 
 
 def _tagged(text, emotion, provider):

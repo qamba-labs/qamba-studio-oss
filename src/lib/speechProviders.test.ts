@@ -56,6 +56,16 @@ test("a hosted row keeps its own vendor column", () => {
   // ...and the two that would otherwise say "local".
   assert.equal(providerOf({ id: "breeze-tts-2", provider: "local" }), "breeze");
   assert.equal(providerOf({ id: "fish-s2-local", provider: "local" }), "fish-local");
+  assert.equal(providerOf({ id: "fish-drama-3", provider: "local" }), "drama");
+});
+
+test("Drama 3 speaks a cast member's EXISTING local clip, never an ElevenLabs id", () => {
+  const bz = { doc: { breeze_voice: { asset_id: "a-1" }, voice_provider: "breeze" } };
+  const qw = { doc: { qwen_voice: { asset_id: "q-1" }, voice_provider: "qwen" } };
+  const el = { doc: { el_voice_id: "v-abc" } };
+  assert.equal(castVoiceOf(bz, "drama"), "drama:a-1");
+  assert.equal(castVoiceOf(qw, "drama"), "drama:q-1");
+  assert.equal(castVoiceOf(el, "drama"), null);
 });
 
 /* ── where each engine keeps a character's voice ─────────────────────────── */
@@ -101,7 +111,13 @@ test("the local engines and their prefixes agree with voice_engines.py", () => {
   const body = ve.match(/ENGINES = \{([^}]+)\}/)?.[1];
   assert.ok(body, "ENGINES is gone from voice_engines.py — did it move?");
   const names = [...body!.matchAll(/"([a-z0-9_]+)":\s*"[a-z0-9_]+"/g)].map((m) => m[1]);
-  assert.deepEqual(names.sort(), [...LOCAL_ENGINES].sort(),
+  // LOCAL_ENGINES is the CASTING engines — the ones that design a voice from
+  // prose. Drama 3 is in the worker's table (it is parked with the others and
+  // speaks `drama:<clip>` ids) but declares CAN_DESIGN = False, so a plan
+  // never casts on it and no dialogue-provider picker offers it.
+  const nonDesign = new Set(["drama"]);
+  assert.match(read("worker/drama_tts.py"), /^CAN_DESIGN = False$/m);
+  assert.deepEqual(names.filter((n) => !nonDesign.has(n)).sort(), [...LOCAL_ENGINES].sort(),
                    "the browser's LOCAL_ENGINES and the worker's table disagree");
   // ...and the id each stamps is `<engine>:<asset>`, built by `voice_id`.
   assert.match(ve, /f"\{name\}:"/, "the prefix spelling moved");

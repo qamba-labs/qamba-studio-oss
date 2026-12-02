@@ -4,7 +4,7 @@
 // THE HONEST VERSION OF A SETUP WIZARD. The temptation is to promise the
 // flagship model to everyone and let the OOM explain later. This screen does
 // the opposite — it reads the hardware first and then says what will actually
-// work, including "not this, use cloud mode" when that is the answer. A 16GB
+// work, including "not this, use a hosted model on your own key" when that is the answer. A 16GB
 // laptop is not a small render pod; it is a machine that should be drawing
 // storyboard panels while the pod renders video, and saying so on the first
 // screen is worth more than a download button.
@@ -17,7 +17,7 @@
 // steps, not three.
 import React, { useEffect, useState } from "react";
 import {
-  AlertTriangle, Check, Cloud, Cpu, HardDrive, Loader2, Plug, Rocket, Server, Sparkles,
+  AlertTriangle, Check, Cpu, HardDrive, KeyRound, Loader2, Plug, Rocket, Server, Sparkles,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
@@ -39,8 +39,10 @@ const SETUP_KEY = "qamba.desktop.setup";
 
 export interface DesktopSetup {
   /** "install" hands off to the engine screen on Finish; "local" links an
-   *  engine the user already runs; "cloud" is the pod, as the web app does. */
-  engine: "install" | "local" | "cloud" | null;
+   *  engine the user already runs; "keys" is a hosted provider on the user's
+   *  own API key, which needs nothing installed. There is no studio cloud in
+   *  this build, so there is no fourth answer. */
+  engine: "install" | "local" | "keys" | null;
   comfyUrl: string;
   preset: string | null;
   completedAt: string;
@@ -84,7 +86,7 @@ export default function FirstRunSetupModal() {
    *  tell which number to believe. */
   type Pick = { family: ModelFamily; variant: ModelVariant } | null;
   const [best, setBest] = useState<{ image: Pick; video: Pick }>({ image: null, video: null });
-  const [engine, setEngine] = useState<"install" | "local" | "cloud" | null>(null);
+  const [engine, setEngine] = useState<"install" | "local" | "keys" | null>(null);
   const [comfyUrl, setComfyUrl] = useState(DEFAULT_COMFY);
   const [status, setStatus] = useState<ComfyStatus | null>(null);
   const [testing, setTesting] = useState(false);
@@ -121,7 +123,7 @@ export default function FirstRunSetupModal() {
       //
       // It is awaited rather than raced with a default: recommending "nothing
       // fits" and then quietly changing the answer once the index lands is how
-      // someone ends up in cloud mode on a machine that could have rendered.
+      // someone is sent to a provider key on a machine that could have rendered.
       // `mirrorIndex` times out on its own, so the wait is bounded.
       const mirror = await mirrorIndex();
       if (!live) return;
@@ -132,10 +134,10 @@ export default function FirstRunSetupModal() {
       setBest(b);
       setPreset(b.image?.variant.id ?? null);
       // Default to the path that ends in a render. Someone whose machine can run
-      // nothing locally is better served by cloud mode, and pre-selecting an
+      // nothing locally is better served by a provider key, and pre-selecting an
       // install for them would be the wizard recommending something it just
       // said would not work.
-      setEngine(b.image || b.video ? "install" : "cloud");
+      setEngine(b.image || b.video ? "install" : "keys");
       setProbing(false);
       // If an engine is already listening, the "link it" path is the obvious
       // default and the user should not have to discover that themselves.
@@ -159,6 +161,8 @@ export default function FirstRunSetupModal() {
     // places to keep in step with engine.rs, and the engine screen is also
     // where models and add-ons live — which is the next thing anyone wants.
     if (engine === "install") ws.openModal({ kind: "engine" });
+    // The keys live on the same screen, one tab along.
+    else if (engine === "keys") ws.openModal({ kind: "engine", tab: "keys" });
     else ws.closeModal();
   };
 
@@ -195,7 +199,8 @@ export default function FirstRunSetupModal() {
           ) : (
             <button className="ws-primary" disabled={!engine} onClick={finish}>
               <Rocket size={13} />
-              {engine === "install" ? "Install the engine" : "Finish setup"}
+              {engine === "install" ? "Install the engine"
+                : engine === "keys" ? "Add a key" : "Finish setup"}
             </button>
           )}
         </>
@@ -221,7 +226,7 @@ export default function FirstRunSetupModal() {
                          ? gpu.unified
                            ? `${gb(gpu.vram_mb)}GB unified memory, shared with the system`
                            : `${gb(gpu.vram_mb)}GB dedicated VRAM`
-                         : "video rendering will have to be done in cloud mode"} />
+                         : "video will need a hosted model on your own API key"} />
                   {/* RAM IS A RENDER BUDGET HERE, not a spec-sheet line. A
                       small graphics card is answered by streaming weights out
                       of host memory, so the models that fit the smallest cards
@@ -305,8 +310,8 @@ export default function FirstRunSetupModal() {
                     </>
                   ) : (
                     <p style={{ margin: "4px 0 0", color: C_RISK }}>
-                      No video model here fits this machine — video belongs in Cloud mode.
-                      You can still install an engine for stills.
+                      No video model here fits this machine — video needs a hosted model on
+                      your own API key. You can still install an engine for stills.
                     </p>
                   )}
                   {/* THE CASE THAT NEEDS NAMING, and it is shown even when a
@@ -408,16 +413,17 @@ export default function FirstRunSetupModal() {
               </div>
             )}
 
-            <button className="ws-card" onClick={() => setEngine("cloud")}
+            <button className="ws-card" onClick={() => setEngine("keys")}
                     style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "cloud" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+                             border: `1px solid ${engine === "keys" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <Cloud size={14} style={{ color: engine === "cloud" ? "#5aa2ff" : INK_MUTE }} />
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Cloud mode — the studio cloud</span>
+                <KeyRound size={14} style={{ color: engine === "keys" ? "#5aa2ff" : INK_MUTE }} />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Use your own API keys</span>
               </div>
               <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>
-                Everything queues as a job on the shared GPU, exactly as the web app does.
-                Nothing to install.
+                Hosted models from a provider you have a key for (OpenAI, Google, Anthropic,
+                fal and others), billed by them. No GPU needed and nothing to install; the
+                key stays in this computer's keychain.
               </p>
             </button>
 

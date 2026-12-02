@@ -215,7 +215,8 @@ test("both engines are on both planes, and the plane is whose account", () => {
   // a key of your own are `planLanes`' `speech`; the studio's cloud is its own
   // queue on its own bill.
   const rows = voiceOffers(VOICE_CHOICES,
-    { ...DESKTOP, breeze: breeze({ installed: true, reachable: true }) });
+    { ...DESKTOP, breeze: breeze({ installed: true, reachable: true }),
+      speechKeys: ["elevenlabs"] });
   assert.deepEqual(planes(rows, "breeze"), ["cloud", "local"]);
   assert.deepEqual(planes(rows, "elevenlabs"), ["byok", "cloud"]);
 });
@@ -305,13 +306,10 @@ test("a key of your own is its own plane, whoever you are", () => {
   assert.equal(blockOf(rows, "elevenlabs", "byok"), null);
 });
 
-test("a keyless speech row still gets its section, and names the key", () => {
-  // `byokOfferRows`' rule: a section that appears only once a key is pasted
-  // reads as a build that cannot do hosted work at all, when it is one paste
-  // away — and this row is the only place that names which key.
-  const b = blockOf(voiceOffers(VOICE_CHOICES, DESKTOP), "elevenlabs", "byok")!;
-  assert.equal(b.fix, "keys");
-  assert.match(b.why, /ElevenLabs key/);
+test("a keyless speech provider gets no 'your key' row at all", () => {
+  // Every picker hides the keys section until a key is stored (2026-10-17).
+  const rows = voiceOffers(VOICE_CHOICES, DESKTOP);
+  assert.ok(!planes(rows, "elevenlabs").includes("byok"));
 });
 
 test("on the web a member gets the plain refusal — there is no keychain there", () => {

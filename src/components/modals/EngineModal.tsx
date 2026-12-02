@@ -1482,9 +1482,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         );
                       })() : !localRecipe(fam.id) && (
                         <p style={{ fontSize: 11, color: WARN, margin: "5px 0 0", lineHeight: 1.45 }}>
-                          Download only — {fam.name} cannot be rendered on this machine yet
-                          ({NO_RECIPE[fam.id] ?? "no local recipe yet"}). Use it in the cloud,
-                          or point your own ComfyUI at the files.
+                          Download only — this app can't run {fam.name} on this machine yet.
                         </p>
                       )}
                       {/* A family that does a second thing says so where it is
@@ -1505,10 +1503,9 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                               "+6.5 GB shared" next to a 9.7 GB row read as if
                               you paid both. */}
                           {sharedLeft.length
-                            ? `sizes below include ${fmtSize(sharedLeft.reduce((n, f) => n + f.size_mb, 0))} `
-                              + `of shared ${sharedLeft.length === 1 ? "file" : "files"}, `
-                              + "fetched once and reused by every variant"
-                            : "✓ shared files already on disk — sizes below are what is left"}
+                            ? `includes ${fmtSize(sharedLeft.reduce((n, f) => n + f.size_mb, 0))} `
+                              + "shared by every version — downloaded once"
+                            : "✓ shared files already downloaded"}
                         </div>
                       )}
 
@@ -1528,8 +1525,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                               alignItems: "center", marginBottom: 3,
                             }}>
                               <Loader2 size={10} className="ns-spin" />
-                              shared {f.filename} · {Math.round(Math.max(0, live) * 100)}%
-                              — every variant below is waiting on this
+                              shared file · {Math.round(Math.max(0, live) * 100)}%
                             </div>
                             <Bar pct={live} />
                           </div>
@@ -1645,8 +1641,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                                   // no node to load it.
                                   note={a.needsPack && status?.nodes
                                     && !status.nodes.includes(a.needsPack)
-                                    ? `needs ${a.needsPack}, which this engine has not got `
-                                      + "— reinstall the engine to add it"
+                                    ? "needs an engine update — reinstall the engine to use it"
                                     : undefined}
                                   onGet={() => ask(a.id)} onCancel={() => void cancel(a.id)} />
                                 {underRow(a.id, a.files, a.name, fam.license, fam.licenseUrl)}

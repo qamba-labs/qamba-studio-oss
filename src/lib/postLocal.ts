@@ -81,6 +81,12 @@ export function needsFor(op: PostOpId, opts: PostOptions): OpNeed {
       return { tools: [], models: ["minimax-h3", "lms-adapter"],
                nodes: ["MiniMaxH3AddGuide", "MiniMaxH3SigmaShift",
                        "EmptyMiniMaxH3LatentAV", "LTXVSeparateAVLatent"] };
+    case "h3_regen":
+      // NVIDIA's own Diffusers pipeline in a venv the desktop does not build,
+      // over ~150 GB of weights no engine catalogue row fetches —
+      // `open-h3-regen-2k` is a key no desktop map carries, so the pass
+      // reports "this build cannot download it" rather than offering one.
+      return { tools: [], models: ["open-h3-regen-2k"], nodes: [] };
     case "ltx_refine":
       return { tools: [], models: ["ltx-25"],
                nodes: ["LTXVConcatAVLatent", "LTXVAudioVAEEncode"] };
@@ -276,6 +282,7 @@ const MODEL_NAME: Record<string, string> = {
   "ltx-25": "LTX 2.5", "minimax-h3": "MiniMax H3", krea2: "Krea 2",
   "lms-adapter": "the LMS sharpness adapter",
   "h3-ref2v-turbo": "the face reference recipe's 4-step distillation",
+  "open-h3-regen-2k": "Open-H3-Regenerate-2K (the engine window cannot install it yet)",
 };
 
 export function gapLines(gaps: readonly OpGap[]): GapLine[] {

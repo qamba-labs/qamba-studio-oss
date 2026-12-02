@@ -435,16 +435,18 @@ export function videoOffers(
  * account records the lines. This machine's own Breeze and a key of your own
  * are `planLanes`' `speech`, which puts the `tts` jobs on this machine; the
  * studio's cloud is its own queue on its own bill. Breeze has an engine here,
- * ElevenLabs has a key, and the keyless offer is `byokOfferRows`' rule — a
- * section that appears only once a key is pasted reads as a build that cannot
- * do hosted work at all, when it is one paste away.
+ * ElevenLabs has a key — and only once that key is stored, matching every
+ * other picker (no keyless "add your key" rows since 2026-10-17).
  */
 export function voiceOffers(
   choices: readonly WizardChoice[], f: WizardFacts,
 ): WizardOffer[] {
   const out: WizardOffer[] = [];
   for (const c of choices) {
-    if (f.desktop && (c.local || c.provider)) {
+    // A key-backed voice is offered only once that key is stored — the same
+    // rule every model picker follows (no keyless "add your key" rows).
+    const keyed = !c.provider || (f.speechKeys ?? []).includes(c.provider);
+    if (f.desktop && (c.local || c.provider) && keyed) {
       out.push(offerFor(c, f, c.provider ? "byok" : "local", localVoiceReason));
     }
     if (c.home === "cloud") out.push(offerFor(c, f, "cloud", localVoiceReason));

@@ -1038,6 +1038,28 @@ def handle_image_gen(job):
             outs = comfy.wait(pid, on_tick=tick)
             comfy.fetch_output(outs, list(outs.keys()), png)
             width, height = w, h
+        elif fam == "h3img" and imodels.get(model):
+            # MiniMax-H3-Image: the native H3 still model (core ComfyUI 0.45+).
+            spec = imodels[model]
+            cap = int(spec.get("max_refs") or 16)
+            if len(ref_names) > cap:
+                log(f"image_gen {model}: {len(ref_names)} refs staged but this "
+                    f"entry takes {cap} — the last {len(ref_names) - cap} won't reach it")
+            gw, gh = (0, 0) if (editing and ref_names) else graphs.h3_native_image_dims(width, height)
+            how = ("edit keeps <Picture 1>'s size" if (editing and ref_names)
+                   else f"{width}x{height} -> {gw}x{gh}")
+            log(f"image_gen {model}: '{prompt[:60]}' {how} refs={min(len(ref_names), cap)}"
+                f"{' EDIT' if editing else ''}{loras_note}")
+            pid = comfy.submit(graphs.h3_native_image_graph(
+                spec, prompt, seed, width, height, refs=ref_names or None,
+                follow_source=bool(editing and ref_names), loras=lora_stack,
+                steps=payload.get("steps"),
+                node_spec=_node_spec("MiniMaxH3ImageConditioning")))
+            sb.job_patch(jid, {"comfy_prompt_id": pid})
+            outs = comfy.wait(pid, on_tick=tick)
+            comfy.fetch_output(outs, list(outs.keys()), png)
+            if gw and gh:
+                width, height = gw, gh
         elif fam == "sensenova" and imodels.get(model):
             sn = imodels[model]
             cap = int(sn.get("max_refs") or 10)
@@ -1290,9 +1312,12 @@ def handle_image_gen(job):
                        or ("low" if (payload.get("prompt_spec") or {}).get("kind") == "panel"
                            else "medium"))
             import importlib
-            from providers import PROVIDERS
+            # The ROW's adapter, by kind — not `PROVIDERS[provider]`, which
+            # names ONE module per provider and so sent an Atlas image row to
+            # the Atlas VIDEO adapter. Same resolver `providers.dispatch` uses.
+            from providers import _adapter
             mod = importlib.import_module(
-                f"providers.{PROVIDERS[hrow['provider']]}")
+                f"providers.{_adapter(hrow, hrow['provider'], 'image')}")
             log(f"image_gen HOSTED {model} ({hrow['provider']}): "
                 f"'{prompt[:50]}' {width}x{height} refs={len(urls)} q={quality}")
             out = mod.generate({**job, "payload": {**payload, "prompt": prompt,
@@ -1311,7 +1336,12 @@ def handle_image_gen(job):
                                     "aspect_ratio", "usage")}
             hosted_meta["quality"] = quality
             hosted_meta["cost_usd"] = hosted_cost
-            os.replace(out["local_path"], png)
+            # An adapter returns either a file it already wrote or a URL to
+            # fetch (Atlas hands back a signed URL) — the dispatch contract.
+            if out.get("local_path"):
+                os.replace(out["local_path"], png)
+            else:
+                media.download(out["url"], png)
         else:
             # Genuinely no model: neither a local family nor a catalogued
             # hosted row. gpt-image-1.5 is the historical last resort and stays

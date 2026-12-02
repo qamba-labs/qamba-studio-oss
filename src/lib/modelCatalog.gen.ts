@@ -181,6 +181,193 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 10
   },
   {
+    "id": "minimax-h3-sol-local",
+    "family": "minimax-h3",
+    "display_name": "MiniMax H3 · Sol",
+    "kind": "video",
+    "provider": "local",
+    "modes": [
+      "i2v",
+      "t2v",
+      "flf",
+      "r2v"
+    ],
+    "sizes": [
+      {
+        "id": "480p",
+        "label": "480p",
+        "dims": {
+          "16:9": [
+            832,
+            480
+          ],
+          "9:16": [
+            480,
+            832
+          ],
+          "1:1": [
+            640,
+            640
+          ]
+        }
+      },
+      {
+        "id": "720p",
+        "label": "720p",
+        "dims": {
+          "16:9": [
+            1280,
+            736
+          ],
+          "9:16": [
+            736,
+            1280
+          ],
+          "1:1": [
+            960,
+            960
+          ]
+        }
+      },
+      {
+        "id": "1080p",
+        "label": "1080p",
+        "maxFrames": 81,
+        "dims": {
+          "16:9": [
+            1920,
+            1088
+          ],
+          "9:16": [
+            1088,
+            1920
+          ],
+          "1:1": [
+            1440,
+            1440
+          ]
+        }
+      }
+    ],
+    "max_seconds": 15,
+    "fps": 24,
+    "frame_base": 17,
+    "frame_rem": 5,
+    "dim_step": 32,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "audio": true,
+      "multiRef": 9,
+      "refVideos": 3,
+      "refAudios": 3,
+      "flf": true,
+      "videoEdit": true,
+      "attribution": "MiniMax H3",
+      "note": "The full 20-step model with NVIDIA's Sol Engine speed-ups (sparse attention and a step cache): the plain row's look about 2.4x faster — an 8s 1280x704 clip in 119s against 286s on the studio GPU. No distillation, so concept LoRAs behave as they do on the plain row.",
+      "styleLoras": [
+        {
+          "key": "camera",
+          "label": "Camera Motion",
+          "strength": 0.9,
+          "trigger": "camera motion",
+          "hint": "Adds the moves H3 is weakest at. Strong: push-in / dolly in, pull-back / dolly out, handheld tracking. Good: orbit, aerial drone, crane / tilt, push-in-then-pull-back, macro. Weak: pan (sparse data — pair it with another move). Say the move in the shot prose ('slow push-in', 'dynamic handheld following the action'); the trigger is placed for you. Author: 0.8 gentle, 1.0 pronounced, above 1.2 the picture destabilises. Trained on fl2va (Comfy-Org build); r2v is outside the author's tests, as combat's was. Applied automatically to blocks whose camera lines move."
+        },
+        {
+          "key": "combat",
+          "label": "Combat Base V2",
+          "hint": "Fight choreography, impact and stunt physics: strikes carry momentum when they miss, hit reactions persist and accumulate, and falls have real trajectories. Also lifts DIALOGUE scenes (author measures +19.5% in-shot motion, +34.2% audio RMS). It does NOT choreograph for you — say who strikes first, where it lands, how the other reacts and why the next move follows. Escalate by writing the tokens into the shot: none (steadiest anatomy) -> 'prfight2' (higher intensity) -> 'prfight2, prfin1' (heavy finisher). Those are V2's tokens — the lower half of the model page still describes V1 and names prfight1/prslow1, which this file was not trained on. In a shot with both, finish the action before the dialogue or motion reverts to the base model's slower feel. Author tested FL2VA only (i2v/t2v/flf), so r2v is out of distribution, and warns that HIGH weights cost H3's own fluidity — sped-up motion, blur, attacks that never recover. SAMPLER MATTERS MORE HERE THAN ANYWHERE ELSE: the author says to check it first when the LoRA looks muddy, and names res_multistep+simple or euler+beta. Plain MiniMax H3 already ships the first of those; every TURBO row replaces the sampler outright with the distillation's own at 6 steps, which is neither. On a turbo row this adapter has come back with ghosting; its motion and sharpness gains were measured on plain H3, not on turbo."
+        }
+      ],
+      "maxLoras": 4,
+      "refine": true,
+      "splitPass": true,
+      "latentUpscale": true
+    },
+    "local_files": {
+      "vae": "minimax_h3_video_vae_fp16.safetensors",
+      "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+      "text_encoders": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+      ],
+      "fps": 24,
+      "frame_base": 17,
+      "frame_rem": 5,
+      "lora_strength": 1.0,
+      "style_loras": {
+        "combat": "h3_combat_v2.safetensors",
+        "camera": "camera_motion_h3_lora_v1_3000_pruned.safetensors"
+      },
+      "lora_defaults": {
+        "camera": 0.9
+      },
+      "lora_triggers": {
+        "camera": "camera motion"
+      },
+      "modes": {
+        "i2v": {
+          "workflow": "minimax_h3_i2v.json",
+          "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+        },
+        "t2v": {
+          "workflow": "minimax_h3_t2v.json",
+          "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+        },
+        "flf": {
+          "workflow": "minimax_h3_flf.json",
+          "checkpoint": "minimax_h3_fl2va_int8_convrot.safetensors"
+        },
+        "r2v": {
+          "workflow": "minimax_h3_r2v.json",
+          "checkpoint": "minimax_h3_ref2va_int8_convrot.safetensors"
+        }
+      },
+      "dim_step": 32,
+      "refine": {
+        "scale": 1.25,
+        "steps": 4,
+        "denoise": 0.2,
+        "scheduler": "beta",
+        "upscale_method": "lanczos",
+        "freeze_audio": true
+      },
+      "split_pass": {
+        "extend_steps": 3,
+        "extend_from": 0.65,
+        "extend_to": 0.28,
+        "spacing": "sine",
+        "split": 0.25,
+        "lora_scale": 0.65,
+        "turbo_scale": 0.29
+      },
+      "latent_upscale": {
+        "model": "minimax_h3_latent_upscaler_3d_bf16.safetensors",
+        "first_pass_mp": 0.35,
+        "denoise": 0.45,
+        "precision": "fp16"
+      },
+      "pod_only": "Sol-Attn runs on comfy_kitchen's CUDA kernels - the plain MiniMax H3 row renders the same model here",
+      "sol": {
+        "attn": {
+          "tau": 1.3,
+          "start_percent": 0.2,
+          "end_percent": 1.0,
+          "min_tokens": 12288,
+          "extra_tokens": 256,
+          "sink_conditioning": "exact_kv_and_rows"
+        },
+        "cache": {
+          "reuse_threshold": 0.2,
+          "start_percent": 0.15,
+          "end_percent": 0.95
+        }
+      }
+    },
+    "enabled": true,
+    "sort": 16
+  },
+  {
     "id": "h3-turbo-local",
     "family": "minimax-h3",
     "display_name": "MiniMax H3 · Turbo",
@@ -822,60 +1009,6 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 31
   },
   {
-    "id": "animegen-local",
-    "family": "wan2.2",
-    "display_name": "AnimeGen",
-    "kind": "video",
-    "provider": "local",
-    "modes": [
-      "i2v"
-    ],
-    "sizes": [
-      {
-        "id": "480p",
-        "label": "480p",
-        "dims": {
-          "16:9": [
-            832,
-            480
-          ],
-          "9:16": [
-            480,
-            832
-          ],
-          "1:1": [
-            640,
-            640
-          ]
-        }
-      }
-    ],
-    "max_seconds": 8,
-    "fps": 16,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "note": "runs on this machine"
-    },
-    "capabilities": {},
-    "local_files": {
-      "vae": "wan_2.1_vae.safetensors",
-      "text_encoders": [
-        "umt5_xxl_fp16.safetensors"
-      ],
-      "modes": {
-        "i2v": {
-          "workflow": "wan22_14b_i2v_fp8.json",
-          "high": "animegen_i2v_high_noise_bf16.safetensors",
-          "low": "animegen_i2v_low_noise_bf16.safetensors"
-        }
-      }
-    },
-    "enabled": true,
-    "sort": 32
-  },
-  {
     "id": "ltx-ttgl-local",
     "family": "ltx-2.3",
     "display_name": "LTX 2.3 · TTGL",
@@ -1159,8 +1292,7 @@ const CATALOG: ModelCatalogRow[] = [
       "refVideos": 3,
       "flf": true,
       "attribution": "MiniMax H3",
-      "adapter": "minimax_api",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "adapter": "minimax_api"
     },
     "local_files": {
       "adapter": "minimax_api",
@@ -1198,8 +1330,7 @@ const CATALOG: ModelCatalogRow[] = [
       "refVideos": 3,
       "flf": true,
       "attribution": "MiniMax H3",
-      "adapter": "minimax_api",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "adapter": "minimax_api"
     },
     "local_files": {
       "adapter": "minimax_api",
@@ -1290,8 +1421,7 @@ const CATALOG: ModelCatalogRow[] = [
       "flf": true,
       "attribution": "MiniMax H3",
       "adapter": "fal_video",
-      "refAudios": 3,
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "refAudios": 3
     },
     "local_files": {
       "adapter": "fal_video",
@@ -1407,8 +1537,7 @@ const CATALOG: ModelCatalogRow[] = [
       "refAudios": 50,
       "flf": true,
       "adapter": "fal_video",
-      "note": "30s in one pass, up to 50 mixed image/video/audio references. The prompt addresses them by position — [Image1], [Video1], [Audio1] — so reference ORDER is part of the instruction, not a detail.",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "note": "30s in one pass, up to 50 mixed image/video/audio references. The prompt addresses them by position — [Image1], [Video1], [Audio1] — so reference ORDER is part of the instruction, not a detail."
     },
     "local_files": {
       "adapter": "fal_video",
@@ -1490,83 +1619,6 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 24
   },
   {
-    "id": "seedance-2-fast",
-    "family": "seedance",
-    "display_name": "Seedance 2.0 Fast",
-    "kind": "video",
-    "provider": "fal",
-    "modes": [
-      "t2v",
-      "i2v"
-    ],
-    "sizes": null,
-    "max_seconds": 8,
-    "fps": 24,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "second",
-      "usd": 0.2419,
-      "by_resolution": {
-        "480p": 0.1154,
-        "720p": 0.2419
-      },
-      "estimate": true,
-      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-      "billing": {
-        "bytedance/seedance-2.0/fast/text-to-video": {
-          "unit": "1000 tokens",
-          "price": 0.0112
-        },
-        "bytedance/seedance-2.0/fast/image-to-video": {
-          "unit": "1000 tokens",
-          "price": 0.0112
-        }
-      },
-      "note": "with audio; 720p published, 480p derived from the token rate"
-    },
-    "capabilities": {
-      "adapter": "fal_video",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
-    },
-    "local_files": {
-      "adapter": "fal_video",
-      "fal": {
-        "endpoints": {
-          "t2v": "bytedance/seedance-2.0/fast/text-to-video",
-          "i2v": "bytedance/seedance-2.0/fast/image-to-video"
-        },
-        "duration": "string",
-        "durations": [
-          "auto",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "10",
-          "11",
-          "12",
-          "13",
-          "14",
-          "15"
-        ],
-        "resolutions": [
-          "480p",
-          "720p"
-        ],
-        "aspect": true,
-        "seed": false,
-        "start": "image_url",
-        "max_refs": 4
-      }
-    },
-    "enabled": false,
-    "sort": 60
-  },
-  {
     "id": "wan3-video",
     "family": "wan3",
     "display_name": "Wan 3.0",
@@ -1596,8 +1648,7 @@ const CATALOG: ModelCatalogRow[] = [
       "refAudios": 5,
       "flf": true,
       "adapter": "wan_api",
-      "note": "first frame, last frame, and mixed image/video/audio references on one endpoint — the only hosted row that can do a chain, an extend and a reference shot.",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "note": "first frame, last frame, and mixed image/video/audio references on one endpoint — the only hosted row that can do a chain, an extend and a reference shot."
     },
     "local_files": {
       "adapter": "wan_api",
@@ -1637,8 +1688,7 @@ const CATALOG: ModelCatalogRow[] = [
       "refAudios": 5,
       "flf": true,
       "adapter": "wan_api",
-      "note": "first frame, last frame, and mixed image/video/audio references on one endpoint — the only hosted row that can do a chain, an extend and a reference shot.",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "note": "first frame, last frame, and mixed image/video/audio references on one endpoint — the only hosted row that can do a chain, an extend and a reference shot."
     },
     "local_files": {
       "adapter": "wan_api",
@@ -1681,8 +1731,7 @@ const CATALOG: ModelCatalogRow[] = [
     "capabilities": {
       "audio": true,
       "adapter": "fal_video",
-      "note": "20s with native audio. Only text-to-video is documented on fal; BFL's own API adds image-to-video and video continuation on one endpoint.",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "note": "20s with native audio. Only text-to-video is documented on fal; BFL's own API adds image-to-video and video continuation on one endpoint."
     },
     "local_files": {
       "adapter": "fal_video",
@@ -1721,44 +1770,6 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "enabled": false,
     "sort": 27
-  },
-  {
-    "id": "gemini-omni-flash",
-    "family": "gemini-omni",
-    "display_name": "Gemini Omni Flash",
-    "kind": "video",
-    "provider": "google",
-    "modes": [
-      "t2v",
-      "i2v",
-      "r2v"
-    ],
-    "sizes": null,
-    "max_seconds": 10,
-    "fps": 24,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "second",
-      "usd": 0.1,
-      "note": "published preview price"
-    },
-    "capabilities": {
-      "audio": true,
-      "multiRef": 7,
-      "refVideos": 3,
-      "flf": false,
-      "adapter": "gemini_video",
-      "note": "7 reference images + 3 short clips, native audio. No first-and-last-frame mode, so it cannot serve a chain — the closing frame would only be described.",
-      "blocked": "not verified against the live API yet — see providers/gemini_video.py"
-    },
-    "local_files": {
-      "adapter": "gemini_video",
-      "model": "gemini-omni-1.1-flash"
-    },
-    "enabled": false,
-    "sort": 28
   },
   {
     "id": "klein-local",
@@ -2128,9 +2139,9 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 57
   },
   {
-    "id": "h3-image-local",
-    "family": "minimax-h3",
-    "display_name": "MiniMax H3 · image",
+    "id": "minimax-h3-image-local",
+    "family": "minimax-h3-image",
+    "display_name": "MiniMax-H3-Image",
     "kind": "image",
     "provider": "local",
     "modes": [
@@ -2140,38 +2151,38 @@ const CATALOG: ModelCatalogRow[] = [
     ],
     "sizes": [
       {
-        "id": "1mp",
-        "label": "1MP",
+        "id": "4mp",
+        "label": "4MP",
         "dims": {
           "16:9": [
-            1280,
-            736
+            2720,
+            1536
           ],
           "9:16": [
-            736,
-            1280
+            1536,
+            2720
           ],
           "1:1": [
-            1024,
-            1024
+            2048,
+            2048
           ]
         }
       },
       {
-        "id": "2mp",
-        "label": "2MP",
+        "id": "8mp",
+        "label": "8MP",
         "dims": {
           "16:9": [
-            1920,
-            1088
+            3840,
+            2176
           ],
           "9:16": [
-            1088,
-            1920
+            2176,
+            3840
           ],
           "1:1": [
-            1376,
-            1376
+            2880,
+            2880
           ]
         }
       }
@@ -2185,255 +2196,31 @@ const CATALOG: ModelCatalogRow[] = [
       "note": "runs on this machine"
     },
     "capabilities": {
-      "refs": 9,
-      "multiRef": 9,
+      "refs": 16,
+      "multiRef": 16,
       "edit": true,
-      "maxLoras": 2,
-      "attribution": "MiniMax H3",
-      "styleLoras": [
-        {
-          "key": "thisisfine",
-          "label": "ThisIsFine (detail)",
-          "hint": "Detail/texture lift for the REFERENCE path — trained on ref2va (the checkpoint a job with references runs on). No trigger. On plain text-to-image, which runs fl2va, it is out of distribution: expect less from it there."
-        }
-      ],
-      "note": "one frame of the video model; nine reference images — more than any other local model. 20 steps, so it is the slow one; the turbo row is the same model at 4-8 steps."
+      "attribution": "Powered by MiniMax-H3-Image",
+      "note": "MiniMax's own image model: native 4MP, up to 16 references, and edits that keep whatever you do not name. 6 steps, about two minutes cold. Admin-only until MiniMax authorises hosted use."
     },
     "local_files": {
-      "family": "h3",
-      "from_model": "minimax-h3",
-      "mode": "r2v",
-      "steps": 20,
-      "image_vae": "minimax_h3_t1_image_vae_step1597.safetensors",
-      "lora_strength": 1.0,
-      "style_loras": {
-        "thisisfine": "h3_thisisfine_r2v_v01.safetensors"
-      }
+      "family": "h3img",
+      "unet": "minimax_h3_image_pruned_int8_convrot.safetensors",
+      "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+      "clip_type": "minimax",
+      "vae": "minimax_h3_image_vae_fp16.safetensors",
+      "steps": 6,
+      "cfg": 1.0,
+      "sampler": "euler",
+      "scheduler": "simple",
+      "max_refs": 16
     },
     "enabled": true,
     "sort": 52
   },
   {
-    "id": "h3-image-turbo-local",
-    "family": "minimax-h3",
-    "display_name": "MiniMax H3 · image (turbo)",
-    "kind": "image",
-    "provider": "local",
-    "modes": [
-      "t2i",
-      "r2i",
-      "edit"
-    ],
-    "sizes": [
-      {
-        "id": "1mp",
-        "label": "1MP",
-        "dims": {
-          "16:9": [
-            1280,
-            736
-          ],
-          "9:16": [
-            736,
-            1280
-          ],
-          "1:1": [
-            1024,
-            1024
-          ]
-        }
-      },
-      {
-        "id": "2mp",
-        "label": "2MP",
-        "dims": {
-          "16:9": [
-            1920,
-            1088
-          ],
-          "9:16": [
-            1088,
-            1920
-          ],
-          "1:1": [
-            1376,
-            1376
-          ]
-        }
-      }
-    ],
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "note": "runs on this machine"
-    },
-    "capabilities": {
-      "refs": 9,
-      "multiRef": 9,
-      "edit": true,
-      "maxLoras": 2,
-      "attribution": "MiniMax H3",
-      "styleLoras": [
-        {
-          "key": "thisisfine",
-          "label": "ThisIsFine (detail)",
-          "hint": "Detail/texture lift for the REFERENCE path — trained on ref2va (the checkpoint a job with references runs on). No trigger. On plain text-to-image, which runs fl2va, it is out of distribution: expect less from it there."
-        }
-      ],
-      "note": "lightx2v step distillation: 8 steps for text-to-image and single-image edits, 4 for the reference path. Try this first; fall back to the plain row if a render comes out flat."
-    },
-    "local_files": {
-      "family": "h3",
-      "from_model": "minimax-h3",
-      "mode": "r2v",
-      "image_vae": "minimax_h3_t1_image_vae_step1597.safetensors",
-      "scheduler": "simple",
-      "frame_turbo": {
-        "lora": "minimax_h3_lightx2v_turbo_8step_v10.safetensors",
-        "steps": 8,
-        "strength": 1.0,
-        "sampler": "sa_solver"
-      },
-      "ref_turbo": {
-        "lora": "minimax_h3_lightx2v_ref2v_turbo_4step_v01.safetensors",
-        "steps": 4,
-        "strength": 0.75,
-        "sampler": "er_sde"
-      },
-      "lora_strength": 1.0,
-      "style_loras": {
-        "thisisfine": "h3_thisisfine_r2v_v01.safetensors"
-      }
-    },
-    "enabled": true,
-    "sort": 53
-  },
-  {
-    "id": "h3-image-pdd-local",
-    "family": "minimax-h3",
-    "display_name": "MiniMax H3 · image (PDD)",
-    "kind": "image",
-    "provider": "local",
-    "modes": [
-      "t2i",
-      "r2i",
-      "edit"
-    ],
-    "sizes": [
-      {
-        "id": "1mp",
-        "label": "1MP",
-        "dims": {
-          "16:9": [
-            1280,
-            736
-          ],
-          "9:16": [
-            736,
-            1280
-          ],
-          "1:1": [
-            1024,
-            1024
-          ]
-        }
-      },
-      {
-        "id": "2mp",
-        "label": "2MP",
-        "dims": {
-          "16:9": [
-            1920,
-            1088
-          ],
-          "9:16": [
-            1088,
-            1920
-          ],
-          "1:1": [
-            1376,
-            1376
-          ]
-        }
-      }
-    ],
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "note": "runs on this machine"
-    },
-    "capabilities": {
-      "refs": 9,
-      "multiRef": 9,
-      "edit": true,
-      "maxLoras": 2,
-      "attribution": "MiniMax H3",
-      "styleLoras": [
-        {
-          "key": "thisisfine",
-          "label": "ThisIsFine (detail)",
-          "hint": "Detail/texture lift for the REFERENCE path — trained on ref2va (the checkpoint a job with references runs on). No trigger. On plain text-to-image, which runs fl2va, it is out of distribution: expect less from it there."
-        }
-      ],
-      "note": "the official 8-step distillation, and the one that applies to our pruned weights without dropping its adaln modules. Same 8 steps whichever path a job takes, unlike the turbo row's 8/4 split. Only 4, 6 or 8 are legal — the step count is the trained grid, not a quality dial."
-    },
-    "local_files": {
-      "family": "h3",
-      "from_model": "minimax-h3-pdd",
-      "mode": "r2v",
-      "image_vae": "minimax_h3_t1_image_vae_step1597.safetensors",
-      "scheduler": "simple",
-      "steps": 8,
-      "lora_strength": 1.0,
-      "style_loras": {
-        "thisisfine": "h3_thisisfine_r2v_v01.safetensors"
-      }
-    },
-    "enabled": true,
-    "sort": 54
-  },
-  {
-    "id": "gpt-image-1.5",
+    "id": "gpt-image-2.6-sunburst",
     "family": "openai",
-    "display_name": "GPT Image 1.5",
-    "kind": "image",
-    "provider": "openai",
-    "modes": [
-      "t2i",
-      "edit"
-    ],
-    "sizes": null,
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "image",
-      "usd": 0.07,
-      "estimate": true,
-      "note": "quality-dependent; multi-image edit blends references"
-    },
-    "capabilities": {
-      "multiRef": 10,
-      "edit": true
-    },
-    "local_files": {
-      "model": "gpt-image-1.5"
-    },
-    "enabled": true,
-    "sort": 60
-  },
-  {
-    "id": "gpt-image-2",
-    "family": "openai",
-    "display_name": "GPT Image 2",
+    "display_name": "GPT Image 2.6 Sunburst",
     "kind": "image",
     "provider": "openai",
     "modes": [
@@ -2450,23 +2237,26 @@ const CATALOG: ModelCatalogRow[] = [
       "unit": "image",
       "usd": 0.06,
       "estimate": true,
-      "note": "billed on tokens: ~$0.055 for a 1536x1024 two-image edit"
+      "text_in": 5.0,
+      "image_in": 8.0,
+      "image_out": 30.0,
+      "note": "billed on tokens ($8 in / $30 out per 1M image tokens)"
     },
     "capabilities": {
       "multiRef": 8,
       "edit": true,
-      "note": "keeps the source plate; the local edit models cannot"
+      "note": "the higher-fidelity of the two 2.6 variants"
     },
     "local_files": {
-      "model": "gpt-image-2"
+      "model": "gpt-image-2.6-sunburst"
     },
-    "enabled": true,
+    "enabled": false,
     "sort": 59
   },
   {
-    "id": "gpt-image-2.5-flare",
+    "id": "gpt-image-2.6-flare",
     "family": "openai",
-    "display_name": "GPT Image 2.5 Flare",
+    "display_name": "GPT Image 2.6 Flare",
     "kind": "image",
     "provider": "openai",
     "modes": [
@@ -2481,95 +2271,23 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "image",
-      "usd": 0.035,
+      "usd": 0.06,
       "estimate": true,
       "text_in": 5.0,
       "image_in": 8.0,
       "image_out": 30.0,
-      "note": "billed on tokens: ~$0.035 for a three-reference low panel"
+      "note": "billed on tokens ($8 in / $30 out per 1M image tokens)"
     },
     "capabilities": {
       "multiRef": 8,
       "edit": true,
-      "note": "holds a staged cast's count and follows the written camera"
+      "note": "the faster 2.6 variant; holds a staged cast and follows the written camera"
     },
     "local_files": {
-      "model": "gpt-image-2.5-flare"
+      "model": "gpt-image-2.6-flare"
     },
-    "enabled": true,
-    "sort": 64
-  },
-  {
-    "id": "nano-banana-2",
-    "family": "gemini",
-    "display_name": "Nano Banana 2",
-    "kind": "image",
-    "provider": "google",
-    "modes": [
-      "t2i",
-      "edit"
-    ],
-    "sizes": null,
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "image",
-      "usd": 0.067,
-      "estimate": true,
-      "text_in": 0.3,
-      "image_out": 60.0,
-      "note": "$0.067 at 1K, $0.101 at 2K; batch is half"
-    },
-    "capabilities": {
-      "multiRef": 14,
-      "edit": true,
-      "imageSize": "2K",
-      "note": "up to 4 character-consistency refs + 10 object refs"
-    },
-    "local_files": {
-      "model": "gemini-3.1-flash-image"
-    },
-    "enabled": true,
-    "sort": 61
-  },
-  {
-    "id": "nano-banana-2-lite",
-    "family": "gemini",
-    "display_name": "Nano Banana 2 Lite",
-    "kind": "image",
-    "provider": "google",
-    "modes": [
-      "t2i",
-      "edit"
-    ],
-    "sizes": null,
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "image",
-      "usd": 0.0336,
-      "estimate": true,
-      "text_in": 0.3,
-      "image_out": 30.0,
-      "note": "1K only; batch is half"
-    },
-    "capabilities": {
-      "multiRef": 14,
-      "edit": true,
-      "imageSize": "1K",
-      "note": "object refs only — no character consistency, so identity will NOT hold across panels"
-    },
-    "local_files": {
-      "model": "gemini-3.1-flash-lite-image"
-    },
-    "enabled": true,
-    "sort": 62
+    "enabled": false,
+    "sort": 60
   },
   {
     "id": "nano-banana-pro",
@@ -2604,15 +2322,15 @@ const CATALOG: ModelCatalogRow[] = [
     "local_files": {
       "model": "gemini-3-pro-image"
     },
-    "enabled": true,
-    "sort": 63
+    "enabled": false,
+    "sort": 68
   },
   {
-    "id": "seedream-5-pro",
-    "family": "seedream",
-    "display_name": "Seedream 5.0 Pro",
+    "id": "nano-banana-2.1",
+    "family": "gemini",
+    "display_name": "Nano Banana 2.1",
     "kind": "image",
-    "provider": "fal",
+    "provider": "google",
     "modes": [
       "t2i",
       "edit"
@@ -2625,97 +2343,22 @@ const CATALOG: ModelCatalogRow[] = [
     "dim_step": null,
     "pricing": {
       "unit": "image",
-      "usd": 0.0675,
-      "usd_above": 0.135,
-      "above_px": 2359296,
-      "ref_images": {
-        "free": 1,
-        "usd": 0.0045
-      },
-      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-      "billing": {
-        "bytedance/seedream/v5/pro/text-to-image": {
-          "unit": "units",
-          "price": 0.0675
-        },
-        "bytedance/seedream/v5/pro/edit": {
-          "unit": "units",
-          "price": 0.0675
-        }
-      },
-      "note": "<=1536x1536; $0.135 up to 2048x2048; each input image after the first $0.0045"
+      "usd": 0.0336,
+      "estimate": true,
+      "text_in": 1.5,
+      "image_out": 30.0,
+      "note": "$0.0336 at 1K, $0.0504 at 2K (Google, 2026-11-22)"
     },
     "capabilities": {
       "multiRef": 14,
       "edit": true,
-      "adapter": "seedream",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
+      "imageSize": "2K"
     },
     "local_files": {
-      "adapter": "seedream",
-      "fal_image": {
-        "endpoints": {
-          "t2i": "bytedance/seedream/v5/pro/text-to-image",
-          "edit": "bytedance/seedream/v5/pro/edit"
-        },
-        "size": "image_size",
-        "images": "image_urls"
-      }
+      "model": "gemini-nano-banana-2.1"
     },
     "enabled": false,
-    "sort": 65
-  },
-  {
-    "id": "seedream-5-lite",
-    "family": "seedream",
-    "display_name": "Seedream 5.0 Lite",
-    "kind": "image",
-    "provider": "fal",
-    "modes": [
-      "t2i",
-      "edit"
-    ],
-    "sizes": null,
-    "max_seconds": null,
-    "fps": null,
-    "frame_base": null,
-    "frame_rem": null,
-    "dim_step": null,
-    "pricing": {
-      "unit": "image",
-      "usd": 0.035,
-      "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-      "billing": {
-        "bytedance/seedream/v5/lite/text-to-image": {
-          "unit": "images",
-          "price": 0.035
-        },
-        "bytedance/seedream/v5/lite/edit": {
-          "unit": "images",
-          "price": 0.035
-        }
-      },
-      "note": "reasoning + up to 14 references"
-    },
-    "capabilities": {
-      "multiRef": 14,
-      "edit": true,
-      "adapter": "seedream",
-      "blocked": "the studio has no key for this provider yet — add your own under API keys"
-    },
-    "local_files": {
-      "adapter": "seedream",
-      "fal_image": {
-        "endpoints": {
-          "t2i": "bytedance/seedream/v5/lite/text-to-image",
-          "edit": "bytedance/seedream/v5/lite/edit"
-        },
-        "size": "image_size",
-        "images": "image_urls"
-      }
-    },
-    "enabled": false,
-    "sort": 66
+    "sort": 67
   },
   {
     "id": "minimax-music3-local",
@@ -2907,6 +2550,56 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "enabled": true,
     "sort": 43
+  },
+  {
+    "id": "yue2-3b-local",
+    "family": "yue2",
+    "display_name": "YuE2 3B",
+    "kind": "audio",
+    "provider": "local",
+    "modes": [
+      "t2m"
+    ],
+    "sizes": null,
+    "max_seconds": 360,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "lyrics": true,
+      "instrumental": true,
+      "sectionTags": true,
+      "sampleRate": 48000,
+      "score": true,
+      "promptStyle": "caption",
+      "note": "Sheet music to a recorded track: it plans a two-voice score from your style prompt and lyrics, then performs it, so a theme can be checked and revised note for note across an episode. Lyrics take [verse]/[chorus] section tags. Length follows the score. First render downloads ~4GB."
+    },
+    "local_files": {
+      "family": "yue2",
+      "checkpoint": "yue2_3b_int8_convrot.safetensors",
+      "checkpoint_sha256": "96fe199377309001ed8cd26a944baeee8cc31a20ba7c36d1d3c0a7e1f4149db6",
+      "hf": {
+        "repo": "Comfy-Org/YuE2",
+        "revision": "2f76ca75e6ee094169de899cc7fc99d6887e2196",
+        "path": "checkpoints/yue2_3b_int8_convrot.safetensors",
+        "base_model": "m-a-p/YuE2-3B@14fc6c6f146441b1dd6363fcb2e01e82a6914cb7"
+      },
+      "steps": 32,
+      "cfg": 1.0,
+      "sampler": "dpm_2",
+      "scheduler": "sgm_uniform",
+      "max_seconds": 360,
+      "min_seconds": 8,
+      "sample_rate": 48000,
+      "local_only": true,
+      "license": "CC BY-NC 4.0 (YuE2 weights, m-a-p; individual-creator rider on GitHub). Companies need a written commercial license from the authors; until one is in hand this model is offered only where the user downloads the weights and renders on their own machine."
+    },
+    "enabled": true,
+    "sort": 44
   },
   {
     "id": "stable-audio-3-medium-local",
@@ -3135,7 +2828,7 @@ const CATALOG: ModelCatalogRow[] = [
   {
     "id": "elevenlabs-v3",
     "family": "elevenlabs",
-    "display_name": "ElevenLabs v3",
+    "display_name": "ElevenLabs v3 · tags",
     "kind": "audio",
     "provider": "elevenlabs",
     "modes": [
@@ -3158,6 +2851,38 @@ const CATALOG: ModelCatalogRow[] = [
       "delivery": "tags",
       "cloning": "hosted",
       "note": "The voices the pipeline casts characters into, so a line auditioned here is the take the episode will get. Delivery compiles to a v3 audio tag ([whispers], [angry]). It clones too, and this is the only engine whose clone can be CAST onto a character — what it returns is an ordinary voice id, so the whole episode's dialogue can speak in it."
+    },
+    "local_files": null,
+    "enabled": true,
+    "sort": 57
+  },
+  {
+    "id": "elevenlabs-v4",
+    "family": "elevenlabs",
+    "display_name": "ElevenLabs v4",
+    "kind": "audio",
+    "provider": "elevenlabs",
+    "modes": [
+      "tts"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "mtok",
+      "usd": 100.0,
+      "estimate": true,
+      "note": "billed per character; the most natural ElevenLabs model"
+    },
+    "capabilities": {
+      "castVoices": true,
+      "delivery": "none",
+      "cloning": "hosted",
+      "elModel": "eleven_v4",
+      "note": "ElevenLabs' newest model: the most natural read of a line, with high-fidelity cloned voices. Speaks the cast's own ElevenLabs voices. No inline delivery tags — use v3 for [whispers]-style direction."
     },
     "local_files": null,
     "enabled": true,
@@ -3322,6 +3047,43 @@ const CATALOG: ModelCatalogRow[] = [
     "local_files": null,
     "enabled": true,
     "sort": 54
+  },
+  {
+    "id": "fish-drama-3",
+    "family": "fish-drama",
+    "display_name": "Fish Audio Drama 3",
+    "kind": "audio",
+    "provider": "local",
+    "modes": [
+      "tts"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "castVoices": true,
+      "cloning": "zero-shot",
+      "delivery": "tags",
+      "cloneOnly": true,
+      "local": true,
+      "vocalEvents": [
+        "laugh",
+        "sigh",
+        "cough",
+        "clears throat"
+      ],
+      "attribution": "Built with Fish Audio",
+      "note": "Fish Audio's scene-and-dialogue voice model. Speaks a cloned voice, or a cast member's existing voice, with [sighs] and [laughs] performed where you put them. It cannot invent a voice from a description — clone one first. LICENCE: Fish Audio Research Licence (non-commercial unless licensed by Fish Audio). Built with Fish Audio."
+    },
+    "local_files": null,
+    "enabled": true,
+    "sort": 58
   },
   {
     "id": "claude-api",
@@ -3518,6 +3280,37 @@ const CATALOG: ModelCatalogRow[] = [
     "local_files": null,
     "enabled": true,
     "sort": 93
+  },
+  {
+    "id": "open-h3-regen-2k",
+    "family": "minimax-h3",
+    "display_name": "Open-H3-Regenerate-2K (regenerate at 2K/4K)",
+    "kind": "post",
+    "provider": "local",
+    "modes": [
+      "h3_regen"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "attribution": "Powered by MiniMax H3",
+      "windowFrames": 124,
+      "resolutions": [
+        "1080p",
+        "2k",
+        "4k"
+      ]
+    },
+    "local_files": null,
+    "enabled": true,
+    "sort": 94
   }
 ];
 

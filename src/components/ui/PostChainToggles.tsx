@@ -15,7 +15,7 @@
 // it is unavailable, which is the standing rule here (nothing is hidden; a fix
 // the user can perform is a button).
 import React from "react";
-import { Aperture, Film, Layers, Palette, RefreshCw, ScanFace, Sparkles, Wand2 } from "lucide-react";
+import { Aperture, Film, Layers, Maximize2, Palette, RefreshCw, ScanFace, Sparkles, Wand2 } from "lucide-react";
 import { offeredOps, toggleOp, type PostChain, type PostOpId } from "../../lib/postChain";
 
 export const POST_ICON: Record<PostOpId, React.ReactNode> = {
@@ -25,6 +25,7 @@ export const POST_ICON: Record<PostOpId, React.ReactNode> = {
   interpolate: <RefreshCw size={13} />,
   facefix: <Film size={13} />,
   h3_facefix: <ScanFace size={13} />,
+  h3_regen: <Maximize2 size={13} />,
   color_match: <Palette size={13} />,
   grain: <Sparkles size={13} />,
 };

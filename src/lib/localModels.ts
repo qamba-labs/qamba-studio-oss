@@ -145,6 +145,29 @@ export function tierOf(
   return "cloud";
 }
 
+/**
+ * A CATALOGUE ROW THAT RUNS ON THIS MACHINE'S ENGINE and is not marked ready.
+ *
+ * `tierOf` files it under `cloud`, and the control flow that reads `cloud` as
+ * "nothing on this machine runs it" is right to. The HEADING is what was
+ * wrong: "Needs a key — hosted models this machine holds no key for" over
+ * Krea 2 and H3, which are local weights that no key moves. A first-time user
+ * read that as "paste a key to use the default model". So the menu lists
+ * these under their own heading, and `tierOf` is left alone.
+ */
+export const ENGINE_ROWS_META = {
+  label: "Local models",
+  blurb: "Run on this machine's engine once their weights are downloaded. "
+    + "The engine window lists what each one needs.",
+  cost: "engine window",
+};
+
+export function isEngineRow(
+  m: Pick<ModelCatalogRow, "id" | "provider"> & { capabilities?: Record<string, unknown> },
+): boolean {
+  return tierOf(m) === "cloud" && (m.provider === "local" || m.provider === "ollama");
+}
+
 /* ── why a row cannot be picked ─────────────────────────────────────────── */
 //
 // HERE RATHER THAN IN THE PICKER because it is pure logic that three

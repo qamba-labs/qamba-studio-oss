@@ -61,13 +61,13 @@ LANGUAGES = (
 ACE_INSTRUMENTAL = "[instrumental]"
 INSTRUMENTAL_HINT = "instrumental, no vocals, no lyrics"
 
-# LOCAL-ONLY MODELS (YuE2). The owner's decision (2026-09-24): YuE2 is offered
-# only where the user downloads the CC BY-NC weights themselves and renders on
-# their own machine — the desktop tier — and never by the studio cloud. The
-# worker is the backstop for that, not the only guard: no cloud catalog row
-# offers it and the cue sheet refuses it on the cloud plane first. The one
-# exception is an explicit, recorded owner decision on a job (the studio's own
-# production), which the asset then carries in its provenance.
+# LOCAL-ONLY MODELS. A model_map entry marked `local_only` renders only where
+# the user downloads its weights and renders on their own machine — the desktop
+# tier — and never on the studio cloud. YuE2 was the one such model from
+# 2026-09-24 (CC BY-NC weights) until the studio took a commercial licence on
+# 2026-10-20; no entry carries the flag today, and this stays as the backstop
+# for the next one. The one exception is an explicit, recorded owner decision
+# on a job, which the asset then carries in its provenance.
 LOCAL_ONLY_OVERRIDE = "owner-local-production"
 PLAN_RETRIES = 2
 
@@ -80,10 +80,9 @@ def local_only_refusal(entry, payload, tier=None):
         return None
     if (payload or {}).get("local_only_override") == LOCAL_ONLY_OVERRIDE:
         return None
-    return ("YuE2 runs only on your own machine — its weights are CC BY-NC 4.0, downloaded "
-            "from Hugging Face by you, and the studio cloud does not offer it. Install it in "
-            "the desktop app's engine window and render from a project on this computer, or "
-            "pick ACE-Step for a studio render.")
+    return ("This model runs only on your own machine — its licence keeps it off the studio "
+            "cloud. Install it in the desktop app's engine window and render from a project "
+            "on this computer, or pick ACE-Step for a studio render.")
 
 
 def _peek_entry(model_key):
@@ -385,7 +384,7 @@ def handle_music_gen(job):
             "checkpoint": entry.get("checkpoint"),
             "checkpoint_sha256": entry.get("checkpoint_sha256"),
             "hf": entry.get("hf"), "license": entry.get("license"),
-            "local_only": True,
+            "local_only": bool(entry.get("local_only")),
         }
         if payload.get("local_only_override"):
             recipe["local_only_override"] = payload["local_only_override"]

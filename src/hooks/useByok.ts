@@ -15,7 +15,7 @@ import {
   byokSnapshot, keyedProviders, refreshByok, subscribeByok, type ByokState,
 } from "../lib/byok";
 import {
-  byokOfferRows, byokRows, type ByokConfig,
+  byokRows, type ByokConfig,
 } from "../lib/byokCatalog";
 import { providersFor, type ByokUnlock } from "../lib/byokProviders";
 import { isDesktop } from "../lib/desktop";
@@ -79,10 +79,12 @@ export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): Mode
   const { keyed, config } = useByok();
   return useMemo(
     () => (catalog?.length
-      ? [...byokRows(catalog, keyed, config),
-         // THE ONE CALLER, so the one place the build has to be named. An
-         // offer in a tab is an offer nobody can take — see `byokOfferRows`.
-         ...byokOfferRows(catalog, keyed, { desktop: isDesktop() })]
+      // Rows for the providers you HAVE a key for, and nothing else. The
+      // keyless "add your openai key" offers (`byokOfferRows`) were dropped
+      // from every picker 2026-10-17 at the owner's request: with no key
+      // stored the "Your API keys" section is simply absent, and keys are
+      // added from the engine window's API keys tab.
+      ? byokRows(catalog, keyed, config)
       : []),
     [catalog, keyed, config],
   );

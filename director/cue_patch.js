@@ -17,8 +17,9 @@ export const POLICIES = ["keep", "sweeten", "replace"];
 export const BACKEND_IDS = ["ace-step", "music3", "stable-audio", "mmaudio", "yue2", "import"];
 /** A sheet written before YuE2 could render names its placeholder slot this way. */
 export const LEGACY_BACKENDS = { "yue2-eval": "yue2" };
-/** Backends that render only on the user's own machine (the worker enforces it). */
-export const LOCAL_ONLY_BACKENDS = ["yue2"];
+/** Backends that render only on the user's own machine (the worker enforces it).
+ *  Empty since 2026-10-20: YuE2, the one entry it had, is licensed for the cloud. */
+export const LOCAL_ONLY_BACKENDS = [];
 export const SOURCES = ["derived", "user", "director"];
 export const MAX_INTENSITY = 5;
 export const HISTORY_KEEP = 12;

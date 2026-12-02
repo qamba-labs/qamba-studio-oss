@@ -538,7 +538,8 @@ export function AudioVoiceStudio({
    *  each keeps it, and it already reads the key off the provider name, so
    *  this is the only place that had to learn there is more than one. */
   const castsHere = (p: string) =>
-    p === "elevenlabs" || (LOCAL_ENGINES as readonly string[]).includes(p);
+    p === "elevenlabs" || p === "drama"
+    || (LOCAL_ENGINES as readonly string[]).includes(p);
   const hasCast = castsHere(ttsProvider);
   /** Spoken on THIS machine — two different reasons, one lane.
    *
@@ -658,7 +659,7 @@ export function AudioVoiceStudio({
   const queue = async (
     kind: string, payload: Record<string, unknown>, label: string,
     opts: {
-      lane?: "cpu" | "gpu"; modelId?: string; count?: number; done?: string;
+      lane?: "cpu" | "gpu" | "api"; modelId?: string; count?: number; done?: string;
       /** run it on THIS machine, whatever the model row's tier says. Set for a
        *  speech row whose key is in this keychain: the pod has no way to read
        *  it, so the pod's lane would be a job it cannot serve. */
@@ -712,6 +713,12 @@ export function AudioVoiceStudio({
       say("Pick a cloned voice, or switch engine — this one only speaks as one.");
       return;
     }
+    // Drama 3 speaks a voice that already exists — a clone, or a cast
+    // member's recorded voice — and has no stock voice to fall back on.
+    if (ttsProvider === "drama" && !clone && !voiced.some((c) => c.id === speaker)) {
+      say("Drama 3 speaks an existing voice — pick a cloned voice or a cast member.");
+      return;
+    }
     // On ElevenLabs a clone and a cast member are the same kind of value, so
     // whichever was picked last wins; `clone` is checked first below.
     const who = hasCast && !clone
@@ -729,6 +736,10 @@ export function AudioVoiceStudio({
       ...(who ? { speaker_entry_id: who.id, speaker: who.name } : {}),
       ...(!clone && !who ? { voice } : {}),
       ...(emotion ? { emotion } : {}),
+      // The ElevenLabs MODEL the row names (v4's row carries `elModel`); a row
+      // naming none is v3, the handler's default, so nothing else changes.
+      ...(typeof ttsModel?.capabilities?.elModel === "string"
+        ? { el_model: ttsModel.capabilities.elModel } : {}),
       // Which key Rust may put in the child's environment. NAMED, never "every
       // key on the machine": reaching for one nobody chose is the silent spend
       // `routeHere` refuses, and here the choice is the model row itself.
@@ -773,7 +784,9 @@ export function AudioVoiceStudio({
       invalidateTables(["jobs"]);
       say(ttsProvider === "fish"
         ? `Registering "${name}" with Fish Audio — it will be pickable in a moment.`
-        : `"${name}" is ready — s2-pro clones from the clip itself.`, false);
+        : ttsProvider === "drama"
+          ? `"${name}" is ready — Drama 3 clones from the clip itself.`
+          : `"${name}" is ready — s2-pro clones from the clip itself.`, false);
     } catch (e) {
       say(`Could not create the voice: ${String((e as Error).message).slice(0, 140)}`);
     } finally {
@@ -805,13 +818,18 @@ export function AudioVoiceStudio({
   const genMusic = async () => {
     const p = musicPrompt.trim();
     if (!p || !musicModel) return;
-    await queue("music_gen", {
+    // A HOSTED song (Suno through Atlas) is an `api_generate` job on the api
+    // lane — the provider renders it, so no pod and no GPU. `music_gen` is the
+    // pod's ComfyUI kind and would resolve the row through model_map, where a
+    // hosted row has no entry.
+    const hosted = musicModel.provider !== "local";
+    await queue(hosted ? "api_generate" : "music_gen", {
       prompt: p, instrumental,
       ...(instrumental ? {} : { lyrics: lyrics.trim() }),
       duration_ms: Math.min(songSec, songCap) * 1000,
-      model_key: modelKeyOf(musicModel.id),
+      ...(hosted ? {} : { model_key: modelKeyOf(musicModel.id) }),
       ...(musicalMeta ? { bpm, key_scale: keyScale } : {}),
-    }, `music · ${p.slice(0, 40)}`, { modelId: musicModel.id });
+    }, `music · ${p.slice(0, 40)}`, { modelId: musicModel.id, ...(hosted ? { lane: "api" as const } : {}) });
   };
 
   /** Score the picked clip. Unlike every other generator here the payload is

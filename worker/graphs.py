@@ -94,7 +94,10 @@ def _fit_node_inputs(inputs, spec):
     decl = (spec.get("input") or {})
     required = decl.get("required") or {}
     known = set(required) | set(decl.get("optional") or {})
-    out = {k: v for k, v in inputs.items() if k in known}
+    # An AUTOGROW input is declared once by its group name (`images`) and
+    # wired as namespaced keys (`images.image_0`); keep those, or every
+    # reference on such a node is dropped here with nothing said.
+    out = {k: v for k, v in inputs.items() if k in known or k.split(".", 1)[0] in known}
     for key, sig in required.items():
         if key in out:
             continue
@@ -1349,6 +1352,87 @@ def _sensenova_loader(sn, nid="1"):
         "device_map": "none", "max_memory": "",
         "vram_mode": sn.get("vram_mode", "full"),
         "gguf_checkpoint": ""}}}
+
+
+#: MiniMax-H3-Image is tuned for 2048x2048 pixels of AREA (the node's own
+#: tooltip). A smaller ask is scaled up to it, aspect kept; a larger one is
+#: left alone up to the 16MP the official edit template allows.
+H3_NATIVE_IMAGE_AREA = 2048 * 2048
+H3_NATIVE_IMAGE_MAX_AREA = 16 * 1024 * 1024
+
+
+def h3_native_image_dims(width, height, step=32):
+    """The output size for MiniMax-H3-Image: the requested ASPECT at the area
+    the model is tuned for, on its 32px grid. Pure."""
+    w, h = max(int(width or 0), 1), max(int(height or 0), 1)
+    area = w * h
+    target = min(max(area, H3_NATIVE_IMAGE_AREA), H3_NATIVE_IMAGE_MAX_AREA)
+    k = (target / area) ** 0.5
+    snap = lambda v: max(step, int(round(v * k / step)) * step)
+    return snap(w), snap(h)
+
+
+def h3_native_image_graph(spec, prompt, seed, width, height, *, refs=None,
+                          follow_source=False, loras=None, steps=None,
+                          node_spec=None):
+    """MiniMax-H3-Image (2026-11) — the native H3 still model, in core ComfyUI.
+
+    NOT the H3-as-image trick `h3_image_graph` builds (one frame out of the
+    video model): this is its own DiT, 32B Qwen3-VL text encoder and image VAE,
+    sampled as an ordinary KSampler graph. The shape is ComfyUI's own template:
+    `MiniMaxH3ImageConditioning` takes the prompt, the VAE and up to 100
+    pictures (`<Picture 1>`… in the prompt; the first is the picture an edit
+    reworks) and returns the conditioning AND the empty latent at the size it
+    decided, the negative is a ConditioningZeroOut (cfg 1.0 samples no negative
+    branch), 6 steps of euler/simple.
+
+    THE AUTOGROW KEY IS `images.image_N`, 0-based — the node's TemplatePrefix
+    builds `image_0`…, read off comfy_api's own `get_all_names`. A bare key or
+    a 1-based one is dropped rather than rejected, and the render then ignores
+    every reference with nothing in the log.
+
+    `follow_source` passes width/height 0, which tells the node to keep the
+    first picture's own size — right for an EDIT of that picture, wrong for a
+    compose where picture 1 is merely a character sheet.
+    """
+    refs = list(refs or [])[:int(spec.get("max_refs", 16))]
+    steps = int(steps or spec.get("steps", 6))
+    g = {
+        "1": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": spec["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": spec["clip"], "type": spec.get("clip_type", "minimax")}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae"]}},
+    }
+    model = ["1", 0]
+    for i, (name, strength) in enumerate(loras or []):
+        nid = str(40 + i)
+        g[nid] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": name, "strength_model": float(strength)}}
+        model = [nid, 0]
+    if follow_source and refs:
+        w = h = 0
+    else:
+        w, h = h3_native_image_dims(width, height)
+    cond = {"clip": ["2", 0], "prompt": prompt, "width": int(w), "height": int(h),
+            "vae": ["3", 0]}
+    for i, name in enumerate(refs):
+        g[str(10 + i)] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        cond[f"images.image_{i}"] = [str(10 + i), 0]
+    g["4"] = {"class_type": "MiniMaxH3ImageConditioning",
+              "inputs": _fit_node_inputs(cond, node_spec)}
+    g["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
+    g["6"] = {"class_type": "KSampler", "inputs": {
+        "model": model, "seed": int(seed), "steps": steps,
+        "cfg": float(spec.get("cfg", 1.0)),
+        "sampler_name": spec.get("sampler", "euler"),
+        "scheduler": spec.get("scheduler", "simple"),
+        "positive": ["4", 0], "negative": ["5", 0],
+        "latent_image": ["4", 1], "denoise": 1.0}}
+    g["7"] = {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["3", 0]}}
+    g["8"] = {"class_type": "SaveImage", "inputs": {"images": ["7", 0],
+                                                    "filename_prefix": "qamba/h3image"}}
+    return g
 
 
 def sensenova_graph(sn, prompt, seed, width, height, refs=None, *,

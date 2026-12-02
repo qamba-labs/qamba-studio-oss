@@ -375,6 +375,12 @@ const NO_CATALOG_ROW: Record<string, string> = {
   // what `klein` and the Klein rows still resolve their shared files against.
   flux2: "no catalogue row — plain Flux 2 was removed for having no reference path",
   "hidream-o1": "no catalogue row — never surfaced on any picker",
+  // 2026-11-22: the "H3 as an image" rows were replaced by MiniMax-H3-Image.
+  // The entries stay because the planner still derives face plates on
+  // h3-image-turbo (measured) and a plan can name them by key; no picker
+  // offers them any more.
+  "h3-image": "no catalogue row — replaced in the pickers by MiniMax-H3-Image",
+  "h3-image-pdd": "no catalogue row — replaced in the pickers by MiniMax-H3-Image",
 };
 
 test("the desktop map's image entries name catalogue rows that exist", () => {

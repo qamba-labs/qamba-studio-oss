@@ -262,10 +262,12 @@ def _sheet():
     return {"themes": [theme], "cues": [cue]}, cue
 
 
-def test_a_yue2_cue_is_refused_off_the_desktop_and_composed_on_it():
+def test_a_yue2_cue_renders_on_the_cloud_and_is_composed_either_way():
+    # Licensed for the studio cloud since 2026-10-20 (it was local-only before).
     sheet, cue = _sheet()
-    row, why = CS.cue_job(sheet, cue, storyboard_id="sb")
-    assert row is None and "your own machine" in why
+    cloud, why = CS.cue_job(sheet, cue, storyboard_id="sb")
+    assert cloud is not None and cloud["lane"] == "gpu", why
+    assert "local_only_override" not in cloud["payload"]
     row, _ = CS.cue_job(sheet, cue, storyboard_id="sb", local_ok=True)
     p = row["payload"]
     assert row["kind"] == "music_gen" and p["model_key"] == "yue2-3b"
@@ -284,8 +286,17 @@ def test_a_cues_own_score_wins_and_the_override_travels():
     assert p["local_only_override"] == M.LOCAL_ONLY_OVERRIDE
 
 
-def test_a_render_pass_skips_yue2_with_the_reason_unless_it_may_run_here():
+def test_a_render_pass_includes_yue2_on_the_cloud_and_on_the_desktop():
     sheet, _ = _sheet()
+    assert [t["id"] for t in CS.render_plan(sheet)["cues"]] == ["mu-A"]
+    assert [t["id"] for t in CS.render_plan(sheet, local_ok=True)["cues"]] == ["mu-A"]
+
+
+def test_a_local_only_backend_is_still_skipped_off_the_desktop(monkeypatch):
+    # The switch outlives YuE2: the next model whose licence keeps it off the
+    # cloud sets `local_only` and is held back exactly as YuE2 was.
+    sheet, _ = _sheet()
+    monkeypatch.setitem(CS.BACKENDS, "yue2", dict(CS.BACKENDS["yue2"], local_only=True))
     plan = CS.render_plan(sheet)
     assert plan["cues"] == [] and "your own machine" in plan["skipped"][0]["why"]
     assert [t["id"] for t in CS.render_plan(sheet, local_ok=True)["cues"]] == ["mu-A"]
@@ -294,6 +305,10 @@ def test_a_render_pass_skips_yue2_with_the_reason_unless_it_may_run_here():
 # ---------------------------------------------------------------- wiring ---
 
 def test_the_model_map_marks_both_entries_local_only_and_pins_their_files():
+    # The studio this build was forked from holds a commercial licence for
+    # YuE2 and offers it on its cloud. That licence is the studio's, not this
+    # build's users', so here the weights keep their own terms and the entries
+    # stay marked for your own machine.
     mm = json.load(open(os.path.join(ROOT, "infra", "model_map.full.json")))["full"]["music_models"]
     for key in ("yue2-3b", "yue2-3b-bf16"):
         e = mm[key]
@@ -321,14 +336,14 @@ def _director(monkeypatch):
     return D, rows
 
 
-def test_the_studio_directors_twin_refuses_yue2_before_queueing_anything(monkeypatch):
-    # It runs on the studio's own worker, which would refuse the render minutes
-    # later — and a chat can never carry the owner's override.
+def test_the_studio_directors_twin_queues_yue2_on_the_pod(monkeypatch):
     D, rows = _director(monkeypatch)
     monkeypatch.setenv("MODEL_TIER", "aws")
     out = D.execute("generate_music", {"prompt": "x", "model_key": "yue2-3b"},
                     {"project_id": "p", "episode_id": "e"})
-    assert "desktop app" in out["error"] and rows == []
+    assert "error" not in out and rows[0]["lane"] == "gpu"
+    assert rows[0]["payload"]["model_key"] == "yue2-3b"
+    assert "local_only_override" not in rows[0]["payload"]
 
 
 def test_the_director_hands_yue2_its_score_and_lineage(monkeypatch):
@@ -405,7 +420,9 @@ def test_a_desktop_yue2_cue_render_is_queued_for_the_desktop_not_the_pod():
                         override=__import__("handlers.music", fromlist=["x"]).LOCAL_ONLY_OVERRIDE)
     assert pod["lane"] == "gpu"                    # the owner's override renders on the pod
     ace, _ = CS.cue_job(sheet, dict(cue, backend="ace-step"), storyboard_id="sb", local_ok=True)
-    assert ace["lane"] == "gpu"                    # only a local-only backend moves
+    assert ace["lane"] == "gpu"                    # only a local-preferring backend moves
+    cloud, _ = CS.cue_job(sheet, cue, storyboard_id="sb")
+    assert cloud["lane"] == "gpu"                  # no desktop: the studio pod renders it
 
 
 def test_a_cue_rerendered_from_its_own_score_is_a_revision_of_its_current_render():

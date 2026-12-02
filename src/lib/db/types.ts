@@ -61,7 +61,7 @@ export interface VoiceClone {
    *  Breeze clone could not be written at all. `AudioVoiceStudio` casts
    *  through this type, so a value missing here is a clone the UI cannot
    *  create even once the database allows it. */
-  provider: "fish" | "fish-local" | "elevenlabs" | "breeze";
+  provider: "fish" | "fish-local" | "elevenlabs" | "breeze" | "drama";
   reference_id: string | null;
   sample_asset_id: string | null;
   sample_text: string | null;

@@ -24,6 +24,8 @@ import { useIsAdmin } from "../../lib/auth";
 import { useByok } from "../../hooks/useByok";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { TierIcon } from "./TieredModelMenu";
+import BrandIcon from "./BrandIcon";
+import { brandForBackend } from "../../lib/brands";
 
 /** The short name for a closed chip — the menu's own `model`, not the long
  *  label, so a shut picker says the same thing the open one does. */
@@ -50,7 +52,7 @@ export default function BackendMenu({
   const isAdmin = useIsAdmin();
   const { keyed } = useByok();
   const ws = useWorkspaceStore();
-  const backends = availableBackends();
+  const backends = availableBackends(keyed, { keep: value });
 
   const row = (b: DirectorBackend) => {
     const blocked = disabled ? { why: "" } : backendBlocked(b, { admin: isAdmin, keyed });
@@ -72,6 +74,10 @@ export default function BackendMenu({
                 close?.(); onPick(b.id);
               }}>
         <span className="top">
+          {(() => {
+            const brand = brandForBackend(b.id);
+            return brand ? <BrandIcon brand={brand} size={14} style={{ marginRight: 2 }} /> : null;
+          })()}
           <span className="nm">{b.model}</span>
           <span className="chip">{b.connection}</span>
           {b.flag && <span className="flag">{b.flag}</span>}

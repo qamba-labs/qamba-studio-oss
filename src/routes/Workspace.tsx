@@ -1372,8 +1372,8 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 {uploading != null
                   ? `Uploading ${Math.round(uploading * 100)}%…`
                   : sel.mode === "collection"
-                    ? `Drop or paste files to upload — they're registered on B2 and filed into ${collName}`
-                    : "Drop or paste files to upload to B2 — they're registered and ingested automatically"}
+                    ? `Drop or paste files to add them — they're copied into this project and filed into ${collName}`
+                    : "Drop or paste files to add them to this project — they're copied into its folder on this computer"}
                 <input type="file" hidden multiple onChange={(e) => onFiles(e.target.files)} />
               </label>
               {/* The button is the discoverable half; the chord anywhere over

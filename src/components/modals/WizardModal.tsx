@@ -1174,11 +1174,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * the two steps after it already carry the buttons that draw the rest.
    */
   const [auto, setAuto] = useState<Set<AutoKey>>(() => new Set());
-  // Turbo by default: measured over 109 master passes (2026-08), 8.2 min/block
-  // against plain H3's 14.8 on slightly LARGER frames and the same cold-load
-  // rate. An episode is many blocks, so the default is where that compounds —
-  // the full 20-step pass is one click away for a final master.
-  const [videoModel, setVideoModel] = useState("h3-turbo-local");
+  // A distilled H3 by default: an episode is many blocks, so the default is
+  // where the step count compounds, and the full 20-step pass is one click
+  // away for a final master. PDD rather than Turbo, because PDD is the one
+  // this build can render: Turbo needs a node pack the engine window does not
+  // install.
+  const [videoModel, setVideoModel] = useState("h3-pdd-local");
   /**
    * WHERE the picked model renders — the other half of a step-4 card.
    *

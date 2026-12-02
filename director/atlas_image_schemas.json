@@ -1,0 +1,640 @@
+{
+  "_source": "Atlas Cloud, read 2026-11-22: schemas from https://static.atlascloud.ai/model/schema/<endpoint>.json (scripts/atlas_snapshot.py); prices are each readme's SKU table (list) times the model list's price.discount from https://api.atlascloud.ai/api/v1/models, i.e. what Atlas bills (price.actual).",
+  "bytedance/seedream-v5.5/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "2048*2048",
+          "2368*1776",
+          "1776*2368",
+          "2816*1584",
+          "1584*2816",
+          "2496*1664",
+          "1664*2496",
+          "3136*1344",
+          "1536*1536",
+          "1792*1344",
+          "1344*1792",
+          "2048*1152",
+          "1152*2048",
+          "1872*1248",
+          "1248*1872",
+          "2352*1008",
+          "1024*1024",
+          "1152*864",
+          "864*1152",
+          "1424*800",
+          "800*1424",
+          "1248*832",
+          "832*1248",
+          "1568*672"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      }
+    },
+    "usd_per_image": 0.016,
+    "usd_per_image_above": 0.028,
+    "above_px": 2610000,
+    "list": {
+      "up_to_2.61mp": 0.02,
+      "above_2.61mp": 0.035,
+      "input_image": 0.008
+    },
+    "discount_pct": 80
+  },
+  "bytedance/seedream-v5.5/edit": {
+    "required": [
+      "model",
+      "prompt",
+      "reference_images"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "reference_images": {
+        "type": "array",
+        "maxItems": 10,
+        "minItems": 1
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "2048*2048",
+          "2368*1776",
+          "1776*2368",
+          "2816*1584",
+          "1584*2816",
+          "2496*1664",
+          "1664*2496",
+          "3136*1344",
+          "1536*1536",
+          "1792*1344",
+          "1344*1792",
+          "2048*1152",
+          "1152*2048",
+          "1872*1248",
+          "1248*1872",
+          "2352*1008",
+          "1024*1024",
+          "1152*864",
+          "864*1152",
+          "1424*800",
+          "800*1424",
+          "1248*832",
+          "832*1248",
+          "1568*672"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      }
+    },
+    "usd_per_image": 0.016,
+    "usd_per_image_above": 0.028,
+    "above_px": 2610000,
+    "list": {
+      "up_to_2.61mp": 0.02,
+      "above_2.61mp": 0.035,
+      "input_image": 0.008
+    },
+    "discount_pct": 80,
+    "usd_per_input_image": 0.0064
+  },
+  "google/nano-banana-2.1/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1:1",
+          "3:2",
+          "2:3",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9",
+          "4:1",
+          "1:4",
+          "8:1",
+          "1:8"
+        ]
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "1k",
+          "2k",
+          "4k"
+        ]
+      },
+      "thinking_level": {
+        "type": "string",
+        "enum": [
+          "default",
+          "minimal",
+          "medium",
+          "high"
+        ]
+      },
+      "enable_web_search": {
+        "type": "boolean"
+      },
+      "enable_image_search": {
+        "type": "boolean"
+      },
+      "top_p": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      }
+    },
+    "usd_by_resolution": {
+      "1k": 0.04,
+      "2k": 0.06,
+      "4k": 0.112
+    },
+    "list": {
+      "1k": 0.05,
+      "2k": 0.075,
+      "4k": 0.14,
+      "input_image": 0.00168
+    },
+    "discount_pct": 80
+  },
+  "google/nano-banana-2.1/edit": {
+    "required": [
+      "model",
+      "prompt",
+      "reference_images"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "reference_images": {
+        "type": "array",
+        "maxItems": 14,
+        "minItems": 1
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1:1",
+          "3:2",
+          "2:3",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9",
+          "4:1",
+          "1:4",
+          "8:1",
+          "1:8"
+        ]
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "1k",
+          "2k",
+          "4k"
+        ]
+      },
+      "thinking_level": {
+        "type": "string",
+        "enum": [
+          "default",
+          "minimal",
+          "medium",
+          "high"
+        ]
+      },
+      "enable_web_search": {
+        "type": "boolean"
+      },
+      "enable_image_search": {
+        "type": "boolean"
+      },
+      "media_resolution": {
+        "type": "string",
+        "enum": [
+          "default",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "top_p": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      }
+    },
+    "usd_by_resolution": {
+      "1k": 0.04,
+      "2k": 0.06,
+      "4k": 0.112
+    },
+    "list": {
+      "1k": 0.05,
+      "2k": 0.075,
+      "4k": 0.14,
+      "input_image": 0.00168
+    },
+    "discount_pct": 80,
+    "usd_per_input_image": 0.001344
+  },
+  "kwaivgi/kling-image-v4.0/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "kwaivgi/kling-image-v4.0/text-to-image"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "reference_images": {
+        "type": "array",
+        "maxItems": 10
+      },
+      "num_images": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "2k",
+          "4k",
+          "8k"
+        ]
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "16:9",
+          "9:16",
+          "1:1",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "21:9"
+        ]
+      }
+    },
+    "usd_by_resolution": {
+      "2k": 0.0567,
+      "4k": 0.0846,
+      "8k": 0.1413
+    },
+    "usd_per_input_image": 0.0027,
+    "list": {
+      "2k": 0.063,
+      "4k": 0.094,
+      "8k": 0.157,
+      "input_image": 0.003
+    },
+    "discount_pct": 90
+  },
+  "kwaivgi/kling-image-v4.0/image-set": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "kwaivgi/kling-image-v4.0/image-set"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "reference_images": {
+        "type": "array",
+        "maxItems": 10
+      },
+      "num_images": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 10
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "2k",
+          "4k",
+          "8k"
+        ]
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "16:9",
+          "9:16",
+          "1:1",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3",
+          "21:9"
+        ]
+      }
+    },
+    "usd_by_resolution": {
+      "2k": 0.0567,
+      "4k": 0.0846,
+      "8k": 0.1413
+    },
+    "usd_per_input_image": 0.0027,
+    "list": {
+      "2k": 0.063,
+      "4k": 0.094,
+      "8k": 0.157,
+      "input_image": 0.003
+    },
+    "discount_pct": 90
+  },
+  "google/nano-banana-pro/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "1:1",
+          "3:2",
+          "2:3",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ]
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_web_search": {
+        "type": "boolean"
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "1k",
+          "2k",
+          "4k"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "default",
+          "png",
+          "jpeg"
+        ]
+      },
+      "media_resolution": {
+        "type": "string",
+        "enum": [
+          "default",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "top_p": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    "usd_by_resolution": {
+      "1k": 0.14,
+      "2k": 0.14
+    },
+    "list_usd": 0.14,
+    "discount_pct": 100
+  },
+  "google/nano-banana-pro/edit": {
+    "required": [
+      "model",
+      "prompt",
+      "images"
+    ],
+    "fields": {
+      "model": {
+        "type": "string"
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "1:1",
+          "3:2",
+          "2:3",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9",
+          "21:9"
+        ]
+      },
+      "enable_base64_output": {
+        "type": "boolean"
+      },
+      "enable_sync_mode": {
+        "type": "boolean"
+      },
+      "enable_web_search": {
+        "type": "boolean"
+      },
+      "images": {
+        "type": "array",
+        "maxItems": 10,
+        "minItems": 1
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "default",
+          "png",
+          "jpeg"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "1k",
+          "2k",
+          "4k"
+        ]
+      },
+      "media_resolution": {
+        "type": "string",
+        "enum": [
+          "default",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "seed": {
+        "type": "integer"
+      },
+      "top_p": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    "usd_by_resolution": {
+      "1k": 0.14,
+      "2k": 0.14
+    },
+    "list_usd": 0.14,
+    "discount_pct": 100
+  }
+}

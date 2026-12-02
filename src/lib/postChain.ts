@@ -21,7 +21,7 @@
 // imports PostChain from here, and the worker's twin is worker/post_chain.py.
 
 export type PostOpId = "lms" | "upscale" | "ltx_refine" | "interpolate" | "facefix"
-  | "h3_facefix" | "color_match" | "grain";
+  | "h3_facefix" | "h3_regen" | "color_match" | "grain";
 
 /** Only the ops that are ON need a key; absent reads as off. */
 export type PostChain = Partial<Record<PostOpId, boolean>>;
@@ -90,8 +90,8 @@ export interface PostOpDef {
  *  the face pass re-decided the detail SeedVR2 had just added, and after
  *  interpolation H3 — a 24 fps model — was handed a 48 fps crop run whose
  *  audio covered half its clock. */
-export const POST_ORDER: PostOpId[] = ["lms", "facefix", "h3_facefix", "upscale",
-  "ltx_refine", "interpolate", "color_match", "grain"];
+export const POST_ORDER: PostOpId[] = ["lms", "facefix", "h3_facefix", "h3_regen",
+  "upscale", "ltx_refine", "interpolate", "color_match", "grain"];
 
 export const POST_OPS: PostOpDef[] = [
   {
@@ -139,6 +139,20 @@ export const POST_OPS: PostOpDef[] = [
         + "when a face is small in frame and FLICKERS; reach for the detailer "
         + "when one frame has to look its best. ~100s for 2s at 768, about "
         + "2.6x faster than the detailer. An alternative to it, not a stack.",
+  },
+  {
+    // Open-H3-Regenerate-2K-IC (NVIDIA SANA, 2026-11): the clip rides as H3's
+    // reference video and an in-context LoRA writes the same clip at the
+    // delivery size. Pod-only — NVIDIA's Diffusers pipeline in its own venv.
+    id: "h3_regen", label: "Regenerate 2K (H3)", gpu: true, stage: "source",
+    hint: "Re-generates the shot at 1080P, 2K or 4K (whatever the delivery "
+        + "keeps) through H3 itself, with the take as its reference: faces, lip "
+        + "sync and lettering hold where an upscaler only sharpens. GENERATIVE "
+        + "and slow — the model loads ~130 GB, so expect several minutes per "
+        + "clip. Works in 5-second windows; a longer clip can show a seam "
+        + "where two meet. Keeps the original soundtrack. Pick it OR the "
+        + "upscale, not both. Not runnable from this build yet: it needs NVIDIA's "
+        + "reference runtime, which the engine window does not install.",
   },
   {
     id: "upscale", label: "Upscale (SeedVR2)", gpu: true, stage: "source",
@@ -526,6 +540,12 @@ export const EXCLUSIVE: { ops: PostOpId[]; why: string }[] = [
     why: "the two face passes rewrite the same faces — pick one" },
   { ops: ["lms", "ltx_refine"],
     why: "LMS and the LTX refine both re-render the whole picture — pick one" },
+  { ops: ["h3_regen", "upscale"],
+    why: "Regenerate 2K already enlarges the clip — pick it or the upscale" },
+  { ops: ["h3_regen", "ltx_refine"],
+    why: "Regenerate 2K and the LTX refine both re-render the whole picture — pick one" },
+  { ops: ["h3_regen", "lms"],
+    why: "Regenerate 2K and LMS both re-render the whole picture — pick one" },
 ];
 
 /** The reason two active passes cannot run together, or null. */
@@ -575,7 +595,7 @@ export function chainNeedsGpu(chain: PostChain | null | undefined): boolean {
  *  worker renders the clips at the DELIVERY frame (renderOutput.renderCanvas),
  *  so the restore does the enlarging and the finished master is never
  *  resampled up. Twin of RESTORE_OPS in worker/post_chain.py. */
-export const RESTORE_OPS: readonly PostOpId[] = ["upscale", "ltx_refine"];
+export const RESTORE_OPS: readonly PostOpId[] = ["upscale", "ltx_refine", "h3_regen"];
 
 /** Does any of these chains run a restore pass? */
 export function chainsRestore(chains: (PostChain | null | undefined)[]): boolean {

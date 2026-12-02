@@ -79,16 +79,17 @@ BACKENDS = {
     "mmaudio": {"kinds": ["ambience", "sfx"], "job": "v2a_gen",
                 "model_key": "mmaudio-large-44k-v2",
                 "max_ms": 30000, "min_ms": 1000, "exact": False, "production": True},
-    # LOCAL ONLY (owner decision, 2026-09-24). YuE2's weights are CC BY-NC 4.0;
-    # a company needs a written commercial license from the authors, so the
-    # studio cloud never renders it and the desktop — where the user downloads
-    # the weights themselves — does. It renders a SCORE (yue2_score composes one
-    # per cue from the theme's motif), which is what makes a recurring theme
-    # checkable across cues. `local_only` is the one switch: flip it in both
-    # model_map entries and here once written terms exist.
+    # YuE2 was LOCAL ONLY from 2026-09-24 (CC BY-NC weights, no commercial
+    # licence). The studio has held one since 2026-10-20, so the cloud renders it
+    # too. It renders a SCORE (yue2_score composes one per cue from the theme's
+    # motif), which is what makes a recurring theme checkable across cues.
+    # `local_only` is still the one switch for a backend whose licence keeps it
+    # off the cloud: set it here and on the model_map entries together.
+    # `prefers_local`: a desktop that can render it (`local_ok`) claims it rather
+    # than queueing for the pod — the behaviour it had while it was local-only.
     "yue2": {"kinds": ["music"], "job": "music_gen", "model_key": "yue2-3b",
              "max_ms": 360000, "min_ms": 8000, "exact": False, "production": True,
-             "local_only": True},
+             "prefers_local": True},
     # A recording the user brings: nothing to generate, only an asset to attach.
     "import": {"kinds": ["music", "ambience", "sfx"], "job": None, "model_key": None,
                "max_ms": 0, "min_ms": 0, "exact": True, "production": True},
@@ -206,9 +207,6 @@ def cue_quiet(cue):
 
 # What the engines cannot do, said once so every surface says the same thing.
 UNAVAILABLE = {
-    "yue2": "YuE2 runs only on your own machine (CC BY-NC 4.0 weights you download "
-            "yourself; a studio render needs a commercial license). Render this cue "
-            "from a project on this computer in the desktop app, or switch it to ace-step.",
     "stems": "No backend here renders separate instrument stems; a cue is one "
              "stereo mix. The render's dialogue/music/effects stems are built "
              "from the timeline lanes instead.",
@@ -1950,7 +1948,8 @@ def cue_job(sheet, cue, *, storyboard_id, project_id=None, episode_id=None,
     # desktop tier) must be claimed there too. "gpu" is the studio pod's queue,
     # and the pod refuses a local-only model without the owner's override — so a
     # desktop render queued there would wait for a pod and then fail on it.
-    lane = "local" if (be.get("local_only") and local_ok) else "gpu"
+    lane = "local" if ((be.get("local_only") or be.get("prefers_local")) and local_ok) \
+        else "gpu"
     row = {"kind": be["job"], "lane": lane, "status": "queued",
            "priority": priority, "project_id": project_id, "episode_id": episode_id,
            "model_id": "%s-local" % be["model_key"],
@@ -2004,8 +2003,11 @@ def render_plan(sheet, cue_ids=None, kinds=None, *, retry_failed=False, local_ok
             continue
         be = BACKENDS.get(c.get("backend") or "")
         if be is None or not be["production"] or (be.get("local_only") and not local_ok):
+            local = be is not None and be.get("local_only") and be["production"]
             skipped.append({"id": c["id"], "why": UNAVAILABLE.get(
-                c.get("backend") or "", "no backend")})
+                c.get("backend") or "",
+                "%s runs only on your own machine" % c.get("backend") if local
+                else "no backend")})
             continue
         if not be["job"]:
             skipped.append({"id": c["id"], "why": "import cue — attach an asset instead"})

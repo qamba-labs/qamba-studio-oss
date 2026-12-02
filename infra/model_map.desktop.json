@@ -39,6 +39,11 @@
     },
     {
       "section": "image_models",
+      "key": "minimax-h3-image",
+      "why": "the engine window cannot download minimax_h3_image_pruned_int8_convrot.safetensors, minimax_h3_image_vae_fp16.safetensors"
+    },
+    {
+      "section": "image_models",
       "key": "h3-image-turbo",
       "why": "the engine window cannot download minimax_h3_lightx2v_turbo_8step_v10.safetensors, minimax_h3_lightx2v_ref2v_turbo_4step_v01.safetensors"
     },
@@ -66,6 +71,11 @@
       "section": "models",
       "key": "animegen",
       "why": "the engine window cannot download animegen_i2v_high_noise_bf16.safetensors, animegen_i2v_low_noise_bf16.safetensors, wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+    },
+    {
+      "section": "models",
+      "key": "minimax-h3-sol",
+      "why": "Sol-Attn runs on comfy_kitchen's CUDA kernels - the plain MiniMax H3 row renders the same model here"
     },
     {
       "section": "models",

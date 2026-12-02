@@ -1559,14 +1559,6 @@ export const POST_RECIPES: Record<string, PostRecipe> = {
 export const postRecipe = (tool: string): PostRecipe | null => POST_RECIPES[tool] ?? null;
 
 export const RECIPES: Record<string, LocalRecipe> = {
-  sd15: {
-    family: "sd15", kind: "image", modes: ["t2i"], dimStep: 8,
-    sampling: { steps: 20, cfg: 7, sampler: "euler", scheduler: "normal" },
-    sizes: imageSizes([512, 640, 768]),
-    negative: NEG_IMAGE,
-    portedFrom: ["ComfyUI's own default graph"],
-    build: buildCheckpointImage,
-  },
   krea2: {
     family: "krea2", kind: "image", modes: ["t2i"], dimStep: 16,
     // The pod's own recipe for this checkpoint: distilled turbo, so 8 steps at

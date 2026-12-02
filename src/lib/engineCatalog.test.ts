@@ -88,7 +88,7 @@ test("a first run is pointed at the STUDIO DEFAULT when it fits", () => {
   const img = bestFor("image", 24);
   assert.equal(img?.family.studioDefaultFor, "krea2-local");
   const vid = bestFor("video", 48);
-  assert.equal(vid?.family.studioDefaultFor, "h3-turbo-local");
+  assert.equal(vid?.family.studioDefaultFor, "h3-pdd-local");
 });
 
 test("…and never at a model whose weights nobody can fetch", () => {

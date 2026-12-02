@@ -2247,8 +2247,14 @@ mod tests {
             let repo = url.split("/archive/").next().unwrap();
             let entry = lock.split("\"repo\": ").find(|chunk| chunk.starts_with(&format!("\"{repo}\"")));
             let entry = entry.unwrap_or_else(|| panic!("{repo} is not in infra/comfy_lock.json"));
-            assert!(entry.contains(&format!("\"ref\": \"{sha}\"")),
-                    "{repo}: engine.rs fetches {sha} but the lock names another commit");
+            // `desktop_ref` is the lock holding the DESKTOP at an older commit
+            // than the pod's `ref` (ComfyUI core since 2026-11-22: the 0.46
+            // harness ran on the pod only). Where it is present it is the pin
+            // this build must match; where it is absent, `ref` is.
+            let entry = entry.split("\"repo\": ").next().unwrap_or(entry);
+            let want = if entry.contains("\"desktop_ref\": ") { "desktop_ref" } else { "ref" };
+            assert!(entry.contains(&format!("\"{want}\": \"{sha}\"")),
+                    "{repo}: engine.rs fetches {sha} but the lock's {want} names another commit");
         }
     }
 

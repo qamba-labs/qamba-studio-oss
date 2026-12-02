@@ -97,7 +97,7 @@ const RENDER_KINDS = ["master_pass", "video_edit", "api_generate", "patch_flf"];
 export async function blocksWithLiveRender(blockIds: string[]): Promise<Set<string>> {
   if (!blockIds.length) return new Set();
   const { data, error } = await supabase
-    .from("jobs").select("payload")
+    .from("jobs").select("payload,status,cancel_requested")
     .in("status", ["queued", "running"])
     .in("kind", RENDER_KINDS)
     // The block id is inside `payload`, so there is nothing to filter the
@@ -112,7 +112,13 @@ export async function blocksWithLiveRender(blockIds: string[]): Promise<Set<stri
   }
   const want = new Set(blockIds);
   const busy = new Set<string>();
-  for (const j of (data ?? []) as { payload?: { block_id?: unknown } }[]) {
+  for (const j of (data ?? []) as
+         { payload?: { block_id?: unknown }; status?: string; cancel_requested?: boolean }[]) {
+    // A QUEUED job with a cancel requested will never be claimed
+    // (`claim_next_job` skips it) and, with the worker down, never resolved
+    // either — it is not a render in flight. A RUNNING one still is until the
+    // worker notices.
+    if (j.status === "queued" && j.cancel_requested) continue;
     const id = j.payload?.block_id;
     if (typeof id === "string" && want.has(id)) busy.add(id);
   }

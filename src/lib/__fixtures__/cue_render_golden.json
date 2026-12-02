@@ -9,12 +9,12 @@
     "mu-failed",
     "mu-worn",
     "mu-queued",
-    "mu-yue2",
     "mu-import",
     "mu-legacy"
    ],
    "todo": [
     "mu-planned",
+    "mu-yue2",
     "mu-m3",
     "fx-planned",
     "fx-mma"
@@ -48,13 +48,13 @@
    "skipped": [
     "mu-worn",
     "mu-queued",
-    "mu-yue2",
     "mu-import",
     "mu-legacy"
    ],
    "todo": [
     "mu-planned",
     "mu-failed",
+    "mu-yue2",
     "mu-m3",
     "fx-planned",
     "fx-mma"
@@ -76,13 +76,13 @@
    "skipped": [
     "mu-worn",
     "mu-queued",
-    "mu-yue2-done",
     "si-1",
     "am-native"
    ],
    "todo": [
     "mu-rendered",
-    "mu-placed"
+    "mu-placed",
+    "mu-yue2-done"
    ]
   },
   {

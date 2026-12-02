@@ -1816,7 +1816,150 @@ def apply_grain(job, src, dst, *, strength=8):
 
 #: op id -> applier. post_chain.py owns the order and the staging; this owns
 #: what each one actually does.
+#: Open-H3-Regenerate-2K-IC (NVIDIA SANA, 2026-11): NVIDIA's own Diffusers
+#: pipeline in its own venv, run as a subprocess — the model is an in-context
+#: LoRA on H3's Ref2VA transformer that regenerates a 768P draft at 1080P, 2K
+#: or 4K while keeping its faces, lip sync and lettering.
+REGEN_ROOT = os.environ.get("REGEN2K_ROOT", "/data/models/open-h3-regen-2k-ic")
+REGEN_PYTHON = os.environ.get("REGEN2K_PYTHON", "/data/venvs/regen2k/bin/python")
+#: The model regenerates exactly 124 frames at 24 fps and refuses a draft with
+#: fewer than 113 real ones (read off its config.json and media.read_draft).
+REGEN_FRAMES = 124
+REGEN_MIN_FRAMES = 113
+
+
+def regen_resolution(cap_h):
+    """The output size to ask for: the smallest the delivery keeps all of.
+    A 1080 timeline gets 1080P — asking for 4K there regenerates pixels the
+    body render then throws away."""
+    h = int(cap_h or 1080)
+    return "1080p" if h <= 1080 else "2k" if h <= 1440 else "4k"
+
+
+def regen_windows(n):
+    """[(start, length, keep_from)] covering `n` frames at 24 fps.
+
+    Full 124-frame windows end to end; a tail too short to stand alone
+    (< REGEN_MIN_FRAMES) is re-taken as the LAST 124 frames and only its new
+    frames are kept, so every window the model sees is one it accepts. A clip
+    shorter than the minimum is padded (clone the last frame) and trimmed back.
+    Pure."""
+    n = int(n)
+    if n <= REGEN_FRAMES:
+        return [(0, n, 0)]
+    out, start = [], 0
+    while start < n:
+        left = n - start
+        if left >= REGEN_FRAMES:
+            out.append((start, REGEN_FRAMES, 0))
+            start += REGEN_FRAMES
+        elif left >= REGEN_MIN_FRAMES:
+            out.append((start, left, 0))
+            start = n
+        else:
+            out.append((n - REGEN_FRAMES, REGEN_FRAMES, REGEN_FRAMES - left))
+            start = n
+    return out
+
+
+def _free_comfy_vram():
+    """The regenerate loads H3's 33B transformer and 32B text encoder outside
+    ComfyUI, so ComfyUI's resident models have to go first. `free_memory`
+    never raises: a ComfyUI that is down holds nothing."""
+    comfy.free_memory(unload_models=True)
+
+
+def apply_h3_regen(job, src, dst, *, cap_h=None, resolution=None, sampler="up3",
+                   sharp=None, seed=0, caption=""):
+    """Regenerate a clip at 1080P / 2K / 4K with Open-H3-Regenerate-2K-IC.
+
+    GENERATIVE, at full context: the draft rides as H3's reference video and an
+    IC LoRA writes the high-resolution version of the same clip, so faces, lip
+    sync and lettering hold where an upscaler would only sharpen. Each 124-frame
+    window is regenerated on its own; a clip longer than one window can show a
+    seam where two meet. Keeps the original soundtrack."""
+    import subprocess
+    res = resolution or regen_resolution(cap_h)
+    if res not in ("1080p", "2k", "4k"):
+        raise RuntimeError(f"h3_regen resolution {res!r} is not 1080p, 2k or 4k")
+    if not (os.path.isdir(REGEN_ROOT) and os.path.exists(REGEN_PYTHON)):
+        raise RuntimeError(
+            f"Open-H3-Regenerate-2K is not installed on this box (expected "
+            f"{REGEN_ROOT} and {REGEN_PYTHON}) — run infra/install_regen2k.sh")
+    info = media.probe(src) or {}
+    n = max(1, int(round((info.get("duration_ms") or 0) / 1000.0 * 24)))
+    work = f"{dst}.regen"
+    os.makedirs(work, exist_ok=True)
+    try:
+        conf = os.path.join(work, "src24.mp4")
+        media.run_ff(["-i", src, "-vf", "fps=24", "-an", "-c:v", "libx264",
+                      "-crf", "12", "-preset", "veryfast", "-pix_fmt", "yuv420p", conf],
+                     "regen-conform")
+        jobs, parts = [], []
+        for i, (start, length, keep_from) in enumerate(regen_windows(n)):
+            win = os.path.join(work, f"in{i}.mp4")
+            pad = max(0, REGEN_MIN_FRAMES - length)
+            vf = f"select=between(n\\,{start}\\,{start + length - 1}),setpts=N/24/TB"
+            if pad:
+                vf += f",tpad=stop_mode=clone:stop={pad}"
+            media.run_ff(["-i", conf, "-vf", vf, "-frames:v", str(length + pad),
+                          "-an", "-c:v", "libx264", "-crf", "10", "-preset", "veryfast",
+                          "-pix_fmt", "yuv420p", win], "regen-window")
+            out = os.path.join(work, f"out{i}.mp4")
+            jobs.append({"input": win, "output": out, "caption": caption or ""})
+            parts.append((out, keep_from, length))
+        jl = os.path.join(work, "jobs.jsonl")
+        with open(jl, "w") as f:
+            f.write("\n".join(json.dumps(j) for j in jobs) + "\n")
+        # It loads ~76 GB before sampling, so nothing else may hold the card:
+        # ComfyUI's resident models go, and so do the voice services — the
+        # gpu lane parks them before every job, but a 16 GB Breeze + Qwen pair
+        # left up was measured to OOM this pass at 1080p (2026-11-22).
+        _free_comfy_vram()
+        try:
+            import voice_engines
+            voice_engines.park_all(log=log)
+        except Exception as e:  # noqa: BLE001 — parking is a courtesy, not a gate
+            log(f"h3_regen: could not park the voice engines ({e})")
+        env = {**os.environ, "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
+        cmd = [REGEN_PYTHON, "infer.py", "--weights", REGEN_ROOT, "--jobs", jl,
+               "--resolution", res, "--sampler", sampler, "--seed", str(int(seed)),
+               "--attention", "native"]
+        if sharp is not None:
+            cmd += ["--sharp", str(float(sharp))]
+        log(f"h3_regen: {n} frames in {len(jobs)} window(s) -> {res}")
+        t0 = time.time()
+        r = subprocess.run(cmd, cwd=os.path.join(REGEN_ROOT, "infer"), env=env,
+                           capture_output=True, text=True, timeout=7200)
+        if r.returncode != 0:
+            raise RuntimeError(f"Open-H3-Regenerate-2K failed: {(r.stderr or r.stdout)[-600:]}")
+        log(f"h3_regen: regenerated in {time.time() - t0:.0f}s")
+        cut = []
+        for i, (out, keep_from, length) in enumerate(parts):
+            c = os.path.join(work, f"cut{i}.mp4")
+            media.run_ff(["-i", out, "-vf",
+                          f"select=between(n\\,{keep_from}\\,{length - 1}),setpts=N/24/TB",
+                          "-an", "-c:v", "libx264", "-crf", "12", "-preset", "veryfast",
+                          "-pix_fmt", "yuv420p", c], "regen-trim")
+            cut.append(c)
+        lst = os.path.join(work, "list.txt")
+        with open(lst, "w") as f:
+            f.write("".join(f"file '{c}'\n" for c in cut))
+        joined = os.path.join(work, "joined.mp4")
+        media.run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-frames:v", str(n),
+                      "-c", "copy", joined], "regen-join")
+        if media.has_audio(src):
+            media.replace_audio(joined, src, dst)
+        else:
+            os.replace(joined, dst)
+        return dst
+    finally:
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+
+
 APPLIERS = {
+    "h3_regen": apply_h3_regen,
     "upscale": apply_upscale,
     "ltx_refine": apply_ltx_refine,
     "interpolate": apply_interpolate,

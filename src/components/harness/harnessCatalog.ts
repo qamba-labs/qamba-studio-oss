@@ -14,13 +14,11 @@ import type { ModelCatalogRow } from "../../lib/db/types";
  *  `/ui/panel`'s. Ids and providers match `sync_model_catalog.py`;
  *  `byokCatalog.test.ts` is what keeps that true. */
 export const HOSTED_FIXTURE: ModelCatalogRow[] = ([
-  ["gpt-image-2", "openai", "GPT Image 2", "image", 0.06],
-  ["gpt-image-1.5", "openai", "GPT Image 1.5", "image", 0.07],
-  ["nano-banana-2", "google", "Nano Banana 2", "image", 0.067],
-  ["nano-banana-2-lite", "google", "Nano Banana 2 Lite", "image", 0.0336],
+  ["gpt-image-2.6-sunburst", "openai", "GPT Image 2.6 Sunburst", "image", 0.06],
+  ["gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", 0.06],
+  ["nano-banana-2.1", "google", "Nano Banana 2.1", "image", 0.0336],
   ["nano-banana-pro", "google", "Nano Banana Pro", "image", 0.134],
   ["fal-h3-2k", "fal", "MiniMax H3 via fal · 2K", "video", 0.26],
-  ["seedream-5-pro", "fal", "Seedream 5.0 Pro", "image", 0.075],
 ] as const).map(([id, provider, display_name, kind, usd]) => ({
   id, family: "demo", display_name, kind: kind as "image" | "video", provider,
   modes: kind === "video" ? ["t2v", "i2v"] : ["t2i", "edit"],

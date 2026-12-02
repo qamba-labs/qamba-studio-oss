@@ -56,14 +56,14 @@ def _env(key, default):
 
 
 ANTHROPIC_URL = _env("ANTHROPIC_URL", "https://api.anthropic.com/v1/messages")
-ANTHROPIC_MODEL = _env("ANTHROPIC_MODEL", "claude-opus-5")
+ANTHROPIC_MODEL = _env("ANTHROPIC_MODEL", "claude-opus-5-5")
 OPENAI_BASE = _env("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 # What an OpenAI call with no model of its own sends: `revise_block`, a
 # fallback hop from another provider (see `hop_model`), the pod's director
 # turns. GPT-5.6 Luna — the pod's own env already said so, and it is the
 # hosted Director's default; the code said Terra ($2/$12), which only a
 # machine WITHOUT that env (the desktop planner) ever paid.
-OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-5.6-luna")
+OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-6-luna")
 OLLAMA_URL = _env("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 # The default local director. 27.3B Q4_K_M, ~18GB, 256K context, Apache 2.0 —
 # and it declares TOOLS, which the director loop below needs: a model without
@@ -89,11 +89,18 @@ EMBED_MODEL = "text-embedding-3-small"
 # because one bills the pod's own turns and the other the functions', and
 # they price the same published list.
 PRICES = {
+    # Read off Anthropic's models table 2026-11-22: Fable 5.2 $8/$40, Opus 5.5
+    # $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50 (prompts up to 100K).
+    # The new ids sit ABOVE their predecessors so a prefix never books one at
+    # the other's rate.
+    "claude-fable-5-2": (8.0, 40.0),
     "claude-fable-5-1": (10.0, 50.0),
+    "claude-opus-5-5": (4.0, 20.0),
     "claude-opus-5": (5.0, 25.0),
     # $2/$10, not the (3.0, 15.0) that stood here — re-read off Anthropic's own
     # models table 2026-09-07, same correction as the twin in _backends.js.
     "claude-sonnet-5": (2.0, 10.0),
+    "claude-haiku-5-5": (0.10, 0.50),
     "claude-haiku-4-5": (1.0, 5.0),
     "gpt-4o": (2.5, 10.0),
     "gpt-4.1": (2.0, 8.0),
@@ -104,6 +111,11 @@ PRICES = {
     # here through OPENAI_MODEL / PIPELINE_LLM_MODEL / payload.llm_model, and
     # the openai path below sends NO tools, so the planner can spend it where
     # the director's tool loop cannot (see api/director/_backends.js).
+    # GPT-6.2 Astra/Sol and GPT-6.1 Terra, OpenAI standard tier 2026-11-22
+    # (short context, <=272K input).
+    "gpt-6.2-astra": (8.0, 40.0),
+    "gpt-6.2-sol": (2.0, 10.0),
+    "gpt-6.1-terra": (1.0, 5.0),
     "gpt-6-astra": (10.0, 50.0),
     # GPT-6 Sol / Luna (2026-09-22) and the GPT-5.6 rows re-read off OpenAI's
     # pricing page 2026-09-23. Terra stood here at Luna's (0.20, 1.20) as an
@@ -159,7 +171,12 @@ def openai_cost(pin, pout, tin, tout, cread=0, cwrite=0):
 # TIMES over in the ledger — silently, since the request succeeds and the
 # number is only ever compared against itself. Prefix-matched like PRICES.
 ANTHROPIC_CACHE_READ_BY_MODEL = {
+    # Fable 5.2 reads cache at $0.20 against $8 (2.5%), Opus 5.5 at $0.20
+    # against $4 (5%), Sonnet 5.5 at $0.10 against $2 (5%).
+    "claude-fable-5-2": 0.025,
     "claude-fable-5-1": 0.025,
+    "claude-opus-5-5": 0.05,
+    "claude-sonnet-5-5": 0.05,
 }
 
 

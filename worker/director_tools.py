@@ -578,9 +578,9 @@ SCHEMAS = [
         "(`abc`, the native two-voice ABC; a Vocal line of rests makes it "
         "instrumental) — to revise a YuE2 track, start from the score on its "
         "asset (meta.abc), change only what was asked and pass the old track "
-        "as `revision_of`. YuE2 is LOCAL-ONLY: the desktop app renders it on a "
-        "project stored on the user's computer and the studio cloud refuses it "
-        "(CC BY-NC weights, no commercial licence).",
+        "as `revision_of`. YuE2 renders on the user's own machine; its weights are "
+        "CC BY-NC, so the output is non-commercial unless the user holds a "
+        "licence from the model's authors.",
         {"prompt": {"type": "string", "description": "caption (music3) or tags (acestep)"},
          "lyrics": {"type": "string",
                     "description": "what the voice sings, with [Verse]/[Chorus] "
@@ -3677,13 +3677,13 @@ def execute(name, args, ctx):
                 if not todo:
                     return {"would_render": [], "skipped": skipped, "local_only_skipped": held,
                             "note": "nothing to render — name cue_ids to re-render rendered cues"
-                                    + ("; YuE2 cues render only in the desktop app" if held else "")}
+                                    + ("; local-only cues render only in the desktop app" if held else "")}
                 if args.get("confirm") is not True:
                     note = (f"{len(todo)} cue(s), each its own GPU render — call again with "
                             "confirm:true to queue them")
                     if held:
-                        note += (f". {len(held)} YuE2 cue(s) are left out: YuE2 renders only in "
-                                 "the desktop app (CC BY-NC weights the user downloads)")
+                        note += (f". {len(held)} local-only cue(s) are left out: they render "
+                                 "only in the desktop app")
                     return {"would_render": todo, "skipped": skipped, "local_only_skipped": held,
                             "confirm_required": True, "note": note}
             payload = {k: v for k, v in {
@@ -4055,14 +4055,8 @@ def execute(name, args, ctx):
             key = args.get("model_key") or "minimax-music3"
             ace = key.startswith("acestep")
             yue = key.startswith("yue2")
-            # YuE2 IS LOCAL-ONLY, and this twin runs on the studio's own worker:
-            # the render would be refused minutes later (and nothing a chat sends
-            # can carry the owner's override), so it is refused here.
-            if yue and not _local_tier():
-                return {"error": "YuE2 renders only in the desktop app, on the user's own "
-                                 "machine — each user downloads its CC BY-NC weights, and the "
-                                 "studio cloud does not run it. Use acestep-1.5 or "
-                                 "minimax-music3 here."}
+            # YuE2 renders on the studio's own worker since 2026-10-20 (the
+            # studio holds a commercial licence for its CC BY-NC weights).
             target = None
             if args.get("attach"):
                 sid = _current_storyboard_id(pid, eid)

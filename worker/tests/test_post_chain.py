@@ -55,7 +55,7 @@ def test_every_op_declares_a_stage_and_grain_finishes_last():
 def test_stage_filter_splits_the_chain_around_the_normalize_step():
     chain = {op: True for op in pc.POST_ORDER}
     assert pc.active_ops(chain, "source") == [
-        "lms", "facefix", "h3_facefix", "upscale", "ltx_refine", "interpolate"]
+        "lms", "facefix", "h3_facefix", "h3_regen", "upscale", "ltx_refine", "interpolate"]
     assert pc.active_ops(chain, "finish") == ["color_match", "grain"]
 
 

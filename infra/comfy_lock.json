@@ -41,9 +41,9 @@
   {
    "name": "ComfyUI",
    "repo": "https://github.com/comfyanonymous/ComfyUI",
-   "ref": "73c9bad4d21e7addbe1d13bc92eee0f1431b017d",
+   "ref": "a277b5bf213e8a44fa34817b7770b54f86ef4cea",
    "source": "pod",
-   "ref_date": "2026-09-20T15:27:36Z",
+   "ref_date": "2026-11-18T21:41:27Z",
    "branch": "master",
    "license": "GPL-3.0",
    "archived": false,
@@ -55,7 +55,9 @@
    "planes": [
     "pod",
     "desktop"
-   ]
+   ],
+   "notes": "v0.46.0, moved 2026-11-22 for MiniMax-H3-Image (core MiniMaxH3ImageConditioning). workflow_regression.py after037 vs after046: all 12 cases render; images differ in composition (new numerics), not quality; peak VRAM is higher (H3 PDD r2v 81 -> 97 GB) with no OOM. desktop_ref holds the desktop engine at the previous pin (2026-09-20): the harness ran on the pod only, and the desktop never loads H3-Image.",
+   "desktop_ref": "73c9bad4d21e7addbe1d13bc92eee0f1431b017d"
   },
   {
    "name": "comfyui-krea2-controlnet",

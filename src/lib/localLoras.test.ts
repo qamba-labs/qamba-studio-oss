@@ -24,7 +24,8 @@ const map = (...ls: LocalLora[]): LocalLoraMap =>
 
 test("the Civitai tags that actually occur map to a family", () => {
   // Counted off the live API, so these are the strings that matter.
-  assert.equal(familyForBaseModel("SD 1.5"), "sd15");
+  // SD 1.5 left the catalogue (2026-10-17): its tag is a MISS now.
+  assert.equal(familyForBaseModel("SD 1.5"), null);
   assert.equal(familyForBaseModel("SDXL 1.0"), "sdxl");
   assert.equal(familyForBaseModel("Krea 2"), "krea2");
   assert.equal(familyForBaseModel("MiniMax H3"), "minimax-h3");

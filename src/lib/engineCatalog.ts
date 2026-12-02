@@ -747,15 +747,9 @@ const refAddon = (
   name: "Reference-to-video",
   kind: "capability",
   tag: note,
-  recipe: `r2v · up to 9 reference images + 3 audio${clipsOnly ? " · composer clips" : ""}`,
-  blurb: "The reference checkpoint. Character sheets, the location plate and voice-timbre "
-    + "clips are all staged as references, and the base checkpoint cannot read them at "
-    + "all — without this the engine renders clips from prose and never from your bible."
-    + (clipsOnly
-      ? " This one drives COMPOSER CLIPS only: an episode renders through the studio's "
-        + "Python pipeline, whose r2v workflow loads through the stock loader and cannot "
-        + "open a .gguf. Storyboards need the int8 rung."
-      : ""),
+  recipe: "Up to 9 reference images and 3 voice clips",
+  blurb: "Lets H3 use your character sheets, locations and voices."
+    + (clipsOnly ? " Single clips only; episodes need an int8 version." : ""),
   forVariants,
   files: [H3_REF[key]],
 });
@@ -763,54 +757,18 @@ const refAddon = (
 export const FAMILIES: ModelFamily[] = [
   /* ── image ─────────────────────────────────────────────────────────── */
   {
-    id: "sd15", name: "Stable Diffusion 1.5", media: "image",
-    // RAIL carries USE-BASED RESTRICTIONS (§5 + Attachment A) that travel with
-    // every copy, so mirroring these weights obliges the studio to put the
-    // terms in front of whoever downloads them.
-    licenseUrl: "https://huggingface.co/spaces/CompVis/stable-diffusion-license",
-    license: "CreativeML Open RAIL-M", tag: "start here",
-    blurb: "The safe first install. Renders 512x512 in seconds on Apple silicon, runs on "
-      + "almost anything, and every add-on below is built for it.",
-    recipe: "20 steps · cfg 7 · 512x512",
-    shared: [],
-    variants: [{
-      id: "sd15-fp16", label: "fp16 (pruned)", precision: "fp16", vram_gb: 4,
-      quality: "the full model — SD 1.5 is small enough not to need quantising",
-      tag: "recommended",
-      files: [{
-        url: `${HF}/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors`,
-        filename: "v1-5-pruned-emaonly.safetensors", dir: "checkpoints", size_mb: 4067,
-      }],
-    }],
-    addons: [
-      { id: "lcm-sd15", name: "LCM — 4-step rendering", kind: "speed", tag: "5x faster",
-        recipe: "4 steps · cfg 1.5 · LCM sampler",
-        sampling: { steps: 4, cfg: 1.5, sampler: "lcm", scheduler: "sgm_uniform" },
-        blurb: "Latent Consistency adapter: ~20 steps down to 4. The biggest speed win "
-          + "on a laptop, at a small cost in fine detail.",
-        files: [{ url: `${HF}/latent-consistency/lcm-lora-sdv1-5/resolve/main/pytorch_lora_weights.safetensors`,
-          filename: "lcm-lora-sdv15.safetensors", dir: "loras", size_mb: 128 }] },
-      { id: "vae-ft-mse", name: "Improved VAE (ft-MSE)", kind: "quality",
-        blurb: "A better decoder — noticeably cleaner faces and text. Pick it in the VAE "
-          + "slot instead of the checkpoint's own.",
-        files: [{ url: `${HF}/stabilityai/sd-vae-ft-mse-original/resolve/main/vae-ft-mse-840000-ema-pruned.safetensors`,
-          filename: "vae-ft-mse-840000-ema-pruned.safetensors", dir: "vae", size_mb: 319 }] },
-    ],
-  },
-  {
     id: "sdxl", name: "SDXL", media: "image", license: "STAI (Turbo: non-commercial)",
     // Base's terms, because Base is the half that is mirrored — Turbo carries
     // `noMirror` and stays upstream under Stability's non-commercial licence.
     licenseUrl: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
-    blurb: "A generation on from 1.5 — better anatomy, text and composition at 1024px. "
-      + "Wants roughly twice the memory while it renders.",
-    recipe: "Base: 30 steps cfg 7 · Turbo: 1-4 steps cfg 1",
+    blurb: "A reliable all-round image model with good detail at 1024px.",
+    recipe: "Turbo: 1-4 steps · Base: 30 steps",
     shared: [],
     variants: [
       {
         id: "sdxl-turbo", label: "Turbo fp16", precision: "fp16", vram_gb: 10,
-        quality: "distilled to 1-4 steps — much faster, slightly less detail than Base",
-        tag: "1-step",
+        quality: "much faster, slightly less detail",
+        tag: "fastest",
         files: [{
           // THE ONE FILE IN THIS FAMILY UNDER A NON-COMMERCIAL LICENCE, and
           // the family's own `license` string has said so all along without
@@ -826,7 +784,7 @@ export const FAMILIES: ModelFamily[] = [
       },
       {
         id: "sdxl-base", label: "Base 1.0 fp16", precision: "fp16", vram_gb: 11,
-        quality: "the full model at full step count — the best SDXL quality",
+        quality: "best quality, slower",
         files: [{
           url: `${HF}/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors`,
           filename: "sd_xl_base_1.0.safetensors", dir: "checkpoints", size_mb: 6617,
@@ -834,11 +792,10 @@ export const FAMILIES: ModelFamily[] = [
       },
     ],
     addons: [
-      { id: "lcm-sdxl", name: "LCM for SDXL", kind: "speed",
-        recipe: "4 steps · cfg 1.5 · LCM sampler",
+      { id: "lcm-sdxl", name: "LCM fast mode", kind: "speed",
+        recipe: "4 steps",
         sampling: { steps: 4, cfg: 1.5, sampler: "lcm", scheduler: "sgm_uniform" },
-        blurb: "The same 4-step trick for SDXL. Redundant next to Turbo, which is already "
-          + "distilled — this is for Base.",
+        blurb: "Renders SDXL Base in 4 steps instead of 30. Not needed with Turbo.",
         files: [{ url: `${HF}/latent-consistency/lcm-lora-sdxl/resolve/main/pytorch_lora_weights.safetensors`,
           filename: "lcm-lora-sdxl.safetensors", dir: "loras", size_mb: 376 }] },
     ],
@@ -853,9 +810,8 @@ export const FAMILIES: ModelFamily[] = [
     // $1M — and it is the studio's own fact to check, exactly like LTX 2.5's.
     licenseUrl: "https://krea.ai/krea-2-licensing",
     studioDefaultFor: "krea2-local",
-    blurb: "The studio default for storyboard panels and character sheets. "
-      + "Turbo-distilled, so it is few-step despite the size.",
-    recipe: "8 steps · cfg 1",
+    blurb: "The studio's main image model for storyboards and character sheets. Fast for its size.",
+    recipe: "8 steps",
     shared: [
       // bf16, AND THE fp8 IT REPLACES RENDERED GARBAGE — measured on the pod
       // 2026-09-02, one variable, three renders of one prompt at one seed
@@ -907,27 +863,27 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["krea2-fp8", "krea2-q6", "krea2-q4", "krea2-q4s", "krea2-q3"],
     variants: [
       { id: "krea2-fp8", label: "fp8 scaled", precision: "fp8", vram_gb: 18,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [{ url: `${KREA2}/diffusion_models/krea2_turbo_fp8_scaled.safetensors`,
           filename: "krea2_turbo_fp8_scaled.safetensors", dir: "diffusion_models", size_mb: 12533 }] },
       { id: "krea2-q6", label: "Q6_K", precision: "gguf", vram_gb: 16,
-        quality: "very close to fp8 — the choice when 18GB is just out of reach",
+        quality: "nearly identical, a bit smaller",
         files: [gguf(`${KREA2Q}/Krea-2-Turbo-Q6_K-7.29bpw.gguf`,
           "Krea-2-Turbo-Q6_K-7.29bpw.gguf", 11144)] },
       { id: "krea2-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 13,
-        quality: "some loss on fine texture and small text; the best quality per gigabyte",
+        quality: "slight loss in fine detail; best value",
         tag: "recommended",
         files: [gguf(`${KREA2Q}/Krea-2-Turbo-Q4_K_M-4.93bpw.gguf`,
           "Krea-2-Turbo-Q4_K_M-4.93bpw.gguf", 7531)] },
       { id: "krea2-q4s", label: "Q4_K_S", precision: "gguf", vram_gb: 12,
-        quality: "a shade below Q4_K_M for one gigabyte less",
+        quality: "slightly softer, a bit smaller",
         files: [gguf(`${KREA2Q}/Krea-2-Turbo-Q4_K_S-4.27bpw.gguf`,
           "Krea-2-Turbo-Q4_K_S-4.27bpw.gguf", 6523)] },
       // Tagged for 12GB rather than the 12GB rung above it, deliberately: a
       // "12GB" card reports 12,282MB = 11.99GB, so `fits` rejects a 12 and
       // clears an 11. The label has to name what the hardware actually does.
       { id: "krea2-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 11,
-        quality: "noticeably lossy — the last resort on a small machine",
+        quality: "noticeably softer; for small machines",
         tag: "fits a 12GB card",
         files: [gguf(`${KREA2Q}/Krea-2-Turbo-Q3_K_M-3.91bpw.gguf`,
           "Krea-2-Turbo-Q3_K_M-3.91bpw.gguf", 5971)] },
@@ -973,10 +929,9 @@ export const FAMILIES: ModelFamily[] = [
     id: "qwen21", name: "Qwen Image 2.1", media: "image",
     license: "Qwen Research (non-commercial)",
     licenseUrl: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
-    blurb: "Generation and editing in one model, with up to ten reference images named "
-      + "<image1>, <image2>\u2026 in the prompt, and transparent PNGs on request. "
-      + "Non-commercial use only.",
-    recipe: "40 steps · cfg 1 · up to 10 references",
+    blurb: "Makes and edits images from up to ten references, with transparent backgrounds "
+      + "on request. Non-commercial only.",
+    recipe: "40 steps · up to 10 references",
     shared: [
       { url: `${QWEN21}/text_encoders/qwen3vl_8b_int8_convrot.safetensors`,
         filename: "qwen3vl_8b_int8_convrot.safetensors", dir: "text_encoders",
@@ -989,13 +944,13 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["qwen21-bf16", "qwen21-int8", "qwen21-q8", "qwen21-q6", "qwen21-q5", "qwen21-q4"],
     variants: [
       { id: "qwen21-bf16", label: "bf16", precision: "fp16", vram_gb: 19, vramEstimated: true,
-        quality: "the full model — what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [{ url: `${QWEN21}/diffusion_models/qwen_image_2.1_bf16.safetensors`,
           filename: "qwen_image_2.1_bf16.safetensors", dir: "diffusion_models",
           size_mb: 13571, noMirror: QWEN21_NO_MIRROR }] },
       { id: "qwen21-int8", label: "int8 convrot", precision: "int8", vram_gb: 12,
         vramEstimated: true,
-        quality: "half the weights of bf16 on an NVIDIA card",
+        quality: "half the size, for NVIDIA cards",
         files: [{ url: `${QWEN21}/diffusion_models/qwen_image_2.1_int8_convrot.safetensors`,
           filename: "qwen_image_2.1_int8_convrot.safetensors", dir: "diffusion_models",
           size_mb: 6921, noMirror: QWEN21_NO_MIRROR }] },
@@ -1004,11 +959,11 @@ export const FAMILIES: ModelFamily[] = [
         files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q8_0.gguf`,
           "qwen-image-2.1-Q8_0.gguf", 7287), noMirror: QWEN21_NO_MIRROR }] },
       { id: "qwen21-q6", label: "Q6_K", precision: "gguf", vram_gb: 11, vramEstimated: true,
-        quality: "between Q8 and Q4 — not rendered here, so judge it by those two",
+        quality: "between Q8 and Q4; not yet tested",
         files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q6_K.gguf`,
           "qwen-image-2.1-Q6_K.gguf", 5981), noMirror: QWEN21_NO_MIRROR }] },
       { id: "qwen21-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 10, vramEstimated: true,
-        quality: "between Q8 and Q4 — not rendered here, so judge it by those two",
+        quality: "between Q8 and Q4; not yet tested",
         files: [{ ...gguf(`${QWEN21Q}/qwen-image-2.1-Q5_K_M.gguf`,
           "qwen-image-2.1-Q5_K_M.gguf", 5141), noMirror: QWEN21_NO_MIRROR }] },
       { id: "qwen21-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 10, vramEstimated: true,
@@ -1027,11 +982,9 @@ export const FAMILIES: ModelFamily[] = [
     id: "qwen-edit", name: "Qwen-Image-Edit 2511", media: "image",
     license: "Apache 2.0",
     licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
-    tag: "the only local editor",
-    blurb: "The one local model that can work FROM pictures — edit a frame, or compose "
-      + "up to three references into a new one. Everything else here is text-only, so a "
-      + "job carrying references falls back to this.",
-    recipe: "20 steps · cfg 2.5 · up to 3 references",
+    tag: "image editing",
+    blurb: "Edits an image, or combines up to three references into a new one.",
+    recipe: "20 steps · up to 3 references",
     shared: [
       // 8.9GB, and it is loaded and freed BEFORE the diffusion weights, so it
       // costs download and not peak memory — which is why the VRAM figures
@@ -1045,26 +998,25 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["qwen-fp8", "qwen-q5", "qwen-q4", "qwen-q3", "qwen-q2"],
     variants: [
       { id: "qwen-fp8", label: "fp8 mixed", precision: "fp8", vram_gb: 24,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [{ url: `${QWENE}/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors`,
           filename: "qwen_image_edit_2511_fp8mixed.safetensors",
           dir: "diffusion_models", size_mb: 19583 }] },
       { id: "qwen-q5", label: "Q5_K_S", precision: "gguf", vram_gb: 18,
-        quality: "near-lossless; the usual choice when fp8 will not fit",
+        quality: "nearly identical, smaller",
         files: [gguf(`${QWENEQ}/qwen-image-edit-2511-Q5_K_S.gguf`,
           "qwen-image-edit-2511-Q5_K_S.gguf", 13464)] },
       { id: "qwen-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 17,
-        quality: "some loss on fine texture; the best quality per gigabyte",
+        quality: "slight loss in fine detail; best value",
         tag: "recommended",
         files: [gguf(`${QWENEQ}/qwen-image-edit-2511-Q4_K_M.gguf`,
           "qwen-image-edit-2511-Q4_K_M.gguf", 12631)] },
       { id: "qwen-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 14,
-        quality: "visibly lossy, and identity holds less well across references",
+        quality: "softer; faces stay less consistent",
         files: [gguf(`${QWENEQ}/qwen-image-edit-2511-Q3_K_M.gguf`,
           "qwen-image-edit-2511-Q3_K_M.gguf", 9461)] },
       { id: "qwen-q2", label: "Q2_K", precision: "gguf", vram_gb: 12,
-        quality: "the last resort — offered because an editor you can run beats one you "
-          + "cannot", tag: "fits a 12GB card",
+        quality: "lowest quality; for small machines", tag: "fits a 12GB card",
         files: [gguf(`${QWENEQ}/qwen-image-edit-2511-Q2_K.gguf`,
           "qwen-image-edit-2511-Q2_K.gguf", 7122)] },
     ],
@@ -1072,21 +1024,20 @@ export const FAMILIES: ModelFamily[] = [
   {
     id: "wan21-1.3b", name: "Wan 2.1 · 1.3B", media: "video", license: "Apache 2.0",
     tag: "smallest video model",
-    blurb: "Text to video, 480p, no audio. The only video family that runs comfortably on "
-      + "a 16GB machine — and most of its download is the text encoder every Wan shares.",
-    recipe: "20 steps · 480p · ~5s",
+    blurb: "Short 480p videos from text, without sound. Runs well on 16GB machines.",
+    recipe: "20 steps · 480p · about 5 seconds",
     shared: [UMT5, WAN_VAE],
     swappable: ["wan13-fp16", "wan13-q4", "wan13-q3"],
     variants: [
       { id: "wan13-fp16", label: "fp16", precision: "fp16", vram_gb: 6,
-        quality: "the full model", tag: "recommended",
+        quality: "best quality", tag: "recommended",
         files: [{ url: `${WAN21}/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors`,
           filename: "wan2.1_t2v_1.3B_fp16.safetensors", dir: "diffusion_models", size_mb: 2707 }] },
       { id: "wan13-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 4,
-        quality: "visible softening on fine detail; fine for motion tests",
+        quality: "softer detail; fine for tests",
         files: [gguf(`${WAN13Q}/Wan2.1-T2V-1.3B-Q4_K_M.gguf`, "Wan2.1-T2V-1.3B-Q4_K_M.gguf", 942)] },
       { id: "wan13-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 3,
-        quality: "noticeably lossy — the last resort on a small machine",
+        quality: "noticeably softer; for small machines",
         files: [gguf(`${WAN13Q}/Wan2.1-T2V-1.3B-Q3_K_M.gguf`, "Wan2.1-T2V-1.3B-Q3_K_M.gguf", 696)] },
     ],
     // No step distill listed. The LightX2V adapter this row used to offer is a
@@ -1095,28 +1046,27 @@ export const FAMILIES: ModelFamily[] = [
   },
   {
     id: "wan22-5b", name: "Wan 2.2 · TI2V 5B", media: "video", license: "Apache 2.0",
-    blurb: "Text OR image to video at 720p. The real step up in coherence and motion, and "
-      + "the family where quantisation earns its keep: Q4_K_M is a third of the fp16.",
-    recipe: "30 steps · cfg 5 · 24fps · 720p",
+    blurb: "720p video from text or an image, with smoother, more believable motion.",
+    recipe: "30 steps · 720p · 24fps",
     shared: [UMT5, WAN22_VAE],
     swappable: ["wan5b-fp16", "wan5b-q8", "wan5b-q6", "wan5b-q4", "wan5b-q3"],
     variants: [
       { id: "wan5b-fp16", label: "fp16", precision: "fp16", vram_gb: 11,
-        quality: "the full model",
+        quality: "best quality",
         files: [{ url: `${WAN22}/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors`,
           filename: "wan2.2_ti2v_5B_fp16.safetensors", dir: "diffusion_models", size_mb: 9536 }] },
       { id: "wan5b-q8", label: "Q8_0", precision: "gguf", vram_gb: 8,
-        quality: "near-lossless — the usual choice when fp16 will not fit",
+        quality: "nearly identical, smaller",
         files: [gguf(`${WAN22Q}/Wan2.2-TI2V-5B-Q8_0.gguf`, "Wan2.2-TI2V-5B-Q8_0.gguf", 5151)] },
       { id: "wan5b-q6", label: "Q6_K", precision: "gguf", vram_gb: 7,
-        quality: "very close to fp16, hard to tell apart in motion",
+        quality: "very close, hard to tell apart",
         files: [gguf(`${WAN22Q}/Wan2.2-TI2V-5B-Q6_K.gguf`, "Wan2.2-TI2V-5B-Q6_K.gguf", 4014)] },
       { id: "wan5b-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 6,
-        quality: "some detail loss; the best quality-per-gigabyte on a laptop",
+        quality: "slight loss in detail; best value on a laptop",
         tag: "fits a laptop",
         files: [gguf(`${WAN22Q}/Wan2.2-TI2V-5B-Q4_K_M.gguf`, "Wan2.2-TI2V-5B-Q4_K_M.gguf", 3277)] },
       { id: "wan5b-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 5,
-        quality: "noticeably lossy",
+        quality: "noticeably softer",
         files: [gguf(`${WAN22Q}/Wan2.2-TI2V-5B-Q3_K_M.gguf`, "Wan2.2-TI2V-5B-Q3_K_M.gguf", 2427)] },
     ],
     // Also no step distill, and for the same measured reason as the 1.3B: the
@@ -1127,15 +1077,13 @@ export const FAMILIES: ModelFamily[] = [
   },
   {
     id: "wan22-14b", name: "Wan 2.2 · I2V 14B", media: "video", license: "Apache 2.0",
-    blurb: "The full-size Wan. Every variant is TWO models — a "
-      + "high-noise and a low-noise expert that run in sequence — so the download and "
-      + "the memory are both doubled.",
-    recipe: "high+low noise pair · 720p",
+    blurb: "The largest Wan, for the best image-to-video. Big download and lots of memory.",
+    recipe: "720p",
     shared: [UMT5, WAN_VAE],
     swappable: ["wan14b-fp8", "wan14b-q4", "wan14b-q3"],
     variants: [
       { id: "wan14b-fp8", label: "fp8 scaled (pair)", precision: "fp8", vram_gb: 20,
-        quality: "what the studio cloud renders on",
+        quality: "best quality, same as the cloud",
         files: [
           { url: `${WAN22}/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors`,
             filename: "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", dir: "diffusion_models", size_mb: 13633 },
@@ -1143,7 +1091,7 @@ export const FAMILIES: ModelFamily[] = [
             filename: "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors", dir: "diffusion_models", size_mb: 13633 },
         ] },
       { id: "wan14b-q4", label: "Q4_K_M (pair)", precision: "gguf", vram_gb: 12,
-        quality: "the 14B on a 12GB card — worth it over the 5B fp16",
+        quality: "runs on 12GB cards; worth it over the 5B",
         tag: "best on 12GB",
         files: [
           gguf(`${WAN14Q}/HighNoise/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf`,
@@ -1152,7 +1100,7 @@ export const FAMILIES: ModelFamily[] = [
                "Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf", 9206),
         ] },
       { id: "wan14b-q3", label: "Q3_K_M (pair)", precision: "gguf", vram_gb: 9,
-        quality: "lossy, but the only way 14B fits under 10GB",
+        quality: "softer; fits under 10GB",
         files: [
           gguf(`${WAN14Q}/HighNoise/Wan2.2-I2V-A14B-HighNoise-Q3_K_M.gguf`,
                "Wan2.2-I2V-A14B-HighNoise-Q3_K_M.gguf", 6840),
@@ -1167,10 +1115,9 @@ export const FAMILIES: ModelFamily[] = [
     // renders 20 steps' worth of nothing at the 4-step settings the adapter
     // asks for, which looks like the model being bad.
     addons: [
-      { id: "wan-lightx2v", name: "LightX2V 4-step distill", kind: "speed", tag: "4 steps",
-        recipe: "4 steps · cfg 1",
-        blurb: "Step distillation for Wan: 20 steps down to 4, which on a laptop is the "
-          + "difference between a coffee break and a preview.",
+      { id: "wan-lightx2v", name: "LightX2V fast mode", kind: "speed", tag: "much faster",
+        recipe: "4 steps",
+        blurb: "Renders in 4 steps instead of 20 — much faster on a laptop.",
         sampling: { steps: 4, cfg: 1 },
         files: [{ url: `${KIJAI_WAN}/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors`,
           filename: "Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors",
@@ -1179,14 +1126,11 @@ export const FAMILIES: ModelFamily[] = [
   },
   {
     id: "minimax-h3", name: "MiniMax H3", media: "video",
-    studioDefaultFor: "h3-turbo-local",
+    studioDefaultFor: "h3-pdd-local",
     license: "MiniMax community",
     licenseUrl: "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
-    blurb: "What the studio's episodes are rendered with — native audio, 24fps, and the "
-      + "reference system the storyboard pipeline is built around. A 2026-09-01 tier "
-      + "benchmark measured every rung below on capped hardware: it renders inside 6GB of "
-      + "VRAM, provided the machine has the system RAM to stream it from.",
-    recipe: "20 steps · 17n+5 frames · 24fps",
+    blurb: "The studio's main video model, with built-in sound. Needs plenty of system RAM.",
+    recipe: "20 steps · 24fps",
     shared: [
       { url: `${H3}/vae/minimax_h3_video_vae_fp16.safetensors`,
         filename: "minimax_h3_video_vae_fp16.safetensors", dir: "vae", size_mb: 4967 },
@@ -1211,9 +1155,7 @@ export const FAMILIES: ModelFamily[] = [
       { id: "h3-int8", label: "int8 convrot (pruned)", precision: "int8", adaln: "table",
         vram_gb: 8, ram_gb: 48, preferred: true, tag: "recommended",
         refCheckpoint: H3_REF.pruned,
-        quality: "the official weights at full quality — and the best-measured rung: it "
-          + "rendered inside a driver-enforced 8GB ceiling, where the unpruned set needs "
-          + "16GB and 11GB more RAM to do the same job",
+        quality: "full quality, and lighter than the unpruned version",
         files: [
           { url: `${H3}/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors`,
             filename: "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
@@ -1227,9 +1169,7 @@ export const FAMILIES: ModelFamily[] = [
       // benchmark found no quality difference and a large capacity one.
       { id: "h3-int8-studio", label: "int8 convrot (unpruned)", precision: "int8", adaln: "full",
         vram_gb: 16, ram_gb: 59, tag: "matches the cloud", refCheckpoint: H3_REF.studio,
-        quality: "byte-identical to what the studio cloud loads. 24GB more download and "
-          + "11GB more RAM than the pruned rung, and it needs a 16GB card rather than an "
-          + "8GB one — for no measured quality gain",
+        quality: "same as the cloud, but much bigger for no visible gain",
         files: [
           { url: `${H3}/diffusion_models/minimax_h3_fl2va_int8_convrot.safetensors`,
             filename: "minimax_h3_fl2va_int8_convrot.safetensors", dir: "diffusion_models", size_mb: 32462 },
@@ -1254,11 +1194,7 @@ export const FAMILIES: ModelFamily[] = [
       // r2v) is not something this row may claim.
       { id: "h3-dasiwa", label: "DaSiWa Hybrid 4Turbo", precision: "int8",
         vram_gb: 8, ram_gb: 48, tag: "a different look",
-        quality: "a community merge of the same architecture — warmer and more contrasty "
-          + "than the official weights at the same seed, for the same memory and the same "
-          + "time. Text and image to video only: its reference mode was never verified "
-          + "with references staged, so it offers no r2v and episodes stay on the "
-          + "official checkpoints",
+        quality: "warmer, punchier community version; single clips only",
         files: [
           { url: "https://civitai.com/api/download/models/3272675?fileId=3156813",
             filename: "DasiwaMinimaxH3_dasiwaHybrid4turboV1.safetensors",
@@ -1279,18 +1215,15 @@ export const FAMILIES: ModelFamily[] = [
       // requirement, which is the thing that made this substitution possible.
       { id: "h3-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 6, ram_gb: 31, adaln: "full",
         refCheckpoint: H3_REF.q5,
-        quality: "the closest quantisation to the int8 weights — and it renders inside a "
-          + "hard 6GB where the int8 rung needs 8, because a GGUF streams. It is LARGER on "
-          + "disk than the pruned int8 file, so the reason to take it is memory, not size",
+        quality: "near full quality; runs on smaller cards",
         files: [
           gguf(`${H3Q}/unet/MiniMax-H3-FL2VA-Q5_K_M.gguf`, "MiniMax-H3-FL2VA-Q5_K_M.gguf", 22781),
           H3_TE_NVFP4,
         ] },
       { id: "h3-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 6, ram_gb: 27, adaln: "full",
         refCheckpoint: H3_REF.q4,
-        tag: "best per gigabyte",
-        quality: "some loss on fine detail, and 21GB less system RAM than the int8 rung — "
-          + "the sweet spot on a machine that is short of memory rather than short of card",
+        tag: "best value",
+        quality: "slight loss in detail; needs much less RAM",
         files: [
           gguf(`${H3Q}/unet/MiniMax-H3-FL2VA-Q4_K_M.gguf`, "MiniMax-H3-FL2VA-Q4_K_M.gguf", 18944),
           H3_TE_NVFP4,
@@ -1302,8 +1235,7 @@ export const FAMILIES: ModelFamily[] = [
       { id: "h3-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 6, ram_gb: 23, adaln: "full",
         refCheckpoint: H3_REF.q3,
         tag: "fits a 6GB card",
-        quality: "lossy on a model whose whole point is fidelity, and slow — but it is the "
-          + "only rung measured rendering inside a hard 6GB ceiling",
+        quality: "noticeably softer and slow; for 6GB cards",
         files: [
           gguf(`${H3Q}/unet/MiniMax-H3-FL2VA-Q3_K_M.gguf`, "MiniMax-H3-FL2VA-Q3_K_M.gguf", 14846),
           H3_TE_NVFP4,
@@ -1328,13 +1260,10 @@ export const FAMILIES: ModelFamily[] = [
       // (video) / 3 (audio) — and that is what produced clean 4-step output on
       // every variant here. `MiniMaxH3SigmaShift` is core ComfyUI (it lives in
       // `comfy_extras/nodes_minimax_h3.py`), checked rather than assumed.
-      { id: "h3-lightx2v-4", name: "LightX2V 4-step", kind: "speed", tag: "the measured recipe",
-        recipe: "4 steps · res_multistep/simple · sigma shift 12/3 · no extra node",
+      { id: "h3-lightx2v-4", name: "LightX2V 4-step", kind: "speed", tag: "recommended",
+        recipe: "4 steps",
         sampling: { steps: 4, sampler: "res_multistep", scheduler: "simple", h3Shift: [12, 3] },
-        blurb: "Step distillation down to four. Every rung in the tier benchmark was "
-          + "measured with this adapter on, so the VRAM floors quoted above are the floors "
-          + "you get by installing it — and it is the difference between three minutes and "
-          + "twenty on a small card.",
+        blurb: "Renders in 4 steps instead of 20 — far faster, especially on small cards.",
         files: [{ url: `${H3LX4}/loras/minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors`,
           filename: "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors",
           dir: "loras", size_mb: 1866 }] },
@@ -1344,36 +1273,30 @@ export const FAMILIES: ModelFamily[] = [
       // it applies as a plain `LoraLoaderModelOnly`, so it needs none of the
       // node pack the row below is hidden without. Measured at 4 steps on the
       // DaSiWa checkpoint at 8, 12, 16 and 24GB.
-      { id: "h3-turbo-v4-plain", name: "Turbo v4 EMA (4-step, no pack)", kind: "speed",
-        tag: "4 steps", recipe: "4 steps · res_multistep/simple · sigma shift 12/3",
+      { id: "h3-turbo-v4-plain", name: "Turbo v4 (4 steps)", kind: "speed",
+        tag: "smaller download", recipe: "4 steps",
         sampling: { steps: 4, sampler: "res_multistep", scheduler: "simple", h3Shift: [12, 3] },
-        blurb: "The 4-step distillation the DaSiWa build is published with. Interchangeable "
-          + "with LightX2V above on any H3 rung — both were measured rendering the same "
-          + "clip — and a third the size.",
+        blurb: "Another 4-step speed-up, a third the size of LightX2V. Use one or the other.",
         files: [{ url: `${H3EMA}/minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors`,
           filename: "minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
           dir: "loras", size_mb: 592 }] },
-      { id: "h3-turbo-v4", name: "Turbo v4 (larryvrh)", kind: "speed", tag: "2.7x measured",
-        recipe: "6 steps · needs the MiniMax-H3-Turbo node pack",
+      { id: "h3-turbo-v4", name: "Turbo v4 (6 steps)", kind: "speed", tag: "2.7x faster",
+        recipe: "6 steps · needs an extra plugin",
         sampling: { steps: 6 },
         // Checked against a live local engine: neither `MiniMaxH3TurboLoRA`
         // nor `MiniMaxH3TurboSampler` is among the 857 classes the installer
         // produces, and the pack directory is not there to install them.
         needsPack: "ComfyUI-MiniMax-H3-Turbo",
-        blurb: "Step distillation, applied as a runtime bypass rather than merged — "
-          + "merging rounds part of the delta away on int8 weights, which is the signal "
-          + "that makes 6 steps work.",
+        blurb: "Renders in 6 steps — about 2.7x faster than normal.",
         files: [{ url: `${H3TURBO}/minimax_h3_turbo_v4_step600_ema.safetensors`,
           filename: "minimax_h3_turbo_v4_step600_ema.safetensors", dir: "loras", size_mb: 748 }] },
       { id: "h3-lightx2v-8", name: "LightX2V 8-step", kind: "speed",
-        recipe: "8 steps · sa_solver · no extra node",
+        recipe: "8 steps",
         // The machine-readable half of that sentence. Without it the adapter
         // loads and the render still samples 20 steps — the distillation
         // doing nothing, which is what `FamilyAddon.sampling` exists to stop.
         sampling: { steps: 8, sampler: "sa_solver" },
-        blurb: "The other distillation. Depends on no custom node at all — an ordinary "
-          + "LoRA — but rewrites the sampler and step count. Check the AUDIO before "
-          + "trusting it on a dialogue block.",
+        blurb: "An 8-step speed-up. Check the sound before using it on dialogue.",
         files: [{ url: `${H3LX}/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors`,
           filename: "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
           dir: "loras", size_mb: 1864 }] },
@@ -1407,16 +1330,14 @@ export const FAMILIES: ModelFamily[] = [
       // DaSiWa has NO row here on purpose: its reference mode was never
       // verified with references actually staged, so the catalogue does not
       // offer one. That is the same claim its own `quality` line makes.
-      refAddon("pruned", ["h3-int8"], "for the pruned int8 rung"),
-      refAddon("studio", ["h3-int8-studio"], "for the unpruned int8 rung"),
+      refAddon("pruned", ["h3-int8"], "for int8 (pruned)"),
+      refAddon("studio", ["h3-int8-studio"], "for int8 (unpruned)"),
       refAddon("q5", ["h3-q5"], "for Q5_K_M", true),
       refAddon("q4", ["h3-q4"], "for Q4_K_M", true),
       refAddon("q3", ["h3-q3"], "for Q3_K_M", true),
-      { id: "h3-image-vae", name: "T1 stills decoder", kind: "capability",
-        tag: "renders images", recipe: "1 frame · needs the patched length=1 node",
-        blurb: "Lets H3 render STILLS as well as video. The published trick decodes five "
-          + "frames and keeps frame 0, which is why those look soft — frame 0 carries "
-          + "motion invented to reach frame 1. This decodes one frame as one frame.",
+      { id: "h3-image-vae", name: "Still-image decoder", kind: "capability",
+        tag: "still images",
+        blurb: "Lets H3 make sharp still images as well as video.",
         files: [{ url: `${H3VAE}/minimax_h3_t1_image_vae_step1597.safetensors`,
           filename: "minimax_h3_t1_image_vae_step1597.safetensors", dir: "vae", size_mb: 4966 }] },
       // THE STUDIO'S OWN PIPELINE REACHES FOR THIS ONE BY ITSELF.
@@ -1433,13 +1354,9 @@ export const FAMILIES: ModelFamily[] = [
       // punch and reset to guard, the combat arm delivered the written chain.
       // The author's advertised AUDIO gain does NOT survive the same test and
       // is not claimed here.
-      { id: "h3-combat", name: "Combat Base V2", kind: "quality", tag: "fight motion",
-        recipe: "strength 1.0 · no trigger · res_multistep/simple",
-        blurb: "Fight choreography and impact — the studio applies it to every action "
-          + "block on its own. Run it at 1.0 with NO trigger word: adding the author's "
-          + "own `prfight2, prfin1` measured 18.5% SOFTER on the same seed. Trained "
-          + "against fl2va, so text/image-to-video is its home ground; it renders clean "
-          + "on reference mode too, which is what an episode block uses.",
+      { id: "h3-combat", name: "Combat Base V2", kind: "quality", tag: "fight scenes",
+        recipe: "best at full strength, with no trigger word",
+        blurb: "Stronger fight choreography and impacts. Added to action scenes automatically.",
         files: [{ url: "https://civitai.com/api/download/models/3246572?fileId=3129355",
           filename: "h3_combat_v2.safetensors", dir: "loras", size_mb: 148,
           gated: GATE_COMBAT }] },
@@ -1450,11 +1367,8 @@ export const FAMILIES: ModelFamily[] = [
       // `h3_prompt` places it at the head of the compiled prose. Nothing here
       // has to be typed.
       { id: "h3-camera", name: "Camera Motion", kind: "quality", tag: "camera moves",
-        recipe: "trigger `camera motion` — placed by the compiler, not typed",
-        blurb: "The cinematography H3 is weakest at: push-in, pull-back and handheld "
-          + "tracking are the author's strongest three, orbit, aerial and crane-tilt the "
-          + "next, and a plain pan the weakest — combine that one with another move. "
-          + "Applies whole (no `adaln_proj`, so no ERROR lora lines).",
+        recipe: "trigger word added for you",
+        blurb: "Better camera moves — push-ins, pull-backs and handheld tracking work best.",
         files: [{ url: `${H3CAM}/camera_motion_h3_lora_v1_3000_pruned.safetensors`,
           filename: "camera_motion_h3_lora_v1_3000_pruned.safetensors",
           dir: "loras", size_mb: 148 }] },
@@ -1477,14 +1391,10 @@ export const FAMILIES: ModelFamily[] = [
       // applies cleanly and renders silently wrong (the node fingerprints the
       // trunk and refuses).
       { id: "h3-pdd", name: "PDD 8-step (official)", kind: "speed",
-        tag: "episodes only", recipe: "8 steps · euler on the node's own sigmas",
+        tag: "episodes only", recipe: "8 steps",
         needsPack: "ComfyUI-MiniMax-H3-PDD-Acc",
-        blurb: "MiniMax's own 8-step acceleration, and the only one with a REFERENCE "
-          + "build — so a whole episode runs on it, not just clips. About Turbo's speed "
-          + "with cleaner frames side by side (no cross-dissolve ghosting), and unlike Turbo it needs no "
-          + "sampler swap. Pick \u201cMiniMax H3 \u00b7 PDD 8-step\u201d in the episode "
-          + "wizard; it is not a stackable adapter and does not appear in the clip "
-          + "composer.",
+        blurb: "MiniMax's official 8-step speed-up for whole episodes. Choose "
+          + "\u201cMiniMax H3 \u00b7 PDD 8-step\u201d in the episode wizard.",
         files: [
           { url: `${H3PDD}/MiniMax-H3-FL2VA-Acc-8Step.safetensors`,
             filename: "MiniMax-H3-FL2VA-Acc-8Step.safetensors",
@@ -1494,8 +1404,7 @@ export const FAMILIES: ModelFamily[] = [
             dir: "pdd_acc", size_mb: 1309 },
         ] },
     ],
-    also: "with the stills decoder below, H3 also renders images — it is the studio's "
-      + "`h3-image` model",
+    also: "stills as well as video, with the still-image decoder below",
   },
   {
     // NOT MIRRORED, DELIBERATELY. CircleStone's licence permits Distribution
@@ -1504,10 +1413,8 @@ export const FAMILIES: ModelFamily[] = [
     // basis" as Distribution, which is exactly what a public bucket is. It
     // costs nothing to leave upstream: every file here is an anonymous 206.
     id: "anima", name: "Anima 2.9B", media: "image", license: "CircleStone (non-commercial)",
-    blurb: "Anime and illustration, prompted with danbooru tags plus artist and year tags. "
-      + "The only non-distilled image model here, so it wants a real step count and a real "
-      + "cfg — and unlike the others it takes a negative prompt that actually does something.",
-    recipe: "32 steps · cfg 4 · euler/sgm_uniform",
+    blurb: "Anime and illustration art, prompted with tags. Negative prompts work here.",
+    recipe: "32 steps",
     shared: [
       // NOT GATED ANY MORE, AND IT NEVER HAD TO BE — see `ANIMA_TE`. This used
       // to name a Civitai object behind a token, which made the whole family
@@ -1523,12 +1430,12 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["anima-bf16", "anima-int8"],
     variants: [
       { id: "anima-bf16", label: "bf16", precision: "fp16", vram_gb: 10,
-        quality: "the full model", tag: "recommended",
+        quality: "best quality", tag: "recommended",
         files: [{ url: `${ANIMA}/Anima-2.9B-preview-v1.safetensors`,
           filename: "anima_29b_preview_v1.safetensors",
           dir: "diffusion_models", size_mb: 5573 }] },
       { id: "anima-int8", label: "int8 convrot", precision: "int8", vram_gb: 7,
-        quality: "half the weights; the rung for a laptop",
+        quality: "half the size, for smaller cards",
         files: [{ url: `${ANIMA}/Anima-2.9B-preview-v1_int8_convrot.safetensors`,
           filename: "anima_29b_preview_v1_int8_convrot.safetensors",
           dir: "diffusion_models", size_mb: 2940 }] },
@@ -1542,20 +1449,18 @@ export const FAMILIES: ModelFamily[] = [
     // account — `HiDream-I1-Full/blob/main/LICENSE`, the obvious guess, is a
     // 404. The full MIT text travels with the mirror as `NOTICE-hidream-o1.md`.
     licenseUrl: "https://huggingface.co/HiDream-ai/HiDream-O1-Image",
-    blurb: "A reference-driven image model with its own seam smoothing — it takes up to ten "
-      + "reference images, more than anything else here, and is the one local family that "
-      + "samples through a noise-scaled custom sampler rather than a plain KSampler.",
-    recipe: "40 steps · cfg 5 · noise scale 8",
+    blurb: "Builds new images from up to ten reference pictures.",
+    recipe: "40 steps · up to 10 references",
     shared: [],
     swappable: ["hidream-fp8", "hidream-bf16"],
     variants: [
       { id: "hidream-fp8", label: "fp8 scaled", precision: "fp8", vram_gb: 13,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "half the size of full precision", tag: "matches the cloud",
         files: [{ url: `${HIDREAM}/checkpoints/hidream_o1_image_fp8_scaled.safetensors`,
           filename: "hidream_o1_image_fp8_scaled.safetensors",
           dir: "checkpoints", size_mb: 7694 }] },
       { id: "hidream-bf16", label: "bf16", precision: "fp16", vram_gb: 22,
-        quality: "the full model",
+        quality: "full precision, twice the size",
         files: [{ url: `${HIDREAM}/checkpoints/hidream_o1_image_bf16.safetensors`,
           filename: "hidream_o1_image_bf16.safetensors",
           dir: "checkpoints", size_mb: 15607 }] },
@@ -1568,9 +1473,8 @@ export const FAMILIES: ModelFamily[] = [
     // Distribution included, to Non-Commercial Purposes (§2b). All four files
     // fetch anonymously, so nothing is lost by leaving them upstream.
     id: "flux2", name: "Flux 2 dev", media: "image", license: "FLUX.1 non-commercial",
-    blurb: "Black Forest Labs' second generation, prompted in plain prose rather than tags. "
-      + "Takes reference images through a latent rather than a text encoder, which is a "
-      + "different kind of likeness from Qwen-Edit's.",
+    blurb: "Highly detailed images from plain-sentence prompts, with up to four references. "
+      + "Non-commercial.",
     recipe: "20 steps · up to 4 references",
     shared: [
       { url: `${FLUX2}/text_encoders/mistral_3_small_flux2_fp4_mixed.safetensors`,
@@ -1581,10 +1485,10 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["flux2-q4", "flux2-q3"],
     variants: [
       { id: "flux2-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 24,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [gguf(`${FLUX2G}/flux2-dev-Q4_K_M.gguf`, "flux2-dev-Q4_K_M.gguf", 19152)] },
       { id: "flux2-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 20,
-        quality: "visibly lossy on fine detail — the smallest rung there is",
+        quality: "softer detail, smallest size",
         files: [gguf(`${FLUX2G}/flux2-dev-Q3_K_M.gguf`, "flux2-dev-Q3_K_M.gguf", 15221)] },
     ],
     // Flux.1 stays absent — BFL gates its `ae.safetensors` (401 to an anonymous
@@ -1599,11 +1503,8 @@ export const FAMILIES: ModelFamily[] = [
     id: "flux2-klein-4b", name: "Flux 2 Klein · 4B", media: "image",
     license: "Apache 2.0",
     licenseUrl: "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/main/LICENSE.md",
-    blurb: "Flux 2's architecture at a size a laptop actually holds, distilled to four "
-      + "steps. It takes references through a latent exactly as Flux 2 dev does — and it "
-      + "is the only Black Forest Labs model here released under Apache 2.0 rather than a "
-      + "non-commercial licence.",
-    recipe: "4 steps · cfg 1 · up to 4 references",
+    blurb: "A fast, small Flux 2 that fits a laptop. Free for commercial use.",
+    recipe: "4 steps · up to 4 references",
     shared: [
       // fp4, matching the choice Flux 2 dev's row already makes for its own
       // encoder — the bf16 `qwen_3_4b.safetensors` is 7.6GB and would be the
@@ -1628,27 +1529,27 @@ export const FAMILIES: ModelFamily[] = [
       "klein4b-bf16", "klein4b-fp8", "klein4b-q5", "klein4b-q4", "klein4b-q3"],
     variants: [
       { id: "klein4b-bf16", label: "bf16", precision: "fp16", vram_gb: 11,
-        vramEstimated: true, quality: "the full model",
+        vramEstimated: true, quality: "best quality",
         files: [{ url: `${KLEIN4}/diffusion_models/flux-2-klein-4b.safetensors`,
           filename: "flux-2-klein-4b.safetensors", dir: "diffusion_models", size_mb: 7392 }] },
       { id: "klein4b-fp8", label: "fp8", precision: "fp8", vram_gb: 8,
         vramEstimated: true, tag: "recommended",
-        quality: "BFL's own fp8 build — half the download, and the rung to start on",
+        quality: "half the size, near full quality",
         files: [{ url: `${KLEIN4FP8}/flux-2-klein-4b-fp8.safetensors`,
           filename: "flux-2-klein-4b-fp8.safetensors", dir: "diffusion_models", size_mb: 3882 }] },
       { id: "klein4b-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 7,
         vramEstimated: true,
-        quality: "near-lossless; the choice when fp8 is just out of reach",
+        quality: "nearly identical, smaller",
         files: [gguf(`${KLEIN4Q}/flux-2-klein-4b-Q5_K_M.gguf`,
           "flux-2-klein-4b-Q5_K_M.gguf", 2931)] },
       { id: "klein4b-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 6,
         vramEstimated: true,
-        quality: "some loss on fine texture; the best quality per gigabyte",
+        quality: "slight loss in fine detail; best value",
         files: [gguf(`${KLEIN4Q}/flux-2-klein-4b-Q4_K_M.gguf`,
           "flux-2-klein-4b-Q4_K_M.gguf", 2484)] },
       { id: "klein4b-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 5,
         vramEstimated: true, tag: "fits a 6GB card",
-        quality: "visibly lossy — the last resort on a small machine",
+        quality: "noticeably softer; for small machines",
         files: [gguf(`${KLEIN4Q}/flux-2-klein-4b-Q3_K_M.gguf`,
           "flux-2-klein-4b-Q3_K_M.gguf", 2026)] },
     ],
@@ -1660,9 +1561,8 @@ export const FAMILIES: ModelFamily[] = [
     id: "flux2-klein-9b", name: "Flux 2 Klein · 9B", media: "image",
     license: "FLUX non-commercial",
     licenseUrl: "https://huggingface.co/black-forest-labs/FLUX.2-klein-9B/blob/main/LICENSE.md",
-    blurb: "The bigger half of the Klein pair — better prompt adherence and finer detail "
-      + "than the 4B, at rather more than twice the weights. Non-commercial, unlike the 4B.",
-    recipe: "4 steps · cfg 1 · up to 4 references",
+    blurb: "The bigger Klein: follows prompts better, with finer detail. Non-commercial.",
+    recipe: "4 steps · up to 4 references",
     shared: [
       // The pod's own encoder for Klein, which is what makes this the tested
       // pairing rather than the plausible one: `model_map.full.json`'s `klein`
@@ -1681,26 +1581,25 @@ export const FAMILIES: ModelFamily[] = [
     variants: [
       { id: "klein9b-q8", label: "Q8_0", precision: "gguf", vram_gb: 14,
         vramEstimated: true,
-        quality: "as close to the full model as an ungated file gets",
+        quality: "best quality",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q8_0.gguf`,
           "flux-2-klein-9b-Q8_0.gguf", 9516)] },
       { id: "klein9b-q6", label: "Q6_K", precision: "gguf", vram_gb: 12,
-        vramEstimated: true, quality: "very close to Q8 for two gigabytes less",
+        vramEstimated: true, quality: "nearly identical, smaller",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q6_K.gguf`,
           "flux-2-klein-9b-Q6_K.gguf", 7501)] },
       { id: "klein9b-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 11,
-        vramEstimated: true, quality: "near-lossless",
+        vramEstimated: true, quality: "very close, smaller again",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q5_K_M.gguf`,
           "flux-2-klein-9b-Q5_K_M.gguf", 6694)] },
       { id: "klein9b-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 10,
         vramEstimated: true, tag: "recommended",
-        quality: "some loss on fine texture; the best quality per gigabyte",
+        quality: "slight loss in fine detail; best value",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q4_K_M.gguf`,
           "flux-2-klein-9b-Q4_K_M.gguf", 5636)] },
       { id: "klein9b-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 8,
         vramEstimated: true, tag: "fits a 12GB card", yieldsTo: "flux2-klein-4b",
-        quality: "visibly lossy — take the 4B instead unless you need 9B's prompt "
-          + "adherence",
+        quality: "noticeably softer; consider the 4B instead",
         files: [gguf(`${KLEIN9Q}/flux-2-klein-9b-Q3_K_M.gguf`,
           "flux-2-klein-9b-Q3_K_M.gguf", 4549)] },
     ],
@@ -1709,13 +1608,9 @@ export const FAMILIES: ModelFamily[] = [
     id: "ltx25", name: "LTX 2.5", media: "video",
     license: "LTX-2.x Community",
     licenseUrl: "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
-    tag: "mirror only",
-    blurb: "The video model that OBEYS WRITTEN CAMERA DIRECTION — it delivers a dutch "
-      + "roll and a true profile, both of which H3 refuses, and it is "
-      + "3-5x cheaper per second. Native audio, 24fps. The encoder, the VAEs and the "
-      + "upsampler are gated by Lightricks and come from the studio's mirror; the "
-      + "quantised rungs are not gated and come straight from their publisher.",
-    recipe: "two-pass distilled · 8n+1 frames · 24fps",
+    tag: "via studio mirror",
+    blurb: "Video with sound that follows written camera directions closely. Cheaper per second than H3.",
+    recipe: "24fps",
     shared: [
       { url: `${LTX25}/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`,
         filename: "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
@@ -1752,7 +1647,7 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["ltx25-int8", "ltx25-q5", "ltx25-q4", "ltx25-q3"],
     variants: [
       { id: "ltx25-int8", label: "int8 convrot (distilled)", precision: "int8", vram_gb: 28, vramEstimated: true,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [{
           url: `${LTX25}/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`,
           filename: "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
@@ -1779,15 +1674,15 @@ export const FAMILIES: ModelFamily[] = [
       // it is not listed because it is one unproven uploader's file and this
       // catalogue is what a first run depends on.
       { id: "ltx25-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 24, vramEstimated: true,
-        quality: "nearest the int8 weights the studio cloud renders on",
+        quality: "closest to full quality",
         files: [gguf(`${LTXQ}/LTX-2.5-Distilled-Q5_K_M.gguf`,
           "LTX-2.5-Distilled-Q5_K_M.gguf", 17277)] },
       { id: "ltx25-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 20, vramEstimated: true,
-        quality: "the usual best-per-gigabyte rung", tag: "no gate",
+        quality: "best value", tag: "direct download",
         files: [gguf(`${LTXQ}/LTX-2.5-Distilled-Q4_K_M.gguf`,
           "LTX-2.5-Distilled-Q4_K_M.gguf", 14961)] },
       { id: "ltx25-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 17, vramEstimated: true,
-        quality: "smallest rung offered — visibly lossy on fine detail",
+        quality: "softer detail, smallest size",
         files: [gguf(`${LTXQ}/LTX-2.5-Distilled-Q3_K_M.gguf`,
           "LTX-2.5-Distilled-Q3_K_M.gguf", 12325)] },
     ],
@@ -1813,11 +1708,9 @@ export const FAMILIES: ModelFamily[] = [
     // is Gemma-licensed, and `notices/NOTICE-gemma-t5gemma.md` on the mirror
     // carries that half.
     licenseUrl: "https://stability.ai/community-license-agreement",
-    tag: "smallest model here",
-    blurb: "Sound effects and short beds from a description — a door, rain on a roof, a "
-      + "room tone. The small checkpoint plus its encoder is 3.3GB, which makes it the "
-      + "one model in this catalogue that runs on essentially any machine.",
-    recipe: "distilled: 8 steps cfg 1 · base: 50 steps cfg 7",
+    tag: "smallest download",
+    blurb: "Sound effects and ambience from a description — doors, rain, room tone. Runs almost anywhere.",
+    recipe: "8 steps (fast) or 50 steps (base)",
     shared: [
       // ONE encoder serves every checkpoint in the repo.
       { url: `${SAUDIO}/text_encoders/t5gemma_b_b_ul2.safetensors`,
@@ -1825,18 +1718,18 @@ export const FAMILIES: ModelFamily[] = [
     ],
     variants: [
       { id: "sa-sfx", label: "small SFX (distilled)", precision: "fp16", vram_gb: 5,
-        quality: "8 steps — near-instant, and what you want for effects",
+        quality: "near-instant; best for effects",
         tag: "recommended",
         files: [{ url: `${SAUDIO}/checkpoints/stable_audio_3_small_sfx.safetensors`,
           filename: "stable_audio_3_small_sfx.safetensors", dir: "checkpoints", size_mb: 2165 }] },
       // The base twin is NOT redundant: at cfg 7 it evaluates a negative
       // branch, which the distilled one at cfg 1 structurally cannot.
       { id: "sa-sfx-base", label: "small SFX (base)", precision: "fp16", vram_gb: 5,
-        quality: "50 steps at cfg 7 — slower, and the only one a negative prompt reaches",
+        quality: "slower; the only one that uses a negative prompt",
         files: [{ url: `${SAUDIO}/checkpoints/stable_audio_3_small_sfx_base.safetensors`,
           filename: "stable_audio_3_small_sfx_base.safetensors", dir: "checkpoints", size_mb: 2165 }] },
       { id: "sa-medium", label: "medium (distilled)", precision: "fp16", vram_gb: 12,
-        quality: "the bigger checkpoint — richer texture and longer coherent beds",
+        quality: "bigger; richer, longer sounds",
         files: [{ url: `${SAUDIO}/checkpoints/stable_audio_3_medium.safetensors`,
           filename: "stable_audio_3_medium.safetensors", dir: "checkpoints", size_mb: 8795 }] },
     ],
@@ -1853,11 +1746,7 @@ export const FAMILIES: ModelFamily[] = [
     // this has a licenseUrl at all.
     id: "acestep", name: "ACE-Step 1.5", media: "audio", license: "MIT",
     licenseUrl: "https://huggingface.co/ACE-Step/Ace-Step1.5",
-    blurb: "The fast songwriter — roughly 4x Music 3's speed, and "
-      + "the one with typed controls for tempo, key and time signature. It does NOT sing a "
-      + "written lyric reliably: on the same eight-line lyric it returned four lines in "
-      + "order where Music 3 returned all eight. Reach for it for instrumentals and beds.",
-    recipe: "turbo: distilled · euler/simple",
+    blurb: "Fast songs and instrumentals, with tempo and key controls. Not reliable at exact lyrics.",
     shared: [
       // TWO encoders, and both are required: `DualCLIPLoader` takes the 0.6b
       // embedder AND the 1.7b planner. Loading one is not a smaller model, it
@@ -1871,7 +1760,7 @@ export const FAMILIES: ModelFamily[] = [
     ],
     variants: [
       { id: "ace-turbo", label: "1.5 turbo", precision: "fp16", vram_gb: 10,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "same as the studio cloud", tag: "matches the cloud",
         files: [{ url: `${ACE}/diffusion_models/acestep_v1.5_turbo.safetensors`,
           filename: "acestep_v1.5_turbo.safetensors",
           dir: "diffusion_models", size_mb: 4566 }] },
@@ -1888,10 +1777,8 @@ export const FAMILIES: ModelFamily[] = [
     // downloading from our bucket is a copy.
     license: "MiniMax community",
     licenseUrl: "https://huggingface.co/MiniMaxAI/MiniMax-Music3/blob/main/LICENSE",
-    blurb: "Full songs with sung vocals, up to five minutes. It is the model that sings a "
-      + "written lyric essentially verbatim, measured against ACE-Step, which "
-      + "returned four of eight lines. Most of the download is its 8B planner.",
-    recipe: "50 steps · the planner picks the length",
+    blurb: "Full songs with sung vocals, up to five minutes. Sings your lyrics accurately.",
+    recipe: "50 steps · picks its own length",
     shared: [
       // The PRUNED int8 encoder: 8.8GB against the bf16's 17.6GB, and it is
       // loaded and freed before the diffusion weights, so it costs download
@@ -1905,12 +1792,12 @@ export const FAMILIES: ModelFamily[] = [
     swappable: ["music3-fp16", "music3-int8"],
     variants: [
       { id: "music3-fp16", label: "fp16", precision: "fp16", vram_gb: 12,
-        quality: "what the studio cloud renders on", tag: "matches the cloud",
+        quality: "best quality", tag: "matches the cloud",
         files: [{ url: `${MUSIC3}/diffusion_models/minimax_music3_dit_fp16.safetensors`,
           filename: "minimax_music3_dit_fp16.safetensors",
           dir: "diffusion_models", size_mb: 4687 }] },
       { id: "music3-int8", label: "int8 convrot", precision: "int8", vram_gb: 10,
-        quality: "half the diffusion weights; the encoder beside it is unchanged",
+        quality: "smaller download",
         files: [{ url: `${MUSIC3}/diffusion_models/minimax_music3_dit_int8_convrot.safetensors`,
           filename: "minimax_music3_dit_int8_convrot.safetensors",
           dir: "diffusion_models", size_mb: 2386 }] },
@@ -1928,24 +1815,22 @@ export const FAMILIES: ModelFamily[] = [
     id: "yue2", name: "YuE2 3B", media: "audio",
     license: "CC BY-NC 4.0 (individual creators may monetise outputs; companies need a commercial licence)",
     licenseUrl: "https://github.com/multimodal-art-projection/YuE/blob/main/MODEL_LICENSE",
-    tag: "score → music",
-    blurb: "Renders a written SCORE — melody and chords in ABC — so a theme written once can "
-      + "be restated, retimed and reharmonised across every cue of an episode and checked "
-      + "as notes. It has no instrumental switch: cues are written with a silent vocal line "
-      + "and listened to for leaks. Runs on your machine only.",
-    recipe: "32 steps · dpm_2/sgm_uniform · the score sets the length",
+    tag: "from sheet music",
+    blurb: "Turns written sheet music into a recorded track, keeping themes consistent "
+      + "across an episode. Runs locally only.",
+    recipe: "32 steps · length follows the score",
     shared: [],
     swappable: ["yue2-int8", "yue2-bf16"],
     variants: [
       { id: "yue2-int8", label: "int8 convrot", precision: "int8", vram_gb: 10,
         vramEstimated: true,
-        quality: "ComfyUI's own default for YuE2",
+        quality: "the standard choice",
         files: [{ url: `${YUE2}/yue2_3b_int8_convrot.safetensors`,
           filename: "yue2_3b_int8_convrot.safetensors", dir: "checkpoints", size_mb: 3778,
           noMirror: YUE2_NO_MIRROR }] },
       { id: "yue2-bf16", label: "bf16", precision: "fp16", vram_gb: 14,
         vramEstimated: true,
-        quality: "the reference precision, twice the download",
+        quality: "full precision, twice the size",
         files: [{ url: `${YUE2}/yue2_3b_bf16.safetensors`,
           filename: "yue2_3b_bf16.safetensors", dir: "checkpoints", size_mb: 7439,
           noMirror: YUE2_NO_MIRROR }] },
@@ -1959,11 +1844,8 @@ export const FAMILIES: ModelFamily[] = [
     id: "mmaudio", name: "MMAudio · Large 44k v2", media: "audio",
     license: "MIT", licenseUrl: "https://github.com/hkchengrex/MMAudio/blob/main/LICENSE",
     tag: "video → audio",
-    blurb: "Scores a SILENT clip by watching it — footsteps that land on the footfall, a "
-      + "door that closes when the door closes. It is the one model here that takes a "
-      + "video as its input, so it works on anything already on the timeline, whatever "
-      + "made it. 44.1kHz mono, up to 30 seconds.",
-    recipe: "25 steps · cfg 4.5 · watched at 25fps",
+    blurb: "Adds matching sound effects to a silent clip by watching it. Up to 30 seconds.",
+    recipe: "25 steps",
     // All four go in ONE directory, which is the pack's doing rather than
     // tidiness: it registers `mmaudio` itself and every loader reads its
     // dropdown from there.
@@ -1989,7 +1871,7 @@ export const FAMILIES: ModelFamily[] = [
         // number here is the four files resident plus the vocoder and
         // activations; `vramEstimated` until this machine has rendered one.
         vram_gb: 8, vramEstimated: true,
-        quality: "what the studio cloud scores with",
+        quality: "same as the studio cloud",
         tag: "matches the cloud",
         files: [{ url: `${MMAUDIO}/mmaudio_large_44k_v2_fp16.safetensors`,
           filename: "mmaudio_large_44k_v2_fp16.safetensors",
@@ -2058,10 +1940,7 @@ export const POST_PROCESS: PostTool[] = [
     // an Apple silicon GPU cannot run (`precisionBlocker`).
     precision: "int8",
     license: "Apache 2.0",
-    blurb: "A diffusion RESTORE for video, temporally consistent. The enlarge is a plain "
-      + "lanczos resize and this re-detects detail at the target size — which is why "
-      + "running it at scale 1.0 to clean up a soft render is a legitimate thing to do. "
-      + "One step: anything that 'improves' the step count is fighting the model.",
+    blurb: "Sharpens and enlarges video while keeping frames consistent. Also cleans up soft renders.",
     files: [
       { url: `${SEEDVR2}/diffusion_models/seedvr2_3b_int8_convrot.safetensors`,
         filename: "seedvr2_3b_int8_convrot.safetensors",
@@ -2091,10 +1970,7 @@ export const POST_PROCESS: PostTool[] = [
     id: "seedvr2-7b", name: "SeedVR2 7B — video upscale", vram_gb: 24,
     precision: "int8",
     license: "Apache 2.0",
-    blurb: "The larger restore. Everything the 3B does, on 8.0GB of weights instead of "
-      + "3.2 — slower per frame, and on anime footage the 3B tested sharper, so try both on your own. "
-      + "Additive: it does not replace the 3B, and the finishing chain picks between them "
-      + "per project.",
+    blurb: "A larger, slower version of the 3B. The 3B tested sharper on anime, so try both.",
     files: [
       { url: `${SEEDVR2}/diffusion_models/seedvr2_7b_int8_convrot.safetensors`,
         filename: "seedvr2_7b_int8_convrot.safetensors",
@@ -2107,9 +1983,7 @@ export const POST_PROCESS: PostTool[] = [
     id: "seedvr2-7b-sharp", name: "SeedVR2 7B (sharp) — video upscale", vram_gb: 24,
     precision: "int8",
     license: "Apache 2.0",
-    blurb: "ByteDance's SECOND 7B checkpoint, published alongside the first and described "
-      + "as the sharper of the two — a different file, not a setting. Same size and same "
-      + "recipe. About 2.5x the detail of the plain 7B in side-by-side tests.",
+    blurb: "A sharper version of the 7B, with about 2.5x the detail.",
     files: [
       { url: `${SEEDVR2}/diffusion_models/seedvr2_7b_sharp_int8_convrot.safetensors`,
         filename: "seedvr2_7b_sharp_int8_convrot.safetensors",
@@ -2121,9 +1995,7 @@ export const POST_PROCESS: PostTool[] = [
   {
     id: "frame-interp", name: "FILM + RIFE — frame interpolation", vram_gb: 4,
     license: "Apache 2.0",
-    blurb: "Doubles or quadruples a clip's frame rate. BOTH are 88MB together and they "
-      + "fail differently — FILM holds up better through large motion, RIFE is several "
-      + "times faster — so there is no reason to choose between them at this size.",
+    blurb: "Smoother motion by adding in-between frames. FILM handles fast action; RIFE is quicker.",
     files: [
       { url: `${FRAMEINT}/film_net_fp16.safetensors`,
         filename: "film_net_fp16.safetensors", dir: "frame_interpolation", size_mb: 66 },
@@ -2146,9 +2018,7 @@ export const POST_PROCESS: PostTool[] = [
     // model misses fewer faces at a distance.
     id: "face-detector", name: "Face detector — YOLOv8m", vram_gb: 1,
     license: "Apache 2.0",
-    blurb: "50MB, and what finds the faces Face Refine (H3) repairs — that pass cannot "
-      + "run without it. The retired Face Detailer names the same file, so one download "
-      + "serves either, but its own node pack is not installed here.",
+    blurb: "Finds faces so Face Refine (H3) can fix them. Required for that pass.",
     files: [{
       url: `${HF}/Bingsu/adetailer/resolve/main/face_yolov8m.pt`,
       filename: "face_yolov8m.pt", dir: "ultralytics/bbox", size_mb: 50,
@@ -2165,8 +2035,7 @@ export const POST_PROCESS: PostTool[] = [
   {
     id: "nomos8kdat", name: "4xNomos8kDAT — image upscale", vram_gb: 4,
     license: "CC-BY-4.0",
-    blurb: "A 4x enlarger that invents nothing, used as the first half of the tile-refine "
-      + "pass (enlarge, then a low-denoise diffusion pass puts micro-detail back).",
+    blurb: "Enlarges images 4x without inventing detail — the first step of image upscaling.",
     files: [{ url: `${HF}/Phips/4xNomos8kDAT/resolve/main/4xNomos8kDAT.safetensors`,
       filename: "4xNomos8kDAT.safetensors", dir: "upscale_models", size_mb: 143 }],
   },

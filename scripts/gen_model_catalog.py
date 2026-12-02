@@ -182,6 +182,11 @@ H3_MAX_LORAS = 4
 # describes doing. A new row here takes 16, or takes its slot and shifts
 # everything below it; it does not share one.
 mm = AWS["models"]
+SOL_NOTE = ("The full 20-step model with NVIDIA's Sol Engine speed-ups "
+            "(sparse attention and a step cache): the plain row's look about "
+            "2.4x faster — an 8s 1280x704 clip in 119s against 286s on the "
+            "studio GPU. No distillation, so concept LoRAs behave as they do "
+            "on the plain row.")
 row("h3-local", "minimax-h3", "MiniMax H3 (local)", "video", "local",
     modes=list(mm["minimax-h3"]["modes"].keys()), sizes=SIZES, max_seconds=15,
     fps=24, frame_base=17, frame_rem=5, dim_step=32, pricing=GPU_PRICING,
@@ -189,6 +194,19 @@ row("h3-local", "minimax-h3", "MiniMax H3 (local)", "video", "local",
                   "flf": True, "videoEdit": True, "attribution": "MiniMax H3",
                   "styleLoras": H3_LORAS, "maxLoras": H3_MAX_LORAS},
     local_files=mm["minimax-h3"], sort=10)
+# Sol = the same 20-step checkpoints with NVIDIA's Sol Engine inference
+# optimisations (2026-08-03): Sol-Attn sparse attention plus a cross-step
+# cache, both core ComfyUI nodes since 0.46 (resolve.py's `sol` splice). No
+# distillation and no LoRA, so it keeps the full model's look — the speed-up
+# comes from skipping work the schedule does not need.
+row("minimax-h3-sol-local", "minimax-h3", "MiniMax H3 · Sol", "video", "local",
+    modes=list(mm["minimax-h3-sol"]["modes"].keys()), sizes=SIZES, max_seconds=15,
+    fps=24, frame_base=17, frame_rem=5, dim_step=32, pricing=GPU_PRICING,
+    capabilities={"audio": True, "multiRef": 9, "refVideos": 3, "refAudios": 3,
+                  "flf": True, "videoEdit": True, "attribution": "MiniMax H3",
+                  "note": SOL_NOTE,
+                  "styleLoras": H3_LORAS, "maxLoras": H3_MAX_LORAS},
+    local_files=mm["minimax-h3-sol"], sort=16)
 # Turbo = the same checkpoints with a step-distillation LoRA and its own
 # sampler (Larryvrh/ComfyUI-MiniMax-H3-Turbo), 20 steps -> 6. Orthogonal to
 # style, hence the pairing: every style variant can have a turbo twin, and
@@ -255,9 +273,8 @@ row("wan22-local", "wan2.2", "Wan 2.2 14B", "video", "local",
 row("wan-shinkai-local", "wan2.2", "Wan Shinkai", "video", "local",
     modes=["i2v"], sizes=SIZES[:1], max_seconds=8, fps=16,
     pricing=GPU_PRICING, local_files=mm["wan-shinkai"], sort=31)
-row("animegen-local", "wan2.2", "AnimeGen", "video", "local",
-    modes=["i2v"], sizes=SIZES[:1], max_seconds=8, fps=16,
-    pricing=GPU_PRICING, local_files=mm["animegen"], sort=32)
+# AnimeGen (sort 32) was removed from the picker 2026-10-17. Its model_map
+# entry and fetch target stay; re-listing it is this row plus a re-sync.
 row("ltx-ttgl-local", "ltx-2.3", "LTX 2.3 · TTGL", "video", "local",
     modes=["i2v"], sizes=[s for s in SIZES if s["id"] != "1080p"], max_seconds=10,
     fps=24, pricing=GPU_PRICING, local_files=mm["ltx-ttgl"], sort=40)
@@ -469,35 +486,8 @@ row("seedance-2.5", "seedance", "Seedance 2.5", "video", "fal",
                   "blocked": _NO_KEY},
     local_files={"adapter": "fal_video", "fal": _SEEDANCE_25},
     enabled=False, sort=24)
-# Seedance 2.0 is still current and much cheaper; kept because "fast" is a real
-# pick, not a superseded one. Its own endpoints follow the same dialect.
-row("seedance-2-fast", "seedance", "Seedance 2.0 Fast", "video", "fal",
-    modes=["t2v", "i2v"], max_seconds=8, fps=24,
-    # fal's FAST endpoints — this row pointed at the STANDARD 2.0 ones
-    # ($0.3034/s at 720p, 1080p and 4k) under a "Fast" name and a $0.022 price.
-    # 720p is published ($0.2419/s = 1280x720x24/1024 tokens at $0.0112/1k,
-    # exactly); 480p is derived from 2.5's published 480p figure at fast's token
-    # rate, so it carries `estimate`.
-    pricing={"unit": "second", "usd": 0.2419,
-             "by_resolution": {"480p": 0.1154, "720p": 0.2419},
-             "estimate": True, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-             "billing": {e: {"unit": "1000 tokens", "price": 0.0112} for e in (
-                 "bytedance/seedance-2.0/fast/text-to-video",
-                 "bytedance/seedance-2.0/fast/image-to-video")},
-             "note": "with audio; 720p published, 480p derived from the token rate"},
-    capabilities={"adapter": "fal_video", "blocked": _NO_KEY},
-    # `duration` is the string enum "auto", "4".."15" — with no list to snap
-    # onto, a 2s request sent "2" and was a 422 (validator, 2026-09-23). No
-    # seed on either endpoint. The fast endpoints serve 480p and 720p only
-    # (the standard 2.0 ones add 1080p and 4k, at up to 2.8x the price).
-    local_files={"adapter": "fal_video", "fal": {
-        "endpoints": {"t2v": "bytedance/seedance-2.0/fast/text-to-video",
-                      "i2v": "bytedance/seedance-2.0/fast/image-to-video"},
-        "duration": "string",
-        "durations": ["auto"] + [str(n) for n in range(4, 16)],
-        "resolutions": ["480p", "720p"],
-        "aspect": True, "seed": False, "start": "image_url", "max_refs": 4}},
-    enabled=False, sort=60)
+# Seedance 2.0 Fast (fal) was retired 2026-11-22: Seedance 2.5 Flash through
+# Atlas is newer, longer and cheaper per second at 480p.
 
 # ---- Alibaba Wan 3.0 -------------------------------------------------------
 #
@@ -569,33 +559,9 @@ row("flux-3-video", "flux3", "FLUX 3 Video", "video", "fal",
         "audio_flag": "generate_audio", "seed": False}},
     enabled=False, sort=27)
 
-# ---- Google Gemini Omni Flash ---------------------------------------------
-#
-# The closest hosted analogue to H3's ref2va shape — 7 reference images and 3
-# short clips in one generation, audio produced with the picture — on a key
-# this studio ALREADY holds for Nano Banana.
-#
-# IT RIDES THE INTERACTIONS API, which is the surface `gemini_image.py`
-# deliberately avoided and said why: its docs "disagree with themselves about
-# the auth header and the response path". Video has no `generateContent` form,
-# so there is no avoiding it here. `gemini_video.py` is written defensively for
-# exactly that (key sent both ways, result found by walking rather than by
-# indexing a documented path) and the row stays disabled until it has answered
-# once against the live API — which is this repo's rule for a hosted row, not a
-# hedge about this one.
-row("gemini-omni-flash", "gemini-omni", "Gemini Omni Flash", "video", "google",
-    modes=["t2v", "i2v", "r2v"], max_seconds=10, fps=24,
-    pricing={"unit": "second", "usd": 0.10,
-             "note": "published preview price"},
-    capabilities={"audio": True, "multiRef": 7, "refVideos": 3, "flf": False,
-                  "adapter": "gemini_video",
-                  "note": "7 reference images + 3 short clips, native audio. "
-                          "No first-and-last-frame mode, so it cannot serve a "
-                          "chain — the closing frame would only be described.",
-                  "blocked": "not verified against the live API yet — see "
-                             "providers/gemini_video.py"},
-    local_files={"adapter": "gemini_video", "model": "gemini-omni-1.1-flash"},
-    enabled=False, sort=28)
+# Gemini Omni Flash (Google direct, never verified live) was retired
+# 2026-11-22: Omni 1.2 Flash runs through Atlas (billing/atlas_catalog.json).
+# providers/gemini_video.py stays for a user's own Google key.
 
 # --- image models -----------------------------------------------------------
 # LoRA entries are OBJECTS, not bare keys: the picker shows several at once with
@@ -822,126 +788,60 @@ row("anima-29b-local", "anima", "Anima 2.9B", "image", "local",
                           "highest quality. Non-commercial licence."},
     local_files=im["anima-29b"], sort=57)
 
-# MiniMax H3 as an IMAGE model: one frame out of the video model. ref2va
-# conditions on up to nine references, which is more than any other local image
-# model here, and it is the same checkpoint the r2v video path already uses — so
-# the weights cost nothing extra on disk. Sizes are H3's own native frame list;
-# anything else is rescaled by the model.
-H3_IMAGE_SIZES = [
-    {"id": "1mp", "label": "1MP",
-     "dims": {"16:9": [1280, 736], "9:16": [736, 1280], "1:1": [1024, 1024]}},
-    {"id": "2mp", "label": "2MP",
-     "dims": {"16:9": [1920, 1088], "9:16": [1088, 1920], "1:1": [1376, 1376]}},
-]
-# One adapter today, and it is checkpoint-specific in a way the picker cannot
-# express: `style_loras` is a flat key->file map with no mode dimension, while
-# this builder swaps ref2va in for fl2va the moment a job carries references.
-# So the constraint goes in the hint, where the user reads it.
-H3_IMAGE_LORAS = [
-    {"key": "thisisfine", "label": "ThisIsFine (detail)",
-     "hint": "Detail/texture lift for the REFERENCE path — trained on ref2va "
-             "(the checkpoint a job with references runs on). No trigger. "
-             "On plain text-to-image, which runs fl2va, it is out of "
-             "distribution: expect less from it there."},
-]
-row("h3-image-local", "minimax-h3", "MiniMax H3 · image", "image", "local",
-    modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING, sizes=H3_IMAGE_SIZES,
-    capabilities={"refs": 9, "multiRef": 9, "edit": True, "maxLoras": 2,
-                  "attribution": "MiniMax H3", "styleLoras": H3_IMAGE_LORAS,
-                  "note": "one frame of the video model; nine reference images "
-                          "— more than any other local model. 20 steps, so it "
-                          "is the slow one; the turbo row is the same model at "
-                          "4-8 steps."},
-    local_files=im["h3-image"], sort=52)
-
-# The step-distilled twin, and a separate ROW rather than a toggle for the same
-# reason every H3 video variant is: a distillation replaces the sampling recipe
-# (sampler, scheduler and step count together), which is not a thing a job can
-# carry alongside a checkpoint pick. It is also two different adapters — fl2v
-# 8-step for t2i/edit, ref2v 4-step for the reference path — chosen by the same
-# mode logic that already chooses the checkpoint, so neither is ever applied to
-# weights it was not distilled from.
-row("h3-image-turbo-local", "minimax-h3", "MiniMax H3 · image (turbo)",
-    "image", "local",
-    modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING, sizes=H3_IMAGE_SIZES,
-    capabilities={"refs": 9, "multiRef": 9, "edit": True, "maxLoras": 2,
-                  "attribution": "MiniMax H3", "styleLoras": H3_IMAGE_LORAS,
-                  "note": "lightx2v step distillation: 8 steps for text-to-image "
-                          "and single-image edits, 4 for the reference path. "
-                          "Try this first; fall back to the plain row if a "
-                          "render comes out flat."},
-    local_files=im["h3-image-turbo"], sort=53)
-
-# The OFFICIAL distillation, and the third apply shape rather than a third
-# adapter. `pdd` is alibaba-pai's Parallel Decoding Distillation: beside a
-# rank-64 trunk LoRA these files carry a per-interval HEAD BANK for
-# `final_layer` that a plain loader silently drops, so it needs its own node —
-# and that node is what makes it the distillation that survives our PRUNED
-# int8_convrot checkpoints WHOLE. Every other adaln-carrying adapter here
-# spams ~50 `ERROR lora … adaln_proj` lines and loses that part of itself;
-# this one rebases those modules and logs nothing.
+# MiniMax-H3-Image (2026-11-10) — MiniMax's dedicated image model, replacing the
+# three "H3 as an image" rows (h3-image-local / -turbo-local / -pdd-local) that
+# took one frame out of the VIDEO model. Those model_map entries stay: the face
+# plate derivation in llm.py was MEASURED on h3-image-turbo and is not moved
+# off it on faith, and jobs queued before this still resolve.
 #
-# It is a separate row for the reason turbo is, plus one of its own: the node
-# emits the TRAINED BLOCK BOUNDARIES as sigmas, so the schedule and the
-# sampler are the distillation's rather than the row's, and more steps is not
-# closer to the teacher.
-row("h3-image-pdd-local", "minimax-h3", "MiniMax H3 · image (PDD)",
-    "image", "local",
-    modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING, sizes=H3_IMAGE_SIZES,
-    capabilities={"refs": 9, "multiRef": 9, "edit": True, "maxLoras": 2,
-                  "attribution": "MiniMax H3", "styleLoras": H3_IMAGE_LORAS,
-                  "note": "the official 8-step distillation, and the one that "
-                          "applies to our pruned weights without dropping its "
-                          "adaln modules. Same 8 steps whichever path a job "
-                          "takes, unlike the turbo row's 8/4 split. Only 4, 6 "
-                          "or 8 are legal — the step count is the trained "
-                          "grid, not a quality dial."},
-    local_files=im["h3-image-pdd"], sort=54)
+# Native 4MP+ (the builder scales any request up to a 2048x2048 area, 16MP
+# ceiling), up to 16 references through the core MiniMaxH3ImageConditioning
+# node, and edits that hold everything the prompt does not name — verified on
+# the pod 2026-11-22: a 2752x1504 street in 125s cold, and a season change on a
+# photo that kept the woman, the sign and the buildings (141s).
+#
+# LICENCE — MiniMax-H3-Image Community License, and it is stricter than the H3
+# video one: offering it as a HOSTED SERVICE to third parties needs MiniMax's
+# prior written authorization whatever the revenue (§IV.1), the US/EU/UK/Korea
+# are excluded territories, and the UI must say "Powered by MiniMax-H3-Image".
+# It shipped admins-only (migration 20261122220000) and was opened to everyone
+# on 2026-11-23 (20261123090000): the owner holds the licence.
+H3_NATIVE_IMAGE_SIZES = [
+    {"id": "4mp", "label": "4MP",
+     "dims": {"16:9": [2720, 1536], "9:16": [1536, 2720], "1:1": [2048, 2048]}},
+    {"id": "8mp", "label": "8MP",
+     "dims": {"16:9": [3840, 2176], "9:16": [2176, 3840], "1:1": [2880, 2880]}},
+]
+row("minimax-h3-image-local", "minimax-h3-image", "MiniMax-H3-Image", "image", "local",
+    modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING, sizes=H3_NATIVE_IMAGE_SIZES,
+    capabilities={"refs": 16, "multiRef": 16, "edit": True,
+                  "attribution": "Powered by MiniMax-H3-Image",
+                  "note": "MiniMax's own image model: native 4MP, up to 16 "
+                          "references, and edits that keep whatever you do not "
+                          "name. 6 steps, about two minutes cold. Admin-only "
+                          "until MiniMax authorises hosted use."},
+    local_files=im["minimax-h3-image"], sort=52)
 
-row("gpt-image-1.5", "openai", "GPT Image 1.5", "image", "openai",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.07, "estimate": True,
-             "note": "quality-dependent; multi-image edit blends references"},
-    # This row shipped WITHOUT local_files, and openai_image.py's fallback
-    # chain then rendered it as gpt-image-2 — the picker said 1.5, the render
-    # was 2, silently. director/hostedImage.js::HOSTED_MODELS carries the same
-    # pair and its test pins the two against each other.
-    capabilities={"multiRef": 10, "edit": True},
-    local_files={"model": "gpt-image-1.5"}, sort=60)
-# The one thing no LOCAL model can do: add a named object to an existing plate
-# and leave the rest of it alone. Measured on Kanmuri Street — qwen-edit added
-# nothing (its graph has no source latent), krea2 at 0.60 added the sign and
-# rewrote the street, at 0.75 it rendered a different street; gpt-image-2 put
-# the sign on the scaffolding with the arcade, shopfronts and light intact.
-# Priced from the response's own token usage, so `usd` here is only the UI's
-# rough guide — providers/openai_image.py books the exact figure.
-row("gpt-image-2", "openai", "GPT Image 2", "image", "openai",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.06, "estimate": True,
-             "note": "billed on tokens: ~$0.055 for a 1536x1024 two-image edit"},
+# GPT Image 2.6 (OpenAI, 2026-11) replaces 1.5, 2 and 2.5 Flare, which it
+# beats at the same token rates. Sunburst and Flare share OpenAI's price
+# ($/1M: text in 5, image in 8, image out 30 — providers/openai_image.py
+# books the exact figure from the response's own usage); Flare is the faster
+# of the two, which is what the 2.5 panel measurement chose it for.
+# `usd` is the quote's flat per-image figure and sits at the high end of a
+# medium three-reference panel, so a quote never under-charges.
+_GPT26_PRICING = {"unit": "image", "usd": 0.06, "estimate": True,
+                  "text_in": 5.0, "image_in": 8.0, "image_out": 30.0,
+                  "note": "billed on tokens ($8 in / $30 out per 1M image tokens)"}
+row("gpt-image-2.6-sunburst", "openai", "GPT Image 2.6 Sunburst", "image", "openai",
+    modes=["t2i", "edit"], pricing=_GPT26_PRICING,
     capabilities={"multiRef": 8, "edit": True,
-                  "note": "keeps the source plate; the local edit models cannot"},
-    local_files={"model": "gpt-image-2"}, sort=59)
-# GPT Image 2.5 Flare (OpenAI, 2026-09-08) — the storyboard panel model for the
-# COSTU episode. WHY: measured on the pilot panels (2026-09-23), the SAME
-# staged references (two character turnarounds + a location plate) and the
-# same composed prompt through four models. Qwen Image 2.1 drew FOUR people
-# for a two-hander and copied the plate's wide framing for "a close-up on the
-# Veil's hexagonal light pattern"; H3 PDD image drew the right two people but
-# stayed near the plate; gpt-image-2.5 flare and sunburst, at low and medium,
-# drew exactly the two staged people with strong identity AND a real close
-# view. Flare and sunburst were indistinguishable at panel scale; flare low
-# was the fastest (10-17 s). Token rates from OpenAI's model page ($/1M):
-# text in 5, image in 8, image out 30 — providers/openai_image.py books the
-# exact figure from them. Tier-1 accounts are capped at 5 images a minute.
-row("gpt-image-2.5-flare", "openai", "GPT Image 2.5 Flare", "image", "openai",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.035, "estimate": True,
-             "text_in": 5.0, "image_in": 8.0, "image_out": 30.0,
-             "note": "billed on tokens: ~$0.035 for a three-reference low panel"},
+                  "note": "the higher-fidelity of the two 2.6 variants"},
+    local_files={"model": "gpt-image-2.6-sunburst"}, sort=59)
+row("gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", "openai",
+    modes=["t2i", "edit"], pricing=_GPT26_PRICING,
     capabilities={"multiRef": 8, "edit": True,
-                  "note": "holds a staged cast's count and follows the written camera"},
-    local_files={"model": "gpt-image-2.5-flare"}, sort=64)
+                  "note": "the faster 2.6 variant; holds a staged cast and follows the written camera"},
+    local_files={"model": "gpt-image-2.6-flare"}, sort=60)
 # ---- Gemini image (Nano Banana) -------------------------------------------
 #
 # WHY: measured on Rei E3's storyboard, CITY_CAPTURE_2 b5, one variable changed
@@ -958,81 +858,38 @@ row("gpt-image-2.5-flare", "openai", "GPT Image 2.5 Flare", "image", "openai",
 #
 # `imageSize` is a per-model ceiling, not a preference: Lite serves 1K only,
 # Pro starts at 1K, and asking for a tier a model does not serve is a 400.
-row("nano-banana-2", "gemini", "Nano Banana 2", "image", "google",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.067, "estimate": True,
-             "text_in": 0.30, "image_out": 60.0,
-             "note": "$0.067 at 1K, $0.101 at 2K; batch is half"},
-    capabilities={"multiRef": 14, "edit": True, "imageSize": "2K",
-                  "note": "up to 4 character-consistency refs + 10 object refs"},
-    local_files={"model": "gemini-3.1-flash-image"}, sort=61)
-# The cheapest per image of anything catalogued — and the one row whose caveat
-# decides whether it is usable: Google documents NO character-consistency and
-# NO style reference support on Lite, only high-fidelity OBJECT refs. Our panels
-# are staged on character sheets, so this is a plate/prop/still model here, not
-# a panel model. Left ENABLED because that is a real use, and said out loud in
-# `note` rather than discovered on a storyboard full of strangers' faces.
-row("nano-banana-2-lite", "gemini", "Nano Banana 2 Lite", "image", "google",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.0336, "estimate": True,
-             "text_in": 0.30, "image_out": 30.0,
-             "note": "1K only; batch is half"},
-    capabilities={"multiRef": 14, "edit": True, "imageSize": "1K",
-                  "note": "object refs only — no character consistency, so "
-                          "identity will NOT hold across panels"},
-    local_files={"model": "gemini-3.1-flash-lite-image"}, sort=62)
+# Nano Banana 2 and 2 Lite were retired 2026-11-22: Nano Banana 2.1
+# (billing/atlas_image_catalog.json, through Atlas) is newer and costs less
+# than 2 at 1K. Pro has no 2.1 successor and stays.
+# THE STUDIO'S GOOGLE KEY IS REFUSED by the Gemini API (403 PERMISSION_DENIED
+# on countTokens for every image model, measured from the pod 2026-11-22), so
+# the Google-direct rows are own-key only: a key of your own turns them on.
+# The studio serves Nano Banana through Atlas (billing/atlas_image_catalog.json).
+_GOOGLE_KEY_REFUSED = ("the studio's Google key is not authorized for Gemini — "
+                       "use the Atlas row, or add your own Google key")
 row("nano-banana-pro", "gemini", "Nano Banana Pro", "image", "google",
     modes=["t2i", "edit"],
     pricing={"unit": "image", "usd": 0.134, "estimate": True,
              "text_in": 0.30, "image_out": 120.0,
              "note": "$0.134 at 1K/2K, $0.24 at 4K; batch is half"},
     capabilities={"multiRef": 14, "edit": True, "imageSize": "2K",
-                  "note": "up to 5 character refs + 6 object + 3 style"},
-    local_files={"model": "gemini-3-pro-image"}, sort=63)
-# `adapter` said "pending" on both of these while `providers/seedream.py` had
-# been written and complete for months — so the picker reported a model as
-# unimplemented when what it was actually missing is the studio's fal key. Two
-# different facts, and only one of them is something a user can fix, which is
-# why `blocked` now says the fixable one.
-#
-# THE MODE PICKS THE ENDPOINT. fal publishes Seedream 5 as `…/text-to-image`
-# and `…/edit` per tier, and `edit` REQUIRES the `image_urls` that
-# `text-to-image` does not declare. The single ids these rows carried
-# (`fal-ai/bytedance/seedream/v5/{pro,lite}`) were never published — the
-# validator found an id-only registry stub and a 404 schema — so they are the
-# `fal_image` pair now, read by `providers/seedream.build_request` and its
-# browser twin `falImage.ts`.
-def _seedream(tier):
-    return {"endpoints": {"t2i": f"bytedance/seedream/v5/{tier}/text-to-image",
-                          "edit": f"bytedance/seedream/v5/{tier}/edit"},
-            "size": "image_size", "images": "image_urls"}
-
-
-row("seedream-5-pro", "seedream", "Seedream 5.0 Pro", "image", "fal",
+                  "note": "up to 5 character refs + 6 object + 3 style",
+                  "blocked": _GOOGLE_KEY_REFUSED},
+    local_files={"model": "gemini-3-pro-image"}, enabled=False, sort=68)
+# Nano Banana 2.1 straight from Google — $0.0336 at 1K, under Atlas's $0.04 —
+# for anyone holding their own Google key. The studio reaches the same model
+# through Atlas (atlas-nano-banana-2.1).
+row("nano-banana-2.1", "gemini", "Nano Banana 2.1", "image", "google",
     modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.0675, "usd_above": 0.135,
-             "above_px": 1536 * 1536, "ref_images": {"free": 1, "usd": 0.0045},
-             "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-             "billing": {e: {"unit": "units", "price": 0.0675} for e in (
-                 "bytedance/seedream/v5/pro/text-to-image",
-                 "bytedance/seedream/v5/pro/edit")},
-             "note": "<=1536x1536; $0.135 up to 2048x2048; each input image "
-                     "after the first $0.0045"},
-    capabilities={"multiRef": 14, "edit": True, "adapter": "seedream",
-                  "blocked": _NO_KEY},
-    local_files={"adapter": "seedream", "fal_image": _seedream("pro")},
-    enabled=False, sort=65)
-row("seedream-5-lite", "seedream", "Seedream 5.0 Lite", "image", "fal",
-    modes=["t2i", "edit"],
-    pricing={"unit": "image", "usd": 0.035, "source": "fal model page endpointBilling + pricing text, 2026-09-28",
-             "billing": {e: {"unit": "images", "price": 0.035} for e in (
-                 "bytedance/seedream/v5/lite/text-to-image",
-                 "bytedance/seedream/v5/lite/edit")},
-             "note": "reasoning + up to 14 references"},
-    capabilities={"multiRef": 14, "edit": True, "adapter": "seedream",
-                  "blocked": _NO_KEY},
-    local_files={"adapter": "seedream", "fal_image": _seedream("lite")},
-    enabled=False, sort=66)
+    pricing={"unit": "image", "usd": 0.0336, "estimate": True,
+             "text_in": 1.50, "image_out": 30.0,
+             "note": "$0.0336 at 1K, $0.0504 at 2K (Google, 2026-11-22)"},
+    capabilities={"multiRef": 14, "edit": True, "imageSize": "2K",
+                  "blocked": _GOOGLE_KEY_REFUSED},
+    local_files={"model": "gemini-nano-banana-2.1"}, enabled=False, sort=67)
+# Seedream 5.0 Pro/Lite on fal were retired 2026-11-22 for Seedream 5.5
+# through Atlas (billing/atlas_image_catalog.json). providers/seedream.py and
+# falImage.ts stay: a user-added fal endpoint still runs through them.
 
 # --- local music (text -> song, kind 'audio') --------------------------------
 # Both are native ComfyUI core, so unlike the Krea 2 reference path there is no
@@ -1105,6 +962,26 @@ row("acestep-1.5-xl-sft-local", "acestep", "ACE-Step 1.5 XL · SFT", "audio", "l
                 f"render of the turbo rows and the one to try when a turbo take "
                 f"sounds thin. First render downloads ~28GB."},
     sort=43)
+
+# YuE2 renders from a SCORE (two-voice ABC). With a score supplied it plays it
+# as written; with only a prompt the model plans one first (YuE2GenerateABC),
+# so a composer request works too. It was desktop-only from 2026-09-24 (CC BY-NC
+# weights) and has been licensed for the studio cloud since 2026-10-20. Its
+# 3.8GB checkpoint is fetched on first use (fetch_models.sh yue2). The bf16
+# entry is reachable by model_key (the Director's generate_music) and has no
+# picker row: int8 is the standard choice and the sort ladder has no gap.
+YUE2_NOTE = ("Sheet music to a recorded track: it plans a two-voice score from "
+             "your style prompt and lyrics, then performs it, so a theme can be "
+             "checked and revised note for note across an episode. Lyrics take "
+             "[verse]/[chorus] section tags. Length follows the score.")
+row("yue2-3b-local", "yue2", "YuE2 3B", "audio", "local",
+    modes=["t2m"], pricing=GPU_PRICING, max_seconds=360,
+    local_files=mus["yue2-3b"],
+    capabilities={
+        "lyrics": True, "instrumental": True, "sectionTags": True,
+        "sampleRate": 48000, "score": True, "promptStyle": "caption",
+        "note": f"{YUE2_NOTE} First render downloads ~4GB."},
+    sort=44)
 
 # --- local SFX (text -> sound, kind 'audio', mode 't2sfx') -------------------
 # `kind` stays 'audio' — `model_catalog.kind`'s check constraint allows exactly
@@ -1219,7 +1096,7 @@ row("openai-tts", "openai-tts", "OpenAI · gpt-4o-mini-tts", "audio", "openai",
                 "instruction ('whispered, urgent'), so it takes prose rather "
                 "than tags. The dependable default for narration."},
     sort=50)
-row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3", "audio", "elevenlabs",
+row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3 · tags", "audio", "elevenlabs",
     modes=["tts"],
     pricing={"unit": "mtok", "usd": 30.0, "estimate": True,
              "note": "billed per character; v3 is the expressive tier"},
@@ -1231,6 +1108,24 @@ row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3", "audio", "elevenlabs",
                 "too, and this is the only engine whose clone can be CAST onto "
                 "a character — what it returns is an ordinary voice id, so the "
                 "whole episode's dialogue can speak in it."},
+    sort=57)
+# Eleven v4 (2026-09-28) for the studio's voice panel: the row carries the model
+# name in `capabilities.elModel` (local_files is withheld from members) and the
+# panel sends it as `payload.el_model`. The episode pipeline stays on v3 because
+# its delivery compiles to v3's bracket tags, and ElevenLabs' model page lists
+# audio tags for v4 Turbo but not for v4 — so v4 takes no delivery control here
+# rather than risk reading a tag aloud.
+row("elevenlabs-v4", "elevenlabs", "ElevenLabs v4", "audio", "elevenlabs",
+    modes=["tts"],
+    pricing={"unit": "mtok", "usd": 100.0, "estimate": True,
+             "note": "billed per character; the most natural ElevenLabs model"},
+    capabilities={
+        "castVoices": True, "delivery": "none", "cloning": "hosted",
+        "elModel": "eleven_v4",
+        "note": "ElevenLabs' newest model: the most natural read of a line, "
+                "with high-fidelity cloned voices. Speaks the cast's own "
+                "ElevenLabs voices. No inline delivery tags — use v3 for "
+                "[whispers]-style direction."},
     sort=51)
 # Cloning. Two rows because the two mean different things by it — one registers
 # a voice with a service, the other is zero-shot from the clip every time.
@@ -1339,6 +1234,30 @@ row("qwen3-tts", "qwen3-tts", "Qwen3-TTS 1.7B (local)", "audio", "local",
                 "stays close to its designed voice. Runs in the studio cloud "
                 "or on this machine; free per use."},
     sort=54)
+# Fish Audio Drama 3 (2026-11-21) on the pod: a 35B mixture-of-experts TTS
+# (3B active) served by SGLang-Omni (worker/drama_tts.py, unit drama-tts). It
+# CLONES — zero-shot from a clip and its transcript — and speaks a cast
+# member's existing Breeze/Qwen voice, with point tags ([sighs], [laughs])
+# placed where the event lands. It cannot design a voice from a description,
+# so it never casts a plan: `voice_engines.can_design`.
+#
+# LICENCE: Fish Audio Research Licence (research / non-commercial unless Fish
+# Audio grants a commercial licence). Offered to all members on the owner's
+# decision, 2026-11-22, with "Built with Fish Audio" on the row.
+row("fish-drama-3", "fish-drama", "Fish Audio Drama 3", "audio", "local",
+    modes=["tts"], pricing=GPU_PRICING, enabled=True,
+    capabilities={
+        "castVoices": True, "cloning": "zero-shot", "delivery": "tags",
+        "cloneOnly": True, "local": True,
+        "vocalEvents": ["laugh", "sigh", "cough", "clears throat"],
+        "attribution": "Built with Fish Audio",
+        "note": "Fish Audio's scene-and-dialogue voice model. Speaks a cloned "
+                "voice, or a cast member's existing voice, with [sighs] and "
+                "[laughs] performed where you put them. It cannot invent a "
+                "voice from a description — clone one first. LICENCE: Fish "
+                "Audio Research Licence (non-commercial unless licensed by "
+                "Fish Audio). Built with Fish Audio."},
+    sort=58)
 
 # --- LLM / embeddings (director backends) -----------------------------------
 row("claude-api", "claude", "Claude (API key)", "llm", "anthropic",
@@ -1365,6 +1284,13 @@ row("facedetailer", "impact", "FaceDetailer (hero shots)", "post", "local",
     capabilities={"perFrame": True, "flickerRisk": True}, sort=92)
 row("vrgdg-grain-color", "vrgdg", "Film grain + color match (de-AI)", "post", "local",
     modes=["grain", "colormatch", "sharpen"], pricing=GPU_PRICING, sort=93)
+# Open-H3-Regenerate-2K-IC (NVIDIA SANA): the post chain's `h3_regen` pass —
+# the clip as H3's reference video, an in-context LoRA writing it at 1080P /
+# 2K / 4K. MiniMax H3 Community Licence (the H3 video model's own terms).
+row("open-h3-regen-2k", "minimax-h3", "Open-H3-Regenerate-2K (regenerate at 2K/4K)",
+    "post", "local", modes=["h3_regen"], pricing=GPU_PRICING,
+    capabilities={"attribution": "Powered by MiniMax H3", "windowFrames": 124,
+                  "resolutions": ["1080p", "2k", "4k"]}, sort=94)
 
 ALL_KEYS = ["id", "family", "display_name", "kind", "provider", "modes", "sizes",
             "max_seconds", "fps", "frame_base", "frame_rem", "dim_step", "pricing",
@@ -1476,6 +1402,34 @@ def check_sorts(rows):
             for sort, ids in sorted(by_kind[kind].items())
             if len(ids) > 1]
 
+def no_studio_keys(rows):
+    """Hosted image and video rows as THIS build can offer them.
+
+    The rows above are written for a studio that holds provider keys of its
+    own: a row is `enabled` where the studio has a key, and its `blocked` text
+    says what the studio is missing. This build has no studio and no keys but
+    the ones in the user's own keychain, so every hosted image or video row
+    starts disabled and `byokRows` turns it on the moment that provider's key
+    is stored. Left as written, GPT Image read as ready on a machine with no
+    OpenAI key, and Nano Banana told the reader about a key and a row that do
+    not exist here.
+
+    A `blocked` reason that is about the model rather than about the studio
+    (a mode nothing implements yet) is kept. Speech and chat rows are not
+    touched: the Audio & Voice studio and the backend picker mark those from
+    the keychain themselves.
+    """
+    for r in rows:
+        if r["kind"] not in ("image", "video") or r["provider"] in ("local", "ollama"):
+            continue
+        r["enabled"] = False
+        caps = r.get("capabilities") or {}
+        if "studio" in str(caps.get("blocked", "")).lower():
+            caps = {k: v for k, v in caps.items() if k != "blocked"}
+            r["capabilities"] = caps
+    return rows
+
+
 def emit(rows):
     """The rows as a TypeScript module.
 
@@ -1532,7 +1486,7 @@ if __name__ == "__main__":
               "take the slot and shift everything below it down", file=sys.stderr)
         sys.exit(1)
 
-    text = emit(rows)
+    text = emit(no_studio_keys(rows))
     if "--check" in sys.argv:
         try:
             current = open(OUT).read()

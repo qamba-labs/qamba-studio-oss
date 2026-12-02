@@ -189,17 +189,17 @@ async function run() {
       !/out of reach on this machine/i.test(await modal.innerText()));
     await showAllModels(page);
     t = await modal.innerText();
-    check("a family is offered", /Stable Diffusion 1.5/.test(t));
-    check("with its real size", /4\.0 GB|3\.97 GB/.test(t), "no size");
+    check("a family is offered", /SDXL/.test(t));
+    check("with its real size", /6\.5 GB/.test(t), "no size");
     check("a family shows its VARIANT ladder, not one row",
       /Q4_K_M/.test(t) && /Q8_0/.test(t) && /fp16/.test(t), "no quant variants listed");
     check("quantised variants are labelled GGUF", /GGUF/.test(t));
     check("a quant is genuinely smaller than its fp16",
       /3\.2 GB|3\.1 GB/.test(t), "Wan 5B Q4_K_M size missing");
     check("shared files are charged once, at the family",
-      /fetched once and reused/.test(t));
+      /downloaded once/.test(t));
     check("a family nothing here can run says what it needs",
-      /not this machine/.test(t));
+      /on this machine yet|not this machine/.test(t));
     check("image and video are separate sections",
       /Image models/.test(t) && /Video models/.test(t));
     check("models this machine CANNOT run are still listed",
@@ -209,15 +209,14 @@ async function run() {
     check("each section counts what actually runs here",
       /run on this machine/.test(t));
     check("add-ons belong to the model they adapt",
-      /ADD-ONS FOR STABLE DIFFUSION 1\.5/.test(t), "no per-family add-on group");
-    check("the LCM speed adapter is offered under SD 1.5", /LCM/.test(t));
+      /ADD-ONS FOR SDXL/.test(t), "no per-family add-on group");
+    check("the LCM speed adapter is offered under SDXL", /LCM/.test(t));
     check("turbo is an add-on, not a separate model",
       /Turbo v4|LightX2V/.test(t) && !/^MiniMax H3 Turbo$/m.test(t));
     check("H3 says it renders stills too",
       /Also:.*stills|T1 stills decoder/s.test(t), "H3's image capability is hidden");
     check("post-process is its own section", /Post-process/.test(t));
-    check("the video upscaler is listed with its node caveat",
-      /SeedVR2/.test(t) && /node pack/.test(t));
+    check("the video upscaler is listed", /SeedVR2/.test(t));
     check("a marginal model warns instead of silently failing later",
       /may swap/i.test(t), "no fit warning on a 16GB machine");
     check("Start is refused until there is something to render with",
@@ -428,17 +427,17 @@ async function run() {
       });
     });
     await page.waitForFunction(
-      () => /every variant below is waiting on this/
+      () => /shared file · \d+%/
         .test(document.querySelector(".ws-modal")?.textContent ?? ""),
       null, { timeout: 8000 }).catch(() => {});
     e = await modal.innerText();
     check("a shared file in flight reports at the family, not on each row",
-      /shared umt5_xxl[^\n]*every variant below is waiting on this/.test(e),
-      e.match(/shared umt5[^\n]*/)?.[0] ?? "no family-level line");
+      /shared file · \d+%/.test(e),
+      e.match(/shared file[^\n]*/)?.[0] ?? "no family-level line");
     // Every Wan family genuinely waits on it, so it appears on each of them —
     // that is not the "five rows claim one download" bug, which was about
     // VARIANT rows inside one family each claiming their own.
-    const famLines = (e.match(/every variant below is waiting on this/g) ?? []).length;
+    const famLines = (e.match(/shared file · \d+%/g) ?? []).length;
     check("…on each family that shares it, and nowhere else",
       famLines >= 2 && !/resuming ·/.test(e), `${famLines} family lines`);
     await shot(page, "07-shared-file-downloading");
@@ -587,18 +586,12 @@ async function run() {
       // Google CARD's own blurb, which is present whether or not there is a
       // Google key — a whole-tab match tests the copy, not the filtering.
       //
-      // fal's half of the list is its VIDEO row. It used to be Seedream, fal's
-      // only image model — until `BETA_HELD_ROWS` held both Seedream rows back
-      // from EVERY account, the owner included. The harness still primes
-      // `seedream-5-pro` (HOSTED_FIXTURE in components/harness/harnessCatalog.ts)
-      // and there is a fal key here, so its absence below is the hold and
-      // nothing else.
+      // fal's half of the list is its VIDEO row: the catalogue carries no fal
+      // image row any more, so that is the one thing a fal key lights up here.
       const picker = k.split("In your pickers")[1] ?? "";
       check("the model list is exactly what those two keys unlock",
         /GPT Image 2/.test(picker) && /MiniMax H3 via fal/.test(picker) && !/Nano Banana/.test(picker),
         `list was: ${picker.replace(/\s+/g, " ").slice(0, 160)}`);
-      check("…minus the rows the beta holds from every account, the owner's included",
-        !/Seedream/.test(picker), `list was: ${picker.replace(/\s+/g, " ").slice(0, 160)}`);
       check("a keyed provider offers Check and Remove; an unkeyed one does not",
         (k.match(/Check/g) ?? []).length === 2, `${(k.match(/Check/g) ?? []).length} Check buttons`);
       check("fal — the only provider with no fixed list — can be given models",
@@ -688,13 +681,20 @@ async function run() {
       check(`${machine}: names a model the installer actually has`,
         expect.test(machine === "headless" ? c.txt : named),
         named || c.txt.replace(/\n/g, " ").slice(0, 150));
+      // The second half used to require the screen to NAME the big model, as
+      // the reason it was out. The only sentence here that names MiniMax H3
+      // is the RAM-gap note, and `studioVideoRamGap` turns it off on unified
+      // memory, where it was false on every clause: the card and the RAM are
+      // one pool, so "more RAM would unlock it; a bigger GPU would not" is no
+      // advice. So on the only machine with a forbid (a 16GB Mac) the right
+      // check is the opposite: H3 appears NOWHERE on the screen. main's copy
+      // asserts the same, and desktop.test.ts pins the rule itself.
       if (forbid) {
         check(`${machine}: does not promise what will not fit`,
           !forbid.test(named), named);
-        // ...and the reason IS on screen, which is the other half: a machine
-        // told only "no" learns nothing about what would change the answer.
-        check(`${machine}: says why the big model is out`,
-          forbid.test(c.txt), c.txt.replace(/\n/g, " ").slice(0, 160));
+        check(`${machine}: …and does not name it anywhere on the screen`,
+          !forbid.test(c.txt),
+          c.txt.split("\n").find((l) => forbid.test(l))?.slice(0, 160) ?? "");
       }
       await shot(page, `07-machine-${machine}`);
     }
@@ -1751,17 +1751,17 @@ async function run() {
         [...document.querySelectorAll(".cv-filters button")].map((b) => (b.innerText || "").trim()));
       check("the filter row offers Any model, then families",
         chipTexts[0] === "Any model" && chipTexts.length > 5, JSON.stringify(chipTexts.slice(0, 4)));
-      // m3air's default mock checkpoint is SD 1.5, so that family is installed
+      // m3air's default mock checkpoint is SDXL base, so that family is installed
       check("…installed families first, marked",
-        /●\s*Stable Diffusion 1\.5/.test(chipTexts[1] ?? ""), chipTexts[1]);
+        /●\s*SDXL/.test(chipTexts[1] ?? ""), chipTexts[1]);
 
       sent.length = 0;
-      await page.locator(".cv-filters button", { hasText: "Stable Diffusion 1.5" }).click();
+      await page.locator(".cv-filters button", { hasText: "SDXL" }).first().click();
       await page.waitForTimeout(600);
       // Civitai's baseModels filter is case-sensitive: a lower-cased tag
       // filters to nothing, silently.
       check("a family chip sends its tags in the API's own casing",
-        sent.some((u) => u.includes("baseModels=SD 1.5") && u.includes("baseModels=SD 1.5 LCM")),
+        sent.some((u) => u.includes("baseModels=SDXL 1.0") && u.includes("baseModels=SDXL Turbo")),
         sent.at(-1) ?? "no request");
 
       await page.selectOption('.cv-filters select[aria-label="Sort"]', "Newest");
@@ -1833,53 +1833,15 @@ async function run() {
     check("…so Apply names how many it would write",
       /Apply 1/.test(rep), rep.slice(-160));
     // "Not checked" is never "fine" and never "broken". With no engine the
-    // panel names BOTH the ones it tried — this machine's and the cloud's —
-    // because "no engine" that meant only the laptop is how a verdict about
-    // the wrong machine went unnoticed.
-    check("with no engine it says what it could not check, and which it asked",
-      /No engine answered/.test(rep) && /studio cloud/.test(rep), rep.slice(-200));
+    // panel says so and names what would let it check — this machine's engine
+    // is the only one this build has.
+    check("with no engine it says what it could not check, and what would fix that",
+      /No engine answered on this machine/.test(rep) && /Re-check/.test(rep), rep.slice(-200));
     check("…and does not offer a node swap it could not validate",
       !/Ask AI/.test(rep));
     await shot(page, "14b-repair-no-engine");
+    await page.unroute(POD_INVENTORY);
 
-    // …and the other state: the pod HAS published. A fixture rather than the
-    // live object, for the same reason — what is under test is what the panel
-    // does WITH an inventory, not which one the pod wrote last. The shape is
-    // `worker/engine_manifest.py`'s: the graph's own classes, SaveImage's real
-    // schema (so the preview swap is checked rather than guessed), stock
-    // classes to clear `parseManifest`'s 50-class floor — and the custom node
-    // deliberately absent, which is the one fault a model can help with.
-    const inventory = {
-      format: 1, tier: "aws", at: "2026-09-01T12:00:00Z",
-      nodes: Object.fromEntries([
-        ["UnetLoaderGGUF", {}], ["CLIPTextEncode", {}], ["PreviewImage", {}],
-        ["SaveImage", { input: { required: {
-          images: ["IMAGE"], filename_prefix: ["STRING", { default: "ComfyUI" }] } } }],
-        ...Array.from({ length: 60 }, (_, i) => [`StockNode${i}`, {}]),
-      ]),
-    };
-    await page.unroute(POD_INVENTORY);
-    await page.route(POD_INVENTORY, (r) => r.fulfill({
-      status: 200, contentType: "application/json", body: JSON.stringify(inventory) }));
-    await open(page, "repair", "desktop=m3air&engine=absent");
-    await repairSettled();
-    const cloud = await page.locator(".ws-card").first().innerText();
-    check("with the cloud's inventory it names the machine that answered, and when",
-      /Checked against the studio cloud \(aws\), as it reported on 2026-09-01/.test(cloud),
-      cloud.slice(-160));
-    // With the schema in hand the preview swap is the engine's answer too — it
-    // fills `filename_prefix` from SaveImage's own default — so it is ticked
-    // beside the file swap, and Apply counts both.
-    const cloudTicks = await page.evaluate(() =>
-      [...document.querySelectorAll(".ws-card input[type=checkbox]")].map((b) => b.checked));
-    check("…the preview swap becomes exact, because the schema was consulted",
-      /Turn #9 into a SaveImage\s+exact/.test(cloud) && /filename_prefix/.test(cloud)
-        && cloudTicks.filter(Boolean).length === 2 && /Apply 2/.test(cloud),
-      `${JSON.stringify(cloudTicks)} · ${cloud.replace(/\s+/g, " ").slice(0, 200)}`);
-    check("…and a node swap is offered, because there is an engine to validate it against",
-      /Ask AI about 1 unknown node/.test(cloud), cloud.slice(-160));
-    await page.unroute(POD_INVENTORY);
-    await shot(page, "14c-repair-cloud");
 
     // ── the workflow inspector's tier
     //

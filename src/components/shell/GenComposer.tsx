@@ -34,6 +34,7 @@ import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { invalidateTables, useLiveQuery } from "../../hooks/useLiveQuery";
 import { useJobCancel } from "../../hooks/useJobCancel";
 import { supabase } from "../../lib/supabase";
+import { planeIsLocal } from "../../lib/planeRouter";
 import { assetUrl, loadAssets, loadAssetsByIds, registerAsset } from "../../lib/db/assets";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
@@ -60,7 +61,7 @@ import { preflightLocal, refuses } from "../../lib/renderPreflight";
 import { useByok, useByokRows } from "../../hooks/useByok";
 import { detectHardware, isDesktop } from "../../lib/desktop";
 import { isByokRow } from "../../lib/byokCatalog";
-import { TIER_META, isLocalId, tierOf, qualityTiers,
+import { TIER_META, isEngineRow, isLocalId, rowBlocked, tierOf, qualityTiers,
          type ModelTier, type Quality } from "../../lib/localModels";
 import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
 import AspectGlyph from "../ui/AspectGlyph";
@@ -939,6 +940,18 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
         ? "Your ComfyUI isn't listening on :8188 — start it, then try again."
         : "Your local engine isn't running — start it from the engine window.";
     }
+    // A LOCAL MODEL THAT IS NOT READY HERE. Without this the click reached
+    // `enqueueJob`, which could only say the job kind "has no runner": true,
+    // and no use to somebody who has just picked the default model on a
+    // machine with nothing downloaded. The row's own sentence names the fix
+    // when it has one (`rowBlocked`: which files, which window).
+    if (isEngineRow(model)) {
+      const why = rowBlocked(model)?.why;
+      return why
+        ? `${model.display_name}: ${why}.`
+        : `${model.display_name} is not set up on this machine. Download a model `
+          + "in the engine window (Models tab), then pick it under On this machine.";
+    }
     // A hosted row is runnable when YOUR key makes it so. Without one there
     // is nothing on this machine that could call it, so the refusal stays —
     // and it names the fix.
@@ -954,199 +967,205 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     return "";
   };
 
+  // THE JOB A GENERATE WOULD WRITE, built outside `go` so the live credit
+  // quote on the button prices exactly the row the click will send.
+  const buildPrepare = () => {
+    const eff = resolveDefaults(data?.settings);
+    // The project style guide is about how the picture LOOKS — cel shading,
+    // lens character, film stock. Prepending it to a music caption is not a
+    // style instruction, it is noise inside the one field the planner reads
+    // to choose a genre, so music never takes it whatever the toggle says.
+    const text = useStyle && !isMusic
+      ? withStyle(styleText.text || undefined, prompt.trim())
+      : prompt.trim();
+    // Video stacks adapters now too — H3 declares its concept LoRAs in
+    // model_map's style_loras, exactly like the image models do, so this is
+    // no longer an image-only control.
+    const stack = validLoras(model, loras);
+    // What every queue surface will call this row (jobLabel), and what the
+    // strip below the composer shows: the prompt you typed, not the styled
+    // one that goes to the pod, and not the bare kind — a queue row that says
+    // only "clip_gen" is the regression the label convention exists to stop.
+    const baseLabel = `${model!.display_name} · ${prompt.trim().replace(/\s+/g, " ").slice(0, 48)}`;
+    // One job, at one seed. A single Generate calls it once with no tag —
+    // the row it writes is byte-for-byte what it always was. A batch calls
+    // it per output with the group tag, which rides the payload (and, on
+    // this machine, the output asset's meta) so the outputs stay grouped.
+    const prepare = (s: number, tag?: BatchTag, jobId: string = crypto.randomUUID()): NewJob & {lane:JobLane} => {
+    const label = tag ? `${baseLabel} · #${tag.index + 1}/${tag.count}` : baseLabel;
+    let job: NewJob & {lane:JobLane};
+    if (byok) {
+      // ON THE LOCAL LANE, because the KEY is local — not because the GPU
+      // is. `lane: "local"` is the queue only this machine claims, so the
+      // pod never sees a job it has no credential for. `byok_gen` is its own
+      // kind because `localWorker` has to branch on it: there is no ComfyUI
+      // in this path, so no graph, no `comfy_prompt_id` and nothing to
+      // reattach to.
+      job = {
+        id: jobId,
+        kind: "byok_gen", lane: "local", priority: 10,
+        project_id: projectId ?? undefined, model_id: model!.id,
+        payload: {
+          prompt: text, mode, label,
+          width: size.w, height: size.h, seed: s,
+          ...(tag ? { batch: tag } : {}),
+          // A user-added fal endpoint lives in this machine's localStorage,
+          // and the worker may run this job for a project the user is not
+          // looking at — so the definition TRAVELS with the job rather than
+          // being looked up when it runs, by which time the list could have
+          // changed underneath it.
+          ...(byokModel ? { byok_model: byokModel } : {}),
+          ...(kind === "video" ? { seconds: Math.round(realMs / 1000) } : {}),
+          ...(qTiers.length ? { quality } : {}),
+          ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
+          // THE OPENING FRAME IS ITS OWN FIELD, as it is on the other two
+          // planes. This branch used to flatten it into `ref_asset_ids` —
+          // which was harmless while every fal body wrote each url into
+          // three plausible fields at once, and is not now that a video
+          // model's body is built from its endpoint's own dialect: a start
+          // frame in the reference list lands in `image_urls`, which the
+          // image-to-video endpoint does not declare, so fal drops it and
+          // the extend opens on nothing. `endAsset` rides along for the
+          // models whose i2v endpoint takes a closing frame (Seedance 2.5
+          // does; H3 on fal does not).
+          ...(startAsset ? { start_asset_id: startAsset.id } : {}),
+          ...(endAsset ? { end_asset_id: endAsset.id } : {}),
+          ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
+          project_id: projectId,
+        },
+      };
+    } else if (local) {
+      // ONE row shape for both media, because the local runner branches on
+      // the recipe rather than on the job kind — and `lane: "local"` is what
+      // keeps the pod's claim query from ever seeing it. No `model_key`:
+      // that is a `model_map` key on a box this render never touches.
+      job = {
+        id: jobId,
+        // The KIND still travels even though the local runner branches on
+        // the recipe: it is what every queue surface, the library's
+        // placeholder card and `jobLabel` read, so a song queued as
+        // `clip_gen` would render correctly and be described as a video
+        // everywhere it appeared.
+        kind: kind === "image" ? "image_gen"
+          : kind === "music" ? "music_gen" : "clip_gen",
+        lane: "local", priority: 10,
+        project_id: projectId ?? undefined, model_id: model!.id,
+        payload: {
+          prompt: text, mode, label,
+          width: size.w, height: size.h, seed: s,
+          ...(tag ? { batch: tag } : {}),
+          ...(kind === "video" ? { duration_ms: realMs } : {}),
+          // A song's length is its own control, and the words are not the
+          // prompt: the caption describes the track, `lyrics` is what gets
+          // sung. An empty `lyrics` is an ABSENCE rather than an
+          // instruction, which is why "instrumental" has to be said in the
+          // caption — the same rule the pod's handler follows.
+          ...(kind === "music" ? {
+            duration_ms: Math.round(songLen * 1000),
+            instrumental,
+            ...(instrumental ? {} : { lyrics: lyrics.trim() }),
+          } : {}),
+          // The local runner reads this exactly as the pod's handlers do —
+          // `localRender.graphForJob` applies the tagged slots instead of
+          // building a catalogue recipe.
+          ...(customWfId ? { workflow_id: customWfId } : {}),
+          ...(steps != null ? { steps } : {}),
+          ...(stack.length ? { loras: stack } : {}),
+          ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
+          ...(startAsset ? { start_asset_id: startAsset.id } : {}),
+          // References travel on the local plane too now. Without this the
+          // only local family that can compose from pictures would render a
+          // text-to-image and hand back something that merely resembled the
+          // request — which is the inference `mode` exists to prevent.
+          ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
+          project_id: projectId,
+        },
+      };
+    } else if (kind === "image") {
+      job = {
+        id: jobId,
+        kind: "image_gen", lane: "gpu", priority: 10,
+        project_id: projectId ?? undefined, model_id: model!.id,
+        payload: {
+          // The mode travels for images too. Without it the worker can only
+          // see "this job has references", which reads as r2i — so "image
+          // edit" composed a brand-new frame from an empty latent and handed
+          // back a different picture that merely resembled the source.
+          prompt: text, mode, model_key: modelKeyOf(model!.id), label,
+          width: size.w, height: size.h, seed: s,
+          ...(tag ? { batch: tag } : {}),
+          ...(customWfId ? { workflow_id: customWfId } : {}),
+          ...(stack.length ? { loras: stack } : {}),
+          // Gated on the model, not just on the text: the field is hidden
+          // when the model can't sample a negative branch, but the state
+          // survives a model switch, and a payload key the render provably
+          // ignores is the silent no-op this codebase keeps getting bitten
+          // by. Empty means "use model_map's own default", which is a
+          // different thing from an empty negative — so don't send "".
+          ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
+          ...(qTiers.length ? { quality } : {}),
+          ref_asset_ids: refs.map((r) => r.id),
+          // no target: it lands in the library, unattached
+        },
+      };
+    } else if (kind === "music") {
+      job = {
+        id: jobId,
+        kind: "music_gen", lane: "gpu", priority: 10,
+        project_id: projectId ?? undefined, model_id: model!.id,
+        payload: {
+          prompt: text, model_key: modelKeyOf(model!.id), label,
+          // Milliseconds on the wire (invariant #3); the worker converts to
+          // the seconds the ComfyUI nodes take.
+          duration_ms: Math.round(songLen * 1000), seed: s,
+          ...(tag ? { batch: tag } : {}),
+          project_id: projectId,
+          instrumental,
+          ...(instrumental ? {} : { lyrics: lyrics.trim() }),
+          // Only where the model actually has these inputs — sending BPM to
+          // Music 3 would be a payload key nothing reads.
+          ...(musicalMeta
+            ? { bpm, key_scale: keyScale, time_signature: timeSig }
+            : {}),
+        },
+      };
+    } else {
+      job = {
+        id: jobId,
+        kind: "clip_gen", lane: "gpu", priority: 10,
+        project_id: projectId ?? undefined, model_id: model!.id,
+        payload: {
+          prompt: text, mode, model_key: modelKeyOf(model!.id), label,
+          width: size.w, height: size.h, seed: s,
+          ...(tag ? { batch: tag } : {}),
+          duration_ms: realMs, project_id: projectId,
+          ...(customWfId ? { workflow_id: customWfId } : {}),
+          ...(stack.length ? { loras: stack } : {}),
+          // Gated on the MODEL, not just on the switch: the toggle is hidden
+          // where the model declares no recipe, but the state survives a
+          // model switch and `resolve()` RAISES on a model that cannot
+          // refine — so sending it anyway would fail the job rather than
+          // quietly ignore it.
+          ...(refineOk && refine ? { refine: true } : {}),
+          ...(splitOn ? { split_pass: true } : {}),
+          ref_asset_ids: refs.map((r) => r.id),
+          ...(startAsset ? { start_asset_id: startAsset.id } : {}),
+          ...(endAsset ? { end_asset_id: endAsset.id } : {}),
+        },
+      };
+    }
+    return job;
+    };
+    return prepare;
+  };
+
   const go = async () => {
     const why = missing();
     if (why) { say(why); return; }
     setBusy(true); setNote(null);
     try {
-      const eff = resolveDefaults(data?.settings);
-      // The project style guide is about how the picture LOOKS — cel shading,
-      // lens character, film stock. Prepending it to a music caption is not a
-      // style instruction, it is noise inside the one field the planner reads
-      // to choose a genre, so music never takes it whatever the toggle says.
-      const text = useStyle && !isMusic
-        ? withStyle(styleText.text || undefined, prompt.trim())
-        : prompt.trim();
       const s = seed ?? Math.floor(Math.random() * 1e9);
-      // Video stacks adapters now too — H3 declares its concept LoRAs in
-      // model_map's style_loras, exactly like the image models do, so this is
-      // no longer an image-only control.
-      const stack = validLoras(model, loras);
-      // What every queue surface will call this row (jobLabel), and what the
-      // strip below the composer shows: the prompt you typed, not the styled
-      // one that goes to the pod, and not the bare kind — a queue row that says
-      // only "clip_gen" is the regression the label convention exists to stop.
-      const baseLabel = `${model!.display_name} · ${prompt.trim().replace(/\s+/g, " ").slice(0, 48)}`;
-      // One job, at one seed. A single Generate calls it once with no tag —
-      // the row it writes is byte-for-byte what it always was. A batch calls
-      // it per output with the group tag, which rides the payload (and, on
-      // this machine, the output asset's meta) so the outputs stay grouped.
-      const prepare = (s: number, tag?: BatchTag, jobId: string = crypto.randomUUID()): NewJob & {lane:JobLane} => {
-      const label = tag ? `${baseLabel} · #${tag.index + 1}/${tag.count}` : baseLabel;
-      let job: NewJob & {lane:JobLane};
-      if (byok) {
-        // ON THE LOCAL LANE, because the KEY is local — not because the GPU
-        // is. `lane: "local"` is the queue only this machine claims, so the
-        // pod never sees a job it has no credential for. `byok_gen` is its own
-        // kind because `localWorker` has to branch on it: there is no ComfyUI
-        // in this path, so no graph, no `comfy_prompt_id` and nothing to
-        // reattach to.
-        job = {
-          id: jobId,
-          kind: "byok_gen", lane: "local", priority: 10,
-          project_id: projectId ?? undefined, model_id: model!.id,
-          payload: {
-            prompt: text, mode, label,
-            width: size.w, height: size.h, seed: s,
-            ...(tag ? { batch: tag } : {}),
-            // A user-added fal endpoint lives in this machine's localStorage,
-            // and the worker may run this job for a project the user is not
-            // looking at — so the definition TRAVELS with the job rather than
-            // being looked up when it runs, by which time the list could have
-            // changed underneath it.
-            ...(byokModel ? { byok_model: byokModel } : {}),
-            ...(kind === "video" ? { seconds: Math.round(realMs / 1000) } : {}),
-            ...(qTiers.length ? { quality } : {}),
-            ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
-            // THE OPENING FRAME IS ITS OWN FIELD, as it is on the other two
-            // planes. This branch used to flatten it into `ref_asset_ids` —
-            // which was harmless while every fal body wrote each url into
-            // three plausible fields at once, and is not now that a video
-            // model's body is built from its endpoint's own dialect: a start
-            // frame in the reference list lands in `image_urls`, which the
-            // image-to-video endpoint does not declare, so fal drops it and
-            // the extend opens on nothing. `endAsset` rides along for the
-            // models whose i2v endpoint takes a closing frame (Seedance 2.5
-            // does; H3 on fal does not).
-            ...(startAsset ? { start_asset_id: startAsset.id } : {}),
-            ...(endAsset ? { end_asset_id: endAsset.id } : {}),
-            ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
-            project_id: projectId,
-          },
-        };
-      } else if (local) {
-        // ONE row shape for both media, because the local runner branches on
-        // the recipe rather than on the job kind — and `lane: "local"` is what
-        // keeps the pod's claim query from ever seeing it. No `model_key`:
-        // that is a `model_map` key on a box this render never touches.
-        job = {
-          id: jobId,
-          // The KIND still travels even though the local runner branches on
-          // the recipe: it is what every queue surface, the library's
-          // placeholder card and `jobLabel` read, so a song queued as
-          // `clip_gen` would render correctly and be described as a video
-          // everywhere it appeared.
-          kind: kind === "image" ? "image_gen"
-            : kind === "music" ? "music_gen" : "clip_gen",
-          lane: "local", priority: 10,
-          project_id: projectId ?? undefined, model_id: model!.id,
-          payload: {
-            prompt: text, mode, label,
-            width: size.w, height: size.h, seed: s,
-            ...(tag ? { batch: tag } : {}),
-            ...(kind === "video" ? { duration_ms: realMs } : {}),
-            // A song's length is its own control, and the words are not the
-            // prompt: the caption describes the track, `lyrics` is what gets
-            // sung. An empty `lyrics` is an ABSENCE rather than an
-            // instruction, which is why "instrumental" has to be said in the
-            // caption — the same rule the pod's handler follows.
-            ...(kind === "music" ? {
-              duration_ms: Math.round(songLen * 1000),
-              instrumental,
-              ...(instrumental ? {} : { lyrics: lyrics.trim() }),
-            } : {}),
-            // The local runner reads this exactly as the pod's handlers do —
-            // `localRender.graphForJob` applies the tagged slots instead of
-            // building a catalogue recipe.
-            ...(customWfId ? { workflow_id: customWfId } : {}),
-            ...(steps != null ? { steps } : {}),
-            ...(stack.length ? { loras: stack } : {}),
-            ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
-            ...(startAsset ? { start_asset_id: startAsset.id } : {}),
-            // References travel on the local plane too now. Without this the
-            // only local family that can compose from pictures would render a
-            // text-to-image and hand back something that merely resembled the
-            // request — which is the inference `mode` exists to prevent.
-            ...(refs.length ? { ref_asset_ids: refs.map((r) => r.id) } : {}),
-            project_id: projectId,
-          },
-        };
-      } else if (kind === "image") {
-        job = {
-          id: jobId,
-          kind: "image_gen", lane: "gpu", priority: 10,
-          project_id: projectId ?? undefined, model_id: model!.id,
-          payload: {
-            // The mode travels for images too. Without it the worker can only
-            // see "this job has references", which reads as r2i — so "image
-            // edit" composed a brand-new frame from an empty latent and handed
-            // back a different picture that merely resembled the source.
-            prompt: text, mode, model_key: modelKeyOf(model!.id), label,
-            width: size.w, height: size.h, seed: s,
-            ...(tag ? { batch: tag } : {}),
-            ...(customWfId ? { workflow_id: customWfId } : {}),
-            ...(stack.length ? { loras: stack } : {}),
-            // Gated on the model, not just on the text: the field is hidden
-            // when the model can't sample a negative branch, but the state
-            // survives a model switch, and a payload key the render provably
-            // ignores is the silent no-op this codebase keeps getting bitten
-            // by. Empty means "use model_map's own default", which is a
-            // different thing from an empty negative — so don't send "".
-            ...(negOk && negative.trim() ? { negative: negative.trim() } : {}),
-            ...(qTiers.length ? { quality } : {}),
-            ref_asset_ids: refs.map((r) => r.id),
-            // no target: it lands in the library, unattached
-          },
-        };
-      } else if (kind === "music") {
-        job = {
-          id: jobId,
-          kind: "music_gen", lane: "gpu", priority: 10,
-          project_id: projectId ?? undefined, model_id: model!.id,
-          payload: {
-            prompt: text, model_key: modelKeyOf(model!.id), label,
-            // Milliseconds on the wire (invariant #3); the worker converts to
-            // the seconds the ComfyUI nodes take.
-            duration_ms: Math.round(songLen * 1000), seed: s,
-            ...(tag ? { batch: tag } : {}),
-            project_id: projectId,
-            instrumental,
-            ...(instrumental ? {} : { lyrics: lyrics.trim() }),
-            // Only where the model actually has these inputs — sending BPM to
-            // Music 3 would be a payload key nothing reads.
-            ...(musicalMeta
-              ? { bpm, key_scale: keyScale, time_signature: timeSig }
-              : {}),
-          },
-        };
-      } else {
-        job = {
-          id: jobId,
-          kind: "clip_gen", lane: "gpu", priority: 10,
-          project_id: projectId ?? undefined, model_id: model!.id,
-          payload: {
-            prompt: text, mode, model_key: modelKeyOf(model!.id), label,
-            width: size.w, height: size.h, seed: s,
-            ...(tag ? { batch: tag } : {}),
-            duration_ms: realMs, project_id: projectId,
-            ...(customWfId ? { workflow_id: customWfId } : {}),
-            ...(stack.length ? { loras: stack } : {}),
-            // Gated on the MODEL, not just on the switch: the toggle is hidden
-            // where the model declares no recipe, but the state survives a
-            // model switch and `resolve()` RAISES on a model that cannot
-            // refine — so sending it anyway would fail the job rather than
-            // quietly ignore it.
-            ...(refineOk && refine ? { refine: true } : {}),
-            ...(splitOn ? { split_pass: true } : {}),
-            ref_asset_ids: refs.map((r) => r.id),
-            ...(startAsset ? { start_asset_id: startAsset.id } : {}),
-            ...(endAsset ? { end_asset_id: endAsset.id } : {}),
-          },
-        };
-      }
-      return job;
-      };
-
+      const prepare = buildPrepare();
       const send = (seed: number, tag?: BatchTag, id?: string) => enqueueJob(prepare(seed,tag,id));
 
       if (nOut > 1) {

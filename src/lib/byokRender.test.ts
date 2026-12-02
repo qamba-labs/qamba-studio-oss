@@ -40,7 +40,7 @@ const job = (payload: Record<string, unknown>, model_id: string): Job => ({
 /** The real row's shape, minus the catalog fetch. `byokCatalog.test.ts` is
  *  what pins that this id still exists with this provider. */
 const GPT_IMAGE = {
-  id: "gpt-image-2", family: "openai", display_name: "GPT Image 2", kind: "image",
+  id: "gpt-image-2.6-flare", family: "openai", display_name: "GPT Image 2.6 Flare", kind: "image",
   provider: "openai", modes: ["t2i", "edit"], sizes: null, max_seconds: null,
   fps: null, frame_base: null, frame_rem: null, dim_step: null,
   pricing: { unit: "image", usd: 0.06 }, capabilities: {}, enabled: false, sort: 1,
@@ -96,7 +96,7 @@ test("a b64 result never touches the network", async () => {
   globalThis.fetch = (async () => { throw new Error("must not fetch"); }) as never;
   try {
     const res = await runByokJob(
-      job({ prompt: "a shop", model_id: "gpt-image-2" }, "gpt-image-2"), {}, plane,
+      job({ prompt: "a shop", model_id: "gpt-image-2.6-flare" }, "gpt-image-2.6-flare"), {}, plane,
       { http, lookup: async () => GPT_IMAGE });
     assert.equal(res.assets.length, 1);
     assert.equal(plane.uploads[0].bytes, 8, "the decoded bytes, not the base64");

@@ -329,8 +329,8 @@ def test_jobs_refuse_what_cannot_ship():
     assert CS.cue_job(s, c["mu-SILENCE"], storyboard_id="x")[0] is None
     assert "keep" in CS.cue_job(s, c["am-ARRIVAL"], storyboard_id="x")[1]
     y, _ = CS.apply_patch(c["mu-EXIT"], {"backend": "yue2"}, now=NOW)
-    row, why = CS.cue_job(s, y, storyboard_id="x")
-    assert row is None and "CC BY-NC" in why and "your own machine" in why
+    row, why = CS.cue_job(s, y, storyboard_id="x")      # licensed for the cloud
+    assert row is not None and row["kind"] == "music_gen", why
     tired = dict(c["mu-EXIT"], attempts=CS.MAX_ATTEMPTS)
     assert CS.cue_job(s, tired, storyboard_id="x")[0] is None
 

@@ -17,7 +17,7 @@ import { installedDirectorModel, ollamaChat, ollamaStatus } from "./ollamaLocal"
 import type { ChatFn } from "./localDirector";
 import type { ModelTier } from "./localModels";
 import { byokBackendId, byokBackendProvider, byokModelFor, chatFor,
-         CHAT_MODELS, type ChatProvider } from "./byokChat";
+         CHAT_MODELS, CHAT_PROVIDERS, type ChatProvider } from "./byokChat";
 import { hasKey, refreshByok } from "./byok";
 import { localDirectorModel, runLocalDirectorTurn } from "./localDirector";
 import { buildPersona, CHAT_TOOLS_NOTE } from "../../director/personas.js";
@@ -229,8 +229,8 @@ export const DIRECTOR_BACKENDS: DirectorBackend[] = [
     // `auto` posted to the studio's endpoint, so a machine with a local model
     // and no studio credential got a failed turn from the option named "best
     // configured". See `routeHere`.
-    hint: "This machine first when a local model is installed, then the studio's "
-        + "backends. Never spends one of your API keys — pick that key to do that.",
+    hint: "This machine first: a local model, when one is installed. "
+        + "Never spends one of your API keys — pick a model under Your API keys to do that.",
   },
   {
     // One row, two places, and the row cannot say which in advance: on the
@@ -293,10 +293,20 @@ export function pipelineBackendId(id: string | undefined): string | undefined {
  * turns "add your own key" into a button that opens the keys tab.
  */
 export function availableBackends(
-  _keyed?: Iterable<string>,
-  _opts: { admin?: boolean } = {},
+  keyed?: Iterable<string>,
+  _opts: { admin?: boolean; keep?: string } = {},
 ): DirectorBackend[] {
-  return DIRECTOR_BACKENDS;
+  // With no key list, everything (the chip-label lookups want every id). With
+  // one, a "your key" row is listed only for a provider whose key is stored —
+  // the "Your API keys" section is absent until a key is added (2026-10-17).
+  // `keep` holds on to the current pick so a stored choice never vanishes
+  // out from under its own chip.
+  if (!keyed) return DIRECTOR_BACKENDS;
+  const have = new Set(keyed);
+  return DIRECTOR_BACKENDS.filter((b) => {
+    const p = byokBackendProvider(b.id);
+    return !p || have.has(p) || b.id === _opts.keep;
+  });
 }
 
 /** Why this backend cannot be picked right now, or null. */
@@ -638,6 +648,18 @@ export async function queueLocalDirectorTurn(
   // Under `describeDirectorError`'s 160-character cap, for the reason
   // `LOCAL_PROJECT_REFUSAL` states: past it the banner elides the half that
   // names the fix.
+  //
+  // A KEY THAT IS ALREADY STORED GETS ITS OWN SENTENCE. `auto` never spends
+  // one — that is a choice, not a default — so someone who has just added a
+  // key, as the refusal below told them to, and sends again on Auto would be
+  // told to add a key a second time, with nothing saying the one thing left
+  // to do is pick it.
+  await refreshByok().catch(() => {});
+  if (CHAT_PROVIDERS.some((p) => hasKey(p))) {
+    throw new Error(
+      "Auto only uses a local model, and none is installed. Pick one of your "
+      + "own-key models in the model menu under the message box.");
+  }
   throw new Error(
     "No model on this machine can answer that yet — add a provider key, or "
     + "install a local model in the engine window.");

@@ -308,6 +308,18 @@ export default function StoryboardView({ episode, projectId }: {
       ].filter(Boolean) as string[])];
       const { data: assets } = ids.length
         ? await supabase.from("assets").select("*").in("id", ids) : { data: [] };
+      // A block reads `queued`/`generating` from the moment a render is asked
+      // for, and nothing clears it when the job is cancelled or dies before the
+      // worker claims it — so a board whose renders were all stopped went on
+      // saying "rendering" with nothing on the GPU. Ask the jobs table which of
+      // those blocks really have a render in flight, and show the rest as what
+      // they are: their last take if they have one, otherwise unrendered.
+      const claimed = full.blocks
+        .filter((b) => b.status === "queued" || b.status === "generating").map((b) => b.id);
+      const live = await blocksWithLiveRender(claimed);
+      full.blocks = full.blocks.map((b) =>
+        (b.status === "queued" || b.status === "generating") && !live.has(b.id)
+          ? { ...b, status: b.active_take_id ? "generated" : "planned" } : b);
       const jobs = (stillJobsRes.data ?? []) as { status: string; payload: { target?: { scene_id?: string; beat_id?: string } } }[];
       const pending = new Map<string, { status: string }>();
       for (const j of jobs) {
@@ -687,8 +699,13 @@ export default function StoryboardView({ episode, projectId }: {
     reload();
   };
 
-  const running = storyboard.status === "rendering"
-    || blocks.some((b) => b.status === "queued" || b.status === "generating");
+  // Blocks only: `storyboards.status` is set to "rendering" at launch and
+  // nothing moves it back when the renders are cancelled, so on its own it
+  // kept the chip pulsing over a board with nothing in flight. The loader has
+  // already settled any block whose job is gone.
+  const running = blocks.some((b) => b.status === "queued" || b.status === "generating");
+  const shownStatus = running ? "rendering"
+    : storyboard.status === "rendering" ? "approved" : storyboard.status;
 
   let acc = 0;
   const windows = new Map<string, { t0: number; t1: number }>();
@@ -751,7 +768,7 @@ export default function StoryboardView({ episode, projectId }: {
             whatever the board row says, or an amber, pulsing "draft" reads as
             a warning about the draft. */}
         <StatusChip tone={running ? "#ffb454" : storyboard.status === "complete" ? "#6fd08c" : "#8b93a7"}
-                    label={running ? "rendering" : storyboard.status} pulse={running} />
+                    label={shownStatus} pulse={running} />
         <span className="mono sb-headmeta">
           {scenes.length} scenes · {blocks.length} blocks · {fmtClock(total)}
         </span>

@@ -844,9 +844,9 @@ const TOOLS = [
       "To REVISE a YuE2 track, start from the score stored on its asset " +
       "(meta.abc), change only what was asked, pass the new score as `abc` and " +
       "the old track's asset id as `revision_of`; the render records whether the " +
-      "theme survived. YuE2 is LOCAL-ONLY: it renders in the desktop app, on the " +
-      "user's own machine, and the studio cloud refuses it (its weights are " +
-      "CC BY-NC; the studio holds no commercial licence).",
+      "theme survived. YuE2 renders on the user's own machine; its weights are " +
+      "CC BY-NC, so the output is non-commercial unless the user holds a " +
+      "licence from the model's authors.",
     input_schema: {
       type: "object",
       properties: {
@@ -3007,16 +3007,15 @@ async function runToolInner(name, input, ctx) {
         if (!plan.todo.length) {
           return { would_render: [], skipped: plan.skipped, local_only_skipped: held,
                    note: "nothing to render — name cue_ids to re-render rendered cues" +
-                         (held.length ? "; YuE2 cues render only in the desktop app" : "") };
+                         (held.length ? "; local-only cues render only in the desktop app" : "") };
         }
         if (input.confirm !== true) {
           return { would_render: plan.todo, skipped: plan.skipped, local_only_skipped: held,
                    confirm_required: true,
                    note: `${plan.todo.length} cue(s), each its own GPU render — call again ` +
                          "with confirm:true to queue them" +
-                         (held.length ? `. ${held.length} YuE2 cue(s) are left out: YuE2 ` +
-                          "renders only in the desktop app (CC BY-NC weights the user " +
-                          "downloads)" : "") };
+                         (held.length ? `. ${held.length} local-only cue(s) are left out: they ` +
+                          "render only in the desktop app" : "") };
         }
       }
       const job = await sbIns("jobs", {
@@ -3399,16 +3398,9 @@ async function runToolInner(name, input, ctx) {
       const key = input.model_key || "minimax-music3";
       const ace = key.startsWith("acestep");
       const yue = key.startsWith("yue2");
-      // YuE2 IS LOCAL-ONLY: the studio's worker refuses it (CC BY-NC weights, no
-      // commercial licence) and nothing a chat sends can carry the owner's
-      // override. Where this build has the pipeline Python (`plannerHere`), the
-      // user's own machine claims the job; anywhere else it could only be
-      // refused several minutes later, so it is refused here.
-      if (yue && !ctx.plannerHere) {
-        return { error: "YuE2 renders only in the desktop app, on the user's own machine — " +
-                        "each user downloads its CC BY-NC weights, and the studio cloud does " +
-                        "not run it. Use acestep-1.5 or minimax-music3 here." };
-      }
+      // YuE2 renders anywhere since 2026-10-20 (the studio holds a commercial
+      // licence for its CC BY-NC weights). Where this build has the pipeline
+      // Python (`plannerHere`) the user's own machine still claims it.
       let target = null;
       if (input.attach) {
         const sbId = await currentStoryboardId(ctx);
@@ -3416,7 +3408,7 @@ async function runToolInner(name, input, ctx) {
         target = { storyboard_id: sbId };
       }
       const job = await sbIns("jobs", {
-        kind: "music_gen", lane: yue ? "local" : "gpu", status: "queued",
+        kind: "music_gen", lane: yue && ctx.plannerHere ? "local" : "gpu", status: "queued",
         priority: USER_PRIORITY, project_id: ctx.projectId, episode_id: episodeId || null,
         model_id: `${key}-local`,
         payload: dropNulls({

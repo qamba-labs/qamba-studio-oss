@@ -216,9 +216,11 @@ export function resolveDefaults(settings: ProjectSettings | null | undefined): R
   return {
     image_model: settings?.image_model || app.image_model || "krea2-local",
     image_quality: settings?.image_quality || app.image_quality || "low",
-    // Turbo is the fallback, not a preference: a saved project/app setting
-    // still wins. See WizardModal for the measurement behind the choice.
-    video_model: settings?.video_model || app.video_model || "h3-turbo-local",
+    // PDD is the fallback, not a preference: a saved project/app setting still
+    // wins. It is the distilled H3 this build can actually render — Turbo's
+    // distillation goes through a node pack the engine window does not
+    // install, so a default of Turbo was a model no machine here could run.
+    video_model: settings?.video_model || app.video_model || "h3-pdd-local",
     // Music 3 rather than the faster ACE-Step turbo: it is the one that sings a
     // written lyric, which is what "generate a track for this scene" usually
     // means here. Swap per project when you want ACE's tag control or its 3x

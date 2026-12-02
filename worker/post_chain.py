@@ -47,7 +47,7 @@ bound that catches the clips which are genuinely that long.
 #: UNMEASURED here as an A/B — the order is a correctness argument, and the
 #: op list's order is part of the clip cache key, so every clip whose chain
 #: holds a face pass beside a restore, refine or interpolate re-renders once.
-POST_ORDER = ["lms", "facefix", "h3_facefix", "upscale", "ltx_refine",
+POST_ORDER = ["lms", "facefix", "h3_facefix", "h3_regen", "upscale", "ltx_refine",
               "interpolate", "color_match", "grain"]
 
 #: Passes that may not run together, with the reason a caller can print.
@@ -64,6 +64,14 @@ EXCLUSIVE = [
     # Untested as a stack — refused like the two face passes until measured.
     (("lms", "ltx_refine"),
      "LMS and the LTX refine both re-render the whole picture — pick one"),
+    # Regenerate 2K re-renders the whole clip at the delivery size; an upscale,
+    # a refine or LMS after (or before) it re-decides the same pixels.
+    (("h3_regen", "upscale"),
+     "Regenerate 2K already enlarges the clip — pick it or the upscale"),
+    (("h3_regen", "ltx_refine"),
+     "Regenerate 2K and the LTX refine both re-render the whole picture — pick one"),
+    (("h3_regen", "lms"),
+     "Regenerate 2K and LMS both re-render the whole picture — pick one"),
 ]
 
 #: op id -> which side of the clip's normalize step it runs on
@@ -77,6 +85,7 @@ POST_STAGE = {
     "interpolate": "source",
     "facefix": "source",
     "h3_facefix": "source",
+    "h3_regen": "source",
     "color_match": "finish",
     "grain": "finish",
 }
@@ -89,8 +98,11 @@ POST_STAGE = {
 #: no model: it runs on KJNodes' ColorMatch, so it occupies the ComfyUI queue,
 #: which is the serial resource this set exists to protect. Membership is
 #: "drives ComfyUI", not "uses the GPU". Only `grain` is genuinely ffmpeg-only.
+#: `h3_regen` is the one exception the other way: it runs NVIDIA's own
+#: pipeline outside ComfyUI, but it frees ComfyUI's models and fills the card,
+#: so it needs the serial gpu lane for the same reason.
 GPU_OPS = {"lms", "upscale", "ltx_refine", "interpolate", "facefix",
-           "h3_facefix", "color_match"}
+           "h3_facefix", "h3_regen", "color_match"}
 
 #: The passes that restore or refine the picture BEFORE it is fitted to the
 #: frame — the ones whose detail survives only if the frame they are fitted to
@@ -98,7 +110,7 @@ GPU_OPS = {"lms", "upscale", "ltx_refine", "interpolate", "facefix",
 #: larger than the timeline, the render uses the delivery size as its canvas
 #: (handlers/render.handle_tl_render), so the flattened master is never
 #: resampled upward. Twin of RESTORE_OPS in src/lib/postChain.ts.
-RESTORE_OPS = {"upscale", "ltx_refine"}
+RESTORE_OPS = {"upscale", "ltx_refine", "h3_regen"}
 
 _IDS = set(POST_ORDER)
 

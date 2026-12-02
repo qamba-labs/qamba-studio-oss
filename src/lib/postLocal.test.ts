@@ -65,7 +65,9 @@ const ALL_OPS = POST_OPS.map((o) => o.id);
 /** Every op a fully stocked DESKTOP can run. LMS is the one that never can:
  *  its two adapters are not in the engine catalogue (pinned below), so a
  *  "stocked machine has no gaps" claim is about the rest. */
-const DESKTOP_OPS = ALL_OPS.filter((o) => o !== "lms");
+// LMS and Regenerate 2K always report a gap here: both need weights no
+// desktop map carries (see their sentinel keys).
+const DESKTOP_OPS = ALL_OPS.filter((o) => o !== "lms" && o !== "h3_regen");
 
 /* ── the table against the worker ───────────────────────────────────────── */
 
@@ -90,7 +92,7 @@ test("every node the table names is one the worker really demands", () => {
 
 /** Keys the table names ON PURPOSE that no model_map carries: a pass whose
  *  weights this build cannot download says so through `unsupported`. */
-const SENTINEL_MODELS = new Set(["lms-adapter", "h3-ref2v-turbo"]);
+const SENTINEL_MODELS = new Set(["lms-adapter", "h3-ref2v-turbo", "open-h3-regen-2k"]);
 
 test("every model_map key the table names is one the worker reads", () => {
   const REF = { ...POST_OPTIONS_DEFAULT, post_h3face_recipe: "reference" as const };
@@ -345,6 +347,12 @@ test("the reference face recipe says this build cannot download its distillation
   const [g] = postLocalGaps(["h3_facefix"], ref, stocked());
   assert.deepEqual(g.unsupported, ["h3-ref2v-turbo"]);
   assert.ok(gapLines([g]).some((l) => /4-step distillation/.test(l.label) && !l.fixable));
+});
+
+test("Regenerate 2K says this build cannot download it, even on a stocked machine", () => {
+  const [g] = postLocalGaps(["h3_regen"], POST_OPTIONS_DEFAULT, stocked());
+  assert.deepEqual(g.unsupported, ["open-h3-regen-2k"]);
+  assert.ok(gapLines([g]).some((l) => /Regenerate 2K/.test(l.label) && !l.fixable));
 });
 
 test("LMS says this build cannot download its adapters, even on a stocked machine", () => {

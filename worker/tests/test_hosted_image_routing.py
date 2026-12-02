@@ -21,7 +21,9 @@ DISPATCH = SRC.split("ref_names, ref_paths = _stage_refs", 1)[1]
 def test_a_hosted_row_is_dispatched_to_its_own_provider():
     assert "elif _hosted_row(model):" in DISPATCH, \
         "hosted picks still fall through to the gpt-image-1.5 tail"
-    assert "PROVIDERS[hrow['provider']]" in DISPATCH
+    # By the ROW's adapter for an image — `PROVIDERS[provider]` names one
+    # module per provider and sent an Atlas image row to the VIDEO adapter.
+    assert "_adapter(hrow, hrow['provider'], 'image')" in DISPATCH
 
 
 def test_the_hosted_branch_comes_BEFORE_the_last_resort():

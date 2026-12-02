@@ -1,0 +1,468 @@
+{
+  "cases": [
+    {
+      "body": {
+        "model": "bytedance/seedream-v5.5/text-to-image",
+        "output_format": "png",
+        "prompt": "a lighthouse",
+        "size": "2048*1152"
+      },
+      "cost_usd": 0.016,
+      "endpoint": "bytedance/seedream-v5.5/text-to-image",
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "seedream t2i landscape",
+      "policy": {},
+      "req": {
+        "height": 720,
+        "mode": "t2i",
+        "prompt": "a lighthouse",
+        "width": 1280
+      },
+      "row": "atlas-seedream5.5"
+    },
+    {
+      "body": {
+        "model": "bytedance/seedream-v5.5/text-to-image",
+        "output_format": "png",
+        "prompt": "a lighthouse",
+        "size": "2816*1584"
+      },
+      "cost_usd": 0.028,
+      "endpoint": "bytedance/seedream-v5.5/text-to-image",
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "seedream t2i 2K tier",
+      "policy": {},
+      "req": {
+        "height": 1440,
+        "mode": "t2i",
+        "prompt": "a lighthouse",
+        "width": 2560
+      },
+      "row": "atlas-seedream5.5"
+    },
+    {
+      "body": {
+        "model": "bytedance/seedream-v5.5/text-to-image",
+        "output_format": "png",
+        "prompt": "a lighthouse",
+        "size": "1152*2048"
+      },
+      "cost_usd": 0.016,
+      "endpoint": "bytedance/seedream-v5.5/text-to-image",
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "seedream t2i portrait",
+      "policy": {},
+      "req": {
+        "height": 1280,
+        "mode": "t2i",
+        "prompt": "a lighthouse",
+        "width": 720
+      },
+      "row": "atlas-seedream5.5"
+    },
+    {
+      "body": {
+        "model": "bytedance/seedream-v5.5/edit",
+        "output_format": "png",
+        "prompt": "put the sign up",
+        "reference_images": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2",
+          "https://cdn.qambastudio.com/refs/v2/a.png?3"
+        ],
+        "size": "2048*1152"
+      },
+      "cost_usd": 0.0352,
+      "endpoint": "bytedance/seedream-v5.5/edit",
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "seedream refs go to edit",
+      "policy": {},
+      "req": {
+        "height": 736,
+        "mode": "t2i",
+        "prompt": "put the sign up",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2",
+          "https://cdn.qambastudio.com/refs/v2/a.png?3"
+        ],
+        "width": 1280
+      },
+      "row": "atlas-seedream5.5"
+    },
+    {
+      "body": {
+        "model": "bytedance/seedream-v5.5/text-to-image",
+        "output_format": "png",
+        "prompt": "a harbour",
+        "size": "1536*1536"
+      },
+      "cost_usd": 0.016,
+      "endpoint": "bytedance/seedream-v5.5/text-to-image",
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "seedream no size given",
+      "policy": {},
+      "req": {
+        "mode": "t2i",
+        "prompt": "a harbour"
+      },
+      "row": "atlas-seedream5.5"
+    },
+    {
+      "body": {
+        "aspect_ratio": "1:1",
+        "model": "google/nano-banana-2.1/text-to-image",
+        "prompt": "a harbour",
+        "resolution": "1k"
+      },
+      "cost_usd": 0.04,
+      "endpoint": "google/nano-banana-2.1/text-to-image",
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "nano banana 1k",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 1024,
+        "mode": "t2i",
+        "prompt": "a harbour",
+        "width": 1024
+      },
+      "row": "atlas-nano-banana-2.1"
+    },
+    {
+      "body": {
+        "aspect_ratio": "16:9",
+        "model": "google/nano-banana-2.1/text-to-image",
+        "prompt": "a harbour",
+        "resolution": "2k"
+      },
+      "cost_usd": 0.06,
+      "endpoint": "google/nano-banana-2.1/text-to-image",
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "nano banana 2k landscape",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 1080,
+        "mode": "t2i",
+        "prompt": "a harbour",
+        "width": 1920
+      },
+      "row": "atlas-nano-banana-2.1"
+    },
+    {
+      "body": {
+        "aspect_ratio": "16:9",
+        "model": "google/nano-banana-2.1/text-to-image",
+        "prompt": "a harbour",
+        "resolution": "2k"
+      },
+      "cost_usd": 0.06,
+      "endpoint": "google/nano-banana-2.1/text-to-image",
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "nano banana 4k request capped at 2k",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 2160,
+        "mode": "t2i",
+        "prompt": "a harbour",
+        "width": 3840
+      },
+      "row": "atlas-nano-banana-2.1"
+    },
+    {
+      "body": {
+        "aspect_ratio": "16:9",
+        "model": "google/nano-banana-2.1/edit",
+        "prompt": "make it night",
+        "reference_images": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2"
+        ],
+        "resolution": "1k"
+      },
+      "cost_usd": 0.042688,
+      "endpoint": "google/nano-banana-2.1/edit",
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "nano banana edit",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 720,
+        "mode": "edit",
+        "prompt": "make it night",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2"
+        ],
+        "width": 1280
+      },
+      "row": "atlas-nano-banana-2.1"
+    },
+    {
+      "body": {
+        "aspect_ratio": "auto",
+        "model": "google/nano-banana-2.1/text-to-image",
+        "prompt": "a harbour",
+        "resolution": "1k"
+      },
+      "cost_usd": 0.04,
+      "endpoint": "google/nano-banana-2.1/text-to-image",
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "nano banana no size given",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "mode": "t2i",
+        "prompt": "a harbour"
+      },
+      "row": "atlas-nano-banana-2.1"
+    },
+    {
+      "body": {
+        "aspect_ratio": "16:9",
+        "model": "kwaivgi/kling-image-v4.0/text-to-image",
+        "num_images": 1,
+        "prompt": "a red kite",
+        "resolution": "2k"
+      },
+      "cost_usd": 0.0567,
+      "endpoint": "kwaivgi/kling-image-v4.0/text-to-image",
+      "endpoints": {
+        "t2i": "kwaivgi/kling-image-v4.0/text-to-image"
+      },
+      "name": "kling t2i",
+      "policy": {
+        "resolutions": [
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 720,
+        "mode": "t2i",
+        "prompt": "a red kite",
+        "width": 1280
+      },
+      "row": "atlas-kling-image4"
+    },
+    {
+      "body": {
+        "aspect_ratio": "1:1",
+        "model": "kwaivgi/kling-image-v4.0/text-to-image",
+        "num_images": 1,
+        "prompt": "@image_1 on a beach",
+        "reference_images": [
+          "https://cdn.qambastudio.com/refs/v2/a.png"
+        ],
+        "resolution": "2k"
+      },
+      "cost_usd": 0.0594,
+      "endpoint": "kwaivgi/kling-image-v4.0/text-to-image",
+      "endpoints": {
+        "t2i": "kwaivgi/kling-image-v4.0/text-to-image"
+      },
+      "name": "kling refs on the same endpoint",
+      "policy": {
+        "resolutions": [
+          "2k"
+        ]
+      },
+      "req": {
+        "height": 1024,
+        "mode": "edit",
+        "prompt": "@image_1 on a beach",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png"
+        ],
+        "width": 1024
+      },
+      "row": "atlas-kling-image4"
+    },
+    {
+      "body": {
+        "aspect_ratio": "9:16",
+        "model": "kwaivgi/kling-image-v4.0/image-set",
+        "num_images": 4,
+        "prompt": "one character, four poses",
+        "reference_images": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2"
+        ],
+        "resolution": "2k"
+      },
+      "cost_usd": 0.2322,
+      "endpoint": "kwaivgi/kling-image-v4.0/image-set",
+      "endpoints": {
+        "t2i": "kwaivgi/kling-image-v4.0/image-set"
+      },
+      "name": "kling set of four",
+      "policy": {
+        "resolutions": [
+          "2k"
+        ],
+        "set_size": 4
+      },
+      "req": {
+        "height": 1280,
+        "mode": "t2i",
+        "prompt": "one character, four poses",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png?2"
+        ],
+        "width": 720
+      },
+      "row": "atlas-kling-image4-set"
+    }
+  ],
+  "errors": [
+    {
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "edit without a picture",
+      "policy": {},
+      "req": {
+        "mode": "edit",
+        "prompt": "x"
+      }
+    },
+    {
+      "endpoints": {
+        "edit": "bytedance/seedream-v5.5/edit",
+        "t2i": "bytedance/seedream-v5.5/text-to-image"
+      },
+      "name": "too many references",
+      "policy": {},
+      "req": {
+        "mode": "edit",
+        "prompt": "x",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png"
+        ]
+      }
+    },
+    {
+      "endpoints": {
+        "edit": "google/nano-banana-2.1/edit",
+        "t2i": "google/nano-banana-2.1/text-to-image"
+      },
+      "name": "empty prompt",
+      "policy": {
+        "resolutions": [
+          "1k",
+          "2k"
+        ]
+      },
+      "req": {
+        "mode": "t2i",
+        "prompt": "  "
+      }
+    },
+    {
+      "endpoints": {
+        "t2i": "kwaivgi/kling-image-v4.0/text-to-image"
+      },
+      "name": "kling edit without a picture",
+      "policy": {
+        "resolutions": [
+          "2k"
+        ]
+      },
+      "req": {
+        "mode": "edit",
+        "prompt": "x"
+      }
+    },
+    {
+      "endpoints": {
+        "t2i": "kwaivgi/kling-image-v4.0/text-to-image"
+      },
+      "name": "kling too many references",
+      "policy": {
+        "resolutions": [
+          "2k"
+        ]
+      },
+      "req": {
+        "mode": "edit",
+        "prompt": "x",
+        "refs": [
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png",
+          "https://cdn.qambastudio.com/refs/v2/a.png"
+        ]
+      }
+    }
+  ]
+}

@@ -110,7 +110,7 @@ test("a standalone H3 clip one frame past its 362-frame pass is refused, not cla
   assert.equal(over.max_ms, 15083);
   const ok = await runTool("generate_clip", { prompt: "rain", model_key: "minimax-h3", duration_ms: 15083 }, CTX);
   assert.ok(!ok.error, ok.error);
-  assert.equal(db.jobs()[0].payload.capability_version, "2026-10-04.1");
+  assert.equal(db.jobs()[0].payload.capability_version, "2026-11-22.1");
 });
 
 test("a prompt that names an unattached <Video_1> is refused, not sent as words", async () => {

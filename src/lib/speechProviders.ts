@@ -23,6 +23,7 @@ export const PROVIDER_OF: Record<string, string> = {
   "breeze-tts-2": "breeze",
   "qwen3-tts": "qwen",
   "fish-s2-local": "fish-local",
+  "fish-drama-3": "drama",
 };
 
 /**
@@ -75,6 +76,19 @@ export function castVoiceOf(
     // both keeps both clips and `doc.voice_provider` decides which speaks.
     const a = (doc[`${provider}_voice`] as { asset_id?: string } | undefined)?.asset_id;
     return a ? `${provider}:${a}` : null;
+  }
+  if (provider === "drama") {
+    // Fish Audio Drama 3 designs no voice of its own: it CLONES the clip a
+    // local engine designed, so a character it can speak is one with a
+    // Breeze or Qwen clip — `voice_provider`'s first, then either.
+    const prov = String(doc.voice_provider ?? "");
+    const order = [prov, ...LOCAL_ENGINES].filter((p) =>
+      (LOCAL_ENGINES as readonly string[]).includes(p));
+    for (const p of order) {
+      const a = (doc[`${p}_voice`] as { asset_id?: string } | undefined)?.asset_id;
+      if (a) return `drama:${a}`;
+    }
+    return null;
   }
   if (provider === "elevenlabs") return doc.el_voice_id || null;
   // Every other engine speaks in a stock voice or a clone; a character has no

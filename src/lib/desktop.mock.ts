@@ -150,7 +150,7 @@ export function installDesktopMock(search = window.location.search): boolean {
     // A LINKED ComfyUI has weights while our engine is absent — the whole
     // point of the state — so `comfy` overrides the "absent means empty" rule.
     checkpoints: q.get("engine") === "absent" && !q.get("comfy") ? []
-      : (q.get("checkpoints") ?? "v1-5-pruned-emaonly.safetensors").split(",").filter(Boolean),
+      : (q.get("checkpoints") ?? "sd_xl_base_1.0.safetensors").split(",").filter(Boolean),
     loras: (q.get("loras") ?? "").split(",").filter(Boolean),
     ollama: (q.get("ollama") as MockOpts["ollama"]) || "absent",
     byokKeys: (q.get("byok") ?? "").split(",").map((x) => x.trim()).filter(Boolean),
@@ -253,6 +253,7 @@ export function installDesktopMock(search = window.location.search): boolean {
   // "unknown size" path — i.e. exactly the branch that hides a bug.
   const MOCK_MB: Record<string, number> = {
     "v1-5-pruned-emaonly.safetensors": 4_060,
+    "sd_xl_base_1.0.safetensors": 6_617,
     "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors": 14_900,
     "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors": 14_900,
     "umt5_xxl_fp8_e4m3fn_scaled.safetensors": 6_400,

@@ -21,8 +21,8 @@ const row = (id: string, provider: string, extra: Partial<ModelCatalogRow> = {})
 });
 
 const CATALOG = [
-  row("gpt-image-2", "openai"),
-  row("nano-banana-2", "google"),
+  row("gpt-image-2.6-flare", "openai"),
+  row("nano-banana-pro", "google"),
   row("fal-h3-2k", "fal", { kind: "video" }),
   row("h3-api-2k", "minimax", { kind: "video" }),
   // The one row that still has no adapter in this build, and deliberately: it
@@ -64,7 +64,7 @@ test("every spec declares somewhere to send the request", () => {
   // carries a `fal` dialect instead — and may carry a bare `endpoint` too, as
   // the fallback for a mode the dialect does not name.
   for (const [id, s] of Object.entries(HOSTED_SPECS)) {
-    const targets = [s.model, s.endpoint, s.fal?.endpoints, s.falImage?.endpoints]
+    const targets = [s.model, s.endpoint, s.fal?.endpoints, s.falImage?.endpoints, s.atlasImage]
       .filter(Boolean).length;
     assert.ok(targets >= 1, `${id} declares nowhere to send the request`);
     if (s.adapter === "fal-queue") {
@@ -72,6 +72,11 @@ test("every spec declares somewhere to send the request", () => {
         || Object.keys(s.falImage?.endpoints ?? {}).length,
         `${id} is a fal row with neither an endpoint nor a dialect`);
       assert.ok(!s.model, `${id} is a fal row carrying a model string`);
+    } else if (s.adapter === "atlas-image") {
+      // Seedream on Atlas: one endpoint per mode, no single model string.
+      // Kling Image 4 publishes no edit endpoint: its references ride the
+      // text-to-image call, so t2i is the one endpoint every row must name.
+      assert.ok(s.atlasImage?.t2i, `${id} is missing an endpoint`);
     } else {
       assert.ok(s.model, `${id} is a ${s.adapter} row with no model`);
       assert.ok(!s.endpoint && !s.fal && !s.falImage,
@@ -120,6 +125,7 @@ test("NOTHING HOSTED IS POD-ONLY — every provider row has a browser adapter", 
     // mechanism from `byok_gen`, and one that already works pod-free.
     "openai-tts": "runs via the desktop planner, not byok_gen",
     "elevenlabs-v3": "runs via the desktop planner, not byok_gen",
+    "elevenlabs-v4": "runs via the desktop planner, not byok_gen",
     "fish-s2": "runs via the desktop planner, not byok_gen",
   };
   const src = readFileSync(new URL("../../scripts/gen_model_catalog.py", import.meta.url), "utf8");
@@ -140,9 +146,9 @@ test("NOTHING HOSTED IS POD-ONLY — every provider row has a browser adapter", 
 /* ── row synthesis ──────────────────────────────────────────────────────── */
 
 test("a key turns on exactly its own provider's adapted rows", () => {
-  assert.deepEqual(byokRows(CATALOG, ["openai"]).map((r) => r.id), ["gpt-image-2"]);
+  assert.deepEqual(byokRows(CATALOG, ["openai"]).map((r) => r.id), ["gpt-image-2.6-flare"]);
   assert.deepEqual(byokRows(CATALOG, ["openai", "google"]).map((r) => r.id),
-    ["gpt-image-2", "nano-banana-2"]);
+    ["gpt-image-2.6-flare", "nano-banana-pro"]);
   assert.deepEqual(byokRows(CATALOG, []).map((r) => r.id), []);
 });
 
@@ -170,10 +176,10 @@ test("the row comes back enabled and marked, without mutating the catalog", () =
 });
 
 test("hiding a model removes it from the picker and keeps it in the keys tab", () => {
-  const cfg: ByokConfig = { hidden: ["gpt-image-2"], custom: [] };
+  const cfg: ByokConfig = { hidden: ["gpt-image-2.6-flare"], custom: [] };
   assert.deepEqual(byokRows(CATALOG, ["openai"], cfg).map((r) => r.id), []);
   const offered = byokOfferings(CATALOG, ["openai"], cfg);
-  assert.deepEqual(offered.map((o) => [o.row.id, o.hidden]), [["gpt-image-2", true]]);
+  assert.deepEqual(offered.map((o) => [o.row.id, o.hidden]), [["gpt-image-2.6-flare", true]]);
 });
 
 /* ── custom fal endpoints ───────────────────────────────────────────────── */
@@ -185,7 +191,7 @@ const CUSTOM: CustomModel = {
 
 test("custom endpoints need the fal key, not just the config entry", () => {
   const cfg: ByokConfig = { hidden: [], custom: [CUSTOM] };
-  assert.deepEqual(byokRows(CATALOG, ["openai"], cfg).map((r) => r.id), ["gpt-image-2"]);
+  assert.deepEqual(byokRows(CATALOG, ["openai"], cfg).map((r) => r.id), ["gpt-image-2.6-flare"]);
   assert.ok(byokRows(CATALOG, ["fal"], cfg).map((r) => r.id).includes(CUSTOM.id));
 });
 
@@ -194,13 +200,13 @@ test("a custom id round-trips through the first slash only", () => {
   // every fal model to its vendor and every call 404s.
   assert.deepEqual(parseByokId(customId("fal-ai/flux/dev")),
     { provider: "fal", endpoint: "fal-ai/flux/dev" });
-  assert.equal(parseByokId("gpt-image-2"), null);
+  assert.equal(parseByokId("gpt-image-2.6-flare"), null);
   assert.equal(parseByokId(`${BYOK_PREFIX}fal`), null);
   assert.equal(parseByokId(`${BYOK_PREFIX}fal/`), null);
 });
 
 test("specFor resolves both shapes and refuses an unknown row", () => {
-  assert.deepEqual(specFor({ id: "gpt-image-2" }), HOSTED_SPECS["gpt-image-2"]);
+  assert.deepEqual(specFor({ id: "gpt-image-2.6-flare" }), HOSTED_SPECS["gpt-image-2.6-flare"]);
   assert.deepEqual(specFor({ id: customId("fal-ai/flux/dev") }),
     { adapter: "fal-queue", endpoint: "fal-ai/flux/dev" });
   assert.equal(specFor({ id: "h3-api-regen2k" }), null);
@@ -231,8 +237,7 @@ test("an endpoint a catalog row already covers is reported, not silently doubled
   // price beside the catalog's measured one.
   // A row whose modes are separate endpoints is still ONE model, so EVERY id
   // its dialect names counts — the edit endpoint as much as the text one.
-  assert.equal(endpointAlreadyOffered("bytedance/seedream/v5/pro/text-to-image"), "seedream-5-pro");
-  assert.equal(endpointAlreadyOffered("bytedance/seedream/v5/lite/edit"), "seedream-5-lite");
+  assert.equal(endpointAlreadyOffered("bytedance/seedance-2.5/text-to-video"), "seedance-2.5");
   assert.equal(endpointAlreadyOffered("minimax/h3/reference-to-video"), "fal-h3-2k");
   assert.equal(endpointAlreadyOffered("  minimax/h3/image-to-video  "), "fal-h3-2k");
   assert.equal(endpointAlreadyOffered("bytedance/seedance-2.5/reference-to-video"), "seedance-2.5");
@@ -252,7 +257,7 @@ test("HOSTED_SPECS carries the CATALOG's fal dialects, field for field", () => {
   const fx = JSON.parse(readFileSync(
     new URL("./__fixtures__/hosted_video_bodies.json", import.meta.url), "utf8")).dialects as
     { video: Record<string, unknown>; image: Record<string, unknown> };
-  assert.ok(Object.keys(fx.video).length >= 4, "the fixture carries almost no video dialects");
+  assert.ok(Object.keys(fx.video).length >= 3, "the fixture carries almost no video dialects");
   for (const [id, want] of Object.entries(fx.video)) {
     assert.deepEqual(HOSTED_SPECS[id]?.fal, want, `${id}: HOSTED_SPECS.fal != the catalog row`);
   }
@@ -372,11 +377,10 @@ test("a machine with NO key still gets a hosted section, listing the MODELS", ()
       "the web row stopped naming WHICH key, which is the one thing it is for");
   }
 
-  // ONE CALLER, and it has to be the one that names the build — the rows are
-  // built identically either way and only this argument tells them apart, so
-  // an omission here is the whole fix silently gone.
+  // NO PICKER SHOWS THE OFFERS (owner's call, 2026-10-17): "Your API keys"
+  // appears only once a key is stored, so the hook must not reach for them.
   const hook = readFileSync(new URL("../hooks/useByok.ts", import.meta.url), "utf8");
-  assert.match(hook, /byokOfferRows\(catalog, keyed, \{ desktop: isDesktop\(\) \}\)/);
+  assert.doesNotMatch(hook, /byokOfferRows\(/);
 
   // A provider whose key IS stored is not offered again — it has real rows.
   const withKey = byokOfferRows(catalog, ["openai"]);

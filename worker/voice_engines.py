@@ -37,6 +37,10 @@ import gpu_park
 ENGINES = {
     "breeze": "breeze_tts",
     "qwen": "qwen_voice",
+    # Fish Audio Drama 3: clones and speaks existing voices, CANNOT design one
+    # from prose (`CAN_DESIGN = False`), so it is parked with the others but
+    # never chosen to cast a plan — see `can_design`.
+    "drama": "drama_tts",
 }
 PREFIXES = {name: f"{name}:" for name in ENGINES}
 
@@ -113,9 +117,20 @@ def serving(name):
     return bool(m.enabled() and m.health())
 
 
+def can_design(name):
+    """Can this engine DESIGN a voice from the writer's prose — the thing a plan
+    needs to cast a character it has never heard? Drama 3 cannot: it speaks a
+    voice that already exists. Casting asks this, so an engine that would fail
+    on its first `design` call is never the one a plan falls back to."""
+    try:
+        return bool(getattr(engine(name), "CAN_DESIGN", True))
+    except Exception:  # noqa: BLE001 — an engine that will not import designs nothing
+        return False
+
+
 def available():
-    """Engine names that are actually answering, in preference order."""
-    return [n for n in ENGINES if serving(n)]
+    """CASTING engines that are actually answering, in preference order."""
+    return [n for n in ENGINES if can_design(n) and serving(n)]
 
 
 def first_available():
@@ -139,8 +154,10 @@ def installed(name):
 
 
 def installed_engines():
-    """Configured engine names, answering or parked, in preference order."""
-    return [n for n in ENGINES if installed(n)]
+    """Configured CASTING engine names, answering or parked, in preference
+    order. Drama 3 is configured and parked like the others but is not a
+    casting engine — `can_design`."""
+    return [n for n in ENGINES if can_design(n) and installed(n)]
 
 
 def bring_up(name, log=print):

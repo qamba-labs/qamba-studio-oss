@@ -620,6 +620,7 @@ export const IMAGE_BUILDERS: Record<string, string> = {
   // krea2 splits krea2_graph from krea2_ref_graph, but inside one function
   // because the loader and the save are identical either way.
   sensenova: "graphs.sensenova_graph",
+  h3img: "graphs.h3_native_image_graph",
 };
 
 export function imageFamilies(mm: ModelMap, tier: string) {

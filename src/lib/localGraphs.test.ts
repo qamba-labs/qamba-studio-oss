@@ -107,7 +107,6 @@ function validate(g: ApiGraph): string[] {
 }
 
 const EVERY: [string, string][] = [
-  ["sd15", "sd15-fp16"],
   ["sdxl", "sdxl-turbo"],
   ["sdxl", "sdxl-base"],
   ["wan21-1.3b", "wan13-fp16"],

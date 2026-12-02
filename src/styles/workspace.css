@@ -230,6 +230,9 @@ nav.ws-nav button.on .lbl {
 }
 .ws-pod.off { border-color: rgba(94, 102, 120, 0.4); background: rgba(94, 102, 120, 0.08); color: #8b93a7; }
 .ws-pod:hover { border-color: currentColor; }
+/* A member's credit balance: the cloud's blue, so it reads as "the studio's
+   side" beside the green local-engine chip. */
+.ws-pod.ws-credits { color: #5aa2ff; border-color: rgba(90, 162, 255, 0.35); background: rgba(90, 162, 255, 0.08); }
 /* queued work with the pod down — the chip is the only place this shows */
 .ws-pod.warn { border-color: rgba(255, 180, 84, 0.55); background: rgba(255, 180, 84, 0.1); color: #ffb454; }
 .ws-pod .n {
@@ -4940,6 +4943,7 @@ button.ws-refslot { cursor: pointer; }
 .gd-go:hover { filter: brightness(1.08); }
 .gd-go:disabled { opacity: 0.5; pointer-events: none; }
 .gd-go .c { font: 600 11px/1 var(--font-mono); opacity: 0.66; }
+.gd-go .gd-cost { font: 600 11px/1 var(--font-mono); opacity: 0.75; white-space: nowrap; }
 
 /* in-flight generations queued from this dock — one line each, above the hint */
 .gd-live { display: flex; flex-direction: column; gap: 4px; padding: 7px 6px 0; }
@@ -7397,3 +7401,16 @@ button.sb-chev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; 
 .ws-menu-row .ws-aspectglyph { color: #7d869a; }
 .ws-menu-row.on .ws-aspectglyph, .ws-menu-row:hover .ws-aspectglyph { color: #8fc2ff; }
 .ws-seg .ws-aspectbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* The member's studio-cloud rows: an icon tile, the name, plain chips. */
+.tm-glyph {
+  flex: none; width: 30px; height: 30px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #c9d1e0; margin-right: 10px;
+}
+.tm-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tm-chip {
+  font: 500 10.5px/1 var(--font-mono); color: #9aa4b6;
+  padding: 3px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.06);
+}

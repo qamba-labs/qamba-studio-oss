@@ -134,7 +134,7 @@ export const isPack = (filename: string): boolean => /\.zip$/i.test(filename);
  * longer answers a filter for — harmless in an OR list, kept for the guess.
  */
 export const HUB_BASE_TAGS: Readonly<Record<string, readonly string[]>> = {
-  sd15: ["SD 1.4", "SD 1.5", "SD 1.5 LCM", "SD 1.5 Hyper"],
+  // sd15 left the catalogue 2026-10-17, so its tags map to nothing now.
   // Pony, Illustrious and NoobAI are SDXL-architecture finetunes: an adapter
   // for one loads on the others, which is why they are one row here.
   sdxl: ["SDXL 1.0", "SDXL 0.9", "SDXL Turbo", "SDXL Lightning", "SDXL Hyper",

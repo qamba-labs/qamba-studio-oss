@@ -62,9 +62,9 @@ export default function WorkflowRepairPanel(
       setNote(eng
         ? `Checked against ${eng.engine.label}`
           + (eng.engine.at ? `, as it reported on ${eng.engine.at.slice(0, 10)}.` : ".")
-        : "No engine answered — not this machine's, and the studio cloud has published no "
-          + "inventory — so this is diagnosed from the stored failure alone. Missing node "
-          + "classes cannot be checked and a node swap cannot be offered.");
+        : "No engine answered on this machine, so this is diagnosed from the stored failure "
+          + "alone. Start the engine (or your own ComfyUI) and press Re-check: until then "
+          + "missing node classes cannot be checked and a node swap cannot be offered.");
     } catch (e) {
       setErr(String((e as Error).message || e));
     } finally { setBusy(null); }
