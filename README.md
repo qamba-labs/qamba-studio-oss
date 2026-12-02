@@ -8,6 +8,27 @@ key you pasted in yourself.
 
 There is no account, no server, no sign-in, and nothing to subscribe to.
 
+![Qamba Studio: the timeline, with the director editing a shot from chat](docs/screenshots/timeline.jpg)
+
+**[Watch the 68-second demo](https://qambastudio.com/#demo)**
+
+| | |
+| --- | --- |
+| ![Storyboard view with shots, camera lines and panels](docs/screenshots/storyboard.jpg) | ![Story bible with character reference sheets](docs/screenshots/bible.jpg) |
+| **Storyboard.** Each shot has a size, a camera move, the action, the sound and a panel. | **Story bible.** Characters, outfits, locations and props, with the reference sheets every render is anchored on. |
+
+![One-shot planner on the cast and world step](docs/screenshots/one-shot.jpg)
+
+**One-shot.** From a brief to an episode in four steps: the brief, cast and
+world, the storyboard, then models and render. The director sits beside every
+step.
+
+> The screenshots and the demo were recorded in the hosted Qamba Studio, which
+> shares this build's editor, storyboard, bible and planner. What you will not
+> see here is the cloud part of them: the `cloud` status chip, the studio's own
+> models in the pickers, and accounts. In this build the director runs on Ollama
+> or on your own API key.
+
 ---
 
 ## What it does
@@ -29,7 +50,7 @@ same face from shot to shot.
 
 **Render.** Storyboard blocks, one-off clips, stills, music, sound effects,
 speech, and video-to-audio. Local models through ComfyUI (MiniMax H3, LTX 2.5,
-Wan, Flux 2, Krea 2, SDXL, Qwen-Image-Edit, HiDream and more), or a hosted
+Wan, Flux 2, Krea 2, Qwen Image, SDXL, HiDream and more), or a hosted
 provider on your own API key. The engine window downloads and manages the
 weights.
 
@@ -52,7 +73,8 @@ records what it wrote, and any reply can be reverted.
 ## Requirements
 
 - **macOS 12+, Windows 10+, or Linux.** See *Platforms* below.
-- **A Rust toolchain** ([rustup](https://rustup.rs)) and **Node 20+** to build.
+- **A Rust toolchain** ([rustup](https://rustup.rs)) and **Node 24** (the
+  version CI uses) to build.
 - **ffmpeg** — or let the engine window fetch a static build into its own
   folder.
 - **A GPU worth rendering on**, if you want to render locally. The setup screen
@@ -84,7 +106,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib # the desktop shell
 npm run test:ui                                       # the UI harness (needs a Chrome)
 ```
 
-About 4,500 of them, and they pass. A good number are not unit tests of a
+About 6,500 across the JS and Python suites, plus the Rust and UI ones, and
+they pass. A good number are not unit tests of a
 function but pins on a DECISION — that two implementations of one rule in two
 languages still agree, that a control the user can see still reaches the render
 behind it, that a refusal still names the fix. Those are the ones worth reading
@@ -187,7 +210,7 @@ is deliberately absent.
 
 ## Contributing
 
-Issues and pull requests are welcome. Two things worth knowing before a PR:
+Issues and pull requests are welcome. Three things worth knowing before a PR:
 
 - **Say what you measured.** This codebase's comments record what was tried,
   what it cost and what came back. A change that ships a number should say
