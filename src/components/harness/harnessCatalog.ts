@@ -11,8 +11,9 @@ import type { ModelCatalogRow } from "../../lib/db/types";
  *  a model list with no session. `model_catalog_visible` answers with nothing
  *  when signed out — a real state, and not the one you want to review a
  *  key-dependent layout in. Same escape hatch, and same reason, as
- *  `/ui/panel`'s. Ids and providers match `sync_model_catalog.py`;
- *  `byokCatalog.test.ts` is what keeps that true. */
+ *  `/ui/panel`'s. Ids, providers and names match `sync_model_catalog.py`,
+ *  and every id has a `HOSTED_SPECS` entry so a key really lights it up;
+ *  `byokCatalog.test.ts` is what keeps both true. */
 export const HOSTED_FIXTURE: ModelCatalogRow[] = ([
   ["gpt-image-2.6-sunburst", "openai", "GPT Image 2.6 Sunburst", "image", 0.06],
   ["gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", 0.06],
