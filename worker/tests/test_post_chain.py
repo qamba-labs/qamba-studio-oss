@@ -14,6 +14,13 @@ import pytest
 import post_chain as pc
 from handlers import render
 
+@pytest.fixture(autouse=True)
+def _keys_as_they_were(monkeypatch):
+    """These pin keys against the ones written before each feature. A newer
+    ffmpeg adds its own (media.ffmpeg_converts_unlabelled), so the machine
+    running them must not decide the answer."""
+    monkeypatch.setattr(render.media, "ffmpeg_converts_unlabelled", lambda: False)
+
 
 # ------------------------------------------------------------- resolution ----
 def test_null_inherits_the_project_and_empty_dict_does_not():

@@ -297,6 +297,62 @@ def probe(path):
     return out
 
 
+#: ffmpeg output options that LABEL a picture bt709/limited. On ffmpeg 7 and
+#: later they also CONVERT one that carries no label: the filter graph
+#: negotiates colour space, reads "unknown" as bt601, and rewrites the pixels.
+#: Measured on 8.1.2: an unlabelled clip through the timeline render came back
+#: 17.8 luma levels off its source on average, a labelled one 0.2. So every
+#: encode that uses these puts `color_label(src)` FIRST in its filter chain.
+COLOR_TAGS = ["-colorspace", "bt709", "-color_primaries", "bt709",
+              "-color_trc", "bt709", "-color_range", "tv"]
+
+
+def color_label(path):
+    """The filter that fills in whatever colour label `path` is MISSING, or "".
+
+    It changes no pixel, which is the contract the labels always had here: the
+    pixels are right, say so. Only what is missing is filled in — a source that
+    declares its own space (a phone's bt601, an HDR clip) keeps it, so ffmpeg
+    can still convert it properly. RGB pictures get nothing: they have no
+    matrix to label. An unreadable file gets nothing either; the encode that
+    follows is what should report that."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                        "-show_entries",
+                        "stream=pix_fmt,color_range,color_space,color_transfer,color_primaries",
+                        "-of", "json", path], capture_output=True, text=True, timeout=60)
+    try:
+        st = json.loads(r.stdout)["streams"][0]
+    except (ValueError, KeyError, IndexError):
+        return ""
+    if not str(st.get("pix_fmt") or "").startswith(("yuv", "nv", "p0", "p2", "p4")):
+        return ""
+    missing = [f"{opt}={val}" for key, opt, val in (
+        ("color_range", "range", "tv"), ("color_space", "colorspace", "bt709"),
+        ("color_primaries", "color_primaries", "bt709"),
+        ("color_transfer", "color_trc", "bt709"))
+        if st.get(key) in (None, "", "unknown")]
+    return "setparams=" + ":".join(missing) if missing else ""
+
+
+_ffmpeg_major = None
+
+
+def ffmpeg_converts_unlabelled():
+    """Whether this machine's ffmpeg is one that shifted unlabelled clips before
+    `color_label` (7.0 and later). A build whose version cannot be read counts
+    as one: the only cost of being wrong is re-rendering a cached clip once."""
+    global _ffmpeg_major
+    if _ffmpeg_major is None:
+        try:
+            out = subprocess.run(["ffmpeg", "-version"], capture_output=True,
+                                 text=True, timeout=30).stdout
+            m = re.match(r"ffmpeg version n?(\d+)\.", out)
+            _ffmpeg_major = int(m.group(1)) if m else 99
+        except Exception:
+            _ffmpeg_major = 99
+    return _ffmpeg_major >= 7
+
+
 def has_audio(path):
     try:
         return probe(path)["has_audio"]
@@ -639,7 +695,8 @@ def transcode_chain(src, dst, cancel_check=None, cap_h=1080, pre_vf=None):
     The picture is TAGGED bt709/tv. ComfyUI's SaveVideo writes correct
     limited-range yuv and tags nothing (measured with a ramp through the live
     engine), so the pixels are already right — the tags make every player and
-    every later ffmpeg read them the same way.
+    every later ffmpeg read them the same way. `color_label` is what keeps the
+    tagging from becoming a conversion on a newer ffmpeg.
 
     `pre_vf` runs in front of the cap in the SAME encode — the interpolation
     gate's frame holds ride here, so gating costs no extra generation. Absent,
@@ -648,11 +705,10 @@ def transcode_chain(src, dst, cancel_check=None, cap_h=1080, pre_vf=None):
     vf = f"scale=-2:'min({max(2, int(cap_h))},ih)'"
     if pre_vf:
         vf = f"{pre_vf},{vf}"
+    vf = ",".join(f for f in (color_label(src), vf) if f)
     base = ["-i", src, "-movflags", "+faststart", "-c:v", "libx264",
             "-pix_fmt", "yuv420p", "-crf", "12", "-preset", "veryfast",
-            "-vf", vf,
-            "-colorspace", "bt709", "-color_primaries", "bt709",
-            "-color_trc", "bt709", "-color_range", "tv"]
+            "-vf", vf] + COLOR_TAGS
     if not has_audio(src):
         run_ff(base + ["-an", dst], "transcode-chain", cancel_check)
     else:

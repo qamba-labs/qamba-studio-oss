@@ -274,7 +274,8 @@ def video_args(spec, width=None, height=None, family="nvenc", nvenc_bv0=False):
         # The intermediates are tagged bt709/tv (handlers/render.COLOR_TAGS)
         # and the copy path carries the tags for free; a re-encoding delivery
         # has to restate them or the deliverable arrives untagged and every
-        # player guesses.
+        # player guesses. Its input is always one of those tagged
+        # intermediates, so this labels and cannot convert (media.COLOR_TAGS).
         args += ["-colorspace", "bt709", "-color_primaries", "bt709",
                  "-color_trc", "bt709", "-color_range", "tv"]
 

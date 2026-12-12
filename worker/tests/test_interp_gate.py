@@ -22,6 +22,13 @@ import media  # noqa: E402
 from handlers import post  # noqa: E402
 from handlers import render  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def _keys_as_they_were(monkeypatch):
+    """These pin keys against the ones written before each feature. A newer
+    ffmpeg adds its own (media.ffmpeg_converts_unlabelled), so the machine
+    running them must not decide the answer."""
+    monkeypatch.setattr(render.media, "ffmpeg_converts_unlabelled", lambda: False)
+
 
 # ------------------------------------------------------------- the choice ----
 def test_a_cut_and_a_duplicate_are_held_and_motion_is_not():

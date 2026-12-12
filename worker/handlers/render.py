@@ -37,9 +37,10 @@ CACHE_DIR = os.environ.get("CLIP_CACHE_DIR", "/data/cache/clips")
 #: 16-235, H3's takes arrive the same way) — untagged, every player and every
 #: ffmpeg step ASSUMED it, correctly, but an assumption four generations deep
 #: is how a range bug hides. Tags make the interpretation explicit end to end,
-#: and the final `-c:v copy` carries them into the deliverable.
-COLOR_TAGS = ["-colorspace", "bt709", "-color_primaries", "bt709",
-              "-color_trc", "bt709", "-color_range", "tv"]
+#: and the final `-c:v copy` carries them into the deliverable. They label and
+#: must never convert — see media.COLOR_TAGS for what a newer ffmpeg does with
+#: a source that has no label of its own.
+COLOR_TAGS = media.COLOR_TAGS
 
 
 def resolve(kind):
@@ -116,6 +117,15 @@ def op_hash(asset, clip, fps, width, height, chain=None, grade=None,
     # rare, so no other clip loses its cache entry.
     if any((o or {}).get("op") == "transform" for o in (clip.get("ops") or [])):
         payload["xf"] = 2
+    # THE COLOUR LABELS (media.COLOR_TAGS). A freeze held a different colour
+    # from its own clip on every ffmpeg, so those re-render once. On ffmpeg 7+
+    # a clip with no label was shifted as well, and whether a source has one is
+    # not known until it is downloaded — so there every clip re-renders once.
+    # An older ffmpeg never shifted them, and those entries keep their key.
+    if media.ffmpeg_converts_unlabelled():
+        payload["lbl"] = 1
+    elif any((o or {}).get("op") == "freeze" for o in (clip.get("ops") or [])):
+        payload["frz"] = 2
     ops = post_chain.active_ops(chain)
     if ops:
         payload["post"] = ops
@@ -990,6 +1000,7 @@ def render_clip_file(src, dst, clip, *, width, height, fps, cancel_check=None,
         if not has_aud:
             args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                      "-map", "0:v", "-map", "1:a", "-shortest"]
+        vf = ",".join(f for f in (media.color_label(inp), vf) if f)
         if vf:
             args += ["-vf", vf]
         if af and has_aud:
@@ -1034,8 +1045,8 @@ def render_clip_file(src, dst, clip, *, width, height, fps, cancel_check=None,
     # `at` HAS TO LAND INSIDE THE BASE, and a stored row cannot be trusted to:
     # every freeze written before freezeSourceMs holds a timeline offset, which
     # on a slowed clip runs past the end of the media it indexes (4x the length
-    # at 0.25x). Out of range, extract_frame produces no file and raises — and
-    # it raises at the END of a timeline render, after every other clip has
+    # at 0.25x). Out of range there is no frame to hold and the encode raises —
+    # and it raises at the END of a timeline render, after every other clip has
     # been paid for. A frame short of the end leaves `post` a frame to hold.
     try:
         base_ms = media.probe(base).get("duration_ms") or 0
@@ -1051,15 +1062,23 @@ def render_clip_file(src, dst, clip, *, width, height, fps, cancel_check=None,
                                      has_audio=has_aud, in_ms=0, out_ms=at)
         encode(base, pre, pvf, paf)
         pieces.append(pre)
-    frame = dst + ".frame.png"
-    media.extract_frame(base, frame, at_ms=at)
-    still_args = ["-loop", "1", "-t", f"{hold / 1000:.3f}", "-i", frame,
-                  "-f", "lavfi", "-t", f"{hold / 1000:.3f}",
+    # THE HELD FRAME IS LOOPED OUT OF THE VIDEO ITSELF. It used to be saved as a
+    # PNG and encoded back, i.e. yuv -> RGB -> yuv with nothing saying which
+    # matrix: the hold came back a different colour from its own clip (5.4
+    # levels, measured), and even with the matrix stated the round trip darkens
+    # it by 0.9 (ffmpeg 8) to 1.9 (ffmpeg 9). Never leaving yuv, there is
+    # nothing to convert.
+    hold_s = f"{hold / 1000:.3f}"
+    still_args = ["-ss", f"{at / 1000:.3f}", "-i", base,
+                  "-f", "lavfi", "-t", hold_s,
                   "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-                  "-vf", (lvf or _fit(width, height, pad) + f",fps={fps}"),
-                  "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-                  "-c:a", "aac", "-ar", "48000", "-ac", "2", "-shortest",
-                  "-movflags", "+faststart", still]
+                  "-map", "0:v", "-map", "1:a",
+                  "-vf", f"loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),"
+                  + (lvf or _fit(width, height, pad) + f",fps={fps}"),
+                  "-t", hold_s,
+                  "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"] \
+        + COLOR_TAGS + ["-c:a", "aac", "-ar", "48000", "-ac", "2",
+                        "-movflags", "+faststart", still]
     media.run_ff(still_args, "freeze-still", cancel_check)
     pieces.append(still)
     if not base_ms or at < base_ms - fr_ms / 2:
@@ -1094,7 +1113,7 @@ def render_clip_file(src, dst, clip, *, width, height, fps, cancel_check=None,
                  + COLOR_TAGS
                  + ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
                     "-movflags", "+faststart"] + cap + [dst], "freeze-concat", cancel_check)
-    for p in pieces + [base, frame, listf]:
+    for p in pieces + [base, listf]:
         try:
             os.remove(p)
         except OSError:

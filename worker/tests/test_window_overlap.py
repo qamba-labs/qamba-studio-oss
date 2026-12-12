@@ -145,11 +145,14 @@ def test_the_crossfaded_join_keeps_the_length_the_audio_and_every_frames_place(
     assert has_audio(out)
     lift = [_y(g) - _y(s) for g, s in zip(got, src)]
     # window 0 owns 0..13, window 1's own frames 20..33 are lifted, window 2's
-    # own frames 40..59 are not
-    for k in list(range(0, 14)) + list(range(40, 60)):
-        assert abs(lift[k]) < 4, (k, lift[k])
+    # own frames 40..59 are not (40 still carries a trace of the seam's encode)
+    # The pass lifts by 40 (38.8 once the brightest pixels clip) and the join
+    # must hand that back whole: a wider band here hid the join converting the
+    # clip's colours, which read 25.6 against a floor of 25 (media.COLOR_TAGS).
+    for k in list(range(0, 14)) + list(range(41, 60)):
+        assert abs(lift[k]) < 1, (k, lift[k])
     for k in range(20, 34):
-        assert lift[k] > 25, (k, lift[k])
+        assert lift[k] > 37, (k, lift[k])
     # the two seams ramp — up into window 1, back down out of it — with no step
     up, down = lift[14:20], lift[34:40]
     assert all(b > a for a, b in zip(up, up[1:])), up

@@ -617,12 +617,19 @@ def _blend_join(parts, lengths, overlap, out, label, cancel_check=None):
         graph = ";".join(chains) + ";" + "".join(f"[b{j}]" for j in range(len(parts))) \
             + f"concat=n={len(parts)}:v=1:a=0[vout]"
         lab = "[vout]"
+    # The windows are labelled on the way in, so tagging the join cannot
+    # convert them (media.COLOR_TAGS).
+    labels = []
+    for j, p in enumerate(parts):
+        fill = media.color_label(p)
+        if fill:
+            labels.append(f"[{j}:v]{fill}[in{j}]")
+            graph = graph.replace(f"[{j}:v]", f"[in{j}]")
+    graph = ";".join(labels + [graph])
     media.run_ff(args + ["-filter_complex", graph, "-map", lab,
                          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "12",
-                         "-preset", "veryfast",
-                         "-colorspace", "bt709", "-color_primaries", "bt709",
-                         "-color_trc", "bt709", "-color_range", "tv",
-                         "-an", "-movflags", "+faststart", out],
+                         "-preset", "veryfast"] + media.COLOR_TAGS
+                 + ["-an", "-movflags", "+faststart", out],
                  f"{label}-blend-join", cancel_check)
     return out
 

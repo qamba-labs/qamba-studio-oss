@@ -21,6 +21,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from handlers import post  # noqa: E402
 from handlers import render  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def _keys_as_they_were(monkeypatch):
+    """These pin keys against the ones written before each feature. A newer
+    ffmpeg adds its own (media.ffmpeg_converts_unlabelled), so the machine
+    running them must not decide the answer."""
+    monkeypatch.setattr(render.media, "ffmpeg_converts_unlabelled", lambda: False)
+
 ASSET = {"b2_key": "blocks/b1.mp4"}
 CLIP = {"in_ms": 0, "out_ms": 4000, "ops": []}
 
