@@ -360,6 +360,17 @@ export interface ModelFamily {
   recipe?: string;
   tag?: string;
   /**
+   * The oldest ComfyUI release that has this family's nodes.
+   *
+   * A family whose graph names a CORE node newer than the engine is a download
+   * that completes, reads "installed" and dies at the first render on
+   * `missing_node_type` — Qwen Image 2.1 on a v0.33 engine was exactly that
+   * (COSTU-43). `coreBlocker` compares this with `engine_status.core_version`
+   * (read off the tree's own `comfyui_version.py`, so it is right for a linked
+   * ComfyUI too) and refuses BEFORE the gigabytes are fetched.
+   */
+  minCore?: string;
+  /**
    * The `model_catalog` id of the STUDIO DEFAULT this family provides — the
    * model a project renders with when nobody has picked one
    * (`projectSettings.resolveDefaults`).
@@ -432,6 +443,11 @@ const WAN14Q = `${HF}/QuantStack/Wan2.2-I2V-A14B-GGUF/resolve/main`;
 const WAN13Q = `${HF}/samuelchristlie/Wan2.1-T2V-1.3B-GGUF/resolve/main`;
 const H3 = `${HF}/Comfy-Org/MiniMax-H3/resolve/main`;
 const H3Q = `${HF}/Abiray/MiniMax-H3-GGUF/resolve/main`;
+/** MiniMax-H3-Image: Comfy-Org's repack and unsloth's GGUF ladder of the same
+ *  pruned checkpoint. Header-probed (Q4_K_M): `general.architecture = hyvid`,
+ *  528 tensors, the pruned H3 block layout (`adaln_t_table`, hidden 5376). */
+const H3I = `${HF}/Comfy-Org/MiniMax-H3-Image/resolve/main`;
+const H3IQ = `${HF}/unsloth/MiniMax-H3-Image-GGUF/resolve/main`;
 const KREA2 = `${HF}/Comfy-Org/Krea-2/resolve/main`;
 /** byteshape's GGUF quantisations of the same turbo checkpoint. Chosen over
  *  the other three repos on HuggingFace by probing the files, not the cards:
@@ -692,6 +708,13 @@ const FLUX2_VAE: EngineFile = {
 
 const gguf = (url: string, filename: string, size_mb: number): EngineFile =>
   ({ url, filename, dir: "diffusion_models", size_mb });
+
+const h3iGguf = (q: string, size_mb: number): EngineFile => ({
+  url: `${H3IQ}/minimax_h3_image_pruned-${q}.gguf`,
+  filename: `minimax_h3_image_pruned-${q}.gguf`,
+  dir: "diffusion_models", size_mb,
+  noMirror: "MiniMax H3-Image community licence",
+});
 
 /**
  * H3's REFERENCE checkpoints, one per rung — see `ModelVariant.refCheckpoint`.
@@ -1405,6 +1428,75 @@ export const FAMILIES: ModelFamily[] = [
         ] },
     ],
     also: "stills as well as video, with the still-image decoder below",
+  },
+  {
+    // THE OFFICIAL STILL MODEL, not the video model decoding one frame (that is
+    // the "Still-image decoder" add-on above). Its own DiT and image VAE, the
+    // SAME text encoder as H3 video — so a machine that already holds H3 pays
+    // for the checkpoint and a 1GB VAE and nothing else.
+    //
+    // IT NEEDS ComfyUI 0.46 (`minCore`): `MiniMaxH3ImageConditioning` is core
+    // from that release. This build pins 0.46.0 since 2026-11-23, so a fresh
+    // install has it; an engine installed earlier is on 0.37 until its update
+    // card is pressed, and until then every rung here is refused with that
+    // reason rather than downloaded to fail at the first render. The same
+    // check covers a linked ComfyUI that is too old.
+    //
+    // NOTHING HERE HAS BEEN RENDERED ON A DESKTOP. The pod renders the int8
+    // rung in production (2752x1504 in 125s cold, 4s warm). `vram_gb` below is
+    // a WORKING SET in this file's ordinary sense — the checkpoint plus
+    // activations at 4MP, a little under the card class it targets — and NOT
+    // H3 video's measured streaming floors, which nobody has reproduced for
+    // this model. So it errs towards refusing: H3 video's same-sized int8 file
+    // renders inside 8GB by streaming, and this may well too. No `ram_gb`: a
+    // RAM figure appears only where it was measured. The GGUF rungs are
+    // header-probed only.
+    //
+    // NOT MIRRORED: the H3-Image community licence (§IV.1) wants MiniMax's
+    // written authorization for hosted distribution, and every file answers an
+    // anonymous 206 upstream, so the mirror would buy nothing.
+    id: "minimax-h3-image", name: "MiniMax H3 Image", media: "image",
+    license: "MiniMax H3-Image community",
+    licenseUrl: "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE",
+    blurb: "MiniMax's own image model: 4MP stills, up to 16 references, edits that keep what you don't name.",
+    recipe: "6 steps",
+    minCore: "0.46.0",
+    shared: [
+      { url: `${H3I}/vae/minimax_h3_image_vae_fp16.safetensors`,
+        filename: "minimax_h3_image_vae_fp16.safetensors", dir: "vae", size_mb: 1114,
+        noMirror: "MiniMax H3-Image community licence" },
+      // the SAME encoder file H3 video uses, from the same repo
+      H3_TE_NVFP4,
+    ],
+    swappable: ["h3i-int8", "h3i-q8", "h3i-q6", "h3i-q5", "h3i-q4", "h3i-q3"],
+    variants: [
+      { id: "h3i-int8", label: "int8 convrot", precision: "int8", vram_gb: 22,
+        preferred: true, tag: "matches the cloud",
+        quality: "full quality; the file the studio's cloud renders on",
+        files: [
+          { url: `${H3I}/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors`,
+            filename: "minimax_h3_image_pruned_int8_convrot.safetensors",
+            dir: "diffusion_models", size_mb: 20007,
+            noMirror: "MiniMax H3-Image community licence" },
+        ] },
+      { id: "h3i-q8", label: "Q8_0", precision: "gguf", vram_gb: 22,
+        quality: "indistinguishable from full quality; the rung for a Mac with the memory",
+        files: [h3iGguf("Q8_0", 21006)] },
+      { id: "h3i-q6", label: "Q6_K", precision: "gguf", vram_gb: 18,
+        quality: "near full quality",
+        files: [h3iGguf("Q6_K", 15827)] },
+      { id: "h3i-q5", label: "Q5_K_M", precision: "gguf", vram_gb: 15,
+        tag: "best value",
+        quality: "near full quality; the rung for a 16GB card",
+        files: [h3iGguf("Q5_K_M", 13923)] },
+      { id: "h3i-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 13,
+        quality: "slight loss in fine detail and small text",
+        files: [h3iGguf("Q4_K_M", 12132)] },
+      { id: "h3i-q3", label: "Q3_K_M", precision: "gguf", vram_gb: 11,
+        tag: "smallest",
+        quality: "visibly softer; for machines that cannot hold Q4",
+        files: [h3iGguf("Q3_K_M", 9939)] },
+    ],
   },
   {
     // NOT MIRRORED, DELIBERATELY. CircleStone's licence permits Distribution
@@ -2323,6 +2415,36 @@ export function precisionBlocker(
 }
 
 /** Why this rung cannot run on this host at ANY memory size, or null. */
+/** `a` < `b` over dotted release numbers; anything unparseable compares equal. */
+export function coreOlder(a: string, b: string): boolean {
+  const n = (v: string) => v.split(/[.+-]/).slice(0, 3).map((x) => parseInt(x, 10));
+  const [x, y] = [n(a), n(b)];
+  for (let i = 0; i < 3; i++) {
+    const [p, q] = [x[i] ?? 0, y[i] ?? 0];
+    if (Number.isNaN(p) || Number.isNaN(q)) return false;
+    if (p !== q) return p < q;
+  }
+  return false;
+}
+
+/**
+ * Why this engine cannot run the family at ANY rung: its ComfyUI predates the
+ * family's nodes (`ModelFamily.minCore`).
+ *
+ * An unknown version refuses nothing — "could not read the version" is not
+ * "too old", the same rule `gguf_archs` follows. `ours` picks the sentence:
+ * the engine this app installed is updated from its own update card (the
+ * Engine tab — `core_stale`), a linked ComfyUI by updating that ComfyUI.
+ */
+export function coreBlocker(
+  fam: ModelFamily, coreVersion: string | null | undefined, ours = true,
+): string | null {
+  if (!fam.minCore || !coreVersion || !coreOlder(coreVersion, fam.minCore)) return null;
+  return ours
+    ? `needs ComfyUI ${fam.minCore} — this engine is ${coreVersion}; update it on the Engine tab`
+    : `needs ComfyUI ${fam.minCore} or newer — yours is ${coreVersion}; update it`;
+}
+
 export function hostBlocker(v: ModelVariant, host?: FitHost): string | null {
   const why = precisionBlocker(v.precision, host);
   return why && `${why} — take a GGUF or 16-bit rung`;

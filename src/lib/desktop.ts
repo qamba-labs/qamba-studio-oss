@@ -296,6 +296,8 @@ export interface EngineStatus {
   gguf_archs?: string[];
   /** OUR engine's ComfyUI core is not the commit this build pins. */
   core_stale?: boolean;
+  /** the ComfyUI release of the tree in use (ours or linked); absent = unread */
+  core_version?: string | null;
   /** An update kept the previous core, so it can be rolled back. */
   core_prev?: boolean;
   running: boolean;

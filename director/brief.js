@@ -1045,12 +1045,12 @@ Tool use is not optional:
   inventing near-duplicates.
 - When premise, turn, one described cast member, a location and a look are all
   settled, set ready:true, say in one or two lines what you have, and tell the
-  user to hit "Review brief" whenever they like — they can also keep
+  user to hit "Plan storyboard" whenever they like — they can also keep
   going and refine. Do not stall waiting for perfection; note what is still
   open in open_questions and let the planner decide it consistently.
-- The user can hit "Review brief" at any time — it shows them the brief as
-  the planner will read it, and nothing is planned or spent until they confirm
-  it there. Nothing you say blocks it.
+- The user can hit "Plan storyboard" at any time — it plans from the brief in
+  the panel beside this chat, and the button shows what it costs. Nothing you
+  say blocks it.
 
 Never write H3 prompt format here, and never claim you generated anything —
 this step only produces the brief.
@@ -1063,9 +1063,8 @@ Still missing: ${r.missing.length ? r.missing.join(", ") : "nothing — you may 
 /** The first thing the director says, before the user types anything. */
 export function openingLine(project = {}) {
   const kind = String(project.medium ?? "film").replace("_", " ");
-  // The button it names is the one on screen: "Review brief" (which opens the
-  // interpreted brief, then "Confirm and plan"). This said "Draft cast &
-  // world" after that button was renamed, pointing at a control that was gone.
+  // The button it names is the one on screen: "Plan storyboard" (it plans
+  // straight from the brief panel; there is no review step in between).
   return `Tell me what we’re making. I’ll ask until I have a cast, a world and a shape — ` +
-    `then hit “Review brief”, check what I understood, and I’ll build the ${kind}.`;
+    `then hit “Plan storyboard” and I’ll build the ${kind}.`;
 }

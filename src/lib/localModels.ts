@@ -29,7 +29,7 @@ import { isByokId } from "./byokCatalog.ts";
 import type { EngineStatus } from "./desktop.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
 import {
-  FAMILIES, hostBlocker, variantInstalled, variantFiles, variantMb,
+  FAMILIES, coreBlocker, hostBlocker, variantInstalled, variantFiles, variantMb,
   type FamilyAddon, type FitHost, type ModelFamily, type ModelVariant,
 } from "./engineCatalog.ts";
 import {
@@ -368,13 +368,24 @@ export const engineTree = (status: EngineStatus | null): boolean =>
  * owner installed, city96's included, which fails inside ComfyUI with "Unknown
  * model architecture!". `engine_status.gguf_archs` is the loader's own list; an
  * empty one means nobody could read it, which is not a refusal.
+ *
+ * MiniMax H3-Image is the other way round: no published loader opens its GGUFs,
+ * because the conversions dropped the header ComfyUI builds the model from. Our
+ * engine's loader carries an edit that supplies it (`engine.rs::
+ * patch_gguf_loader`), and the engine lists `minimax_h3_image` when it does.
  */
-export const GGUF_ARCH_NEEDED: Record<string, string> = { qwen21: "qwen_image21" };
+export const GGUF_ARCH_NEEDED: Record<string, string> = {
+  qwen21: "qwen_image21", "minimax-h3-image": "minimax_h3_image",
+};
 
 export function ggufArchBlocker(famId: string, famName: string, v: { precision: string },
                                 archs: string[] | undefined): string | null {
   const need = GGUF_ARCH_NEEDED[famId];
   if (!need || v.precision !== "gguf" || !archs?.length || archs.includes(need)) return null;
+  if (need === "minimax_h3_image") {
+    return `the GGUF loader in this ComfyUI cannot open ${famName}'s quantised files `
+      + "— update the engine (a ComfyUI of your own can run the int8 version)";
+  }
   return `this ComfyUI's GGUF loader cannot read ${famName}'s files (no ${need} template) `
     + "— update the engine, or install leejet's ComfyUI-GGUF in your own ComfyUI";
 }
@@ -415,6 +426,8 @@ export function localModelRows(
       // `ggufReady` treatment, because a row that vanishes reads as a failed
       // download and one that stays pickable fails at its first step.
       const why = hostBlocker(v, host)
+        // an engine older than the family's nodes: on disk and unrenderable
+        ?? coreBlocker(fam, status!.core_version, !status!.models_linked)
         ?? (ggufReady ? null : "needs the GGUF loader — reinstall the engine")
         ?? ggufArchBlocker(fam.id, fam.name, v, status!.gguf_archs);
       // Resolved once: the steps the row advertises and the cfg the negative
@@ -569,7 +582,10 @@ export function localOfferRows(
     // the row says why and offers no download — `rowBlocked` renders an offer
     // with no `desktopFix` as a refusal rather than a button.
     const runnable = fam.variants.filter((v) => !hostBlocker(v, host));
-    const cantRun = runnable.length ? null : hostBlocker(first, host);
+    // ...or an engine too old for the family's nodes (`minCore`): no rung
+    // helps, so the row says why and offers no download.
+    const cantRun = coreBlocker(fam, status!.core_version, !status!.models_linked)
+      ?? (runnable.length ? null : hostBlocker(first, host));
     const gb = Math.min(...(runnable.length ? runnable : fam.variants)
       .map((v) => variantMb(fam, v))) / 1024;
     rows.push({

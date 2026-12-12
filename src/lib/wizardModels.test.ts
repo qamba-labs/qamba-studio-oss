@@ -72,6 +72,10 @@ test("EVERY MODEL BOTH PLANES CAN RUN IS ON BOTH, and the pick carries which", (
   assert.match(blockOf(rows, "h3-turbo-local")!.why, /node pack/);
   assert.equal(blockOf(rows, "h3-turbo-local")!.fix, undefined);
   assert.equal(blockOf(rows, "h3-turbo-local", "cloud"), null);
+  assert.deepEqual(planes(rows, "minimax-h3-sol-local"), ["cloud", "local"]);
+  assert.match(blockOf(rows, "minimax-h3-sol-local")!.why, /CUDA/);
+  assert.equal(blockOf(rows, "minimax-h3-sol-local")!.fix, undefined);
+  assert.equal(blockOf(rows, "minimax-h3-sol-local", "cloud"), null);
   // The hosted row is an API by construction, and a rung has no pod under it.
   assert.deepEqual(planes(rows, "h3-api"), ["cloud"]);
   assert.deepEqual(planes(rows, "h3-q4-local"), ["local"]);
@@ -400,4 +404,33 @@ test("a model this Mac's GPU cannot run says so, and offers no download", () => 
   assert.equal(b.fix, undefined, "there is nothing here the engine window can fix");
   // …and the studio's plane is untouched, which is where it CAN run.
   assert.equal(blockOf(rows, "h3-local", "cloud"), null);
+});
+
+test("the voice picker offers ElevenLabs v4 and Fish Audio Drama 3, and each means something to the plan", async () => {
+  const { VOICE_CHOICES, voicePlanFields, voiceRefEngine } = await import("./wizardModels.ts");
+  const ids = VOICE_CHOICES.map((c) => c.id);
+  for (const id of ["breeze", "qwen", "drama", "elevenlabs-v4", "elevenlabs"]) assert.ok(ids.includes(id), id);
+  // newest ElevenLabs first
+  assert.ok(ids.indexOf("elevenlabs-v4") < ids.indexOf("elevenlabs"));
+  // v4 is ElevenLabs plus a model: `dialogue_provider` keeps the value the
+  // desktop's speech routing reads, and the worker reads the model beside it
+  assert.deepEqual(voicePlanFields("elevenlabs-v4"),
+    { dialogue_provider: "elevenlabs", dialogue_el_model: "eleven_v4" });
+  assert.deepEqual(voicePlanFields("elevenlabs"), { dialogue_provider: "elevenlabs" });
+  assert.deepEqual(voicePlanFields("drama"), { dialogue_provider: "drama" });
+  assert.deepEqual(voicePlanFields("breeze"), { dialogue_provider: "breeze" });
+  // a clip recorded by hand: v4 names its model, Drama designs on Breeze
+  assert.deepEqual(voiceRefEngine("elevenlabs-v4"), { provider: "elevenlabs", elModel: "eleven_v4" });
+  assert.deepEqual(voiceRefEngine("drama"), { provider: "breeze" });
+  // Drama has no desktop build and no key of the user's own to run on
+  const drama = VOICE_CHOICES.find((c) => c.id === "drama")!;
+  assert.equal(drama.home, "cloud");
+  assert.ok(!drama.local && !drama.provider);
+  // both v4 and v3 run on the same ElevenLabs key
+  assert.equal(VOICE_CHOICES.find((c) => c.id === "elevenlabs-v4")!.provider, "elevenlabs");
+  // the worker's own names for both
+  const py = (await import("node:fs")).readFileSync(new URL("../../worker/dialogue_synth.py", import.meta.url), "utf8");
+  assert.match(py, /EL_PROVIDER_MODELS = \{"elevenlabs-v4": "eleven_v4"\}/);
+  assert.match((await import("node:fs")).readFileSync(new URL("../../worker/llm.py", import.meta.url), "utf8"),
+    /payload\.get\("dialogue_el_model"\)/);
 });

@@ -1333,7 +1333,7 @@ export default function DirectorDock({
 
           {/* Which model answers THIS message — beside the message, not up in
               the header with the checkpoints that render pictures. */}
-          <Dropdown width={312} align="left"
+          <Dropdown width={360} align="left"
             trigger={({ toggle }) => (
               <LlmChip model={currentBackend.model} level={currentBackend.connection}
                        title={currentBackend.label} onClick={toggle} />

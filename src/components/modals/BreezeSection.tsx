@@ -77,12 +77,14 @@ export default function BreezeSection() {
               server the user started themselves, and no Install while one is
               loading — see the ordering note there. */}
           {ACTIONS[act.kind] && (
-            <button className="ws-btn" disabled={busy} title={act.note ?? undefined}
+            <button type="button"
+                    className={"ws-btn" + (act.kind === "stop" ? "" : " primary")}
+                    disabled={busy} title={act.note ?? undefined}
                     onClick={() => void run(ACTIONS[act.kind].fn)}>
               {busy
-                ? <><Loader2 size={12} className="ns-spin" /> Working…</>
-                : <>{ACTIONS[act.kind].icon} {act.label}
-                    {left > 0.1 && ` · ${left.toFixed(1)}GB`}</>}
+                ? <><Loader2 size={13} className="ns-spin" /> Working…</>
+                : <>{ACTIONS[act.kind].icon}<span>{act.label}</span>
+                    {left > 0.1 && <span className="ws-btn-meta">{left.toFixed(1)} GB</span>}</>}
             </button>
           )}
           {act.kind === "wait" && (

@@ -532,6 +532,12 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     blurb: "MiniMax's official 8-step acceleration. Turbo speed with cleaner frames "
       + "in our tests, full reference mode and native audio. Newest option — "
       + "less production mileage than Turbo." },
+  { id: "minimax-h3-sol-local", key: "minimax-h3-sol", home: "cloud",
+    whyNoLocal: "Sol-Attn runs on CUDA kernels on the studio GPU — use plain "
+      + "MiniMax H3 or PDD to render locally on this machine",
+    name: "MiniMax H3 · Sol", price: "~2.4x faster · full 20-step",
+    blurb: "Full 20-step MiniMax H3 with Sol-Attn CUDA acceleration (~2.4x "
+      + "faster warm), full reference mode and native audio." },
   { id: "h3-local", key: "minimax-h3", home: "cloud",
     name: "MiniMax H3", price: "full 20-step pass",
     blurb: "15s passes with native synced audio, multi-shot timed prompts, identity "
@@ -611,11 +617,59 @@ export const VOICE_CHOICES: readonly WizardChoice[] = [
       + "Apache 2.0, so what it records is yours to sell. It cannot steer a line's "
       + "delivery or perform a (sigh): the note reaches the read through the "
       + "writer's punctuation alone." },
+  // CLOUD ONLY, and it is two engines in one row: Drama 3 clones a voice and
+  // cannot design one, so each character's voice is designed on Breeze or Qwen
+  // and every line is then spoken by Drama from that clip
+  // (`dialogue_synth.resolve_provider`). Its server needs a large CUDA card
+  // and has no desktop build, so there is no local twin to offer.
+  { id: "drama", home: "cloud",
+    name: "Fish Audio Drama 3", price: "free · cloned voices",
+    blurb: "Each character's voice is designed from the writer's description, "
+      + "then every line is cloned from it by Drama 3, which performs the [sighs] "
+      + "or [laughs] a line carries. Studio cloud only. Fish Audio research "
+      + "licence — non-commercial. Built with Fish Audio." },
+  { id: "elevenlabs-v4", home: "cloud", provider: "elevenlabs", keyName: "ElevenLabs",
+    name: "ElevenLabs v4", price: "per character",
+    blurb: "The newer ElevenLabs model, cast from the same curated library. "
+      + "Every line is recorded on its own and a conversation is assembled "
+      + "from them, so line timings are exact." },
   { id: "elevenlabs", home: "cloud", provider: "elevenlabs", keyName: "ElevenLabs",
     name: "ElevenLabs v3", price: "per character",
     blurb: "Casts from a curated library and records whole exchanges as one "
       + "conversation. Delivery compiles to a v3 tag." },
 ];
+
+/** A row of the voice picker: the plan-time engines plus the two that are an
+ *  existing engine with something added (a model, or a second engine). */
+export type WizardVoiceId = (typeof LOCAL_ENGINES)[number] | "elevenlabs" | "elevenlabs-v4" | "drama";
+
+/**
+ * What a voice pick means to the PLAN job.
+ *
+ * `dialogue_provider` keeps the values everything downstream already reads
+ * (`desktopPlanner.speechNeedOf` treats anything but "elevenlabs" as needing a
+ * local engine), so v4 is ElevenLabs with `dialogue_el_model` beside it rather
+ * than a third provider name. Drama is its own provider: the worker designs on
+ * a local engine and speaks on Drama.
+ */
+export function voicePlanFields(id: string): { dialogue_provider: string; dialogue_el_model?: string } {
+  if (id === "elevenlabs-v4") return { dialogue_provider: "elevenlabs", dialogue_el_model: "eleven_v4" };
+  return { dialogue_provider: id };
+}
+
+/**
+ * The engine a per-character voice clip is recorded on from the cast step.
+ *
+ * Drama cannot make a voice for a character who has none, so a clip recorded
+ * there by hand is designed on Breeze — the same engine the plan designs on.
+ * A character voiced that way speaks on Breeze; the plan's own casting is what
+ * puts a character on Drama.
+ */
+export function voiceRefEngine(id: string): { provider: string; elModel?: string } {
+  if (id === "elevenlabs-v4") return { provider: "elevenlabs", elModel: "eleven_v4" };
+  if (id === "drama") return { provider: "breeze" };
+  return { provider: id };
+}
 
 /** The voice picker's section headings.
  *

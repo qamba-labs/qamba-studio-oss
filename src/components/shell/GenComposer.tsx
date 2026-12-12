@@ -20,9 +20,9 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import {
   AtSign, Ban, Check, ChevronDown, ClipboardPaste, Cloud, Dice5, Globe,
-  Image as ImageIcon, Laptop, Layers, Loader2, Music, Palette, Maximize2, Mic2,
-  Play, Plus, Sparkles, SlidersHorizontal, Timer, Undo2, Upload, Video, Wand2,
-  Workflow, X,
+  Image as ImageIcon, Laptop, Layers, Loader2, MoreHorizontal, Music, Palette,
+  Maximize2, Mic2, Play, Plus, Sparkles, SlidersHorizontal, Timer, Undo2,
+  Upload, Video, Wand2, Workflow, X,
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import AssetPickerModal from "../modals/AssetPickerModal";
@@ -1491,48 +1491,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                 because no handler reads the field there — a picker whose value
                 the render provably ignores is the silent no-op this file's
                 negative-prompt and LoRA gating already exist to prevent. */}
-            {wfPickable && (workflows ?? []).length > 0 && (
-              <Ctl icon={<Workflow size={12} />} width={320}
-                   value={customWf ? customWf.name : "Model default"} title="Workflow">
-                {(close) => (
-                  <>
-                    <div className="ws-menu-label">render with</div>
-                    <button className={"ws-menu-row" + (!customWfId ? " on" : "")}
-                            onClick={() => { close(); setCustomWfId(null); }}>
-                      <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5 }}>Model default</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                          the bundled template for this model
-                        </span>
-                      </span>
-                      {!customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
-                    </button>
-                    <div className="ws-menu-sep" />
-                    {(workflows ?? []).map((w) => {
-                      // A graph with no prompt slot would render its author's
-                      // prompt whatever you typed — the worker refuses it, so
-                      // the picker refuses it first.
-                      const ok = !!w.slots?.prompt;
-                      return (
-                        <button key={w.id} className={"ws-menu-row" + (w.id === customWfId ? " on" : "")}
-                                disabled={!ok} style={!ok ? { opacity: 0.45 } : undefined}
-                                onClick={() => { if (ok) { close(); setCustomWfId(w.id); } }}>
-                          <span style={{ flex: 1, minWidth: 0 }}>
-                            <span style={{ display: "block", fontSize: 12.5 }}>{w.name}</span>
-                            <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                              {ok
-                                ? `${w.status} · ${Object.keys(w.api_graph ?? {}).length} nodes`
-                                : "no prompt slot tagged — tag one on its card first"}
-                            </span>
-                          </span>
-                          {w.id === customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </Ctl>
-            )}
+
 
             {/* input type, straight off the model */}
             <Ctl icon={<Layers size={12} />} width={280} value={modeLabel} title="Input type">
@@ -1776,178 +1735,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                 way to break one; on your own machine step count is the whole
                 speed/quality dial and the difference between 40 seconds and
                 ten minutes. Blank means the recipe's own value. */}
-            {local && (
-              <Ctl icon={<Layers size={12} />} width={250} mono on={steps != null}
-                   value={steps != null ? `${steps} steps` : `${recipeSteps} steps`}
-                   title="Sampler steps on this machine">
-                {() => (
-                  <>
-                    <div className="ws-menu-label">steps</div>
-                    <div className="gd-pop">
-                      <div className="gd-chips">
-                        {[4, 6, 10, 15, 20, 30].map((n) => (
-                          <button key={n} className={"gd-chip" + (steps === n ? " on" : "")}
-                                  onClick={() => setSteps(n)}>{n}</button>
-                        ))}
-                        <button className={"gd-chip" + (steps == null ? " on" : "")}
-                                onClick={() => setSteps(null)}>recipe</button>
-                      </div>
-                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
-                        {model?.display_name} is written for {recipeSteps}. Fewer is
-                        faster and softer; a distillation you pick sets its own.
-                      </span>
-                    </div>
-                  </>
-                )}
-              </Ctl>
-            )}
 
-            {/* style LoRAs — images and video alike */}
-            {available.length > 0 && (
-              <Ctl icon={<Palette size={12} />} width={300} on={loras.length > 0}
-                   value={loras.length ? loras.map((l) => l.key).join(", ") : "no lora"}
-                   title="Style LoRAs this model has installed">
-                {() => (
-                  <>
-                    <div className="ws-menu-label">style loras</div>
-                    <div className="gd-pop">
-                      <LoraStack model={model} value={loras} onChange={setLoras} compact
-                                 tail={splitOn && !local} />
-                    </div>
-                  </>
-                )}
-              </Ctl>
-            )}
-
-            {/* Refinement pass. Gated the same way the negative prompt is:
-                shown only where the model declares a recipe, because
-                `resolve()` raises rather than quietly rendering one pass.
-                Deliberately NOT its own model row — refinement composes with
-                checkpoint, style and turbo alike, so twinning each of the six
-                H3 entries would be twelve near-identical picks. */}
-            {(refineOk || splitOk) && !local && (
-              <Ctl icon={<Sparkles size={12} />} width={320} on={(refineOk && refine) || splitOn}
-                   value={refineOk && refine ? "2-pass" : splitOn ? "split tail" : "1-pass"}
-                   title="Second pass — refine the picture, or split the schedule">
-                {() => (
-                  <>
-                    <div className="ws-menu-label">second pass</div>
-                    {refineOk && (
-                      <>
-                        <label style={{ display: "flex", alignItems: "center", gap: 8,
-                                        padding: "4px 9px 8px", fontSize: 12.5,
-                                        color: "#c8cfdb", cursor: "pointer" }}>
-                          <input type="checkbox" checked={refine}
-                                 onChange={(e) => { setRefine(e.target.checked); if (e.target.checked) setSplit(false); }} />
-                          Add a second pass
-                        </label>
-                        <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.55,
-                                                                textAlign: "left", padding: "2px 9px 8px" }}>
-                          Renders as usual, then upscales the result 1.25x and
-                          samples it again for 4 steps at low denoise — detail
-                          without re-deciding the shot. The soundtrack is carried
-                          across untouched, so only the picture changes. Costs the
-                          extra pass in GPU time.
-                        </div>
-                      </>
-                    )}
-                    {splitOk && (
-                      <>
-                        <label style={{ display: "flex", alignItems: "center", gap: 8,
-                                        padding: "4px 9px 8px", fontSize: 12.5,
-                                        color: "#c8cfdb", cursor: "pointer" }}>
-                          <input type="checkbox" checked={split}
-                                 onChange={(e) => { setSplit(e.target.checked); if (e.target.checked) setRefine(false); }} />
-                          Split the schedule
-                        </label>
-                        <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.55,
-                                                                textAlign: "left", padding: "2px 9px 8px" }}>
-                          One render, sampled in two halves: the LoRAs decide the
-                          motion at full strength, then finish the low-sigma tail
-                          turned down so they stop smearing detail. Each LoRA's
-                          tail strength is set under it in the LoRA menu. About
-                          +15% sampling. Not with the second pass above.
-                        </div>
-                      </>
-                    )}
-                  </>
-                )}
-              </Ctl>
-            )}
-
-            {/* Negative prompt — only on models that actually sample one.
-                Anima is the one local family that is not distilled, so it is
-                the one where this changes the picture; everything else runs
-                cfg 1.0 against a ConditioningZeroOut (or, for H3, has no
-                negative branch at all) and would get a control that does
-                nothing. See `takesNegative`. */}
-            {negOk && (
-              <Ctl icon={<Ban size={12} />} width={320} on={!!negative.trim()}
-                   value={negative.trim()
-                     ? (negative.trim().length > 22
-                         ? `${negative.trim().slice(0, 20).trimEnd()}…` : negative.trim())
-                     : "default"}
-                   title="Negative prompt — what to steer away from">
-                {() => (
-                  <>
-                    <div className="ws-menu-label">negative prompt</div>
-                    <div className="gd-pop">
-                      <textarea className="ws-input ns-scroll" rows={3}
-                                value={negative}
-                                placeholder={negDefault || "What to keep out of the frame."}
-                                onChange={(e) => setNegative(e.target.value)}
-                                style={{ fontSize: 12, lineHeight: 1.5 }} />
-                      {/* An empty box is NOT "no negative prompt" — the worker
-                          falls back to model_map's own string. Saying which
-                          one is the whole point of showing it here. */}
-                      <div className="ws-menu-empty" style={{ fontSize: 10.5, lineHeight: 1.5,
-                                                              textAlign: "left", padding: "2px 0 0" }}>
-                        {negative.trim()
-                          ? "Replaces this model's default for this generation."
-                          : negDefault
-                            ? `Empty — ${model?.display_name ?? "the model"} applies its own default above.`
-                            : `Empty — ${model?.display_name ?? "the model"} applies its own default.`}
-                      </div>
-                      {!!negative.trim() && (
-                        <button className="ws-microbtn" style={{ marginTop: 6 }}
-                                onClick={() => setNegative("")}>
-                          back to the model default
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </Ctl>
-            )}
-
-            {/* seed */}
-            <Ctl icon={<Dice5 size={12} />} width={250} mono on={seed != null}
-                 value={seed != null ? String(seed) : "random"}
-                 title="Pin a seed so the same prompt re-rolls identically">
-              {() => (
-                <>
-                  <div className="ws-menu-label">seed</div>
-                  <div className="gd-pop">
-                    <input className="ws-input mono" placeholder="random"
-                           value={seed ?? ""} inputMode="numeric"
-                           onChange={(e) => {
-                             const v = e.target.value.replace(/[^\d]/g, "");
-                             setSeed(v ? Math.min(2 ** 31 - 1, +v) : null);
-                           }}
-                           style={{ height: 32, fontSize: 12 }} />
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button className="ws-microbtn accent"
-                              onClick={() => setSeed(Math.floor(Math.random() * 1e9))}>
-                        <Dice5 size={11} /> roll one
-                      </button>
-                      <button className="ws-microbtn" style={{ flex: 1 }} onClick={() => setSeed(null)}>
-                        back to random
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </Ctl>
 
             {/* outputs — several renders from one request, grouped below.
                 Offered only where the model can take them (`canBatch`). A
@@ -2057,6 +1845,235 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
               )}
             </Ctl>
             )}
+
+            {(() => {
+              const wfShown = wfPickable && (workflows ?? []).length > 0;
+              const passShown = (refineOk || splitOk) && !local;
+              const advCount =
+                (wfShown && customWf ? 1 : 0) +
+                (local && steps != null ? 1 : 0) +
+                (available.length > 0 && loras.length > 0 ? 1 : 0) +
+                (passShown && ((refineOk && refine) || splitOn) ? 1 : 0) +
+                (negOk && !!negative.trim() ? 1 : 0) +
+                (seed != null ? 1 : 0);
+              return (
+                <Dropdown
+                  align="right"
+                  width={348}
+                  maxHeight="72vh"
+                  trigger={({ open, toggle }) => (
+                    <button type="button"
+                            className={"gd-ctl gd-more" + (advCount > 0 || open ? " on" : "")}
+                            onClick={toggle}
+                            aria-label="Advanced options"
+                            aria-expanded={open}
+                            title="Advanced options (passes, LoRAs, seed, workflow)">
+                      <MoreHorizontal size={14} aria-hidden="true" />
+                      {advCount > 0 && <span className="gd-more-n">{advCount}</span>}
+                    </button>
+                  )}
+                >
+                  {() => (
+                    <div className="gd-adv">
+                      <div className="gd-adv-head">
+                        <span>Advanced options</span>
+                        {advCount > 0 && (
+                          <button type="button" className="gd-adv-reset"
+                                  onClick={() => {
+                                    setCustomWfId(null);
+                                    setSteps(null);
+                                    setLoras([]);
+                                    setRefine(false);
+                                    setSplit(false);
+                                    setNegative("");
+                                    setSeed(null);
+                                  }}>
+                            Reset
+                          </button>
+                        )}
+                      </div>
+
+                      {passShown && (
+                        <div className="gd-adv-sec">
+                          <div className="gd-adv-lbl">
+                            <Sparkles size={11} aria-hidden="true" />
+                            <span>Pass refinement</span>
+                          </div>
+                          <div className="gd-adv-seg" role="group" aria-label="Pass refinement">
+                            <button type="button"
+                                    className={"gd-adv-segbtn" + (!(refineOk && refine) && !splitOn ? " on" : "")}
+                                    aria-pressed={!(refineOk && refine) && !splitOn}
+                                    onClick={() => { setRefine(false); setSplit(false); }}>
+                              1-pass
+                            </button>
+                            {refineOk && (
+                              <button type="button"
+                                      className={"gd-adv-segbtn" + (refine && !splitOn ? " on" : "")}
+                                      aria-pressed={refine && !splitOn}
+                                      onClick={() => { setRefine(true); setSplit(false); }}>
+                                2-pass refine
+                              </button>
+                            )}
+                            {splitOk && (
+                              <button type="button"
+                                      className={"gd-adv-segbtn" + (splitOn ? " on" : "")}
+                                      aria-pressed={splitOn}
+                                      onClick={() => { setSplit(true); setRefine(false); }}>
+                                Split tail
+                              </button>
+                            )}
+                          </div>
+                          <div className="gd-adv-hint">
+                            {refineOk && refine
+                              ? "Renders as usual, then upscales 1.25x for a 4-step denoise pass; soundtrack stays untouched."
+                              : splitOn
+                                ? "Samples in two halves: LoRAs drive motion early, then dial back in the low-sigma tail (+15% time)."
+                                : "Standard single-pass render."}
+                          </div>
+                        </div>
+                      )}
+
+                      {local && (
+                        <div className="gd-adv-sec">
+                          <div className="gd-adv-lbl">
+                            <Layers size={11} aria-hidden="true" />
+                            <span>Sampler steps</span>
+                            <em>{steps != null ? `${steps}` : `recipe (${recipeSteps})`}</em>
+                          </div>
+                          <div className="gd-chips">
+                            {[4, 6, 10, 15, 20, 30].map((n) => (
+                              <button key={n} type="button"
+                                      className={"gd-chip" + (steps === n ? " on" : "")}
+                                      aria-pressed={steps === n}
+                                      onClick={() => setSteps(n)}>
+                                {n}
+                              </button>
+                            ))}
+                            <button type="button"
+                                    className={"gd-chip" + (steps == null ? " on" : "")}
+                                    aria-pressed={steps == null}
+                                    onClick={() => setSteps(null)}>
+                              recipe
+                            </button>
+                          </div>
+                          <div className="gd-adv-hint">
+                            {model?.display_name} defaults to {recipeSteps} steps; distilled rows set their own.
+                          </div>
+                        </div>
+                      )}
+
+                      {available.length > 0 && (
+                        <div className="gd-adv-sec">
+                          <div className="gd-adv-lbl">
+                            <Palette size={11} aria-hidden="true" />
+                            <span>Style LoRAs</span>
+                            {loras.length > 0 && <em>{loras.length} active</em>}
+                          </div>
+                          <LoraStack model={model} value={loras} onChange={setLoras} compact
+                                     tail={splitOn && !local} />
+                        </div>
+                      )}
+
+                      <div className="gd-adv-sec">
+                        <div className="gd-adv-lbl">
+                          <Dice5 size={11} aria-hidden="true" />
+                          <span>Seed</span>
+                          {seed == null && <em>random</em>}
+                        </div>
+                        <div className="gd-adv-seed">
+                          <input className="ws-input mono" placeholder="Random"
+                                 aria-label="Seed"
+                                 value={seed ?? ""} inputMode="numeric"
+                                 onChange={(e) => {
+                                   const v = e.target.value.replace(/[^\d]/g, "");
+                                   setSeed(v ? Math.min(2 ** 31 - 1, +v) : null);
+                                 }} />
+                          <button type="button" className="ws-microbtn accent"
+                                  title="Roll random seed"
+                                  onClick={() => setSeed(Math.floor(Math.random() * 1e9))}>
+                            <Dice5 size={11} aria-hidden="true" /> Roll
+                          </button>
+                          {seed != null && (
+                            <button type="button" className="ws-microbtn"
+                                    title="Clear pinned seed"
+                                    onClick={() => setSeed(null)}>
+                              <X size={11} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {wfShown && (
+                        <div className="gd-adv-sec">
+                          <div className="gd-adv-lbl">
+                            <Workflow size={11} aria-hidden="true" />
+                            <span>Workflow</span>
+                          </div>
+                          <div className="gd-adv-wf">
+                            <button type="button"
+                                    className={"ws-menu-row" + (!customWfId ? " on" : "")}
+                                    onClick={() => setCustomWfId(null)}>
+                              <span style={{ flex: 1, minWidth: 0 }}>
+                                <span style={{ display: "block", fontSize: 12 }}>Model default</span>
+                                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                                  bundled template
+                                </span>
+                              </span>
+                              {!customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                            </button>
+                            {(workflows ?? []).map((w) => {
+                              const ok = !!w.slots?.prompt;
+                              return (
+                                <button key={w.id} type="button"
+                                        className={"ws-menu-row" + (w.id === customWfId ? " on" : "")}
+                                        disabled={!ok} style={!ok ? { opacity: 0.45 } : undefined}
+                                        onClick={() => { if (ok) setCustomWfId(w.id); }}>
+                                  <span style={{ flex: 1, minWidth: 0 }}>
+                                    <span style={{ display: "block", fontSize: 12 }}>{w.name}</span>
+                                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                                      {ok
+                                        ? `${w.status} · ${Object.keys(w.api_graph ?? {}).length} nodes`
+                                        : "no prompt slot tagged"}
+                                    </span>
+                                  </span>
+                                  {w.id === customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {negOk && (
+                        <div className="gd-adv-sec">
+                          <div className="gd-adv-lbl">
+                            <Ban size={11} aria-hidden="true" />
+                            <span>Negative prompt</span>
+                            {!!negative.trim() && (
+                              <button type="button" className="gd-adv-reset"
+                                      onClick={() => setNegative("")}>
+                                Default
+                              </button>
+                            )}
+                          </div>
+                          <textarea className="ws-input ns-scroll" rows={2}
+                                    aria-label="Negative prompt"
+                                    value={negative}
+                                    placeholder={negDefault || "What to keep out of the frame."}
+                                    onChange={(e) => setNegative(e.target.value)}
+                                    style={{ fontSize: 12, lineHeight: 1.45 }} />
+                          <div className="gd-adv-hint">
+                            {negative.trim()
+                              ? "Overrides the model's default negative prompt for this render."
+                              : "Leave empty to use this model's default."}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </Dropdown>
+              );
+            })()}
 
             <button className="gd-go" disabled={busy || !!memBlocked}
                     onClick={() => void go()} title={memBlocked ?? undefined}>

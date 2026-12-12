@@ -5,11 +5,14 @@ import { BRAND_FILE, brandForBackend, brandForModel, type Brand } from "./brands
 
 test("every brand points at a logo file that is in the repo", () => {
   for (const [b, meta] of Object.entries(BRAND_FILE)) {
-    const url = new URL(`../assets/brands/${meta.file}.svg`, import.meta.url);
-    assert.ok(existsSync(url), `${b}: ${meta.file}.svg is missing`);
+    const ext = meta.ext ?? "svg";
+    const url = new URL(`../assets/brands/${meta.file}.${ext}`, import.meta.url);
+    assert.ok(existsSync(url), `${b}: ${meta.file}.${ext} is missing`);
     // Drawn as an <img> or a CSS mask — never inlined — but a logo carrying
     // script or an external reference has no business in the bundle at all.
-    assert.doesNotMatch(readFileSync(url, "utf8"), /<script|href=|foreignObject/i, b);
+    if (ext === "svg") {
+      assert.doesNotMatch(readFileSync(url, "utf8"), /<script|href=|foreignObject/i, b);
+    }
   }
 });
 
@@ -21,6 +24,9 @@ test("the studio's families map to their makers", () => {
     ["openai", "openai", "openai"], ["ltx-2.5", "local", "lightricks"],
     ["krea2", "local", "krea"], ["flux2", "local", "bfl"], ["qwen21", "local", "qwen"],
     ["sensenova", "local", "sensenova"],
+    ["kling", "atlas", "kling"], ["fish", "fish", "fish"], ["fish-drama", "local", "fish"],
+    ["breeze", "local", "breeze"], ["suno", "atlas", "suno"],
+    ["yue2", "local", "yue2"], ["acestep", "local", "acestep"],
     // A community finetune has no maker logo, so the picker draws its own glyph.
     ["anima", "local", null],
   ];

@@ -335,6 +335,29 @@ def provider_default():
             or "elevenlabs")
 
 
+# The wizard's ElevenLabs rows -> the model each records on. v3 is the default
+# and writes nothing; a v4 cast stamps `doc.el_model` on each character it
+# casts, which is what every later line of theirs is recorded on.
+EL_PROVIDER_MODELS = {"elevenlabs-v4": "eleven_v4"}
+
+
+def provider_el_model(want):
+    """The ElevenLabs model a requested provider names, or None for v3."""
+    return EL_PROVIDER_MODELS.get((want or "").strip().lower())
+
+
+def designer_for(engine, log=print):
+    """A local engine that can DESIGN a voice, for one that can only clone.
+    One already serving first, else one that is installed and can be started."""
+    for n in ENG.available():
+        if n != engine:
+            return n
+    for n in ENG.installed_engines():
+        if n != engine and ENG.bring_up(n, log=log):
+            return n
+    return None
+
+
 def resolve_provider(want=None, log=print):
     """(provider actually usable, note) for a requested provider name.
 
@@ -344,9 +367,24 @@ def resolve_provider(want=None, log=print):
     and then ElevenLabs, and SAYS so: a silent swap would leave an episode
     cast in a voice nobody chose with nothing in the log to explain it."""
     want = (want or provider_default()).strip().lower()
+    # "elevenlabs-v4" is ElevenLabs with a model named (`provider_el_model`):
+    # the same key, the same library voices, a different checkpoint.
+    if want in EL_PROVIDER_MODELS:
+        want = "elevenlabs"
     if want in ENG.ENGINES and not ENG.can_design(want):
-        return None, (f"{want} speaks voices that already exist and cannot cast a "
-                      f"character from a description — pick Breeze, Qwen or ElevenLabs")
+        # A CLONE-ONLY ENGINE (Drama 3) CASTS THROUGH A DESIGNER. It cannot
+        # make a voice from prose, so the character's voice is DESIGNED on a
+        # local engine that can (`designer_for`) and every line is then cloned
+        # from that clip by the engine that was asked for.
+        designer = designer_for(want, log=log)
+        if not designer:
+            return None, (f"{want} clones a voice that already exists, and no engine "
+                          f"that can design one from a description (Breeze, Qwen) is "
+                          f"available to make it")
+        if ENG.serving(want) or (ENG.installed(want) and ENG.bring_up(want, log=log)):
+            return want, f"voices designed on {designer}, every line spoken by {want}"
+        return designer, (f"{want} was asked for but could not be brought up — "
+                          f"casting and speaking on {designer} instead")
     if want in ENG.ENGINES:
         if ENG.serving(want):
             return want, None
@@ -407,7 +445,17 @@ def tag_for(delivery):
     return ""
 
 
-def _speech_text(line, delivery, voice_id=None):
+def direction_tag(delivery):
+    """A writer's delivery note as ONE leading free-form direction, for the
+    engines that read one ("[annoyed, under his breath] …"): Fish Audio Drama 3
+    and ElevenLabs v4 both document it. The note is the writer's own prose,
+    bounded and stripped of brackets so it cannot open a second tag."""
+    d = re.sub(r"[\[\]<>]", "", str(delivery or "")).strip().rstrip(".")
+    d = re.sub(r"\s+", " ", d)[:90].strip()
+    return f"[{d}]" if d else ""
+
+
+def _speech_text(line, delivery, voice_id=None, el_model=None):
     """What the ENGINE is handed for a line.
 
     ElevenLabs: ONE leading v3 tag compiled from `delivery`, and any inline
@@ -427,12 +475,13 @@ def _speech_text(line, delivery, voice_id=None):
         # inheriting Breeze's by accident.
         style = getattr(m, "EVENT_STYLE", "none")
         if style == "brackets":
-            # Drama 3 reads ElevenLabs-style point tags where the event lands,
-            # so it takes the v3 spelling — delivery as one leading tag.
-            tag = tag_for(delivery)
-            return f"{tag} {VE.to_elevenlabs(line)}".strip()
+            # Drama 3 reads point tags where the event lands, and is DIRECTED
+            # in plain language: the delivery note leads the line in brackets,
+            # as Fish Audio's own guide shows (director/knowledge/).
+            return f"{direction_tag(delivery)} {VE.to_elevenlabs(line)}".strip()
         return VE.sanitize_events(line) if style == "native" else VE.strip_events(line)
-    tag = tag_for(delivery)
+    # v3 takes ONE tag from a fixed table; v4 follows a free-form direction.
+    tag = direction_tag(delivery) if el_model in EL_CONTEXT_MODELS else tag_for(delivery)
     return f"{tag} {VE.to_elevenlabs(line)}".strip()
 
 
@@ -629,6 +678,16 @@ def _voice_of_doc(doc):
     return None
 
 
+def _entry_el_model(entry, by_id):
+    """The ElevenLabs model this character's lines are recorded on: their own
+    `doc.el_model`, else the parent's for an outfit variant, else None (v3)."""
+    doc = (entry or {}).get("doc") or {}
+    m = doc.get("el_model")
+    if not m and doc.get("variant_of"):
+        m = ((by_id.get(doc["variant_of"]) or {}).get("doc") or {}).get("el_model")
+    return m if m in EL_MODELS and m != MODEL_ID else None
+
+
 def _entry_voice(entry, by_id):
     """A cast entry's voice id — an ElevenLabs id or `breeze:<clip>` — with an
     outfit variant borrowing its parent's, same as every other identity fact."""
@@ -749,8 +808,16 @@ def cast_local_voice(entry, project_id, engine="breeze"):
     Returns the voice id (`<engine>:<asset>`)."""
     doc = dict(entry.get("doc") or {})
     name = (entry.get("name") or "").split(" — ")[0].strip() or "the character"
+    # A clone-only engine (Drama 3) speaks from a clip another engine designed.
+    # The clip is recorded under THIS engine's key, so `_voice_of_doc` hands
+    # back `<engine>:<clip>` and every line goes to the engine that was chosen.
+    designer = engine if ENG.can_design(engine) else designer_for(engine)
+    if not designer:
+        raise RuntimeError(f"{engine} cannot design a voice and no engine that can is available")
     dv = design_voice(name, doc.get("voice"), entry.get("identity_line") or "",
-                      project_id, engine=engine)
+                      project_id, engine=designer)
+    if designer != engine:
+        dv = {**dv, "designed_on": designer}
     doc[f"{engine}_voice"] = dv
     doc["voice_provider"] = engine
     sb.patch(f"bible_entries?id=eq.{entry['id']}",
@@ -819,21 +886,27 @@ def plan_lines(beats, cast):
                 log(f"dialogue synth: {speaker} has no cast voice — timbre refs instead")
                 return None
             order += 1
-            speech = _speech_text(line, d.get("delivery"), vid)
+            elm = None if is_local(vid) else _entry_el_model(entry, by_id)
+            speech = _speech_text(line, d.get("delivery"), vid, el_model=elm)
             ins = (_instruction(d.get("delivery"))
                    if ENG.supports_direction(vid) else None)
+            # An ElevenLabs voice cast on v4 records on v4. The model is in the
+            # cache key (`line_key`'s own argument), so a v3 clip of the same
+            # words is never served for it; a v3 line carries no key at all and
+            # hashes exactly as it always did.
             items.append({"speaker": speaker, "voice_id": vid,
                           "shot_idx": i + 1, "order": order, "line": line,
                           "speech_text": speech,
                           **({"instruction": ins} if ins else {}),
-                          "key": line_key(vid, speech, ins)})
+                          **({"el_model": elm} if elm else {}),
+                          "key": line_key(vid, speech, ins, model_id=elm)})
     if not items:
         return None
     # The old ceiling was 3 speakers (one timbre slot each). An exchange clip
     # is ONE slot holding the whole conversation, so the only hard limit left
     # is the text-to-dialogue voice ceiling (ElevenLabs only — a Breeze
     # exchange is assembled per line and has no voice count).
-    if (not all(is_local(it["voice_id"]) for it in items)
+    if (not _assembled(items)
             and len({it["voice_id"] for it in items}) > MAX_XCHG_VOICES):
         log(f"dialogue synth: {len({it['voice_id'] for it in items})} voices "
             f"> {MAX_XCHG_VOICES} — timbre refs instead")
@@ -863,7 +936,7 @@ def _ensure_line_asset(it, project_id):
     if is_local(it["voice_id"]):
         data = _local_line(it["voice_id"], it["speech_text"], it.get("instruction"))
     else:
-        data = _synth(it["voice_id"], it["speech_text"])
+        data = _synth(it["voice_id"], it["speech_text"], it.get("el_model") or MODEL_ID)
     local = f"/tmp/line_{it['key']}.mp3"
     with open(local, "wb") as f:
         f.write(data)
@@ -875,7 +948,7 @@ def _ensure_line_asset(it, project_id):
             duration_ms=dur, origin="generated",
             meta={"line": it["line"], "speaker": it["speaker"],
                   "voice_id": it["voice_id"],
-                  "model": _model_id_of(it["voice_id"]),
+                  "model": it.get("el_model") or _model_id_of(it["voice_id"]),
                   "speech_text": it["speech_text"],
                   **({"instruction": it["instruction"]} if it.get("instruction") else {})},
             tags=["dialogue-line"])
@@ -912,7 +985,18 @@ def exchange_key(items):
     return hashlib.sha1(("xchg|" + "|".join(
         f"{it['voice_id']}~{it['speech_text']}"
         + (f"~{it['instruction']}" if it.get("instruction") else "")
+        # only a non-default model is in the key, so every v3 exchange on file
+        # keeps the hash it was recorded under
+        + (f"~{it['el_model']}" if it.get("el_model") else "")
         for it in items)).encode()).hexdigest()[:16]
+
+
+def _assembled(items):
+    """True when a run is recorded LINE BY LINE and laid end to end rather than
+    as one text-to-dialogue call: any local voice, or any ElevenLabs line on a
+    model other than v3 — that endpoint is the v3 conversation model's and
+    takes ONE model for the whole call."""
+    return any(is_local(it["voice_id"]) or it.get("el_model") for it in items)
 
 
 def _wav_of_mp3(data):
@@ -937,7 +1021,8 @@ def _assemble_exchange(items):
             parts.append(_local_line(it["voice_id"], it["speech_text"],
                                      it.get("instruction"), wav=True))
         else:
-            parts.append(_wav_of_mp3(_synth(it["voice_id"], it["speech_text"])))
+            parts.append(_wav_of_mp3(_synth(it["voice_id"], it["speech_text"],
+                                            it.get("el_model") or MODEL_ID)))
     wav, starts = BT.concat_wavs(parts, gap_ms=XCHG_GAP_MS, lead_ms=XCHG_LEAD_MS)
     spans = [{"t0_ms": t0, "t1_ms": t0 + BT.wav_duration_ms(p)}
              for t0, p in zip(starts, parts)]
@@ -996,7 +1081,7 @@ def ensure_exchange_asset(items, project_id):
     """ONE recorded conversation for a run of dialogue, cached forever by
     content, with per-line spans measured into its meta. Raises when the clip
     cannot be made or measured — callers catch and fall back."""
-    assembled = any(is_local(it["voice_id"]) for it in items)
+    assembled = _assembled(items)
     if not assembled and sum(len(it["speech_text"]) for it in items) > MAX_XCHG_CHARS:
         raise RuntimeError(f"exchange over {MAX_XCHG_CHARS} chars — too much "
                            f"dialogue for one recorded conversation")
@@ -1035,7 +1120,10 @@ def ensure_exchange_asset(items, project_id):
                   "shot_idx": it["shot_idx"], "order": it["order"],
                   "t0_ms": a["t0_ms"], "t1_ms": a["t1_ms"]}
                  for it, a in zip(items, aligned)]
-        model_id = BREEZE_MODEL_ID if assembled else MODEL_ID
+        # what the run was recorded on: the one model every line shares, else
+        # "assembled" for a mixed cast (it used to say Breeze for every one)
+        made = {it.get("el_model") or _model_id_of(it["voice_id"]) for it in items}
+        model_id = (made.pop() if len(made) == 1 else "assembled") if assembled else MODEL_ID
         if rows:
             sb.patch(f"assets?id=eq.{rows[0]['id']}",
                      {"meta": {"lines": lines, "model": model_id, "kind": "exchange"}})

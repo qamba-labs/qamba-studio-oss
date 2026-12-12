@@ -176,6 +176,7 @@
         "negative": "worst quality, low quality, blurry, jpeg artifacts, sepia"
       },
       "minimax-h3-image": {
+        "pod_only": "not rendered through the desktop pipeline yet: this builder loads the int8 file only (no GGUF branch) and nothing there checks the engine's ComfyUI is 0.46 — the composer's own recipe (localGraphs minimax-h3-image) is the desktop path",
         "family": "h3img",
         "unet": "minimax_h3_image_pruned_int8_convrot.safetensors",
         "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",

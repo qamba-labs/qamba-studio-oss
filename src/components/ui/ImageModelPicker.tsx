@@ -19,7 +19,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Plus, X } from "lucide-react";
 import Dropdown from "./Dropdown";
-import TieredModelMenu, { type Quality } from "./TieredModelMenu";
+import TieredModelMenu, { qualityTiers, type Quality } from "./TieredModelMenu";
 import type { LoraPick } from "../../lib/projectSettings";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
@@ -390,6 +390,9 @@ export default function ImageModelPicker({
                            fontSize: compact ? 11.5 : undefined }}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {model?.display_name ?? value ?? "…"}
+              {onQuality && quality && qualityTiers(model).length > 0 && (
+                <span style={{ color: "#ffb454" }}> · {quality[0].toUpperCase() + quality.slice(1)}</span>
+              )}
               {picks.length > 0 && (
                 <span className="mono" style={{ color: "#c97aff" }}> · {picks.length} LoRA{picks.length === 1 ? "" : "s"}</span>
               )}

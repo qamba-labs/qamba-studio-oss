@@ -15,7 +15,7 @@ import {
   localOfferRows, parseLocalId, resolveLocal, rowBlocked, tierOf, unrunnableHere,
   TIER_META, TIER_ORDER,
 } from "./localModels.ts";
-import { FAMILIES, variantFiles, variantMb } from "./engineCatalog.ts";
+import { coreBlocker, coreOlder, FAMILIES, variantFiles, variantMb } from "./engineCatalog.ts";
 import { NO_RECIPE, localRecipe } from "./localGraphs.ts";
 import type { EngineStatus } from "./desktop.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
@@ -690,4 +690,43 @@ test("a Qwen 2.1 GGUF is refused, with the reason, on city96's loader — and on
   assert.equal(ggufArchBlocker("qwen21", "Qwen Image 2.1", { precision: "fp16" }, city96), null);
   // a family whose GGUFs declare an architecture needs no template check
   assert.equal(ggufArchBlocker("qwen-edit", "Qwen-Image-Edit", gguf, city96), null);
+  // H3-Image's GGUFs open only in a loader carrying this app's edit, which the
+  // engine reports; no published loader qualifies, leejet's included.
+  const h3 = ggufArchBlocker("minimax-h3-image", "MiniMax H3 Image", gguf, leejet);
+  assert.match(String(h3), /update the engine/);
+  assert.equal(ggufArchBlocker("minimax-h3-image", "MiniMax H3 Image", gguf, [...leejet, "minimax_h3_image"]), null);
+  assert.equal(ggufArchBlocker("minimax-h3-image", "MiniMax H3 Image", { precision: "int8" }, leejet), null);
+});
+
+test("a family newer than the engine's ComfyUI is refused before its download, and named", () => {
+  const fam = FAMILIES.find((f) => f.id === "minimax-h3-image")!;
+  assert.equal(fam.minCore, "0.46.0");
+  // ours, installed before the pin moved: no rung helps, and the fix is the engine's own update
+  assert.match(coreBlocker(fam, "0.37.0")!, /needs ComfyUI 0\.46\.0.*update it on the Engine tab/);
+  // a linked ComfyUI is the user's own to update
+  assert.match(coreBlocker(fam, "0.45.2", false)!, /yours is 0\.45\.2/);
+  assert.equal(coreBlocker(fam, "0.46.0"), null);
+  assert.equal(coreBlocker(fam, "0.50.1"), null);
+  // "could not read the version" is not "too old"
+  assert.equal(coreBlocker(fam, null), null);
+  assert.equal(coreBlocker(fam, undefined), null);
+  assert.equal(coreBlocker(fam, "nightly"), null);
+  // a family with no floor is never refused by this
+  assert.equal(coreBlocker(FAMILIES.find((f) => f.id === "krea2")!, "0.1.0"), null);
+  assert.ok(coreOlder("0.37.0", "0.46.0") && coreOlder("0.9.9", "0.10.0") && !coreOlder("0.46.0", "0.46.0"));
+
+  const offerFor = (core: string | null) =>
+    localOfferRows({ ...status([]), core_version: core }).find((r) => r.id.startsWith("local:minimax-h3-image/"))!;
+  const old = offerFor("0.37.0").capabilities as Record<string, unknown>;
+  assert.match(String(old.desktopWhy), /needs ComfyUI 0\.46\.0/);
+  assert.equal(old.desktopFix, undefined, "no download is offered where it could not render");
+  const fresh = offerFor("0.46.0").capabilities as Record<string, unknown>;
+  assert.equal(fresh.desktopFix, "models");
+  assert.match(String(fresh.desktopWhy), /from \d/);
+
+  // already on disk, engine too old: listed, disabled, with the reason
+  const have = { ...status([["minimax-h3-image", "h3i-q5"]]), core_version: "0.37.0", nodes: ["ComfyUI-GGUF"] };
+  const row = localModelRows(have).find((r) => r.id === "local:minimax-h3-image/h3i-q5")!;
+  assert.ok(row, "an installed rung is listed rather than vanishing");
+  assert.match(JSON.stringify(row.capabilities), /needs ComfyUI 0\.46\.0/);
 });

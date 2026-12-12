@@ -17,6 +17,7 @@
 pub mod breeze;
 pub mod qwen;
 pub mod datadir;
+pub mod comfyrelay;
 pub mod dbproxy;
 pub mod engine;
 pub mod hardware;
@@ -601,6 +602,7 @@ pub fn run() {
         .manage(ollama::OllamaJobs::default())
         .manage(dbproxy::DbProxy::default())
         .manage(mediaserver::MediaServer::default())
+        .manage(comfyrelay::ComfyRelay::default())
         .invoke_handler(tauri::generate_handler![
             detect_hardware,
             app_data_dir,
@@ -638,6 +640,7 @@ pub fn run() {
             engine::set_linked_comfy,
             engine::pick_comfy_dir,
             engine::open_comfy_window,
+            comfyrelay::comfy_relay,
             engine::stage_comfy_workflow,
             engine::list_staged_workflows,
             engine::read_staged_workflow,

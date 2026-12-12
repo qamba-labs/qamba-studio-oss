@@ -408,9 +408,40 @@
 
 /* ── Engine window at narrow widths (COSTU-51) ─────────────────────────── */
 /* Five tabs do not fit 390px: they scroll sideways rather than wrapping
-   "Local LLM" onto two lines and pushing "API keys" off the edge. */
-.en-tabs { overflow-x: auto; scrollbar-width: none; }
+   "Local LLM" onto two lines and pushing "API keys" off the edge.
+   `flex: 0 0 auto` is mandatory: an overflow-x scroller inside a flex column
+   has an automatic minimum height of 0, so without it tall tabs (Models, API
+   keys) squash the bar to 0px. */
+.en-tabs {
+  display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
+  padding: 2px 22px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(11, 15, 22, 0.45);
+  overflow-x: auto; scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+}
 .en-tabs::-webkit-scrollbar { display: none; }
+.en-tab {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-block-size: 36px; padding: 0 11px;
+  white-space: nowrap; scroll-snap-align: start;
+  font-size: 12px; font-weight: 500; color: var(--low);
+  background: none; border: 0; border-radius: 8px 8px 0 0; cursor: pointer;
+  transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.en-tab:hover { color: var(--hi); background: rgba(255, 255, 255, 0.035); }
+.en-tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.en-tab[aria-selected="true"] { color: var(--hi); }
+.en-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 4px 0;
+  border-block-end: 2px solid var(--blue);
+}
+@media (max-width: 720px) {
+  .en-tabs { padding-inline: 14px; }
+}
 @media (max-width: 560px) {
   .en-install { flex-direction: column; }
   .en-install > :last-child { width: 100%; }

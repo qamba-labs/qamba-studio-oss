@@ -516,6 +516,45 @@ clip decides it. No camera language, no musical key, no lyrics.`,
     },
   },
 
+  // SPEECH. A fifth kind beside the picture and sound ones: the "prompt" is a
+  // spoken LINE and its delivery note, and what each engine does with that
+  // note differs enough to change how a line should be written. `docs` names
+  // the vendor's own page, which is not in this build (director/knowledge/README.md).
+  "fish-drama-3": {
+    label: "Fish Audio Drama 3",
+    kind: "speech",
+    docs: { "*": ["fish_drama_3_guide.md"] },
+    rules: `Drama 3 is directed in plain language. The studio puts a line's
+delivery note in square brackets IN FRONT of the line, so write the note the
+way you would brief a voice actor: the emotion, the intent, the pace, who they
+are talking to ("barely holding it together, forcing a smile"; "slow,
+dangerously quiet"). One short phrase; no brackets of your own.
+A sound or a pause goes in the line exactly where it happens, in parentheses:
+(sigh), (laugh), (shaky breath), (pause). The studio respells it for the
+model. To change only some words, wrap them in a paired tag inside the line:
+<whisper>…</whisper>, <emphasis>, <soft>, <fast>, <slow>, <stress>,
+<forceful>. Nothing else in angle brackets.
+It clones a voice that already exists and cannot invent one, so a character's
+timbre comes from their designed clip; the note changes the performance, not
+who is speaking.`,
+  },
+  "elevenlabs-v4": {
+    label: "ElevenLabs v4",
+    kind: "speech",
+    docs: { "*": ["elevenlabs_v4_guide.md"] },
+    rules: `Eleven v4 follows audio tags. The studio puts a line's delivery note
+in square brackets IN FRONT of the line, so write the note as a short
+direction the model can act on: "annoyed, under his breath", "quietly
+curious", "ecstatic", "lower, thoughtful". One short phrase; no brackets of
+your own. A sound goes in the line where it happens, in parentheses: (sigh),
+(soft chuckle), (giggle); the studio respells it as a tag.
+There is no Style or Speed control and no SSML on v4, so pace and weight have
+to come from the note and from punctuation: an ellipsis for a trail-off, a
+dash for an interruption, short sentences for urgency.
+v4 reproduces the voice very closely, flaws included, and a voice may sound
+different from its v3 version. Do not ask for an accent in the note and expect
+it to hold.`,
+  },
   openai: {
     label: "GPT Image",
     kind: "image",
@@ -532,6 +571,12 @@ syntax.`,
 
 /** Used when the model's family has no guide of its own. */
 export const FALLBACK_GUIDES = {
+  speech: {
+    label: "speech",
+    kind: "speech",
+    rules: `A spoken line is the words plus one short delivery note. Write the
+line as it is said; put how it is said in the note, never in the line.`,
+  },
   video: {
     label: "generic video",
     kind: "video",
@@ -581,7 +626,7 @@ adjectives. End with the length in seconds. One event per generation.`,
 
 /** The kinds `guideFor` can select. Anything else falls back to image, which
  *  is the historical behaviour and right for an unknown still model. */
-const GUIDE_KINDS = new Set(["video", "image", "music", "sfx", "v2a"]);
+const GUIDE_KINDS = new Set(["video", "image", "music", "sfx", "v2a", "speech"]);
 
 /** Family strings that name ANOTHER guide. `seedance` was one family for two
  *  models with different prompt grammar (2.0 does not respond to timestamps,
@@ -912,6 +957,49 @@ export function enhanceSystem(o = {}) {
  *
  * @param {{refs?: number}} o
  */
+/**
+ * The system prompt for writing or refining a song's LYRICS.
+ *
+ * A third shape beside the prompt rewrite and the edit clause, because the
+ * music guides forbid exactly this: a style caption must never contain the
+ * words ("they are a separate field"), so `enhanceSystem` on a lyric returns a
+ * description of a record. This one returns the lyric sheet and nothing else.
+ *
+ * `style` is the caption the song will be rendered with and `seconds` its
+ * length: the section count has to fit the running time, or the model either
+ * rushes the words or stops singing halfway.
+ */
+export function lyricsSystem(o = {}) {
+  const seconds = Math.max(0, Number(o.seconds) || 0);
+  const style = String(o.style || "").trim();
+  return [
+    "You write SONG LYRICS for a music model that sings the words it is given.",
+    "",
+    "The user message is either a brief for a song (a subject, a story, a mood) "
+    + "or a draft lyric. From a brief, write the lyric. From a draft, keep its "
+    + "story, its images and its best lines and tighten the rest; do not replace "
+    + "a draft with a different song.",
+    "",
+    "- Return the lyric sheet and NOTHING else: no title, no preamble, no notes, "
+    + "no code fence.",
+    "- Use section tags on their own line, in square brackets: [Intro], [Verse], "
+    + "[Pre-Chorus], [Chorus], [Bridge], [Outro]. Put only a section name in a "
+    + "tag. Instruments, moods and production notes belong in the style prompt; "
+    + "written into a tag or a line they are sung aloud.",
+    "- One sung line per line, 4 to 10 words. Lines a singer can breathe "
+    + "through; no paragraphs.",
+    "- The chorus is the same words each time it returns.",
+    "- Concrete images over abstractions; say the thing the song is about.",
+    "- Plain words. No stage directions in brackets or parentheses inside a line.",
+    seconds
+      ? `- The song runs about ${Math.round(seconds)} seconds. Write for that: `
+        + "roughly one verse and a chorus per 40 seconds, and fewer sections "
+        + "rather than rushed ones."
+      : "- Keep it to a length that sings in two to three minutes unless the brief says otherwise.",
+    style ? `\nThe song's style, for register and rhythm only (do not quote it):\n${style}` : "",
+  ].filter((l) => l !== "").join("\n");
+}
+
 export function editSystem(o = {}) {
   const refs = Math.max(0, Number(o.refs) || 0);
   return [

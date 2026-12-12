@@ -139,12 +139,12 @@ function ProviderCard({ p, onChanged }: {
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <div style={{ position: "relative", flex: 1 }}>
+      <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+        <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
           <input
             className="ws-input"
-            style={{ width: "100%", fontFamily: "var(--mono, monospace)", fontSize: 11.5,
-                     paddingRight: 30 }}
+            style={{ width: "100%", height: 36, fontFamily: "var(--mono, monospace)", fontSize: 11.5,
+                     padding: "0 34px 0 11px", boxSizing: "border-box" }}
             type={show ? "text" : "password"}
             autoComplete="off" spellCheck={false}
             placeholder={stored?.present ? "Paste a new key to replace the stored one" : `Paste your ${p.label} key`}
@@ -152,32 +152,40 @@ function ProviderCard({ p, onChanged }: {
             onChange={(e) => { setDraft(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter" && draft.trim() && !busy) void save(); }}
           />
-          <button className="ws-link" title={show ? "Hide" : "Show what you typed"}
-                  style={{ position: "absolute", right: 6, top: "50%",
+          <button type="button" className="ws-link"
+                  aria-label={show ? "Hide key" : "Show key"}
+                  title={show ? "Hide" : "Show what you typed"}
+                  style={{ position: "absolute", right: 4, top: "50%", width: 26, height: 26,
+                           display: "inline-flex", alignItems: "center", justifyContent: "center",
                            transform: "translateY(-50%)", color: MUTE }}
                   onClick={() => setShow((v) => !v)}>
-            {show ? <EyeOff size={12} /> : <Eye size={12} />}
+            {show ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
         </div>
-        <button className="ws-btn" disabled={!draft.trim() || !!busy} onClick={() => void save()}>
-          {busy === "save" ? <><Loader2 size={12} className="ns-spin" /> Saving…</> : "Save"}
+        <button type="button" className="ws-btn primary h36"
+                disabled={!draft.trim() || !!busy} onClick={() => void save()}>
+          {busy === "save"
+            ? <><Loader2 size={13} className="ns-spin" /> Saving…</>
+            : <><Check size={13} /> Save</>}
         </button>
         {stored?.present && (
           <>
-            <button className="ws-btn" disabled={!!busy}
+            <button type="button" className="ws-btn h36" disabled={!!busy}
                     title="Ask the provider whether this key still works. Costs nothing."
                     onClick={() => void run("verify", async () => {
                       const v = await verifyKey(p.id);
                       if (!v.ok) throw new Error(v.detail);
                       return v.detail;
                     })}>
-              {busy === "verify" ? <><Loader2 size={12} className="ns-spin" /> Checking…</> : "Check"}
+              {busy === "verify" ? <><Loader2 size={13} className="ns-spin" /> Checking…</> : "Check"}
             </button>
-            <button className="ws-btn" disabled={!!busy} title={`Remove the ${p.label} key`}
+            <button type="button" className="ws-btn icon danger h36" disabled={!!busy}
+                    aria-label={`Remove the ${p.label} key`}
+                    title={`Remove the ${p.label} key`}
                     onClick={() => void run("remove", async () => {
                       await removeKey(p.id); return "Removed.";
                     })}>
-              {busy === "remove" ? <Loader2 size={12} className="ns-spin" /> : <Trash2 size={12} />}
+              {busy === "remove" ? <Loader2 size={13} className="ns-spin" /> : <Trash2 size={13} />}
             </button>
           </>
         )}
@@ -240,8 +248,8 @@ function AddFalModel({ onAdd, existing }: {
 
   if (!open) {
     return (
-      <button className="ws-btn" style={{ alignSelf: "flex-start" }} onClick={() => setOpen(true)}>
-        <Plus size={12} /> Add a fal model
+      <button type="button" className="ws-btn" style={{ alignSelf: "flex-start" }} onClick={() => setOpen(true)}>
+        <Plus size={13} /> Add a fal model
       </button>
     );
   }
@@ -280,8 +288,8 @@ function AddFalModel({ onAdd, existing }: {
                onChange={(e) => setUsd(e.target.value)} />
       </div>
       <div style={{ display: "flex", gap: 6 }}>
-        <button className="ws-btn" disabled={!!bad || !endpoint.trim()} onClick={add}>
-          <Plus size={12} /> Add
+        <button type="button" className="ws-btn primary" disabled={!!bad || !endpoint.trim()} onClick={add}>
+          <Plus size={13} /> Add model
         </button>
       </div>
     </div>

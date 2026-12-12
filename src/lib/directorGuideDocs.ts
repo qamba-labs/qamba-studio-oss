@@ -11,6 +11,8 @@
 import { loadModelGuideDocs } from "../../director/modelGuide.js";
 
 const modules = import.meta.glob<string>([
+  "../../director/knowledge/elevenlabs_v4_guide.md",
+  "../../director/knowledge/fish_drama_3_guide.md",
   "../../director/knowledge/flux3_video_editing.md",
   "../../director/knowledge/flux3_video_image_to_video.md",
   "../../director/knowledge/flux3_video_prompting_overview.md",

@@ -75,13 +75,19 @@ const SHARED = new Set([
   // RLS is on with NO policy and no client grant, so only service_role (the
   // executors) reads or writes them; a job's payer stays on `jobs` and on
   // `job_leases.owner_id`, which is never exposed to a browser.
-  "executor_config", "executor_workers", "job_leases",
+  "executor_config", "executor_workers", "job_leases", "executor_wakes",
   // Consumer rights (20261007212158). Account-scoped records, not project
   // rows: RLS on, a member SELECTs only `owner_id = auth.uid()` and writes go
   // through SECURITY DEFINER functions (`submit_withdrawal`) or service_role
   // (the webhook, the notice sender). Config and fee changes have no client
   // policy at all.
   "consumer_rights_config", "purchase_consents", "customer_notices", "withdrawal_requests", "fee_changes",
+  // The hosted MCP's quotes, duplicate-submit records and spend ledger
+  // (20261211150000). Per USER, not per project: a quote can name any project
+  // the caller may see, and the spend cap is the caller's own. RLS is
+  // `user_id = auth.uid()` both ways, and the server writes with the user's
+  // token, so `set_row_owner` deriving an owner from a project would be wrong.
+  "mcp_records",
 ]);
 
 /** v1 tables, created by hand years before this migrations directory existed

@@ -43,6 +43,8 @@ import { breezeStatus, type BreezeStatus } from "../../lib/breezeLocal";
 import { qwenStatus, type QwenStatus } from "../../lib/qwenLocal";
 import { useByok } from "../../hooks/useByok";
 import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
+import { EL_VOICES, elVoiceName } from "../../lib/elVoices";
+import { defaultTtsModel, groupAndSortModels } from "../../lib/modelSort";
 import { isByokRow, markSpeechRows } from "../../lib/byokCatalog";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import {
@@ -386,6 +388,7 @@ export function AudioVoiceStudio({
   const [line, setLine] = useState("");
   const [ttsModelId, setTtsModelId] = useState("");
   const [voice, setVoice] = useState("alloy");
+  const [elVoice, setElVoice] = useState(EL_VOICES[0].id);
   /** a cast member's id when speaking as a character, else "" */
   const [speaker, setSpeaker] = useState("");
   /** a cloned voice's id, on the two providers that speak as one */
@@ -484,17 +487,18 @@ export function AudioVoiceStudio({
         breeze, qwen }),
     [catalog, engine.rows, engine.status, engine.running, byok.keyed, speakHere,
      breeze, qwen]);
-  const byMode = (mode: string, orBlank = false) => rows
-    .filter((m) => m.kind === "audio"
-      && (m.modes?.includes(mode) || (orBlank && !m.modes?.length)))
-    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.sort - b.sort);
+  const byMode = (mode: string, orBlank = false) => groupAndSortModels(
+    rows.filter((m) => m.kind === "audio"
+      && (m.modes?.includes(mode) || (orBlank && !m.modes?.length))),
+    { mode },
+  );
   const musicModels = useMemo(() => byMode("t2m", true), [rows]);
   const sfxModels = useMemo(() => byMode("t2sfx"), [rows]);
   const ttsModels = useMemo(() => byMode("tts"), [rows]);
   const v2aModels = useMemo(() => byMode("v2a"), [rows]);
   const musicModel = musicModels.find((m) => m.id === musicModelId) ?? musicModels[0] ?? null;
   const sfxModel = sfxModels.find((m) => m.id === sfxModelId) ?? sfxModels[0] ?? null;
-  const ttsModel = ttsModels.find((m) => m.id === ttsModelId) ?? ttsModels[0] ?? null;
+  const ttsModel = ttsModels.find((m) => m.id === ttsModelId) ?? defaultTtsModel(ttsModels);
   const v2aModel = v2aModels.find((m) => m.id === v2aModelId) ?? v2aModels[0] ?? null;
   const v2aDef = useMemo(() => v2aDefaults(v2aModel), [v2aModel]);
   /** The length the render will actually be, clamped the way the worker
@@ -723,7 +727,8 @@ export function AudioVoiceStudio({
     // whichever was picked last wins; `clone` is checked first below.
     const who = hasCast && !clone
       ? voiced.find((c) => c.id === speaker) : null;
-    const label = clone?.name ?? who?.name ?? voice;
+    const stockEl = ttsProvider === "elevenlabs" ? elVoiceName(elVoice) ?? "Sarah" : null;
+    const label = clone?.name ?? who?.name ?? stockEl ?? voice;
     // The line itself survives the click — a second read with a different
     // delivery is the common next action here, the same reason the generate
     // composer keeps its prompt.
@@ -734,7 +739,11 @@ export function AudioVoiceStudio({
       provider: ttsProvider,
       ...(clone ? { voice_clone_id: clone.id } : {}),
       ...(who ? { speaker_entry_id: who.id, speaker: who.name } : {}),
-      ...(!clone && !who ? { voice } : {}),
+      ...(!clone && !who
+        ? (ttsProvider === "elevenlabs"
+          ? { el_voice_id: elVoice, voice: stockEl ?? "Sarah" }
+          : { voice })
+        : {}),
       ...(emotion ? { emotion } : {}),
       // The ElevenLabs MODEL the row names (v4's row carries `elModel`); a row
       // naming none is v3, the handler's default, so nothing else changes.
@@ -1068,12 +1077,16 @@ export function AudioVoiceStudio({
                   {clone?.name
                     ?? (mustClone
                       ? (clonesHere.length ? "Pick a voice" : "No cloned voices yet")
-                      : hasCast
-                        ? (voiced.find((c) => c.id === speaker)?.name ?? "Pick a cast member")
-                        : voice)}
+                      : ttsProvider === "elevenlabs"
+                        ? (voiced.find((c) => c.id === speaker)?.name ?? elVoiceName(elVoice) ?? "Sarah")
+                        : hasCast
+                          ? (voiced.find((c) => c.id === speaker)?.name ?? "Pick a cast member")
+                          : voice)}
                 </span>
                 <span className="tag">
                   {clone ? "cloned" : mustClone ? "cloned"
+                    : hasCast && voiced.some((c) => c.id === speaker) ? "cast"
+                    : ttsProvider === "elevenlabs" ? "stock"
                     : hasCast ? "cast" : "stock"}
                 </span>
                 <ChevronDown size={12} />
@@ -1104,6 +1117,23 @@ export function AudioVoiceStudio({
                     <div className="ws-menu-sep" />
                   </>
                 )}
+                {ttsProvider === "elevenlabs" && (
+                  <>
+                    <div className="ws-menu-label">Stock voices</div>
+                    {EL_VOICES.map((v) => {
+                      const active = !clone && !speaker && elVoice === v.id;
+                      return (
+                        <button key={v.id} className={`ws-menu-row ${active ? "on" : ""}`}
+                                title={v.hint}
+                                onClick={() => { setElVoice(v.id); setSpeaker(""); setCloneId(""); close(); }}>
+                          <span style={{ flex: 1 }}>{v.name}</span>
+                          {active && <Check size={12} />}
+                        </button>
+                      );
+                    })}
+                    {canClone && <div className="ws-menu-sep" />}
+                  </>
+                )}
                 {ttsProvider === "openai" && (
                   <>
                     <div className="ws-menu-label">Stock voices</div>
@@ -1122,7 +1152,7 @@ export function AudioVoiceStudio({
                     {clonesHere.map((c) => (
                       <button key={c.id} className={`ws-menu-row ${cloneId === c.id ? "on" : ""}`}
                               disabled={c.status !== "ready"}
-                              onClick={() => { setCloneId(c.id); close(); }}>
+                              onClick={() => { setCloneId(c.id); setSpeaker(""); close(); }}>
                         <span style={{ flex: 1 }}>{c.name}</span>
                         {c.status === "pending" && <Loader2 size={11} className="ns-spin" />}
                         {c.status === "error" && (

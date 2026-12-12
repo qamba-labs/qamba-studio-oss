@@ -642,6 +642,34 @@ const val = (v: unknown) =>
   Array.isArray(v) && v.length === 2 && typeof v[0] === "string"
     ? `link:${v[0]}:${v[1]}` : JSON.stringify(v);
 
+// A converted template has no layout of its own, so this one is invented — and
+// the first version used a fixed row pitch, which put a tall node (a sampler
+// with five inputs and a prompt box) on top of the node below it. ComfyUI grows
+// a node to fit its slots when it loads, so the estimate here is a FLOOR on the
+// real height: slot rows plus widget rows.
+test("no two nodes of a converted template share a column position", () => {
+  const apis = fs.readdirSync(WF).filter((f) => f.endsWith(".json"))
+    .map((f) => [f, (() => { try { return load(f); } catch { return null; } })()] as const)
+    .filter(([, g]) => g && isApiGraph(g));
+  for (const [name, api] of apis) {
+    const { graph } = apiToUi(api as ApiGraph, OI);
+    const cols = new Map<number, { y: number; min: number; id: unknown }[]>();
+    for (const n of graph.nodes) {
+      const [x, y] = n.pos as [number, number];
+      const min = 46 + 22 * Math.max(n.inputs?.length ?? 0, n.outputs?.length ?? 0)
+        + 26 * ((n.widgets_values as unknown[] | undefined)?.length ?? 0);
+      cols.set(x, [...(cols.get(x) ?? []), { y, min, id: n.id }]);
+    }
+    for (const col of cols.values()) {
+      col.sort((a, b) => a.y - b.y);
+      for (let i = 1; i < col.length; i++) {
+        assert.ok(col[i].y >= col[i - 1].y + col[i - 1].min,
+          `${name}: #${col[i].id} starts inside #${col[i - 1].id}`);
+      }
+    }
+  }
+});
+
 test("every API template survives a round trip through the editor's format", () => {
   const apis = fs.readdirSync(WF).filter((f) => f.endsWith(".json"))
     .map((f) => [f, (() => { try { return load(f); } catch { return null; } })()] as const)

@@ -308,7 +308,10 @@ export function installDesktopMock(search = window.location.search): boolean {
       nodes_stale: q.get("update") === "stale" ? ["ComfyUI-GGUF"] : [],
       core_stale: q.get("update") === "stale",
       core_prev: q.get("update") === "prev",
-      gguf_archs: ["flux", "sd3", "wan", "qwen_image", "qwen_image21"],
+      // The default is the release this build pins; `?core=0.37.0` is an
+      // engine installed before the pin moved, too old for MiniMax H3-Image.
+      core_version: q.get("core") ?? "0.46.0",
+      gguf_archs: ["flux", "sd3", "wan", "qwen_image", "qwen_image21", "minimax_h3_image"],
       running: engine === "running",
       port: 8188,
       models_dir: linkedComfy ?? "/mock/engine/ComfyUI",

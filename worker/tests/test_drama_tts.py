@@ -31,10 +31,69 @@ def test_drama_is_parked_with_the_others_but_never_casts(monkeypatch):
     assert ENG.split("drama:abc") == ("drama", "abc")
 
 
-def test_a_plan_asking_for_drama_is_refused_not_cast(monkeypatch):
+def _engines(monkeypatch, up):
+    """Make exactly the engines in `up` answer; the rest are not installed."""
+    for name in ENG.ENGINES:
+        on = name in up
+        monkeypatch.setattr(ENG.engine(name), "enabled", lambda on=on: on)
+        monkeypatch.setattr(ENG.engine(name), "health", lambda timeout=5, on=on: on)
+    monkeypatch.setattr(ENG, "bring_up", lambda name, log=print: name in up)
+    monkeypatch.setattr(ENG, "installed", lambda name: name in up)
+
+
+def test_a_plan_on_drama_designs_on_another_engine_and_speaks_on_drama(monkeypatch):
     import dialogue_synth as ds
+    _engines(monkeypatch, {"drama", "breeze"})
     prov, note = ds.resolve_provider("drama", log=lambda *_: None)
-    assert prov is None and "cannot cast" in note
+    assert prov == "drama" and "designed on breeze" in note
+    # Drama down: the designer casts AND speaks, and says so
+    _engines(monkeypatch, {"qwen"})
+    prov, note = ds.resolve_provider("drama", log=lambda *_: None)
+    assert prov == "qwen" and "could not be brought up" in note
+    # nothing that can design a voice: refused with the reason, never guessed
+    _engines(monkeypatch, {"drama"})
+    prov, note = ds.resolve_provider("drama", log=lambda *_: None)
+    assert prov is None and "design" in note
+
+
+def test_a_drama_cast_records_the_designers_clip_under_dramas_key(monkeypatch):
+    import dialogue_synth as ds
+    _engines(monkeypatch, {"drama", "breeze"})
+    seen = {}
+    def design(name, voice, ident, pid, engine="breeze"):
+        seen["engine"] = engine
+        return {"asset_id": "clip-1", "ref_text": "t", "instruction": "i"}
+    monkeypatch.setattr(ds, "design_voice", design)
+    monkeypatch.setattr(ds.sb, "patch", lambda *a, **k: None)
+    entry = {"id": "e1", "name": "Mara", "doc": {"voice": "low, dry"}, "identity_line": ""}
+    vid = ds.cast_local_voice(entry, "p1", engine="drama")
+    assert seen["engine"] == "breeze", "Drama cannot design; the clip comes from a designer"
+    assert vid == "drama:clip-1"
+    assert entry["doc"]["voice_provider"] == "drama"
+    assert entry["doc"]["drama_voice"]["designed_on"] == "breeze"
+    # ...and that is the voice every later line resolves to
+    assert ds._voice_of_doc(entry["doc"]) == "drama:clip-1"
+
+
+def test_elevenlabs_v4_rides_the_character_and_the_cache_key():
+    import dialogue_synth as ds
+    assert ds.provider_el_model("elevenlabs-v4") == "eleven_v4"
+    assert ds.provider_el_model("elevenlabs") is None
+    beats = [{"dialogue": [{"speaker": "Mara", "line": "We close at nine."}]}]
+    cast = lambda doc: [{"id": "e1", "name": "Mara", "doc": doc}]
+    v3 = ds.plan_lines(beats, cast({"el_voice_id": "voiceA", "voice_provider": "elevenlabs"}))[0]
+    v4 = ds.plan_lines(beats, cast({"el_voice_id": "voiceA", "voice_provider": "elevenlabs",
+                                    "el_model": "eleven_v4"}))[0]
+    assert "el_model" not in v3 and v4["el_model"] == "eleven_v4"
+    # a v3 line hashes exactly as it always did; v4 never shares its clip
+    assert v3["key"] == ds.line_key("voiceA", v3["speech_text"])
+    assert v4["key"] != v3["key"]
+    # the conversation endpoint is v3's: a v4 run is assembled line by line
+    assert ds._assembled([v4]) and not ds._assembled([v3])
+    assert ds.exchange_key([v3]) != ds.exchange_key([v4])
+    # an unknown model on the entry is ignored rather than sent
+    odd = ds.plan_lines(beats, cast({"el_voice_id": "voiceA", "el_model": "eleven_v9"}))[0]
+    assert "el_model" not in odd
 
 
 def test_the_shared_sample_rate_holds():
@@ -120,3 +179,19 @@ def test_a_resampled_line_reports_its_real_length():
     import drama_tts as DT
     half_second = DT._wav(b"\x00\x00" * (DT.SAMPLE_RATE // 2), rate=DT.SAMPLE_RATE)
     assert DT.wav_duration_ms(DT._resample(half_second)) == 500
+
+
+def test_a_delivery_note_reaches_drama_and_v4_as_a_direction_and_v3_as_a_table_tag():
+    import dialogue_synth as ds
+    assert ds.direction_tag("annoyed, under his breath.") == "[annoyed, under his breath]"
+    assert ds.direction_tag("") == "" and ds.direction_tag(None) == ""
+    # brackets in a note cannot open a second tag
+    assert ds.direction_tag("[shouting] <whisper>") == "[shouting whisper]"
+    assert len(ds.direction_tag("x" * 400)) <= 92
+    drama = ds._speech_text("I'm fine. (sigh) Really.", "barely holding it together", "drama:clip")
+    assert drama.startswith("[barely holding it together] ") and "[sighs]" in drama
+    v4 = ds._speech_text("Status report.", "low, gravelly, tired", "voiceA", el_model="eleven_v4")
+    assert v4 == "[low, gravelly, tired] Status report."
+    # v3 is unchanged: one tag from the fixed table, or none
+    v3 = ds._speech_text("Status report.", "low, gravelly, tired", "voiceA")
+    assert v3 == f"{ds.tag_for('low, gravelly, tired')} Status report.".strip()

@@ -1042,7 +1042,9 @@ async function run() {
         cloudBlocked: [...document.querySelectorAll('.wz-card[data-tier="cloud"]')]
           .every((e) => e.dataset.blocked === "1"),
         localOk: [...document.querySelectorAll('.wz-card[data-tier="local"]')]
-          .filter((e) => e.dataset.model !== "h3-turbo-local")
+          // Refused by design on a Mac: Turbo needs a node pack the installer
+          // does not add, and Sol's attention kernels are CUDA-only.
+          .filter((e) => !["h3-turbo-local", "minimax-h3-sol-local"].includes(e.dataset.model))
           .every((e) => !e.dataset.blocked),
       }));
       check("a local project loses the studio's cards and keeps its own",

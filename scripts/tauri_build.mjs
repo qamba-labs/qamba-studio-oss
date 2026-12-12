@@ -32,6 +32,16 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { missingAccountSettings } from "./tauri_env.mjs";
+
+const missing = missingAccountSettings(path.join(import.meta.dirname, ".."));
+if (missing.length) {
+  console.error(
+    `\n! ${missing.join(" and ")} not set. This build would compile, sign and\n`
+    + "  notarize, then open to a blank window that cannot update itself.\n"
+    + "  A new git worktree has no .env: copy it from the main checkout and re-run.\n");
+  process.exit(1);
+}
 
 const mac = process.platform === "darwin";
 

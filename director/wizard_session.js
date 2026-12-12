@@ -121,6 +121,9 @@ export function wizardStateFrom(thread) {
     // silently reverted to the project default would redraw half a bible on
     // a different family from the half already on disk.
     imageModel: typeof w.image_model === "string" && w.image_model ? w.image_model : null,
+    // The quality those images render at (OpenAI rows only); null is the
+    // model's own default. Priced per quality, so a resumed draft keeps it.
+    imageQuality: ["low", "medium", "high"].includes(w.image_quality) ? w.image_quality : null,
     audio: w.audio && typeof w.audio.id === "string"
       ? { id: w.audio.id, name: w.audio.name || "master track" } : null,
     // The "write me a track" spec, if one was set up. Saved for the same
@@ -162,6 +165,7 @@ export function wizardStateTo(s) {
       || s.voicePlane === "cloud" ? s.voicePlane : null,
     dialogue_mode: DIALOGUE_MODE_IDS.includes(s.dialogueMode) ? s.dialogueMode : null,
     image_model: s.imageModel ?? null,
+    image_quality: ["low", "medium", "high"].includes(s.imageQuality) ? s.imageQuality : null,
     audio: s.audio?.id ? { id: s.audio.id, name: s.audio.name ?? "" } : null,
     score: s.score ? {
       prompt: s.score.prompt ?? "", lyrics: s.score.lyrics ?? "",

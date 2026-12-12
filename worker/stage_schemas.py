@@ -186,7 +186,7 @@ def openai_response_format(constraint):
 #: else is sent unconstrained rather than risking a 400 per stage.
 ANTHROPIC_STRUCTURED = ("claude-fable", "claude-mythos", "claude-opus-5",
                         "claude-opus-4-8", "claude-opus-4-5", "claude-opus-4-1",
-                        "claude-sonnet-5", "claude-haiku-4-5")
+                        "claude-sonnet-5", "claude-haiku-5", "claude-haiku-4-5")
 
 
 def anthropic_output_format(constraint, model):

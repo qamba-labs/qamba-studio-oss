@@ -84,6 +84,9 @@ export interface ReplanOptions {
    *  revises: same image family (panel cast caps and sheet look), same
    *  director backend and model, same persona, same panel geometry. */
   imageModel?: string;
+  imageQuality?: string;
+  leanBible?: boolean;
+  plan?: string;
   backend?: string;
   llmModel?: string;
   persona: string;
@@ -130,6 +133,9 @@ export function replanJob(o: ReplanOptions): ReplanJob {
       backend: o.backend,
       llm_model: o.llmModel,
       image_model: o.imageModel,
+      ...(o.imageQuality ? { image_quality: o.imageQuality } : {}),
+      ...(o.leanBible ? { lean_bible: true } : {}),
+      ...(o.plan ? { plan: o.plan } : {}),
       ...(o.dims ? { dims: o.dims } : {}),
       persona: o.persona,
       label: `re-plan · ${o.note.trim().slice(0, 44) || "no note"}`,

@@ -20,7 +20,7 @@ import {
   readStagedWorkflow, stageComfyWorkflow,
 } from "./desktop.ts";
 import {
-  comfyImportName, comfySourceUrl, findComfyImport, importWorkflow,
+  comfyImportName, comfySourceUrl, findComfyImport, importWorkflow, loadWorkflow,
   type CustomWorkflow, type ImportResult,
 } from "./db/customWorkflows.ts";
 import { formatComfyLog } from "./comfyLog.ts";
@@ -414,10 +414,20 @@ export interface EditInComfy {
  * Workflows sidebar lists it — one click, under a name that says where it came
  * from. The caller is expected to say so.
  */
-export async function editInComfy(
+/** What staging a graph for the editor came to — `editInComfy` minus the
+ *  opening, which the embedded editor does by message instead of by window. */
+export type StagedForComfy = Omit<EditInComfy, "opened">;
+
+/**
+ * Convert if needed and put the graph in ComfyUI's own workflows folder,
+ * WITHOUT opening anything. The half `editInComfy` shares with the embedded
+ * editor in the Workflows tab, so the two cannot disagree about conversion or
+ * about never overwriting an edited copy.
+ */
+export async function stageForComfy(
   name: string, source: { ui?: UiGraph | null; api?: ApiGraph | null },
   opts: { fresh?: boolean } = {},
-): Promise<EditInComfy> {
+): Promise<StagedForComfy> {
   requireDesktop();
   let doc: unknown = source.ui ?? null;
   let warnings: string[] = [];
@@ -438,13 +448,35 @@ export async function editInComfy(
   // kept and OPENED instead, which is what a second click means anyway.
   const st = await stageComfyWorkflow(
     `Qamba - ${name.replace(/\.json$/, "")}`, JSON.stringify(doc), opts.fresh === true);
+  return { file: st.file, warnings, unmapped, native, kept: st.kept };
+}
+
+export async function editInComfy(
+  name: string, source: { ui?: UiGraph | null; api?: ApiGraph | null },
+  opts: { fresh?: boolean } = {},
+): Promise<EditInComfy> {
+  const st = await stageForComfy(name, source, opts);
   // …and ASK IT TO OPEN, rather than leaving it in the sidebar. The window is
   // ours, so it can carry the one instruction ComfyUI's URL cannot.
   const how = await openComfy(DEFAULT_COMFY, st.file);
-  return {
-    file: st.file, warnings, unmapped, native,
-    opened: how === "window", kept: st.kept,
-  };
+  return { ...st, opened: how === "window" };
+}
+
+/** Where the Workflows tab frames ComfyUI's editor (`comfyrelay.rs`). */
+export interface ComfyRelay {
+  /** the origin messages are exchanged with */
+  origin: string;
+  /** the page to frame */
+  editor: string;
+  /** carried on every message to the editor, checked on every reply */
+  ticket: string;
+}
+
+/** THROWS where the build has no relay (the web, an older desktop binary) —
+ *  the caller falls back to the separate window, which needs none. */
+export async function comfyRelay(base = DEFAULT_COMFY): Promise<ComfyRelay> {
+  requireDesktop();
+  return await invokeStrict<ComfyRelay>("comfy_relay", { url: base });
 }
 
 /**
@@ -480,10 +512,58 @@ export async function importFromComfy(
   } catch (e) {
     throw new Error(`${file} is not readable as a workflow: ${(e as Error).message}`);
   }
+  return await importComfyGraph(file, graph, opts);
+}
+
+/**
+ * File a graph that is ComfyUI's copy of `file` under Imported — the same row
+ * whether it arrives by reading the file (`importFromComfy`) or straight from
+ * the embedded editor's Save, so saving twice updates one workflow.
+ */
+export async function importComfyGraph(
+  file: string, graph: unknown,
+  opts: {
+    projectId?: string | null; baseModel?: string | null;
+    /** The library row this graph was OPENED from. Saving goes back into that
+     *  row, whatever ComfyUI's file is called. */
+    rowId?: string | null;
+  } = {},
+): Promise<ImportResult & { replaced: CustomWorkflow | null }> {
+  requireDesktop();
   // The schema makes the conversion exact rather than table-driven, and this
   // direction needs it for the same reason the other one does — a positional
   // `widgets_values` array means nothing without the class's own order.
   const objectInfo = await getObjectInfo().catch(() => undefined);
+  // THE ROW THAT WAS OPENED IS THE ROW THAT IS SAVED. A library row is staged
+  // as "Qamba - <name>.json", which is not the file it was imported from (a
+  // Civitai download has no ComfyUI file at all), so looking the row up by
+  // FILE finds nothing and the save lands beside it as a second workflow of
+  // the same name. Its identity stays its own: name, where it came from and
+  // its Civitai ids, or the next import of that Civitai version would stop
+  // recognising it. A row deleted meanwhile falls back to the by-file rule.
+  const into = opts.rowId ? await loadWorkflow(opts.rowId).catch(() => null) : null;
+  if (into) {
+    try {
+      const r = await importWorkflow({
+        name: into.name,
+        graph, objectInfo,
+        source: into.source,
+        sourceUrl: into.source_url,
+        civitaiModelId: into.civitai_model_id,
+        civitaiVersionId: into.civitai_version_id,
+        projectId: into.project_id,
+        baseModel: into.base_model,
+        replaceId: into.id,
+      });
+      return { ...r, replaced: into };
+    } catch (e) {
+      // A row somebody ELSE owns, seen through a project shared for viewing:
+      // the update matches no row (PGRST116) because the caller may read it
+      // and not write it. That is not a failed save — it falls through and
+      // becomes the caller's own copy, which is what "save" can mean there.
+      if ((e as { code?: string } | null)?.code !== "PGRST116") throw e;
+    }
+  }
   const replaced = await findComfyImport(file);
   const r = await importWorkflow({
     name: comfyImportName(file),

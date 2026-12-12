@@ -16,8 +16,10 @@ a file is not enough on its own: name it from an expert's list, from
 `director/prompt_guides.js` names the vendors' own prompt-writing guides for
 the models it knows: `h3_official_base_modes.md` and `h3_official_ref_mode.md`
 (MiniMax H3), which `worker/llm.py::format_reference` also looks for, and the
-hosted video vendors' guides:
+hosted video and speech vendors' guides:
 
+- `elevenlabs_v4_guide.md`
+- `fish_drama_3_guide.md`
 - `flux3_video_editing.md`
 - `flux3_video_image_to_video.md`
 - `flux3_video_prompting_overview.md`

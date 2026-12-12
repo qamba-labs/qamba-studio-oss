@@ -16,6 +16,7 @@ import { AudioWaveform, Bot, Brain, Brush, ChartNoAxesColumn, Check, Cloud, Down
 import { usePickerDetail } from "../../hooks/usePickerDetail";
 import BrandIcon from "./BrandIcon";
 import { brandForModel } from "../../lib/brands";
+import { groupAndSortModels } from "../../lib/modelSort";
 import { ENGINE_ROWS_META, TIER_META, TIER_ORDER, isEngineRow, tierOf, qualityTiers, rowBlocked,
          type ModelTier, type Quality } from "../../lib/localModels";
 // Re-exported so the three components importing it from here are untouched by
@@ -146,6 +147,9 @@ export default function TieredModelMenu({
   // provider key, not wired yet) — those are a staff concern, not a choice.
   // Admins keep the full technical rows they use to debug a render.
   const clean = usePickerDetail() === "simple";
+  const isTtsList = models.length > 0 && models.every((m) => m.modes?.includes("tts"));
+  const sorted = (rows: ModelCatalogRow[]) =>
+    groupAndSortModels(rows, isTtsList ? { mode: "tts" } : undefined);
   // LOCAL WEIGHTS THAT ARE NOT DOWNLOADED GET THEIR OWN HEADING, after "On
   // this machine" and before anything that needs a key (`isEngineRow`). Under
   // "Needs a key" they told a first-time user to paste a key for a model no
@@ -157,11 +161,11 @@ export default function TieredModelMenu({
     const rows = models.filter((m) => tierOf(m) === t && !isEngineRow(m)
       && !(clean && t === "cloud" && m.id !== value
            && (!m.enabled || !!m.capabilities?.blocked)));
-    if (rows.length) grouped.push({ tier: t, key: t, meta: TIER_META[t], rows });
+    if (rows.length) grouped.push({ tier: t, key: t, meta: TIER_META[t], rows: sorted(rows) });
     if (t === "local") {
       const engineRows = models.filter((m) => isEngineRow(m));
       if (engineRows.length) {
-        grouped.push({ tier: "local", key: "engine", meta: ENGINE_ROWS_META, rows: engineRows });
+        grouped.push({ tier: "local", key: "engine", meta: ENGINE_ROWS_META, rows: sorted(engineRows) });
       }
     }
   }

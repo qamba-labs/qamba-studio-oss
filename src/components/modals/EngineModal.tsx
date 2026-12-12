@@ -40,7 +40,7 @@ import { clearSetup } from "./FirstRunSetupModal";
 import {
   POST_PROCESS, audioFamilies, bestVariant, blockedFiles, fitNote, fits, fmtSize,
   precisionBlocker,
-  familyBlocker, imageFamilies, mirrorIndex, ramNeedGb, resolveSource, type MirrorIndex,
+  coreBlocker, familyBlocker, imageFamilies, mirrorIndex, ramNeedGb, resolveSource, type MirrorIndex,
   variantFiles, variantInstalled, variantMb, variantRemainingMb, videoFamilies,
   type EngineFile, type FamilyAddon, type FitHost, type ModelVariant, type PostTool,
 } from "../../lib/engineCatalog";
@@ -119,28 +119,24 @@ function rovingKeys<T>(ids: T[], cur: T, pick: (t: T) => void) {
 }
 
 function Tabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab]);
+
   return (
-    <div role="tablist" aria-label="Local engine" className="en-tabs"
-         onKeyDown={rovingKeys(TABS.map((t) => t.id), tab, onPick)}
-         style={{ display: "flex", gap: 4, borderBottom: "1px solid var(--line)",
-                  margin: "-2px 0 2px" }}>
+    <div ref={listRef} role="tablist" aria-label="Local engine" className="en-tabs"
+         onKeyDown={rovingKeys(TABS.map((t) => t.id), tab, onPick)}>
       {TABS.map((t) => {
         const on = t.id === tab;
         return (
-          <button key={t.id} role="tab" aria-selected={on} title={t.note}
+          <button key={t.id} type="button" id={`en-tab-${t.id}`} role="tab"
+                  aria-selected={on} title={t.note}
                   data-rove tabIndex={on ? 0 : -1}
-                  className="ws-link"
-                  onClick={() => onPick(t.id)}
-                  style={{
-                    display: "inline-flex", alignItems: "center", gap: 6, flex: "none",
-                    whiteSpace: "nowrap",
-                    padding: "7px 11px 8px", fontSize: 12,
-                    fontWeight: on ? 600 : 500,
-                    color: on ? INK : MUTE,
-                    borderBottom: `2px solid ${on ? ACCENT : "transparent"}`,
-                    marginBottom: -1,
-                  }}>
-            {t.icon}{t.label}
+                  className="en-tab"
+                  onClick={() => onPick(t.id)}>
+            {t.icon}<span>{t.label}</span>
           </button>
         );
       })}
@@ -541,7 +537,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   // remember. Read once, as the initial value, so switching tabs afterwards
   // still works and still sticks for the session.
   const [tab, setTab] = useState<Tab>(want ?? lastTab);
-  useEffect(() => { lastTab = tab; }, [tab]);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    lastTab = tab;
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
   const unlisten = useRef<(() => void)[]>([]);
   /** Keys whose `get()` loop THIS component instance is driving. `syncActive`
    *  must not clear one of these during the gap between two files of a
@@ -1027,7 +1027,10 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         </div>
       }
     >
-      <div className="ws-modal-body ns-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <Tabs tab={tab} onPick={setTab} />
+      <div ref={bodyRef} role="tabpanel" aria-labelledby={`en-tab-${tab}`}
+           className="ws-modal-body ns-scroll"
+           style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
         {err && (
           <div className="ws-card" style={{
@@ -1051,8 +1054,6 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             )}
           </div>
         )}
-
-        <Tabs tab={tab} onPick={setTab} />
 
         {tab === "engine" && <>
         {/* ── the machine, in one line ─────────────────────────────────── */}
@@ -1411,6 +1412,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         {!best && hwKnown && (
                           <Pill tone={WARN}>{familyBlocker(fam, budgetGb, ramGb, host)}</Pill>
                         )}
+                        {/* An engine older than the family's nodes: no rung
+                            helps, so the downloads below are off and this says why. */}
+                        {coreBlocker(fam, status?.core_version, !status?.models_linked) && (
+                          <Pill tone={WARN}>{coreBlocker(fam, status?.core_version, !status?.models_linked)}</Pill>
+                        )}
                         <div style={{ flex: 1 }} />
                         {/* A LICENCE THAT LETS US MIRROR USUALLY ASKS SOMETHING BACK.
                             LTX 2.5's permits redistribution and requires that the
@@ -1575,7 +1581,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                               state={variantInstalled(fam, v, installed) ? "installed"
                                 : stateOf(key, files)}
                               pct={pctOf(key, files)} detail={dlNote[key]}
-                              budgetGb={budgetGb} ramGb={ramGb} host={host} disabled={!canFetch}
+                              budgetGb={budgetGb} ramGb={ramGb} host={host}
+                              disabled={!canFetch || !!coreBlocker(fam, status?.core_version, !status?.models_linked)}
                               onGet={() => ask(key)} onCancel={() => void cancel(key)} />
                             {underRow(key, files, `${fam.name} ${v.label}`, fam.license, fam.licenseUrl)}
                             </React.Fragment>

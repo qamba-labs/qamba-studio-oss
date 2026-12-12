@@ -65,7 +65,7 @@ pub(crate) fn py_url() -> Result<String, String> {
         "https://github.com/astral-sh/python-build-standalone/releases/download/\
          {PY_TAG}/cpython-{PY_VERSION}%2B{PY_TAG}-{triple}-install_only.tar.gz"))
 }
-const COMFY_URL: &str = "https://github.com/comfyanonymous/ComfyUI/archive/73c9bad4d21e7addbe1d13bc92eee0f1431b017d.tar.gz";
+const COMFY_URL: &str = "https://github.com/comfyanonymous/ComfyUI/archive/a277b5bf213e8a44fa34817b7770b54f86ef4cea.tar.gz";
 /// ComfyUI-GGUF provides `UnetLoaderGGUF`. Half the model catalogue is
 /// quantised — a 5B video model is 3.2GB as Q4_K_M against 9.5GB as fp16, which
 /// is the difference between running and not on a laptop — and without this
@@ -349,6 +349,18 @@ const CORE_PREV: &str = "ComfyUI.prev";
 /// back. Anything else in the old tree is code and stays with it.
 const CORE_KEEP: &[&str] = &["models", "custom_nodes", "user", "input", "output"];
 
+/// `__version__ = "0.46.0"` out of a ComfyUI tree's `comfyui_version.py`.
+fn core_version(comfy: &Path) -> Option<String> {
+    parse_core_version(&std::fs::read_to_string(comfy.join("comfyui_version.py")).ok()?)
+}
+
+fn parse_core_version(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| l.trim_start().starts_with("__version__"))?;
+    let v = line.split('=').nth(1)?.trim().trim_matches(|c| c == '"' || c == '\'');
+    let ok = !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+');
+    ok.then(|| v.to_string())
+}
+
 fn core_current(comfy: &Path) -> bool {
     std::fs::read_to_string(comfy.join(CORE_SRC))
         .map(|s| s.trim() == COMFY_URL)
@@ -457,11 +469,85 @@ pub fn rollback_engine_core(app: AppHandle, proc: State<EngineProc>) -> Result<E
     Ok(engine_status(app.clone(), proc))
 }
 
-/// Whether a pack directory holds the revision this build installs.
-fn pack_current(target: &Path, url: &str) -> bool {
+/// Whether a pack directory holds the revision this build installs. `marker`
+/// is `pack_marker`'s answer, not the bare URL.
+fn pack_current(target: &Path, marker: &str) -> bool {
     std::fs::read_to_string(target.join(PACK_SRC))
-        .map(|s| s.trim() == url)
+        .map(|s| s.trim() == marker)
         .unwrap_or(false)
+}
+
+/// The GGUF loader's directory, and the revision of the edit this build makes
+/// to it (`patch_gguf_loader`). Bump the revision when the edit changes.
+const GGUF_DIR: &str = "ComfyUI-GGUF";
+const GGUF_PATCH: &str = "h3-image-config-1";
+
+/// What `PACK_SRC` must say for a pack to count as current: its pinned archive,
+/// plus the revision of any edit this build makes to it. Without the second
+/// half an engine that already has the right archive would never get the edit.
+fn pack_marker(dir: &str, url: &str) -> String {
+    if dir == GGUF_DIR { format!("{url}#{GGUF_PATCH}") } else { url.to_string() }
+}
+
+/// The function `patch_gguf_loader` adds. Its NAME is also how
+/// `engine_status` knows a loader can open H3-Image's quantised files.
+const H3_IMAGE_CONFIG_FN: &str = "qamba_h3_image_config";
+
+/// H3-IMAGE'S QUANTISED FILES HAVE NO HEADER, AND COMFYUI 0.46 CANNOT BUILD THE
+/// MODEL WITHOUT IT. The sampling grid it was distilled on (`pdd_steps`,
+/// `pdd_sigmas`) lives in the `config` metadata of Comfy-Org's safetensors; the
+/// GGUF conversions dropped it, so `UnetLoaderGGUF` died on "missing 1 required
+/// positional argument: 'pdd_sigmas'" for every rung. The loader passes GGUF
+/// metadata through, so supplying the published value here is the whole fix,
+/// and only for an H3-Image checkpoint that carries no config of its own.
+/// Rendered on ComfyUI 0.46 at 8GB and 13GB (benchmark_results.md).
+///
+/// THE FILE SHIPS WITH CRLF LINE ENDINGS. They are normalised first, or the
+/// anchors below never match and the edit silently does nothing; an anchor
+/// that is missing is an error rather than a no-op for the same reason.
+fn patch_gguf_loader(src: &str) -> Result<String, String> {
+    let s = src.replace("\r\n", "\n");
+    if s.contains(H3_IMAGE_CONFIG_FN) {
+        return Ok(s);
+    }
+    let call = "            kwargs[\"metadata\"] = extra.get(\"metadata\", {})\n";
+    let class = "class UnetLoaderGGUF:\n";
+    if s.matches(call).count() != 1 || s.matches(class).count() != 1 {
+        return Err("the GGUF loader is not the version this build knows how to adjust, so \
+                    MiniMax H3-Image's quantised files will not load".into());
+    }
+    let func = format!("\
+# Qamba Studio: quantised MiniMax H3-Image files are converted without the
+# header ComfyUI builds that model from (its PDD step count and sigma grid, as
+# published in Comfy-Org's minimax_h3_image_pruned_int8_convrot.safetensors),
+# so they cannot load. Supplied only for an H3-Image checkpoint (video patch +
+# condition projections, no audio stream) that carries no config of its own.
+def {H3_IMAGE_CONFIG_FN}(sd, metadata):
+    metadata = dict(metadata or {{}})
+    has = lambda k: k in sd or \"model.diffusion_model.\" + k in sd
+    if (\"config\" not in metadata and has(\"video_patch_proj.weight\")
+            and has(\"condition_proj.weight\") and not has(\"audio_patch_proj.weight\")):
+        metadata[\"config\"] = (
+            '{{\"transformer\": {{\"pdd_steps\": 6, \"pdd_sigmas\": [1.0, 0.9675236940383911, '
+            '0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0.0]}}}}')
+    return metadata
+
+
+");
+    Ok(s.replace(class, &format!("{func}{class}")).replace(
+        call,
+        &format!("            kwargs[\"metadata\"] = {H3_IMAGE_CONFIG_FN}(sd, extra.get(\"metadata\", {{}}))\n"),
+    ))
+}
+
+/// Make this build's edit to a freshly unpacked pack, if it has one.
+fn patch_pack(dir: &str, target: &Path) -> Result<(), String> {
+    if dir != GGUF_DIR {
+        return Ok(());
+    }
+    let p = target.join("nodes.py");
+    let src = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    std::fs::write(&p, patch_gguf_loader(&src)?).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// The architectures a ComfyUI-GGUF checkout's KEY DETECTION recognises, read
@@ -504,10 +590,11 @@ async fn install_node_pack(
 ) -> Result<(), String> {
     let target = nodes.join(dir);
     if target.join("__init__.py").is_file() && !target.join(PACK_FAILED).is_file()
-        && pack_current(&target, url)
+        && pack_current(&target, &pack_marker(dir, url))
     {
         return Ok(());
     }
+    let mut unpatched: Option<String> = None;
     emit(app, 3, &format!("Installing {label}"), -1.0, note);
     let tgz = root.join(format!("{dir}.tar.gz"));
     download_to(app, url, &tgz, Some(3), &format!("Downloading {label}")).await
@@ -526,7 +613,15 @@ async fn install_node_pack(
             // Written as soon as the CODE is the locked revision — a pack whose
             // dependencies then fail is marked broken below, which is a
             // different state from being out of date.
-            let _ = std::fs::write(target.join(PACK_SRC), url);
+            //
+            // The marker claims the EDIT as well as the archive, so one that
+            // failed writes the bare archive: the pack still works for every
+            // other model, and stays stale so the next install tries again.
+            let mark = match patch_pack(dir, &target) {
+                Ok(()) => pack_marker(dir, url),
+                Err(e) => { unpatched = Some(e); url.to_string() }
+            };
+            let _ = std::fs::write(target.join(PACK_SRC), mark);
         }
     }
     let _ = std::fs::remove_file(target.join(PACK_FAILED));
@@ -562,7 +657,10 @@ async fn install_node_pack(
                  than allowed to replace this engine's. {}", e.lines().last().unwrap_or("")));
         }
     }
-    Ok(())
+    match unpatched {
+        Some(e) => Err(format!("{label}: {e}")),
+        None => Ok(()),
+    }
 }
 
 /// `https://github.com/owner/REPO/archive/refs/heads/main.tar.gz` -> `REPO`.
@@ -705,7 +803,8 @@ pub struct EngineStatus {
     /// (`tools/convert.py`'s templates) — what a GGUF that declares no
     /// `general.architecture` needs, which is every stable-diffusion.cpp
     /// conversion. Read off the pack's own source, so it is right for a linked
-    /// ComfyUI too. Empty when the pack is absent.
+    /// ComfyUI too. Empty when the pack is absent. `minimax_h3_image` is listed
+    /// when the loader carries our H3-Image edit (`patch_gguf_loader`).
     pub gguf_archs: Vec<String>,
     /// OUR engine's ComfyUI core is not the commit this build pins (its
     /// `CORE_SRC` marker is absent or names another archive). Re-running the
@@ -714,6 +813,13 @@ pub struct EngineStatus {
     /// An update left the previous core beside this one, so
     /// `rollback_engine_core` has something to go back to.
     pub core_prev: bool,
+    /// The ComfyUI version of the tree every listing here was read from —
+    /// ours or a linked one — off its own `comfyui_version.py`. A family whose
+    /// nodes only exist from some release (`ModelFamily.minCore`: MiniMax
+    /// H3-Image needs 0.46's `MiniMaxH3ImageConditioning`) is refused BEFORE
+    /// its gigabytes are downloaded rather than at the first render. None when
+    /// the file could not be read, which is "could not ask", not "too old".
+    pub core_version: Option<String>,
     /// true when WE started it and the child is still alive
     pub running: bool,
     pub port: u16,
@@ -1199,16 +1305,22 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
             .iter()
             .filter(|(dir, url, ..)| {
                 let t = home.join("custom_nodes").join(dir);
-                t.join("__init__.py").is_file() && !pack_current(&t, url)
+                t.join("__init__.py").is_file() && !pack_current(&t, &pack_marker(dir, url))
             })
             .map(|(dir, ..)| (*dir).to_string())
             .collect()
     };
-    let gguf_archs = std::fs::read_to_string(
-        home.join("custom_nodes").join("ComfyUI-GGUF").join("tools").join("convert.py"),
-    )
-    .map(|s| gguf_archs_in(&s))
-    .unwrap_or_default();
+    let gguf_dir = home.join("custom_nodes").join(GGUF_DIR);
+    let mut gguf_archs = std::fs::read_to_string(gguf_dir.join("tools").join("convert.py"))
+        .map(|s| gguf_archs_in(&s))
+        .unwrap_or_default();
+    // Not a template of the loader's: H3-Image's files need our edit to it.
+    if !gguf_archs.is_empty()
+        && std::fs::read_to_string(gguf_dir.join("nodes.py"))
+            .is_ok_and(|s| s.contains(H3_IMAGE_CONFIG_FN))
+    {
+        gguf_archs.push("minimax_h3_image".into());
+    }
 
     EngineStatus {
         installed,
@@ -1234,6 +1346,7 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         gguf_archs,
         core_stale: installed && !core_current(&comfy_dir(&root)),
         core_prev: root.join(CORE_PREV).join("main.py").is_file(),
+        core_version: core_version(&home),
         running,
         port: 8188,
     }
@@ -2290,6 +2403,15 @@ mod tests {
     /// It costs nothing either way: `postLocal.ts` asks for those classes, so
     /// a chain with Face Detailer on refuses the local plane with the reason.
     #[test]
+    fn the_core_version_is_read_off_comfyuis_own_file() {
+        assert_eq!(parse_core_version("# generated\n__version__ = \"0.46.0\"\n").as_deref(), Some("0.46.0"));
+        assert_eq!(parse_core_version("__version__ = '0.37.0'").as_deref(), Some("0.37.0"));
+        // unreadable is "could not ask", never a version
+        assert_eq!(parse_core_version("print('hi')"), None);
+        assert_eq!(parse_core_version("__version__ = \"\""), None);
+    }
+
+    #[test]
     fn the_retired_face_detailer_is_deliberately_not_installed() {
         let dirs: Vec<&str> = NODE_PACKS.iter().map(|(d, ..)| *d).collect();
         for gone in ["ComfyUI-Impact-Pack", "ComfyUI-Impact-Subpack"] {
@@ -2394,7 +2516,47 @@ mod tests {
         assert!(!pack_current(&pack, GGUF_NODE_URL), "the old pin is stale");
         std::fs::write(pack.join(PACK_SRC), format!("{GGUF_NODE_URL}\n")).unwrap();
         assert!(pack_current(&pack, GGUF_NODE_URL), "a trailing newline is not a new revision");
+        // An engine installed by 0.2.5 has this archive WITHOUT the H3-Image
+        // edit, and its marker is the bare URL: that has to read as stale.
+        let want = pack_marker(GGUF_DIR, GGUF_NODE_URL);
+        assert!(!pack_current(&pack, &want), "the right archive without our edit is stale");
+        std::fs::write(pack.join(PACK_SRC), &want).unwrap();
+        assert!(pack_current(&pack, &want));
+        assert_eq!(pack_marker("ComfyUI-KJNodes", "u"), "u", "a pack we do not edit is its URL");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// The loader's own lines (leejet@373048b8, `nodes.py`), CRLF as shipped.
+    const GGUF_NODES_PY: &str = "import inspect\r\n\r\nclass UnetLoaderGGUF:\r\n\
+        \x20   def load_unet(self, unet_name):\r\n\
+        \x20       if \"metadata\" in valid_params:\r\n\
+        \x20           kwargs[\"metadata\"] = extra.get(\"metadata\", {})\r\n\
+        \r\nclass UnetLoaderGGUFAdvanced(UnetLoaderGGUF):\r\n    pass\r\n";
+
+    #[test]
+    fn the_gguf_loader_is_taught_h3_images_missing_header() {
+        let out = patch_gguf_loader(GGUF_NODES_PY).unwrap();
+        assert!(!out.contains('\r'), "line endings are normalised");
+        let def = out.find(&format!("def {H3_IMAGE_CONFIG_FN}(sd, metadata):")).expect("the function");
+        assert!(def < out.find("class UnetLoaderGGUF:").unwrap(), "defined before the class");
+        assert!(out.contains(&format!("kwargs[\"metadata\"] = {H3_IMAGE_CONFIG_FN}(sd, extra.get(\"metadata\", {{}}))\n")));
+        // Comfy-Org's published values, verbatim.
+        assert!(out.contains("{\"transformer\": {\"pdd_steps\": 6, \"pdd_sigmas\": [1.0, 0.9675236940383911, "));
+        assert!(out.contains("0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0.0]}}"));
+        assert_eq!(patch_gguf_loader(&out).unwrap(), out, "a second pass changes nothing");
+        assert!(patch_gguf_loader("class SomethingElse:\r\n").is_err(), "an unknown loader is an error");
+    }
+
+    /// Against the REAL pinned file, when one is given: re-run it whenever
+    /// `GGUF_NODE_URL` moves. `QAMBA_GGUF_NODES_PY=<nodes.py>` and, to keep the
+    /// result, `QAMBA_GGUF_NODES_OUT=<path>`.
+    #[test]
+    fn the_edit_applies_to_the_pinned_loader() {
+        let Ok(p) = std::env::var("QAMBA_GGUF_NODES_PY") else { return };
+        let out = patch_gguf_loader(&std::fs::read_to_string(p).unwrap()).unwrap();
+        if let Ok(o) = std::env::var("QAMBA_GGUF_NODES_OUT") {
+            std::fs::write(o, out).unwrap();
+        }
     }
 
     /// A CORE UPDATE KEEPS WHAT IS THE USER'S (COSTU-43). The old tree's code

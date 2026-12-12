@@ -82,12 +82,18 @@ def test_a_gap_renders_black_and_the_next_shot_keeps_its_time(tmp_path):
     solid(a, "red", 1000)
     solid(b, "blue", 1000)
     import os
+    import uuid
+    # `_black_piece` writes /tmp/<job id>_gap0.mp4, and /tmp is shared with the
+    # CI runner's account on the Mac: a fixed id left a file the other account
+    # could not overwrite, and the open-source sync failed on it.
+    jid = f"t{uuid.uuid4().hex[:10]}"
     cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
-        gap = _black_piece("t", 1000, tl, "gap0")
+        gap = _black_piece(jid, 1000, tl, "gap0")
         out = str(tmp_path / "v.mp4")
-        _concat_exact("t", [(str(a), 1000), (gap, 1000), (str(b), 1000)], out)
+        _concat_exact(jid, [(str(a), 1000), (gap, 1000), (str(b), 1000)], out)
+        os.remove(gap)
     finally:
         os.chdir(cwd)
 

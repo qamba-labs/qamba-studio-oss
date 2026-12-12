@@ -182,11 +182,13 @@ export default function OllamaSection() {
               daemon the user started — killing that would take their own
               Ollama down with it. */}
           {act.kind !== "none" && (
-            <button className="ws-btn" disabled={busy === "daemon"}
+            <button type="button"
+                    className={"ws-btn" + (act.kind === "stop" ? "" : " primary")}
+                    disabled={busy === "daemon"}
                     title={act.note ?? undefined}
                     onClick={() => void run("daemon", ACTIONS[act.kind].fn)}>
               {busy === "daemon"
-                ? <><Loader2 size={12} className="ns-spin" /> {busyLabel[act.kind]}</>
+                ? <><Loader2 size={13} className="ns-spin" /> {busyLabel[act.kind]}</>
                 : <>{ACTIONS[act.kind].icon} {act.label}</>}
             </button>
           )}
@@ -256,17 +258,20 @@ export default function OllamaSection() {
                 {have && <Pill tone={OK}><Check size={9} /> installed</Pill>}
                 <div style={{ flex: 1 }} />
                 {have ? (
-                  <button className="ws-btn" title="Remove this model" disabled={pulling}
+                  <button type="button" className="ws-btn icon danger"
+                          title="Remove this model" aria-label={`Remove ${m.label}`}
+                          disabled={pulling}
                           onClick={() => void run(m.name, () => ollamaRemove(m.name))}>
-                    <Trash2 size={12} />
+                    <Trash2 size={13} />
                   </button>
                 ) : (
-                  <button className="ws-btn" disabled={!!blocked || pulling}
+                  <button type="button" className="ws-btn download"
+                          disabled={!!blocked || pulling}
                           title={blocked ?? `Download ${m.name}`}
                           onClick={() => void run(m.name, () => ollamaPull(m.name))}>
                     {pulling
-                      ? <><Loader2 size={12} className="ns-spin" /> Downloading…</>
-                      : <><Download size={12} /> Get</>}
+                      ? <><Loader2 size={13} className="ns-spin" /> Downloading…</>
+                      : <><Download size={13} /> Download</>}
                   </button>
                 )}
               </div>

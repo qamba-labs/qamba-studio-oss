@@ -40,7 +40,7 @@
     {
       "section": "image_models",
       "key": "minimax-h3-image",
-      "why": "the engine window cannot download minimax_h3_image_pruned_int8_convrot.safetensors, minimax_h3_image_vae_fp16.safetensors"
+      "why": "not rendered through the desktop pipeline yet: this builder loads the int8 file only (no GGUF branch) and nothing there checks the engine's ComfyUI is 0.46 — the composer's own recipe (localGraphs minimax-h3-image) is the desktop path"
     },
     {
       "section": "image_models",

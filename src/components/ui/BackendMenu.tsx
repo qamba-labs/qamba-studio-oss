@@ -26,6 +26,7 @@ import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { TierIcon } from "./TieredModelMenu";
 import BrandIcon from "./BrandIcon";
 import { brandForBackend } from "../../lib/brands";
+import { groupBackendsByProvider } from "../../lib/modelSort";
 
 /** The short name for a closed chip — the menu's own `model`, not the long
  *  label, so a shut picker says the same thing the open one does. */
@@ -98,6 +99,23 @@ export default function BackendMenu({
       {TIER_ORDER.map((t: ModelTier) => {
         const group = backends.filter((b) => b.tier === t);
         if (!group.length) return null;
+        if (t === "byok") {
+          return (
+            <React.Fragment key={t}>
+              <div className="gd-tier">
+                <TierIcon tier={t} />
+                <b>{TIER_META[t].label}</b>
+                <em>{TIER_META[t].cost}</em>
+              </div>
+              {groupBackendsByProvider(group).map((pg) => (
+                <React.Fragment key={`k-${pg.provider}`}>
+                  <div className="ws-menu-sub">{pg.label}</div>
+                  {pg.rows.map(row)}
+                </React.Fragment>
+              ))}
+            </React.Fragment>
+          );
+        }
         return (
           <React.Fragment key={t}>
             <div className="gd-tier">

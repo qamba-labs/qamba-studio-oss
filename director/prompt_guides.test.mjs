@@ -34,10 +34,11 @@ test("a named doc is either shipped or one of the vendor guides", async () => {
   const path = await import("node:path");
   const url = await import("node:url");
   const dir = path.join(path.dirname(url.fileURLToPath(import.meta.url)), "knowledge");
-  // The hosted video vendors' guides (VENDOR_FAMILIES, below) are the same
-  // case as MiniMax's: their publishers' words, named and not shipped.
+  // The hosted video vendors' guides (VENDOR_FAMILIES, below) and the two
+  // speech vendors' pages are the same case as MiniMax's: their publishers'
+  // words, named and not shipped.
   const VENDOR = new Set(["h3_official_base_modes.md", "h3_official_ref_mode.md"]);
-  for (const f of VENDOR_FAMILIES) {
+  for (const f of [...VENDOR_FAMILIES, "fish-drama-3", "elevenlabs-v4"]) {
     for (const names of Object.values(PROMPT_GUIDES[f].docs)) names.forEach((n) => VENDOR.add(n));
   }
   for (const g of Object.values(PROMPT_GUIDES)) {
@@ -569,4 +570,28 @@ test("references are named the way each vendor names them", () => {
   assert.match(refs("wan3"), /Image 1 to Image 3/);
   // H3's line is unchanged, byte for byte
   assert.match(refs("minimax-h3"), /numbered Picture 1\.\.3 in that order\./);
+});
+
+test("speech guides: Drama 3 and ElevenLabs v4 have their own, and reach the Director", async () => {
+  const { guideFor: gf, lyricsSystem } = await import("./prompt_guides.js");
+  const { directorGuide, speechGuideHead } = await import("./modelGuide.js");
+  for (const [family, word] of [["fish-drama-3", "voice actor"], ["elevenlabs-v4", "audio tags"]]) {
+    const g = gf({ family, kind: "speech" });
+    assert.equal(g.exact, true, family);
+    assert.match(g.rules, new RegExp(word), family);
+    assert.ok(g.docs.length === 1, family);
+    // a speech guide is never served for another kind
+    assert.equal(gf({ family, kind: "music" }).exact, false);
+  }
+  assert.equal(gf({ family: "breeze", kind: "speech" }).exact, false);
+  const head = directorGuide(null).head;
+  assert.ok(head.includes(speechGuideHead()));
+  assert.match(head, /voice_provider "drama"/);
+  assert.match(head, /el_model "eleven_v4"/);
+  // lyrics are their own shape: a lyric sheet, section tags, sized to the song
+  const ly = lyricsSystem({ style: "warm folk, fingerpicked", seconds: 90 });
+  assert.match(ly, /\[Verse\]/);
+  assert.match(ly, /about 90 seconds/);
+  assert.match(ly, /warm folk, fingerpicked/);
+  assert.match(ly, /NOTHING else/);
 });

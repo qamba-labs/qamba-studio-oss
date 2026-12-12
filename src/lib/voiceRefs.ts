@@ -137,7 +137,8 @@ export function speakingRoles(
 }
 
 export function voiceRefPayload(
-  role: SpeakingRole, opts: { provider?: string | null; voice?: string | null },
+  role: SpeakingRole,
+  opts: { provider?: string | null; voice?: string | null; elModel?: string | null },
 ): Record<string, unknown> {
   const name = baseName(role.entry.name);
   return {
@@ -148,6 +149,9 @@ export function voiceRefPayload(
     ...(opts.voice ? { voice: opts.voice } : {}),
     ...(opts.provider ? { provider: opts.provider } : {}),
     ...(opts.provider === "elevenlabs" && opts.voice ? { el_voice_id: opts.voice } : {}),
+    // ElevenLabs v4: `handlers/tts` records on the model the job names, and
+    // refuses an unknown one rather than quietly using v3.
+    ...(opts.provider === "elevenlabs" && opts.elModel ? { el_model: opts.elModel } : {}),
     // WHOSE VOICE, as distinct from where the clip lands (`bible_entry_id`).
     // Both name the same entry here and they are read by different halves of
     // the handler: without this one, `_el_voice` and `_breeze_voice` resolve

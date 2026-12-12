@@ -25,7 +25,9 @@ export const V1_SERIES_ROOTED = ["series", "shots", "takes", "references_", "voi
  *
  *  They still carry `project_id` and are still owner-scoped; what this list
  *  says is that a local project is not where they live. */
-export const CLOUD_ONLY = ["film_shares", "product_events"];
+// `mcp_records` is the hosted MCP's per-user ledger: a server on the internet
+// writes it, so a local project never has one.
+export const CLOUD_ONLY = ["film_shares", "product_events", "mcp_records"];
 
 /** The two v1 tables that ARE project-rooted, and whose base columns predate
  *  this migrations directory — so their `create table` is nowhere to be read

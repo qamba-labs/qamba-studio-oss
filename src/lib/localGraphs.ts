@@ -1102,6 +1102,78 @@ function buildQwen21(b: BuildInput): ApiGraph {
   return g;
 }
 
+/** MiniMax-H3-Image's reference ceiling here — `max_refs` on the pod's entry. */
+export const H3_IMAGE_MAX_REFS = 16;
+const H3_IMAGE_AREA = 2048 * 2048;
+const H3_IMAGE_MAX_AREA = 16 * 1024 * 1024;
+
+/** The requested ASPECT at the area the model is tuned for, on its 32px grid.
+ *  Twin of `graphs.h3_native_image_dims`; Python rounds half to EVEN. */
+export function h3ImageDims(width: number, height: number, step = 32): [number, number] {
+  const w = Math.max(Math.trunc(width || 0), 1), h = Math.max(Math.trunc(height || 0), 1);
+  const area = w * h;
+  const k = Math.sqrt(Math.min(Math.max(area, H3_IMAGE_AREA), H3_IMAGE_MAX_AREA) / area);
+  const even = (x: number) => {
+    const f = Math.floor(x), d = x - f;
+    return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
+  };
+  const snap = (v: number) => Math.max(step, even((v * k) / step) * step);
+  return [snap(w), snap(h)];
+}
+
+/**
+ * MiniMax-H3-Image — the native H3 still model (NOT one frame of the video
+ * model). A port of `worker/graphs.py::h3_native_image_graph`, which is the
+ * API form of Comfy-Org's own templates.
+ *
+ * `MiniMaxH3ImageConditioning` (core from ComfyUI 0.46 — `minCore` on the
+ * family) takes the prompt, the VAE and the pictures and returns the
+ * conditioning AND the empty latent at the size it decided. The negative is a
+ * `ConditioningZeroOut`: cfg 1.0 samples no negative branch.
+ *
+ * THE AUTOGROW KEY IS `images.image_N`, 0-BASED — unlike Qwen 2.1's, which is
+ * 1-based. A bare or mis-numbered key is dropped rather than rejected and the
+ * render then ignores every reference with nothing in the log. The prompt
+ * names them `<Picture 1>`… in this order.
+ *
+ * An EDIT passes width/height 0, which tells the node to keep picture 1's own
+ * size; a compose sizes the canvas itself, because there picture 1 is merely
+ * a character sheet.
+ */
+function buildH3Image(b: BuildInput): ApiGraph {
+  const files = variantFiles(b.family, b.variant);
+  const g: ApiGraph = {
+    1: modelLoader(b.variant, unets(b.variant)[0]),
+    2: clipLoader(filesIn(files, "text_encoders")[0], "minimax"),
+    3: { class_type: "VAELoader", inputs: { vae_name: one(files, "vae") } },
+  };
+  const { last } = spliceLoras(g, "1", b.loras, 40);
+  const refs = (b.refImages ?? []).slice(0, H3_IMAGE_MAX_REFS);
+  const edit = !!b.edit && refs.length > 0;
+  const [w, h] = edit ? [0, 0] : h3ImageDims(b.width, b.height);
+  const cond: Record<string, unknown> = {
+    clip: ["2", 0], prompt: b.prompt, width: w, height: h, vae: ["3", 0],
+  };
+  refs.forEach((name, i) => {
+    const id = String(10 + i);
+    g[id] = { class_type: "LoadImage", inputs: { image: name } };
+    cond[`images.image_${i}`] = [id, 0];
+  });
+  g["4"] = { class_type: "MiniMaxH3ImageConditioning", inputs: cond };
+  g["5"] = { class_type: "ConditioningZeroOut", inputs: { conditioning: ["4", 0] } };
+  g["6"] = {
+    class_type: "KSampler",
+    inputs: {
+      model: [last, 0], seed: b.seed, steps: b.sampling.steps, cfg: b.sampling.cfg,
+      sampler_name: b.sampling.sampler, scheduler: b.sampling.scheduler,
+      positive: ["4", 0], negative: ["5", 0], latent_image: ["4", 1], denoise: 1.0,
+    },
+  };
+  g["7"] = { class_type: "VAEDecode", inputs: { samples: ["6", 0], vae: ["3", 0] } };
+  g["8"] = { class_type: "SaveImage", inputs: { images: ["7", 0], filename_prefix: b.prefix } };
+  return g;
+}
+
 /** Qwen Image 2.1's own ceiling — `graphs.QWEN21_MAX_REFS` on the pod. */
 export const QWEN21_MAX_REFS = 10;
 
@@ -1683,6 +1755,17 @@ export const RECIPES: Record<string, LocalRecipe> = {
     negative: NEG_IMAGE,
     portedFrom: ["worker/graphs.py::qwen_edit_graph"],
     build: buildQwenEdit,
+  },
+  "minimax-h3-image": {
+    family: "minimax-h3-image", kind: "image", modes: ["t2i", "r2i", "edit"], dimStep: 32,
+    // The pod's recipe (`model_map` minimax-h3-image), which is Comfy-Org's
+    // template: 6 steps at cfg 1, so no negative prompt exists to offer.
+    sampling: { steps: 6, cfg: 1, sampler: "euler", scheduler: "simple" },
+    // The model is tuned at 4MP and up; `h3ImageDims` lifts any smaller ask
+    // to that area, so these are the sizes it will actually render.
+    sizes: imageSizes([2048, 2560]),
+    portedFrom: ["worker/graphs.py::h3_native_image_graph"],
+    build: buildH3Image,
   },
   qwen21: {
     family: "qwen21", kind: "image", modes: ["t2i", "r2i", "edit"], dimStep: 32,

@@ -29,8 +29,10 @@ import {
 } from "lucide-react";
 import { isDesktop } from "../../lib/desktop";
 import {
-  DEFAULT_COMFY as LOCAL_COMFY, editInComfy, importFromComfy, openComfy, savedInComfy,
+  DEFAULT_COMFY as LOCAL_COMFY, comfyRelay, editInComfy, importFromComfy, openComfy, savedInComfy,
+  type ComfyRelay,
 } from "../../lib/comfyLocal";
+import ComfyEditor, { type EditorTarget } from "./ComfyEditor";
 import type { StagedWorkflow } from "../../lib/desktop";
 import type { ApiGraph, UiGraph } from "../../lib/workflowAdapter";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
@@ -517,6 +519,20 @@ export function WorkflowsBody() {
     return () => { alive = false; clearInterval(t); };
   }, [tier, engine.desktop, savedAt]);
 
+  // THE EDITOR, IN THE TAB. The relay is asked for once; a build without one
+  // (the web, the review harness, an older desktop binary) answers with an
+  // error and this page stays the reference view it always was.
+  const [relay, setRelay] = useState<ComfyRelay | null>(null);
+  useEffect(() => {
+    if (!engine.desktop) return;
+    let alive = true;
+    comfyRelay().then((r) => { if (alive) setRelay(r); }).catch(() => {});
+    return () => { alive = false; };
+  }, [engine.desktop]);
+  // The reference material (what resolve() sets, the generated-map report,
+  // the node list) is one click away rather than the page.
+  const [details, setDetails] = useState(false);
+
   /** model_map key → the catalog rows a user actually picks in the UI.
    *  `modelKeyOf` is the same guess the composer makes when it sends
    *  payload.model_key, so this is the real picker → workflow chain. */
@@ -547,6 +563,25 @@ export function WorkflowsBody() {
   const trouble = rows.filter((r) => r.health === "broken").length;
   const orphans = dormant.filter((r) => dormantWhy(r.parsed.name).finding).length;
   const pick = (name: string) => { setSel(name); setShowRaw(false); };
+
+  // What the embedded editor should have open: anything that IS a graph. A
+  // local recipe or an image family is built in code, so there is no document
+  // to open and those keep their own panel.
+  const embed = tier === "desktop" && !!relay;
+  const selRaw = selected
+    ? RAW[Object.keys(RAW).find((p) => p.endsWith(`/${selected.parsed.name}`)) ?? ""] ?? "" : "";
+  const target: EditorTarget | null = !embed ? null
+    : selCustom ? {
+      key: `cw:${selCustom.id}`, name: selCustom.name, rowId: selCustom.id,
+      source: { ui: (selCustom.ui_graph as UiGraph | null) ?? null, api: selCustom.api_graph as ApiGraph },
+    }
+    : selSaved ? { key: `saved:${selSaved.file}`, name: selSaved.file, file: selSaved.file }
+    : selRecipe || selFamily ? null
+    : selected && apiOf(selRaw) ? {
+      key: `tpl:${selected.parsed.name}`, name: selected.parsed.name, source: { api: apiOf(selRaw) },
+    } : null;
+  const editing = embed && engine.running && !!target;
+  const lean = embed && !details;
 
   return (
     <>
@@ -593,14 +628,17 @@ export function WorkflowsBody() {
         )}
       </div>
 
-      <p style={{ fontSize: 12, color: INK_MUTE, margin: "2px 4px 10px", maxWidth: 780 }}>
-        {choice.blurb}
-      </p>
+      {!lean && (
+        <p style={{ fontSize: 12, color: INK_MUTE, margin: "2px 4px 10px", maxWidth: 780 }}>
+          {choice.blurb}
+        </p>
+      )}
 
-      {prov && <MapReport prov={prov} />}
+      {!lean && prov && <MapReport prov={prov} />}
 
       <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
-        <aside style={{ width: 258, flex: "none", position: "sticky", top: 0 }}>
+        <aside className={embed ? "cfe-side ns-scroll" : undefined}
+               style={{ width: embed ? 232 : 258, flex: "none", position: "sticky", top: 0 }}>
           <SideHead>IN USE · {live.length}</SideHead>
           {live.map((r) => (
             <SideItem key={r.parsed.name} on={selected?.parsed.name === r.parsed.name && !selFamily}
@@ -696,7 +734,36 @@ export function WorkflowsBody() {
         </aside>
 
         <section style={{ flex: 1, minWidth: 0 }}>
-          {selCustom ? (
+          {editing && (
+            <ComfyEditor relay={relay!} target={target}
+              onSaved={() => setSavedAt(Date.now())}
+              extra={
+                <button className={"ws-actbtn cfe-btn" + (details ? " on" : "")}
+                        onClick={() => setDetails((v) => !v)}
+                        title="What the studio sets on this graph, where it is used, and its nodes">
+                  {details ? "Hide details" : "Details"}
+                </button>
+              } />
+          )}
+          {embed && !engine.running && target && (
+            <div className="ws-card ns-l1 cfe-off">
+              <div>
+                <b>ComfyUI is not running.</b>{" "}
+                <span style={{ color: INK_MUTE }}>
+                  Start your engine and this workflow opens here, editable, in ComfyUI's own editor.
+                </span>
+              </div>
+              <div style={{ flex: 1 }} />
+              <button className="ws-actbtn cfe-btn" onClick={() => setDetails((v) => !v)}>
+                {details ? "Hide details" : "Details"}
+              </button>
+              <button className="ws-primary cfe-save"
+                      onClick={() => ws.openModal({ kind: "engine" })}>
+                Open engine window
+              </button>
+            </div>
+          )}
+          {embed && target && !details ? null : selCustom ? (
             <ImportedDetail w={selCustom} onDelete={async () => {
               await deleteWorkflow(selCustom.id);
               setSel(null);

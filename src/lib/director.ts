@@ -29,7 +29,7 @@ import { interviewSystem } from "../../director/brief.js";
 import type { BriefToolCtx } from "./localBrief";
 import { BRIEF_TOOLS, BRIEF_TOOL_NAMES, runBriefTool } from "./localBrief";
 import { hasChanges } from "../../director/changes.js";
-import { editSystem, enforceMusicRequest, enhanceSystem, guideFor, h3AlignmentLine } from "../../director/prompt_guides.js";
+import { editSystem, enforceMusicRequest, enhanceSystem, guideFor, h3AlignmentLine, lyricsSystem } from "../../director/prompt_guides.js";
 import {
   checkH3Rewrite, fallbackWarning, repairH3Rewrite, retryNote, scriptTooLong,
 } from "../../director/enhance_contract.js";
@@ -265,8 +265,8 @@ export const DIRECTOR_BACKENDS: DirectorBackend[] = [
  */
 export function pipelineBackendId(id: string | undefined): string | undefined {
   if (!id || id === "auto") return undefined;
-  if (id.startsWith("claude-api")) return "claude-api";
-  if (id.startsWith("openai-compat")) return "openai-compat";
+  if (id.startsWith("claude-api") || id.startsWith("studio-claude-")) return "claude-api";
+  if (id.startsWith("openai-compat") || id.startsWith("studio-gpt-")) return "openai-compat";
   // A BYOK id collapses for the same reason: the model it names is a CHAT
   // choice this browser sends to the vendor itself, and a queued job carries
   // the id only so `byok.key_for` can find the owner's shared key for that
@@ -729,7 +729,9 @@ export interface EnhanceRequest {
    *  nested inside another one. `editSystem` asks for the clause instead, and
    *  the prompt-shaping context (the vendor doc, the style guide, the
    *  alignment line, the pass duration) is deliberately NOT sent with it. */
-  shape?: "prompt" | "edit";
+  shape?: "prompt" | "edit" | "lyrics";
+  /** `shape: "lyrics"` only: the style prompt the song renders with. */
+  lyrics_style?: string | null;
   /** model_catalog.family — what selects the guide */
   family?: string | null;
   /** model_catalog.id — only consulted for an aliased family (`seedance`) */
@@ -944,8 +946,11 @@ async function queueLocalEnhance(
   // different system prompt and none of the prompt-shaping context — see
   // `editSystem`. It also names no vendor doc: 39KB of envelope documentation
   // is the surest way to be handed an envelope.
-  const edit = body.shape === "edit";
-  const systemFor = (docText = "") => (edit
+  // "lyrics" is the same case as "edit": its own system prompt and no vendor doc.
+  const edit = body.shape === "edit" || body.shape === "lyrics";
+  const systemFor = (docText = "") => (body.shape === "lyrics"
+    ? lyricsSystem({ style: body.lyrics_style ?? "", seconds: (body.duration_ms ?? 0) / 1000 })
+    : edit
     ? editSystem({ refs: body.refs ?? 0 })
     : enhanceSystem({
       guide, kind: body.kind, docText,

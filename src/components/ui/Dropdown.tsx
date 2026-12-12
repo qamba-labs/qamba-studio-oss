@@ -83,7 +83,15 @@ export default function Dropdown({
     place();
     // second pass once the panel has a height (flip-up needs it)
     const r = requestAnimationFrame(place);
-    return () => cancelAnimationFrame(r);
+    const el = panelRef.current;
+    const ro = typeof ResizeObserver !== "undefined" && el
+      ? new ResizeObserver(() => place())
+      : null;
+    if (ro && el) ro.observe(el);
+    return () => {
+      cancelAnimationFrame(r);
+      ro?.disconnect();
+    };
   }, [open, width, align]);
 
   useEffect(() => {

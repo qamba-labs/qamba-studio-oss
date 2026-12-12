@@ -858,7 +858,7 @@ export function applySlots(api: ApiGraph, slots: SlotMap, values: {
 
 /** Laid-out columns. Nothing here is load-bearing; it just has to be legible. */
 const COL_W = 380;
-const ROW_H = 190;
+const ROW_GAP = 46;
 
 /**
  * Turn an API graph into one ComfyUI's editor can open.
@@ -919,7 +919,6 @@ export function apiToUi(api: ApiGraph, objectInfo?: ObjectInfo): {
   };
   for (const id of ids) depthOf(id);
 
-  const perCol = new Map<number, number>();
   const links: UiLink[] = [];
   let linkId = 0;
   // Output slot bookkeeping: a link needs the ORIGIN's slot index, which is
@@ -934,13 +933,18 @@ export function apiToUi(api: ApiGraph, objectInfo?: ObjectInfo): {
     });
   };
 
+  // Where the next node in each column goes. A FIXED row pitch put every node
+  // taller than it on top of the one below: ComfyUI grows a node to fit its
+  // slots and widgets when it loads, so a sampler with five inputs and a
+  // prompt box covered the scheduler under it (seen in the editor,
+  // 2026-11-24). Columns are stacked by an estimate of that height instead.
+  const nextY = new Map<number, number>();
+
   const nodes: UiNode[] = ids.map((id) => {
     const n = api[id];
     const cls = n.class_type;
     const spec = objectInfo?.[cls];
     const col = depth.get(id) ?? 0;
-    const row = perCol.get(col) ?? 0;
-    perCol.set(col, row + 1);
 
     // Widgets, in the order the editor serialises them. A link input never
     // contributes a value; a widget with no value in the API graph keeps its
@@ -1030,9 +1034,29 @@ export function apiToUi(api: ApiGraph, objectInfo?: ObjectInfo): {
       links: [] as number[],
     }));
 
+    // Generous on purpose — a gap is harmless and an overlap hides a node.
+    // Slot rows, widget rows, and room for each multi-line text box.
+    const entriesAll = { ...spec?.input?.required, ...spec?.input?.optional } as Record<string, unknown>;
+    const textBoxes = (order ?? []).filter((name) => {
+      const e = entriesAll[name];
+      return Array.isArray(e) && e.length > 1
+        && !!(e[1] as { multiline?: unknown } | null)?.multiline;
+    }).length;
+    // A loader with an upload widget also draws a PREVIEW of its file under
+    // the widgets, which is most of that node's height.
+    const previews = (order ?? []).filter((name) => {
+      const e = entriesAll[name];
+      const o = Array.isArray(e) && e.length > 1 ? e[1] as Record<string, unknown> | null : null;
+      return !!(o?.image_upload || o?.video_upload || o?.audio_upload);
+    }).length;
+    const height = 70 + 24 * Math.max(inputs.length, outs.length)
+      + 30 * (widgets_values?.length ?? 0) + 90 * textBoxes + 260 * previews;
+    const y = nextY.get(col) ?? 80;
+    nextY.set(col, y + height + ROW_GAP);
+
     return {
       id, type: cls, mode: 0,
-      pos: [80 + col * COL_W, 80 + row * ROW_H],
+      pos: [80 + col * COL_W, y],
       size: [300, 100],
       flags: {}, order: col,
       inputs, outputs: outs,

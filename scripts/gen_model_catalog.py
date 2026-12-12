@@ -1095,7 +1095,7 @@ row("openai-tts", "openai-tts", "OpenAI · gpt-4o-mini-tts", "audio", "openai",
         "note": "Six stock voices, no cloning. Delivery is passed as a plain "
                 "instruction ('whispered, urgent'), so it takes prose rather "
                 "than tags. The dependable default for narration."},
-    sort=50)
+    sort=52)
 row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3 · tags", "audio", "elevenlabs",
     modes=["tts"],
     pricing={"unit": "mtok", "usd": 30.0, "estimate": True,
@@ -1108,7 +1108,7 @@ row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3 · tags", "audio", "elevenlabs
                 "too, and this is the only engine whose clone can be CAST onto "
                 "a character — what it returns is an ordinary voice id, so the "
                 "whole episode's dialogue can speak in it."},
-    sort=57)
+    sort=51)
 # Eleven v4 (2026-09-28) for the studio's voice panel: the row carries the model
 # name in `capabilities.elModel` (local_files is withheld from members) and the
 # panel sends it as `payload.el_model`. The episode pipeline stays on v3 because
@@ -1126,7 +1126,7 @@ row("elevenlabs-v4", "elevenlabs", "ElevenLabs v4", "audio", "elevenlabs",
                 "with high-fidelity cloned voices. Speaks the cast's own "
                 "ElevenLabs voices. No inline delivery tags — use v3 for "
                 "[whispers]-style direction."},
-    sort=51)
+    sort=50)
 # Cloning. Two rows because the two mean different things by it — one registers
 # a voice with a service, the other is zero-shot from the clip every time.
 row("fish-s2", "fish", "Fish Audio · S2 (hosted)", "audio", "fish",
@@ -1140,7 +1140,7 @@ row("fish-s2", "fish", "Fish Audio · S2 (hosted)", "audio", "fish",
                 "so cloning here is a one-time upload. Needs a Fish Audio key "
                 "(add your own under API keys). No territory or non-commercial "
                 "restriction."},
-    sort=52)
+    sort=54)
 # Disabled until it has rendered a line on the box: the weights are 11GB, the
 # inference tree is a separate venv with its own pinned torch, and offering a
 # row that cannot render is exactly the silent failure the rest of this file
@@ -1181,7 +1181,7 @@ row("voxtral-4b-tts", "voxtral", "Voxtral 4B TTS", "audio", "voxtral",
                 "line's delivery note cannot reach it. 24kHz. Needs "
                 "VOXTRAL_BASE_URL. LICENCE: CC-BY-NC (NON-COMMERCIAL) — the "
                 "weights and the reference voices both."},
-    enabled=False, sort=56)
+    enabled=False, sort=58)
 
 # Breeze TTS 2 — the pod's own voice engine, and since 2026-09-01 the default
 # the PIPELINE casts dialogue with (`DIALOGUE_PROVIDER`). Three modes the
@@ -1204,7 +1204,7 @@ row("breeze-tts-2", "breeze", "Breeze TTS 2 (local)", "audio", "local",
                 "clip (the transcript is read off it if you don't type one). "
                 "Runs in the studio cloud or on this machine; free per use. LICENCE: BreezeBlue Research "
                 "(NON-COMMERCIAL) — the weights and their outputs."},
-    sort=53)
+    sort=56)
 # The SECOND local voice engine, the same shape as Breeze — designs a voice
 # from prose, clones every line from the designed clip — and **Apache 2.0**
 # where Breeze's weights are non-commercial, which is the whole reason it is
@@ -1233,7 +1233,7 @@ row("qwen3-tts", "qwen3-tts", "Qwen3-TTS 1.7B (local)", "audio", "local",
                 "and 4s a line on a large GPU, 24kHz mono, and a cloned line "
                 "stays close to its designed voice. Runs in the studio cloud "
                 "or on this machine; free per use."},
-    sort=54)
+    sort=57)
 # Fish Audio Drama 3 (2026-11-21) on the pod: a 35B mixture-of-experts TTS
 # (3B active) served by SGLang-Omni (worker/drama_tts.py, unit drama-tts). It
 # CLONES — zero-shot from a clip and its transcript — and speaks a cast
@@ -1257,7 +1257,7 @@ row("fish-drama-3", "fish-drama", "Fish Audio Drama 3", "audio", "local",
                 "voice from a description — clone one first. LICENCE: Fish "
                 "Audio Research Licence (non-commercial unless licensed by "
                 "Fish Audio). Built with Fish Audio."},
-    sort=58)
+    sort=53)
 
 # --- LLM / embeddings (director backends) -----------------------------------
 row("claude-api", "claude", "Claude (API key)", "llm", "anthropic",

@@ -3868,6 +3868,11 @@ def plan_storyboard(job):
                 continue
             evid = DS.cast_voice(doc.get("voice"), el_taken,
                                  hint=row.get("identity_line") or "")
+            # "elevenlabs-v4": the model rides the CHARACTER, so every line of
+            # theirs — this plan's and any later re-render's — records on it.
+            el_m = payload.get("dialogue_el_model") or DS.provider_el_model(want)
+            if evid and el_m and el_m != DS.MODEL_ID:
+                doc["el_model"] = DS.el_model(el_m)
             el_taken.add(evid)
             row["doc"] = {**doc, "el_voice_id": evid, "voice_provider": "elevenlabs"}
             sb.patch(f"bible_entries?id=eq.{row['id']}", {"doc": row["doc"]})
@@ -4265,6 +4270,8 @@ def plan_storyboard(job):
                             "auto_accept": True,
                             "model_key": ("krea2" if derived_plate
                                           else payload.get("image_model")),
+                            **({"quality": payload["image_quality"]}
+                               if payload.get("image_quality") else {}),
                             **(extra or {})}})
             ref_jobs.append(j2["id"])
             return j2["id"]
@@ -4422,7 +4429,7 @@ def plan_storyboard(job):
                 deps=[face_dep] if face_dep else None,
                 extra={"mode": "edit", "denoise": 0.75,
                        "anchor_entry_id": parent_id,
-                       "anchor_roles": ["full_body", "face"],
+                       "anchor_roles": ["full_body", "turnaround", "face"],
                        "loras": [{"key": "identity", "strength": 1.0}],
                        "prompt": f"Change only the clothing: now wearing "
                                  f"{outfit['look']}. Keep the face, hair, build "
@@ -4542,6 +4549,8 @@ def plan_storyboard(job):
                         # panel stages at most 3).
                         "payload": {"prompt": image_prompt.compose(pspec),
                                     "model_key": payload.get("image_model"),
+                                    **({"quality": payload["image_quality"]}
+                                       if payload.get("image_quality") else {}),
                                     "prompt_spec": pspec,
                                     "label": f"{(s.get('slug') or 'scene')[:18]} "
                                              f"b{brow['idx'] + 1} · panel",

@@ -11,12 +11,13 @@
 export type Brand =
   | "minimax" | "bytedance" | "alibaba" | "qwen" | "gemini" | "openai" | "claude"
   | "lightricks" | "krea" | "bfl" | "sensenova" | "stability" | "ollama"
-  | "elevenlabs" | "atlascloud" | "fal";
+  | "elevenlabs" | "atlascloud" | "fal"
+  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep";
 
 /** The file each brand renders from, and whether it is single-colour. A
  *  single-colour mark is drawn as a mask over `currentColor`, so it follows
  *  the theme; the coloured ones keep their own palette. */
-export const BRAND_FILE: Record<Brand, { file: string; mono: boolean; label: string }> = {
+export const BRAND_FILE: Record<Brand, { file: string; ext?: "svg" | "png"; mono: boolean; label: string }> = {
   minimax: { file: "minimax-color", mono: false, label: "MiniMax" },
   bytedance: { file: "bytedance-color", mono: false, label: "ByteDance" },
   alibaba: { file: "alibaba-color", mono: false, label: "Alibaba" },
@@ -33,6 +34,12 @@ export const BRAND_FILE: Record<Brand, { file: string; mono: boolean; label: str
   elevenlabs: { file: "elevenlabs", mono: true, label: "ElevenLabs" },
   atlascloud: { file: "atlascloud", mono: true, label: "Atlas Cloud" },
   fal: { file: "fal-color", mono: false, label: "fal" },
+  kling: { file: "kling-color", mono: false, label: "Kling" },
+  fish: { file: "fishaudio", mono: true, label: "Fish Audio" },
+  breeze: { file: "breeze", ext: "png", mono: true, label: "BreezeBlue" },
+  suno: { file: "suno", mono: true, label: "Suno" },
+  yue2: { file: "yue2-color", mono: false, label: "YuE2" },
+  acestep: { file: "acestep", ext: "png", mono: false, label: "ACE-Step" },
 };
 
 /** First match wins, so a more specific prefix goes above a broader one. */
@@ -44,6 +51,8 @@ const BY_FAMILY: [string, Brand][] = [
   ["ltx", "lightricks"], ["krea", "krea"], ["flux", "bfl"],
   ["sensenova", "sensenova"], ["stable-audio", "stability"], ["sdxl", "stability"],
   ["elevenlabs", "elevenlabs"],
+  ["kling", "kling"], ["fish", "fish"], ["breeze", "breeze"],
+  ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
 ];
 
 /** The maker of a catalogue row: by family, then by provider. Null when the
@@ -59,6 +68,7 @@ export function brandForModel(m: { family?: string | null; provider?: string | n
   if (prov === "minimax") return "minimax";
   if (prov === "alibaba") return "alibaba";
   if (prov === "elevenlabs") return "elevenlabs";
+  if (prov === "fish") return "fish";
   return null;
 }
 

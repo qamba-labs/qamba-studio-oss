@@ -26,6 +26,7 @@
 import React from "react";
 import { AlertTriangle, Check, ImagePlus, Loader2, RefreshCw } from "lucide-react";
 import ImageModelPicker from "../ui/ImageModelPicker";
+import type { Quality } from "../../lib/localModels";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
 /** How many of the missing names are shown before the rest are counted.
@@ -63,8 +64,11 @@ export const refLabel = (list: RefEntry[]) => {
 
 export default function CastWorldRefsBar({
   pending, drawing, models, model, onModel, queuing, onGenerate, onOpen,
-  redrawable = 0, onRedrawAll,
+  redrawable = 0, onRedrawAll, quality, onQuality,
 }: {
+  /** Render quality on the models that take one; omit onQuality to hide it. */
+  quality?: Quality | null;
+  onQuality?: (q: Quality) => void;
   /** Missing a sheet and with nothing queued — what the button would draw. */
   pending: RefEntry[];
   /** Missing a sheet with a job already in flight. Counted, never re-queued. */
@@ -131,7 +135,8 @@ export default function CastWorldRefsBar({
           <span className="ws-mlabel">Sheets drawn by</span>
           <div className="pick">
             <ImageModelPicker compact width={330} models={models}
-                              value={model} onPick={onModel} />
+                              value={model} onPick={onModel}
+                              quality={quality} onQuality={onQuality} />
           </div>
         </div>
         {n > 0 && (

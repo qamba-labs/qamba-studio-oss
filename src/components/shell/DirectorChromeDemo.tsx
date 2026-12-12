@@ -285,7 +285,7 @@ export default function DirectorChromeDemo() {
                     placeholder="Direct me…  (⇧↵ for a new line · drop or paste media)" />
           <div className="row">
             <button className="ws-cbtn" title="Attach"><Paperclip size={14} /></button>
-            <Dropdown width={312} align="left"
+            <Dropdown width={360} align="left"
               trigger={({ toggle }) => (
                 <LlmChip model={backendShort(llm)} level={backendTierLabel(llm)} onClick={toggle} />
               )}>

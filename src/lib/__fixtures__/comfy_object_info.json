@@ -781,6 +781,22 @@
    "sigmas": "STRING"
   }
  },
+ "MiniMaxH3ImageConditioning": {
+  "optional": {
+   "images": "COMFY_AUTOGROW_V3",
+   "vae": "VAE"
+  },
+  "output": [
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "required": {
+   "clip": "CLIP",
+   "height": "INT",
+   "prompt": "STRING",
+   "width": "INT"
+  }
+ },
  "MiniMaxH3ImageToVideo": {
   "optional": {
    "first_frame": "IMAGE",

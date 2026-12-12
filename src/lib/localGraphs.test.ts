@@ -15,7 +15,7 @@ import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 
 import {
-  NO_RECIPE, pickFromAddon, RECIPES, samplingFor, snapFrames,
+  h3ImageDims, NO_RECIPE, pickFromAddon, RECIPES, samplingFor, snapFrames,
   type BuildInput,
 } from "./localGraphs.ts";
 import { FAMILIES, type FamilyAddon, type ModelFamily, type ModelVariant } from "./engineCatalog.ts";
@@ -317,7 +317,9 @@ test("a recipe declares a negative only where the graph can sample one", () => {
   // wires is never evaluated. The graph check below accepts it only on those
   // two facts — the negative from the same encode's second output, at cfg 1.
   const NO_UNCOND = new Set(["krea2", "minimax-h3", "music3", "flux2", "acestep", "ltx25",
-    "flux2-klein-4b", "flux2-klein-9b", "qwen21"]);
+    "flux2-klein-4b", "flux2-klein-9b", "qwen21",
+    // MiniMax H3-Image is Krea 2's shape: cfg 1 into a ConditioningZeroOut.
+    "minimax-h3-image"]);
   for (const [id, r] of Object.entries(RECIPES)) {
     if (NO_UNCOND.has(id)) assert.equal(r.negative, undefined, `${id} should declare none`);
     else assert.ok(r.negative, `${id} should still declare a default negative`);
@@ -1012,4 +1014,35 @@ test("Qwen Image 2.1 composes on an empty latent and EDITS from its own", () => 
   assert.deepEqual(edit["9"].inputs.latent_image, ["7", 2], "edit starts from the encode's latent");
   assert.equal(edit["7"].inputs.resolution, 0, "an edit keeps image 1's own size");
   assert.equal(edit["6"], undefined);
+});
+
+test("MiniMax H3-Image: 0-based autogrow keys, an edit keeps picture 1's size, a compose sizes its own canvas", () => {
+  const t2i = build("minimax-h3-image", "h3i-q5", { width: 1024, height: 1024 });
+  assert.deepEqual(validate(t2i), []);
+  assert.equal(t2i["1"].class_type, "UnetLoaderGGUF", "a GGUF rung goes through the GGUF loader");
+  assert.equal(build("minimax-h3-image", "h3i-int8")["1"].class_type, "UNETLoader");
+  // lifted to the 4MP the model is tuned at, on the 32px grid
+  assert.deepEqual([t2i["4"].inputs.width, t2i["4"].inputs.height], [2048, 2048]);
+  assert.equal(t2i["2"].inputs.type, "minimax");
+  const refs = { refImages: ["a.png", "b.png"], prompt: "<Picture 1> beside <Picture 2>" };
+  const compose = build("minimax-h3-image", "h3i-q5", { ...refs, edit: false });
+  assert.deepEqual(validate(compose), []);
+  assert.deepEqual(compose["4"].inputs["images.image_0"], ["10", 0]);
+  assert.deepEqual(compose["4"].inputs["images.image_1"], ["11", 0]);
+  assert.ok(!("images.image_2" in compose["4"].inputs) && !("image1" in compose["4"].inputs));
+  assert.ok((compose["4"].inputs.width as number) > 0, "a compose sizes the canvas itself");
+  const edit = build("minimax-h3-image", "h3i-q5", { ...refs, edit: true });
+  assert.deepEqual([edit["4"].inputs.width, edit["4"].inputs.height], [0, 0], "an edit follows picture 1");
+  // the latent comes from the conditioning node's second output, never an empty one
+  assert.deepEqual(edit["6"].inputs.latent_image, ["4", 1]);
+  assert.deepEqual(edit["6"].inputs.negative, ["5", 0]);
+});
+
+test("h3ImageDims is the pod's h3_native_image_dims", () => {
+  // python3 -c "import graphs; print(graphs.h3_native_image_dims(w, h))" for each
+  const cases: [number, number, [number, number]][] = [
+    [1024, 1024, [2048, 2048]], [1280, 704, [2752, 1504]], [704, 1280, [1504, 2752]],
+    [2752, 1504, [2784, 1504]], [1920, 1080, [2720, 1536]], [8000, 8000, [4096, 4096]],
+  ];
+  for (const [w, h, want] of cases) assert.deepEqual(h3ImageDims(w, h), want, `${w}x${h}`);
 });

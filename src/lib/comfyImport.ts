@@ -23,3 +23,26 @@ export const comfyImportName = (file: string) =>
  *  and nothing else writes this shape, so it doubles as the key a re-import
  *  updates through. */
 export const comfySourceUrl = (file: string) => `comfyui:${file}`;
+
+/**
+ * Why a saved graph cannot be rendered from the composer yet, or null.
+ *
+ * SAVED IS NOT RENDERABLE. The composer offers a workflow only when the import
+ * tagged a prompt it can address (`!!w.slots?.prompt`), and the worker refuses
+ * a graph with no save node. A Civitai graph built on subgraphs or
+ * "Anything Everywhere" converts with neither, so the save message has to say
+ * so instead of promising a render the picker will then decline.
+ *
+ * A short clause, because the editor's bar is one line and the reason is the
+ * part that must not be the part that gets cut off.
+ */
+export function saveGap(slots: unknown): string | null {
+  const s = (slots ?? {}) as { prompt?: unknown; output?: unknown };
+  if (!s.prompt) {
+    return "no prompt found";
+  }
+  if (!Array.isArray(s.output) || !s.output.length) {
+    return "no save node";
+  }
+  return null;
+}

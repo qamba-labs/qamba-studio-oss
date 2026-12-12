@@ -2121,8 +2121,58 @@ nav.ws-nav button.on .lbl {
    delete before it is pressed. */
 .ws-primary.danger { background: #ff8080; color: #2b0a0a; }
 .ws-primary.danger:hover { background: #ff9d9d; color: #2b0a0a; }
+/* Card-level action buttons (Local LLM, Speech, API keys, Share). Compact height
+   compared to modal-footer `.ws-primary`/`.ws-ghost`, with explicit primary,
+   download, danger, and square icon modifiers so rows align cleanly. */
+.ws-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border-radius: 10px; flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.045);
+  color: #d4dae6; font-size: 12px; font-weight: 600; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease,
+    transform var(--dur-press) var(--ease-out);
+}
+.ws-btn:hover:not(:disabled) {
+  color: #f0f4fc; border-color: rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.085);
+}
+.ws-btn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.ws-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+.ws-btn.h36 { min-height: 36px; height: 36px; padding: 0 14px; border-radius: 11px; }
+.ws-btn.icon { width: 32px; min-width: 32px; padding: 0; }
+.ws-btn.icon.h36 { width: 36px; min-width: 36px; padding: 0; }
+.ws-btn.primary {
+  background: var(--blue); border-color: transparent; color: var(--on-blue);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 6px 16px -8px rgba(90, 162, 255, 0.75);
+}
+.ws-btn.primary:hover:not(:disabled) { background: var(--blue-hover); color: var(--on-blue); border-color: transparent; }
+.ws-btn.primary:focus-visible { outline: 2px solid #cfe3ff; outline-offset: 2px; }
+.ws-btn.primary:disabled {
+  opacity: 1; background: rgba(255, 255, 255, 0.06); color: var(--low);
+  border-color: rgba(255, 255, 255, 0.08); box-shadow: none;
+}
+.ws-btn.download {
+  background: rgba(90, 162, 255, 0.13); border-color: rgba(90, 162, 255, 0.36); color: #9fc9ff;
+}
+.ws-btn.download:hover:not(:disabled) {
+  background: rgba(90, 162, 255, 0.22); border-color: rgba(90, 162, 255, 0.56); color: #dbeaff;
+}
+.ws-btn.download:disabled {
+  opacity: 0.58; background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.09); color: var(--low);
+}
+.ws-btn.danger { color: #d99696; border-color: rgba(255, 96, 96, 0.24); }
+.ws-btn.danger:hover:not(:disabled) {
+  color: #ffd6d6; border-color: rgba(255, 96, 96, 0.52); background: rgba(255, 96, 96, 0.16);
+}
+.ws-btn-meta {
+  font: 500 10.5px/1 var(--font-mono); opacity: 0.8;
+  padding-inline-start: 4px; margin-inline-start: 2px;
+  border-inline-start: 1px solid currentColor;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .ws-primary:active, .ws-ghost:active { transform: scale(0.97); }
+  .ws-primary:active, .ws-ghost:active, .ws-btn:active:not(:disabled) { transform: scale(0.97); }
 }
 .ws-modal-ico.danger {
   background: rgba(255, 90, 90, 0.14); border-color: rgba(255, 90, 90, 0.42); color: #ff8080;
@@ -4195,6 +4245,13 @@ nav.ws-nav button.on .lbl {
   text-transform: uppercase; color: #8a93a6; flex: none;
   padding: 3px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.06);
 }
+.gd-tier.gd-tier-sub { padding-top: 7px; margin-top: 6px; }
+.gd-tier.gd-tier-sub b { color: #8f98ab; }
+.ws-menu-sub {
+  flex: 0 0 auto; padding: 7px 9px 3px;
+  font: 600 10px/1.15 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase;
+  color: #7d869a;
+}
 .gd-tierblurb {
   flex: 0 0 auto; padding: 0 9px 6px; font-size: 10.5px; line-height: 1.35; color: var(--low);
 }
@@ -4210,7 +4267,7 @@ nav.ws-nav button.on .lbl {
    keep their natural height and let the CONTAINER scroll. */
 .ws-menu-row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px;
-  flex: 0 0 auto;
+  flex: 0 0 auto; box-sizing: border-box; text-decoration: none;
   padding: 6px 9px;
   border-radius: 11px; color: #c8cfdb; font-size: 13px; text-align: left; cursor: pointer;
 }
@@ -4905,6 +4962,62 @@ button.ws-refslot { cursor: pointer; }
 }
 .gd-ctl.on > svg { color: #5aa2ff; }
 .gd-ctl.mono { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+.gd-more {
+  min-inline-size: 32px; min-block-size: 32px; padding: 0 9px; gap: 5px;
+  justify-content: center;
+}
+.gd-more:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.gd-more-n {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  font: 600 10px/1 var(--font-mono); background: rgba(90, 162, 255, 0.25); color: #b7d7ff;
+}
+
+.gd-adv { display: flex; flex-direction: column; }
+.gd-adv-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 9px 7px; border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font: 600 11px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
+  color: #9aa4b6;
+}
+.gd-adv-reset {
+  font: 600 10.5px/1 var(--font-mono); color: #7bb5ff; text-transform: none; letter-spacing: 0;
+  padding: 3px 6px; border-radius: 5px; background: rgba(90, 162, 255, 0.1);
+}
+.gd-adv-reset:hover { background: rgba(90, 162, 255, 0.2); color: #b7d7ff; }
+.gd-adv-sec {
+  display: flex; flex-direction: column; gap: 7px;
+  padding: 9px; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.gd-adv-sec:last-child { border-bottom: 0; }
+.gd-adv-lbl {
+  display: flex; align-items: center; gap: 6px;
+  font: 600 11px/1.2 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
+  color: #aeb7c6;
+}
+.gd-adv-lbl > svg { color: var(--low); flex: none; }
+.gd-adv-lbl em {
+  margin-inline-start: auto; font-style: normal; text-transform: none; letter-spacing: 0;
+  font-weight: 500; font-size: 10.5px; color: #7d869a;
+}
+.gd-adv-lbl .gd-adv-reset { margin-inline-start: auto; }
+.gd-adv-seg {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px;
+  padding: 3px; border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.gd-adv-segbtn {
+  min-block-size: 26px; padding: 0 8px; border-radius: 6px; cursor: pointer;
+  font: 600 11.5px/1 var(--font-sans); color: #9aa4b6;
+  transition: background-color 0.12s, color 0.12s;
+}
+.gd-adv-segbtn:hover { color: #eaeef6; }
+.gd-adv-segbtn[aria-pressed="true"],
+.gd-adv-segbtn.on { background: rgba(90, 162, 255, 0.18); color: #9fc9ff; }
+.gd-adv-seed { display: flex; align-items: center; gap: 6px; }
+.gd-adv-seed .ws-input { flex: 1 1 auto; min-width: 0; height: 30px; font-size: 12px; }
+.gd-adv-wf { display: flex; flex-direction: column; gap: 2px; }
+.gd-adv-hint { font-size: 10.5px; line-height: 1.45; color: var(--low); }
 
 /* the body of a control's panel — chips, a slider, an input */
 .gd-pop { display: flex; flex-direction: column; gap: 8px; padding: 3px 8px 8px; }
@@ -7414,3 +7527,22 @@ button.sb-chev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; 
   font: 500 10.5px/1 var(--font-mono); color: #9aa4b6;
   padding: 3px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.06);
 }
+
+/* ComfyUI's editor, framed in the Workflows tab (ComfyEditor.tsx). The frame
+   takes the height the view has left, so the page itself does not scroll
+   while editing; the list beside it scrolls on its own for the same reason. */
+.cfe { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.cfe-bar { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.cfe-name { font-size: 13px; font-weight: 600; white-space: nowrap; flex: none;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.cfe-state { font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.cfe-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px;
+  white-space: nowrap; flex: none; }
+.cfe-btn.on { color: #eaeef6; border-color: rgba(90, 162, 255, 0.45); }
+.cfe-save { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.cfe-frame { display: block; width: 100%; height: max(480px, calc(100vh - 168px));
+  border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; background: #0b0d12; }
+.cfe-side { max-height: calc(100vh - 118px); overflow-y: auto; }
+.cfe-off { display: flex; align-items: center; gap: 10px; border-radius: 16px;
+  font-size: 12.5px; margin-bottom: 12px; }

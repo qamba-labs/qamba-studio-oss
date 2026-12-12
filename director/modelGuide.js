@@ -98,7 +98,34 @@ export function directorGuide(vm) {
   if (g.exact) lines.push("Vendor examples demonstrate format, not content to copy. "
     + "Keep the user's requested story and sound. Do not add music unless requested; "
     + "if this format requires a music field, write None when no music was requested.");
+  lines.push("", speechGuideHead());
   return { guide: g, docs: g.exact ? [...g.docs] : [], head: lines.join("\n"), model: m };
+}
+
+/**
+ * How to write a spoken line for the voice engine a character is cast on.
+ *
+ * Part of the Director's guide head rather than a document: these are the
+ * rules for the two engines a delivery note reaches as written, and they are
+ * short. Which engine applies is on the character (`voice_provider`, and
+ * `el_model` for ElevenLabs), so both are stated and the Director reads the
+ * cast.
+ */
+export function speechGuideHead() {
+  const d = guideFor({ family: "fish-drama-3", kind: "speech" });
+  const e = guideFor({ family: "elevenlabs-v4", kind: "speech" });
+  return [
+    "Writing dialogue for the voice engine. A beat's dialogue line has the words "
+    + "(`line`) and how they are said (`delivery`). Which engine speaks is on the "
+    + "character in the bible: `voice_provider`, plus `el_model` for ElevenLabs.",
+    "",
+    `${d.label} (voice_provider "drama"):`, d.rules,
+    "",
+    `${e.label} (voice_provider "elevenlabs" with el_model "eleven_v4"):`, e.rules,
+    "",
+    "Every other engine: keep the delivery note to one plain phrase and put a "
+    + "(sigh) or (laugh) in the line where it happens.",
+  ].join("\n");
 }
 
 /** Load only explicitly registered vendor documents. A missing guide refuses
