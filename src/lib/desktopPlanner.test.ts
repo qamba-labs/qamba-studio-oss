@@ -166,11 +166,18 @@ test("an image job follows the model: local, ready, hosted, or a named refusal",
     hostedProvider: "openai", hasHostedKey: false,
   });
   assert.match("error" in nokey ? nokey.error : "", /openai key/);
-  // A missing pipeline refuses even a keyed hosted row: that branch is Python.
-  const blocked = decideImageLane({
+  // The adapter is TypeScript. A missing pipeline does not refuse a keyed
+  // hosted row — there is no `providers` package for that Python to import.
+  assert.deepEqual(decideImageLane({
     localId: false, modelKey: "gpt-image-2.6-flare",
     desktop: { status: "blocked", why: "the local engine's Python is not installed" },
     hostedProvider: "openai", hasHostedKey: true,
+  }), { lane: "local", hostedProvider: "openai" });
+  // A local checkpoint still needs the pipeline. The key does not stand in for it.
+  const blocked = decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "blocked", why: "the local engine's Python is not installed" },
+    hostedProvider: null, hasHostedKey: false,
   });
   assert.match("error" in blocked ? blocked.error : "", /Python is not installed/);
 });
@@ -180,7 +187,7 @@ test("a LOCAL project's image job is decided by the MODEL, not by the kind", () 
   // tidy-up: whether an image job can run here depends on which model was
   // picked. A desktop-map row with its weights down renders through the
   // bundled Python, a `local:` id through the TypeScript runner, a
-  // studio-hosted row through the `hosted` edge function — and a pod-only
+  // hosted row the user holds a key for through the provider adapter — and a pod-only
   // row (Krea 2 among
   // them, whose abliterated encoder the engine window cannot fetch) through
   // none of them. On the kind list that last case stops being a refusal at

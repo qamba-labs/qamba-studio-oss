@@ -211,8 +211,8 @@ export function speechEngineOf(job: {
  * THAT DAY IS `image_gen`, and it is the one exception. Whether an image job
  * can run here is a question about the MODEL, not the kind: a desktop-map row
  * with its weights on disk renders through the bundled Python, a `local:` id
- * through the TypeScript runner, a studio-hosted row through the `hosted`
- * edge function —
+ * through the TypeScript runner, a hosted row the user holds a key for
+ * through the same provider adapter a composer render uses —
  * and a pod-only row (Krea 2 among them, whose abliterated encoder the engine
  * window cannot fetch) through none of them. Listing the kind here would turn
  * that last case from a refusal at the queue, naming the fix, into a job that
@@ -606,7 +606,8 @@ export async function renderableHere(
  *
  *   a `local:` id          the TypeScript runner
  *   a ready desktop-map key the bundled Python
- *   a hosted row with a key  the same Python's hosted branch, no ComfyUI
+ *   a hosted row with a key  the TypeScript provider adapter, no Python and
+ *                            no ComfyUI — the bundled worker has no `providers`
  *   anything else            refused here, naming the model
  */
 export function decideImageLane(o: {
@@ -617,12 +618,15 @@ export function decideImageLane(o: {
   hasHostedKey: boolean;
 }): { lane: "local"; hostedProvider?: string } | { error: string } {
   if (o.localId) return { lane: "local" };
-  if (o.desktop?.status === "blocked") return { error: o.desktop.why };
   if (o.desktop?.status === "ready") return { lane: "local" };
   if (o.desktop?.status === "unready") return { error: o.desktop.why };
+  // A hosted row spends the user's key through the browser adapter. A missing
+  // pipeline used to refuse it, because the old branch was Python and that
+  // Python imports a package this build does not ship.
   if (o.hasHostedKey && o.hostedProvider) {
     return { lane: "local", hostedProvider: o.hostedProvider };
   }
+  if (o.desktop?.status === "blocked") return { error: o.desktop.why };
   if (o.hostedProvider) {
     const name = o.modelKey || "this model";
     return {
