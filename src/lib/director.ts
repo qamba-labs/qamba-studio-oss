@@ -16,7 +16,10 @@ import { isDesktop } from "./desktop";
 import { installedDirectorModel, ollamaChat, ollamaStatus } from "./ollamaLocal";
 import type { ChatFn } from "./localDirector";
 import type { ModelTier } from "./localModels";
-import { grokCliTurn, refreshGrokCli } from "./grokCli";
+import {
+  grokCliEnabled, grokCliProbed, grokCliSnapshot, grokCliTurn, refreshGrokCli,
+  type GrokCliStatus,
+} from "./grokCli";
 import { byokBackendId, byokBackendProvider, byokModelFor, chatFor, grokCost,
          CHAT_MODELS, CHAT_PROVIDERS, type ChatProvider } from "./byokChat";
 import { hasKey, refreshByok } from "./byok";
@@ -249,7 +252,7 @@ export const DIRECTOR_BACKENDS: DirectorBackend[] = [
     id: "grok-cli:grok-4.7", tier: "local", label: "Grok CLI · grok-4.7",
     model: "Grok 4.7", short: "Grok CLI", connection: "Grok CLI",
     hint: "The grok command on this machine, signed in with `grok login`. "
-        + "Chat and stills use that session. Video uses an xAI API key. "
+        + "Shown while Grok CLI is turned on under API keys. "
         + "The storyboard planner does not use this CLI.",
   },
   {
@@ -335,16 +338,19 @@ export function pipelineLlmModel(id: string | undefined): string | undefined {
  */
 export function availableBackends(
   keyed?: Iterable<string>,
-  _opts: { admin?: boolean; keep?: string } = {},
+  _opts: { admin?: boolean; keep?: string; grokCli?: boolean } = {},
 ): DirectorBackend[] {
   // With no key list, everything (the chip-label lookups want every id). With
   // one, a "your key" row is listed only for a provider whose key is stored —
   // the "Your API keys" section is absent until a key is added (2026-10-17).
   // `keep` holds on to the current pick so a stored choice never vanishes
-  // out from under its own chip.
+  // out from under its own chip. Grok CLI rows are the same kind of choice:
+  // they are listed while that option is on.
   if (!keyed) return DIRECTOR_BACKENDS;
   const have = new Set(keyed);
+  const cliOn = _opts.grokCli ?? grokCliEnabled();
   return DIRECTOR_BACKENDS.filter((b) => {
+    if (b.id.startsWith("grok-cli") && !cliOn && b.id !== _opts.keep) return false;
     const p = byokBackendProvider(b.id);
     return !p || have.has(p) || b.id === _opts.keep;
   });
@@ -353,8 +359,20 @@ export function availableBackends(
 /** Why this backend cannot be picked right now, or null. */
 export function backendBlocked(
   b: DirectorBackend,
-  opts: { admin?: boolean; keyed?: Iterable<string> } = {},
+  opts: {
+    admin?: boolean; keyed?: Iterable<string>;
+    grokCli?: boolean; cli?: GrokCliStatus; cliProbed?: boolean;
+  } = {},
 ): { why: string; fix?: "keys" } | null {
+  if (b.id.startsWith("grok-cli")) {
+    const on = opts.grokCli ?? grokCliEnabled();
+    if (!on) return { why: "turn on Grok CLI under API keys", fix: "keys" };
+    const probed = opts.cliProbed ?? grokCliProbed();
+    const st = opts.cli ?? grokCliSnapshot();
+    if (probed && !st.installed) return { why: "the grok command is not installed", fix: "keys" };
+    if (probed && !st.loggedIn) return { why: "Grok CLI is not signed in — run grok login", fix: "keys" };
+    return null;
+  }
   const p = byokBackendProvider(b.id);
   if (p) {
     const have = new Set(opts.keyed ?? []);
@@ -393,6 +411,10 @@ export interface DirectorProject {
 export async function desktopTurn(backend: string | undefined,projectId?:string,onProgress?:(text:string,thinking:boolean)=>void): Promise<
   { backendId: string; model: string; chat?: ChatFn } | null> {
   if (backend?.startsWith("grok-cli")) {
+    if (!grokCliEnabled()) {
+      throw new Error(
+        "Grok CLI is turned off. Turn it on in the local engine window, under API keys.");
+    }
     const st = await refreshGrokCli(true);
     if (!st.installed) {
       throw new Error("The grok command is not installed. Install the Grok CLI, then run `grok login`.");

@@ -26,7 +26,8 @@ import {
   byokBackendProvider, type ReasoningEffort,
 } from "../../lib/byokChat";
 import { useIsAdmin } from "../../lib/auth";
-import { useByok } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { TierIcon } from "./TieredModelMenu";
 import BrandIcon from "./BrandIcon";
@@ -78,12 +79,17 @@ export default function BackendMenu({
 }) {
   const isAdmin = useIsAdmin();
   const { keyed } = useByok();
+  const grokCli = useGrokCliEnabled();
+  const cli = React.useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  React.useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
   const ws = useWorkspaceStore();
-  const backends = availableBackends(keyed, { keep: value });
+  const backends = availableBackends(keyed, { keep: value, grokCli });
   const effort = useOpenaiReasoningEffort();
 
   const row = (b: DirectorBackend) => {
-    const blocked = disabled ? { why: "" } : backendBlocked(b, { admin: isAdmin, keyed });
+    const blocked = disabled ? { why: "" } : backendBlocked(b, {
+      admin: isAdmin, keyed, grokCli, cli, cliProbed: grokCliProbed(),
+    });
     return (
       <button key={b.id} title={blocked?.why || b.hint}
               className={"ws-menu-row ws-modelpick" + (value === b.id ? " on" : "")}

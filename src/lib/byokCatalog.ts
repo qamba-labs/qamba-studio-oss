@@ -24,6 +24,7 @@
 // the two this repo's own adapters already name are offered as a starting
 // point rather than as the set.
 import type { ModelCatalogRow } from "./db/types.ts";
+import { grokCliSpec } from "./grokCli.ts";
 import type { FalVideoSpec } from "./falVideo.ts";
 import type { FalImageSpec } from "./falImage.ts";
 import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
@@ -33,7 +34,7 @@ export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
     | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video"
-    | "xai-image" | "xai-video";
+    | "xai-image" | "xai-video" | "grok-cli-image" | "grok-cli-video";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -429,6 +430,8 @@ export function byokOfferings(
  *  own id. Null when neither, which is what keeps an un-adapted hosted row out
  *  of the picker. */
 export function specFor(row: Pick<ModelCatalogRow, "id">): HostedSpec | null {
+  const cli = grokCliSpec(row.id);
+  if (cli) return cli;
   const known = HOSTED_SPECS[row.id];
   if (known) return known;
   const parsed = parseByokId(row.id);

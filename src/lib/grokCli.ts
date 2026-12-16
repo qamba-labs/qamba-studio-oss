@@ -1,6 +1,7 @@
 // The Grok CLI on this machine (`grok`, signed in with `grok login`), not the
-// xAI HTTP API. Chat, stills and video all go through that one binary: a
-// headless `grok -p` using the session already stored under ~/.grok.
+// xAI HTTP API. It is an option on the API keys tab. While that option is on,
+// the director, image, and video pickers offer Grok CLI as its own choice.
+// A missing xAI key does not select it.
 //
 // THE DIRECTOR STILL OWNS THE TOOL LOOP. The CLI is an agent with its own
 // tools, so a director turn disallows those and asks for one JSON object
@@ -12,7 +13,52 @@
 import { invoke, invokeStrict, isDesktop } from "./desktop.ts";
 import type { ChatTurnReq } from "./localDirector.ts";
 import type { TurnMessage } from "./byokChat.ts";
+import type { ModelCatalogRow } from "./db/types.ts";
 import { grokDuration, grokVideoAspect, grokVideoResolution } from "./grokMedia.ts";
+
+/** Image and video rows the pickers add while Grok CLI is turned on. */
+export const GROK_CLI_IMAGE_ID = "grok-cli-image";
+export const GROK_CLI_VIDEO_ID = "grok-cli-video";
+
+const ENABLED_KEY = "qamba.grokCli";
+
+function enabledStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readEnabled(s: Pick<Storage, "getItem"> | null): boolean {
+  try { return s?.getItem(ENABLED_KEY) === "on"; } catch { return false; }
+}
+
+let enabled = readEnabled(enabledStorage());
+const enabledListeners = new Set<() => void>();
+
+/** Whether this machine has turned Grok CLI on. Off until someone says so. */
+export function grokCliEnabled(): boolean {
+  return enabled;
+}
+
+export function setGrokCliEnabled(
+  on: boolean,
+  store?: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+): void {
+  enabled = on;
+  const s = store ?? enabledStorage();
+  try {
+    if (on) s?.setItem(ENABLED_KEY, "on");
+    else s?.removeItem(ENABLED_KEY);
+  } catch { /* a private window keeps the choice for this session */ }
+  for (const cb of enabledListeners) cb();
+}
+
+export function subscribeGrokCliEnabled(cb: () => void): () => void {
+  enabledListeners.add(cb);
+  return () => { enabledListeners.delete(cb); };
+}
 
 export interface GrokCliStatus {
   installed: boolean;
@@ -302,14 +348,94 @@ export interface GrokRunResult {
   mediaType: string | null;
 }
 
-/**
- * Video through the CLI does not return a clip: `reference_to_video` needs an
- * S3 bucket in `~/.grok/config.toml` under `[tools.zdr_video_output_s3]`
- * (bucket, endpoint, region, and `read_write` access_key_id /
- * secret_access_key), and even then the tool fails. Stills and chat stay on
- * the CLI. Set this to true when a headless video run writes a file we can read.
- */
-export const GROK_CLI_VIDEO = false;
+/** True after `grok_cli_status` has answered once this session. */
+export function grokCliProbed(): boolean {
+  return fetchedAt > 0;
+}
+
+const CLI_IMAGE_ROW: ModelCatalogRow = {
+  id: GROK_CLI_IMAGE_ID,
+  family: "grok",
+  display_name: "Grok CLI · Image",
+  kind: "image",
+  provider: "xai",
+  modes: ["t2i", "edit"],
+  sizes: null,
+  max_seconds: null,
+  fps: null,
+  frame_base: null,
+  frame_rem: null,
+  dim_step: null,
+  pricing: {
+    unit: "image", usd: 0.06, estimate: true,
+    note: "Billed on the grok.com session. The figure is the published Imagine rate.",
+  },
+  capabilities: {
+    byok: true, multiRef: 5, edit: true, via: "grok-cli",
+    note: "The grok command on this machine. Up to 5 reference images.",
+  },
+  enabled: true,
+  sort: 62,
+};
+
+const CLI_VIDEO_ROW: ModelCatalogRow = {
+  id: GROK_CLI_VIDEO_ID,
+  family: "grok",
+  display_name: "Grok CLI · Video",
+  kind: "video",
+  provider: "xai",
+  modes: ["t2v", "i2v", "flf", "r2v"],
+  sizes: null,
+  max_seconds: 15,
+  fps: 24,
+  frame_base: null,
+  frame_rem: null,
+  dim_step: null,
+  pricing: {
+    unit: "second", usd: 0.14, estimate: true,
+    note: "Billed on the grok.com session. A clip needs an S3 bucket in ~/.grok/config.toml under [tools.zdr_video_output_s3].",
+  },
+  capabilities: {
+    byok: true, multiRef: 14, refAudios: 3, via: "grok-cli",
+    note: "The grok command on this machine. Video needs the S3 bucket in ~/.grok/config.toml.",
+  },
+  enabled: true,
+  sort: 30,
+};
+
+/** The two media rows, blocked once we know the command cannot run. */
+export function grokCliMediaRows(st: GrokCliStatus, probed: boolean): ModelCatalogRow[] {
+  const block = !probed ? null
+    : !st.installed
+      ? { desktop: "blocked" as const, desktopWhy: "the grok command is not installed", desktopFix: "keys" as const }
+      : !st.loggedIn
+        ? { desktop: "blocked" as const, desktopWhy: "Grok CLI is not signed in — run grok login", desktopFix: "keys" as const }
+        : null;
+  const mark = (row: ModelCatalogRow): ModelCatalogRow => (
+    block ? { ...row, capabilities: { ...row.capabilities, ...block } } : row
+  );
+  return [mark(CLI_IMAGE_ROW), mark(CLI_VIDEO_ROW)];
+}
+
+/** Append those rows when the option is on. A pure helper the picker and the tests share. */
+export function withGrokCliRows(
+  rows: ModelCatalogRow[], on: boolean, st: GrokCliStatus, probed: boolean,
+): ModelCatalogRow[] {
+  if (!on) return rows;
+  return [...rows, ...grokCliMediaRows(st, probed)];
+}
+
+export function grokCliRow(id: string): ModelCatalogRow | null {
+  if (id === GROK_CLI_IMAGE_ID) return CLI_IMAGE_ROW;
+  if (id === GROK_CLI_VIDEO_ID) return CLI_VIDEO_ROW;
+  return null;
+}
+
+export function grokCliSpec(id: string): { adapter: "grok-cli-image" | "grok-cli-video"; model: string } | null {
+  if (id === GROK_CLI_IMAGE_ID) return { adapter: "grok-cli-image", model: "grok-imagine-image-2.0" };
+  if (id === GROK_CLI_VIDEO_ID) return { adapter: "grok-cli-video", model: "grok-imagine-video-1.5" };
+  return null;
+}
 
 export async function grokCliReady(): Promise<boolean> {
   const s = await refreshGrokCli();

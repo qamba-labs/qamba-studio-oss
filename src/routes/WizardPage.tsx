@@ -10,7 +10,7 @@ import { enqueueJob } from "../lib/db/jobs";
 import { supabase } from "../lib/supabase";
 import { availableBackends, pipelineBackendId, pipelineLlmModel } from "../lib/director";
 import { useIsAdmin } from "../lib/auth";
-import { useByok } from "../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../hooks/useByok";
 import { buildPersona } from "../../director/personas.js";
 import { uploadMedia } from "../lib/upload";
 import { getWizardPageDraft, setWizardPageDraft, clearWizardPageDraft } from "../lib/draftStore";
@@ -47,6 +47,7 @@ export default function WizardPage() {
 
   const isAdmin = useIsAdmin();
   const { keyed: byokKeys } = useByok();
+  const grokCli = useGrokCliEnabled();
   const initialDraft = useMemo(() => getWizardPageDraft(pid), [pid]);
   const [logline, setLogline] = useState(initialDraft.logline ?? "");
   const [notes, setNotes] = useState(initialDraft.notes ?? "");
@@ -342,7 +343,7 @@ export default function WizardPage() {
         <details className="wiz-advanced"><summary>Advanced planning model</summary><div className="dir-row">
           <select className="dir-select" value={effectiveBackend}
                   onChange={(e) => setBackend(e.target.value)}>
-            {availableBackends(byokKeys, { admin: isAdmin })
+            {availableBackends(byokKeys, { admin: isAdmin, grokCli })
               .map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
           </select>
         </div></details>

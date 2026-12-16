@@ -13,7 +13,7 @@
 // four characters and the date it was stored, which is enough to answer "is
 // this the key I rotated" and nothing more. The input is write-only by the
 // same construction: what you type can be revealed, what is stored cannot.
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Check, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Plus, Trash2,
   TriangleAlert, X,
@@ -28,7 +28,10 @@ import {
 import {
   addCustomModel, removeCustomModel, removeKey, setHidden, setKey, verifyKey,
 } from "../../lib/byok";
-import { useByok } from "../../hooks/useByok";
+import { setGrokCliEnabled, useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import {
+  grokCliProbed, grokCliRun, grokCliSnapshot, parseGrokResult, refreshGrokCli, subscribeGrokCli,
+} from "../../lib/grokCli";
 import { loadCatalog } from "../../lib/catalog";
 import { openExternal } from "../../lib/desktop";
 import type { ModelCatalogRow } from "../../lib/db/types";
@@ -195,6 +198,110 @@ function ProviderCard({ p, onChanged }: {
       {warn && (
         <div style={{ fontSize: 10.5, color: WARN, marginTop: 6, lineHeight: 1.5 }}>{warn}</div>
       )}
+      {msg && (
+        <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
+          {msg.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Grok CLI, as its own switch ────────────────────────────────────────── */
+
+function GrokCliCard() {
+  const on = useGrokCliEnabled();
+  const st = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: string; text: string } | null>(null);
+
+  useEffect(() => { void refreshGrokCli(); }, []);
+
+  const status = !grokCliProbed()
+    ? "Checking…"
+    : !st.installed
+      ? "Not installed"
+      : st.loggedIn
+        ? `Installed${st.version ? ` · ${st.version}` : ""} · signed in${st.account ? ` with ${st.account}` : ""}`
+        : `Installed${st.version ? ` · ${st.version}` : ""} · not signed in`;
+
+  const test = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const s = await refreshGrokCli(true);
+      if (!s.installed) {
+        setMsg({ tone: BAD, text: "The grok command is not installed." });
+        return;
+      }
+      if (!s.loggedIn) {
+        setMsg({
+          tone: WARN,
+          text: `Found ${s.version || "grok"}${s.path ? ` at ${s.path}` : ""}, but it is not signed in. Run grok login.`,
+        });
+        return;
+      }
+      const run = await grokCliRun({
+        kind: "chat",
+        prompt: "Reply with exactly the word pong and nothing else.",
+        model: s.defaultModel || "grok-4.7",
+        timeoutSecs: 90,
+        downloads: [],
+      });
+      const parsed = parseGrokResult(run.stdout);
+      const text = (parsed.text || parsed.structured?.content || "").trim();
+      if (parsed.error) {
+        setMsg({ tone: BAD, text: parsed.error });
+        return;
+      }
+      if (run.code !== 0 && !text) {
+        setMsg({ tone: BAD, text: run.stderr.trim() || `grok exited ${run.code}` });
+        return;
+      }
+      const cost = parsed.costUsd != null ? ` · $${parsed.costUsd.toFixed(4)}` : "";
+      setMsg({
+        tone: OK,
+        text: `Working. ${s.version || "grok"}, signed in${s.account ? ` with ${s.account}` : ""}. Replied “${text.slice(0, 80) || "ok"}”${cost}.`,
+      });
+    } catch (e) {
+      setMsg({ tone: BAD, text: String((e as Error)?.message ?? e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="ws-card" style={{ padding: "10px 12px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Grok CLI</span>
+        <Pill tone={on ? OK : MUTE}>{on ? "enabled" : "disabled"}</Pill>
+        <div style={{ flex: 1 }} />
+        <Pill tone={MUTE}>director</Pill>
+        <Pill tone={MUTE}>image</Pill>
+        <Pill tone={MUTE}>video</Pill>
+      </div>
+      <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
+        The grok command on this machine. Turn it on to pick Grok CLI for the
+        director, for stills, and for video. A clip from the CLI needs the S3
+        bucket in ~/.grok/config.toml under [tools.zdr_video_output_s3].
+      </p>
+      <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
+        <div role="group" aria-label="Grok CLI" style={{ display: "flex", gap: 6 }}>
+          <button type="button" className={"ws-btn h36" + (on ? " primary" : "")}
+                  aria-pressed={on} onClick={() => setGrokCliEnabled(true)}>
+            Enabled
+          </button>
+          <button type="button" className={"ws-btn h36" + (!on ? " primary" : "")}
+                  aria-pressed={!on} onClick={() => setGrokCliEnabled(false)}>
+            Disabled
+          </button>
+        </div>
+        <button type="button" className="ws-btn h36" disabled={busy}
+                title="Checks that grok is installed, signed in, and answers. A working check spends one short turn on your grok.com session."
+                onClick={() => void test()}>
+          {busy ? <><Loader2 size={13} className="ns-spin" /> Testing…</> : "Test"}
+        </button>
+        <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{status}</span>
+      </div>
       {msg && (
         <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
           {msg.text}
@@ -383,7 +490,10 @@ export default function ApiKeysSection() {
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {providers.map((p) => (
-          <ProviderCard key={p.id} p={p} onChanged={onChanged} />
+          <React.Fragment key={p.id}>
+            <ProviderCard p={p} onChanged={onChanged} />
+            {p.id === "xai" && <GrokCliCard />}
+          </React.Fragment>
         ))}
       </div>
 
@@ -392,9 +502,9 @@ export default function ApiKeysSection() {
       <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
         A key here also decides which backends the director and the one-shot interview
         offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
-        A Grok CLI signed in with `grok login` does the same for Grok chat and stills,
-        without pasting a key. Video uses the xAI key on this card. Anthropic, OpenAI and Google also run the
-        storyboard planner. With no key and no Grok CLI the director falls back to a
+        Grok CLI is the switch on the Grok card. Turn it on to pick the CLI for the
+        director, stills, and video. Anthropic, OpenAI and Google also run the
+        storyboard planner. With no key, and with Grok CLI off, the director uses a
         local model through Ollama — see the Local LLM tab.
       </p>
     </div>

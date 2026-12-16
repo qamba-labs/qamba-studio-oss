@@ -18,8 +18,10 @@ import {
   byokRows, type ByokConfig,
 } from "../lib/byokCatalog";
 import { providersFor, type ByokUnlock } from "../lib/byokProviders";
-import { isDesktop } from "../lib/desktop";
-import { GROK_CLI_VIDEO, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../lib/grokCli";
+import {
+  grokCliEnabled, grokCliProbed, grokCliSnapshot, refreshGrokCli,
+  setGrokCliEnabled, subscribeGrokCli, subscribeGrokCliEnabled, withGrokCliRows,
+} from "../lib/grokCli";
 import type { ModelCatalogRow } from "../lib/db/types";
 
 export interface Byok {
@@ -76,16 +78,18 @@ export function useByok(): Byok {
  * consumers, so a rule any one of them applied for itself would be a rule the
  * other two forgot.
  */
+/** The Grok CLI switch on this machine, and a re-render when it changes. */
+export function useGrokCliEnabled(): boolean {
+  return useSyncExternalStore(subscribeGrokCliEnabled, grokCliEnabled, grokCliEnabled);
+}
+
+export { setGrokCliEnabled };
+
 export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): ModelCatalogRow[] {
   const { keyed, config } = useByok();
+  const cliOn = useGrokCliEnabled();
   const cli = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
-  useEffect(() => { void refreshGrokCli(); }, []);
-  const have = useMemo(() => {
-    const next = new Set(keyed);
-    // A `grok login` session spends Imagine stills without a pasted xAI key.
-    if (cli.loggedIn) next.add("xai");
-    return next;
-  }, [keyed, cli.loggedIn]);
+  useEffect(() => { if (cliOn) void refreshGrokCli(); }, [cliOn]);
   return useMemo(
     () => {
       const rows = catalog?.length
@@ -94,13 +98,12 @@ export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): Mode
         // from every picker 2026-10-17 at the owner's request: with no key
         // stored the "Your API keys" section is simply absent, and keys are
         // added from the engine window's API keys tab.
-        ? byokRows(catalog, have, config)
+        ? byokRows(catalog, keyed, config)
         : [];
-      // Video is the xAI API until `GROK_CLI_VIDEO` is turned on. A CLI login
-      // alone must not offer a clip the key is what can render.
-      if (GROK_CLI_VIDEO || keyed.has("xai")) return rows;
-      return rows.filter((r) => !(r.provider === "xai" && r.kind === "video"));
+      // Grok CLI is its own rows, present only while the option is on.
+      // A signed-in `grok` does not turn the xAI API models on.
+      return withGrokCliRows(rows, cliOn, cli, grokCliProbed());
     },
-    [catalog, have, config, keyed],
+    [catalog, keyed, config, cliOn, cli],
   );
 }

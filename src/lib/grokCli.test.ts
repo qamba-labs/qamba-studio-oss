@@ -1,12 +1,40 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  GROK_CLI_VIDEO, grokChatPrompt, grokHandoffPrompt, grokImagePrompt, grokVideoPrompt,
-  mediaPathsFromStream, parseGrokModels, parseGrokResult,
+  EMPTY_GROK_CLI, grokChatPrompt, grokCliEnabled, grokCliMediaRows, grokCliSpec,
+  grokHandoffPrompt, grokImagePrompt, grokVideoPrompt, mediaPathsFromStream,
+  parseGrokModels, parseGrokResult, setGrokCliEnabled, withGrokCliRows,
 } from "./grokCli.ts";
 
-test("video stays on the API until the CLI can finish a clip", () => {
-  assert.equal(GROK_CLI_VIDEO, false);
+test("grok cli is off until this machine turns it on, and that choice is remembered", () => {
+  const mem = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+    removeItem: (k: string) => { mem.delete(k); },
+  };
+  try {
+    setGrokCliEnabled(false, store);
+    assert.equal(grokCliEnabled(), false);
+    assert.equal(withGrokCliRows([{ id: "keep" } as never], false, EMPTY_GROK_CLI, true).length, 1);
+    setGrokCliEnabled(true, store);
+    assert.equal(grokCliEnabled(), true);
+    assert.equal(store.getItem("qamba.grokCli"), "on");
+    const rows = grokCliMediaRows(EMPTY_GROK_CLI, true);
+    assert.deepEqual(rows.map((r) => r.id), ["grok-cli-image", "grok-cli-video"]);
+    assert.equal(rows[0].capabilities.desktop, "blocked");
+    assert.equal(grokCliMediaRows(EMPTY_GROK_CLI, false)[0].capabilities.desktop, undefined);
+    assert.equal(grokCliSpec("grok-cli-image")?.adapter, "grok-cli-image");
+    assert.equal(grokCliSpec("grok-cli-video")?.adapter, "grok-cli-video");
+    assert.equal(grokCliSpec("grok-imagine-image-2.0"), null);
+    const ready = grokCliMediaRows({ ...EMPTY_GROK_CLI, installed: true, loggedIn: true }, true);
+    assert.equal(ready[1].capabilities.desktop, undefined);
+    assert.equal(withGrokCliRows([], true, EMPTY_GROK_CLI, true).length, 2);
+  } finally {
+    setGrokCliEnabled(false, store);
+  }
+  assert.equal(store.getItem("qamba.grokCli"), null);
+  assert.equal(grokCliEnabled(), false);
 });
 
 test("grok models output names the login and the model list", () => {
