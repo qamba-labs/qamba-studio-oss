@@ -57,7 +57,7 @@ import CastWorldRefsBar, { type RefEntry } from "./CastWorldRefsBar";
 import RedrawSheetsDialog from "./RedrawSheetsDialog";
 import CastWorldVoiceBar from "./CastWorldVoiceBar";
 import PlanAutoCard from "./PlanAutoCard";
-import { castRefHint } from "../../lib/plateHint";
+import { castRefHint, missingPictureHint } from "../../lib/plateHint";
 import { autoForTier, planAutoFlags, reviewFirstPlanMode, toggleAuto, type AutoKey } from "../../lib/planAuto";
 import { createWizardLaunchGate } from "../../lib/wizardLaunch";
 import {
@@ -4332,7 +4332,8 @@ export default function WizardModal({
                     const inflight = sheetInFlight(e.id);
                     const ready = (e.kind === "character" ? refs.length >= 2 : refs.length >= 1) && !inflight;
                     const isChar = e.kind === "character";
-                    const refHint = isChar && !ready && !inflight ? castRefHint(refs.map((l) => l.role)) : null;
+                    const refHint = ready || inflight ? null
+                      : isChar ? castRefHint(refs.map((l) => l.role)) : missingPictureHint(e.kind);
                     const vAsset = e.voice_ref_asset_id ? world.assets.get(e.voice_ref_asset_id) : null;
                     const vUrl = vAsset ? assetUrl(vAsset) : null;
                     const vInflight = voiceInFlight(e.id) || voiceQueuingId === e.id;
@@ -4373,7 +4374,7 @@ export default function WizardModal({
                               </span>
                               {refHint && (
                                 <span className="qs-wiz-rsub"
-                                      title="The picture opens the full entry. Generate adds the missing plate and keeps the one already there.">
+                                      title={isChar ? "The picture opens the full entry. Generate adds the missing plate and keeps the one already there." : undefined}>
                                   {refHint}
                                 </span>
                               )}
