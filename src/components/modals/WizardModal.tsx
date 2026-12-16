@@ -163,6 +163,16 @@ function castRefHint(roles: readonly string[]): string {
   return "open the picture and generate a face and a full body";
 }
 
+/** Beside the NEW badge on a location or prop with no picture. A location's
+ *  own sheet can draw the plate. A prop's sheet cannot — it takes the picture
+ *  from the library — so the sheets bar above this grid is the control that
+ *  queues one. */
+function missingPictureHint(kind: string): string {
+  return kind === "prop"
+    ? "generate its picture from the bar above"
+    : "open the picture and generate a plate";
+}
+
 /** What the model is doing while it thinks, in the user's language. */
 const TOOL_LABEL: Record<string, string> = {
   note_brief: "writing it down",
@@ -4238,6 +4248,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const own = userSupplied(refs, world?.assets);
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const isNew = !refs.length;
+                        const inflight = sheetInFlight(e.id);
                         return (
                           <div key={e.id} style={{ display: "flex", flexDirection: "column", gap: 8,
                                                    height: "100%" }}>
@@ -4258,6 +4269,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 </span>
                               )}
                             </button>
+                            {(isNew || inflight) && (
+                              <span style={{ fontSize: 11.5, lineHeight: 1.35,
+                                             color: inflight ? "var(--st-generating-ink)" : "var(--low)" }}>
+                                {inflight ? "generating sheet" : missingPictureHint("environment")}
+                              </span>
+                            )}
                             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600,
@@ -4324,6 +4341,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const own = userSupplied(refs, world?.assets);
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const isNew = !refs.length;
+                        const inflight = sheetInFlight(p.id);
                         // The exact printed text is the one field that renders
                         // ON the sheet, so it is captioned ON the sheet —
                         // reading "Remember this love, Rei." across the picture
@@ -4365,6 +4383,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 </span>
                               )}
                             </button>
+                            {(isNew || inflight) && (
+                              <span style={{ fontSize: 11.5, lineHeight: 1.35,
+                                             color: inflight ? "var(--st-generating-ink)" : "var(--low)" }}>
+                                {inflight ? "generating sheet" : missingPictureHint("prop")}
+                              </span>
+                            )}
                             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600,

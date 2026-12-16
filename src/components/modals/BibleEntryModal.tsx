@@ -1001,6 +1001,12 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {j.status === "error" ? "failed" : j.status === "running" ? (j.progress_note ?? "rendering") : "queued"}
                     </span>
+                    {j.status === "error" && (
+                      <span title="The queue's retry button requeues this and anything that failed with it."
+                            style={{ fontSize: 11, lineHeight: 1.35, color: "var(--low)" }}>
+                        retry it from the queue
+                      </span>
+                    )}
                   </div>
                 ))}
                 {/* Six then "+n more": a location genuinely holds seven plates,
