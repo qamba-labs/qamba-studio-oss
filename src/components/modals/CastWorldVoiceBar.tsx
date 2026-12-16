@@ -69,16 +69,14 @@ export default function CastWorldVoiceBar({
   if (!total) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
-      <div className={`ws-wizard-refs${n && !blocked ? " warn" : ""}`}
-           style={blocked ? { borderColor: "rgba(255,128,128,.32)",
-                              background: "rgba(255,128,128,.07)" } : undefined}>
+      <div className={"ws-wizard-refs" + (blocked ? " bad" : n ? " warn" : "")}>
         <div className="ws-wizard-refs-say">
           {blocked ? <AlertTriangle size={15} className="ic" style={{ color: "var(--red-ink)" }} />
             : n > 0 ? <Mic size={15} className="ic" />
             : drawing > 0 ? <Loader2 size={15} className="ic ns-spin" />
             : <Check size={15} className="ic" />}
           <div className="ws-wizard-refs-copy">
-            <div className="t" style={blocked ? { color: "#ffb3b3" } : undefined}>
+            <div className="t">
               {n > 0
                 ? `${n} of ${total} speaking character${total === 1 ? "" : "s"} `
                   + `${n === 1 ? "has" : "have"} no voice yet`

@@ -261,6 +261,29 @@ nav.ws-nav button.on .lbl {
   transition: background-color var(--dur-fast) ease;
 }
 .ws-btn-purple:hover { background: rgba(201, 122, 255, 0.19); }
+/* #d9a8ff is ink for a dark page. On the light page it is a pastel, and a
+   pastel label is what a disabled control looks like. */
+html[data-theme="light"] .ws-btn-purple {
+  color: var(--purple-ink);
+  border-color: rgba(122, 53, 168, 0.5);
+  background: rgba(122, 53, 168, 0.12);
+}
+html[data-theme="light"] .ws-btn-purple:hover { background: rgba(122, 53, 168, 0.2); }
+html[data-theme="light"] .ws-btn-blue,
+html[data-theme="light"] .ws-icobtn:not(.on) {
+  background: #fff;
+  border-color: #c5cedb;
+}
+html[data-theme="light"] .ws-icobtn:not(.on) { color: var(--body-dim); }
+html[data-theme="light"] .ws-btn-blue:hover {
+  background: var(--hover);
+  border-color: #8b97ab;
+}
+html[data-theme="light"] .ws-icobtn:not(.on):not(:disabled):hover {
+  background: var(--hover);
+  border-color: #8b97ab;
+  color: var(--hi);
+}
 .ws-icobtn {
   width: 30px; height: 30px; border-radius: 12px; display: grid; place-items: center;
   border: 1px solid var(--line); background: rgba(var(--rgb-17-21-30), 0.7); color: var(--mid);
@@ -699,6 +722,12 @@ nav.ws-nav button.on .lbl {
   aspect-ratio: 16 / 9; max-width: 100%; border-radius: 22px; overflow: hidden; background: #000;
   box-shadow: 0 34px 90px -34px rgba(0, 0, 0, 0.95), 0 0 0 1px var(--line);
 }
+/* The frame stays black in the dark theme: that is the letterbox. On a light
+   page the same black is a hole in the studio, so the well shows through. */
+html[data-theme="light"] .ws-stage {
+  background: var(--well);
+  box-shadow: 0 18px 40px -28px rgba(18, 24, 38, 0.35), 0 0 0 1px var(--line);
+}
 .ws-stage-chips { position: absolute; left: 14px; top: 14px; display: flex; gap: 7px; pointer-events: none; z-index: 5; }
 .ws-chip-hud {
   display: flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 12px;
@@ -754,6 +783,14 @@ nav.ws-nav button.on .lbl {
   background: rgba(90, 162, 255, 0.14); border: 1px solid rgba(90, 162, 255, 0.35); color: var(--blue-ink);
 }
 .ws-card { padding: 13px; border-radius: 18px; background: var(--a035); border: 1px solid var(--line); }
+/* Cast cards tint by state. The bright washes are the dark-page colours;
+   on white a 4% lilac is the same grey as an empty, disabled card. */
+.ws-card.tone-need { border-color: rgba(201, 122, 255, 0.3); background: rgba(201, 122, 255, 0.04); }
+.ws-card.tone-ready { border-color: rgba(111, 208, 140, 0.28); background: rgba(111, 208, 140, 0.05); }
+.ws-card.tone-busy { border-color: rgba(232, 194, 104, 0.3); background: rgba(232, 194, 104, 0.05); }
+html[data-theme="light"] .ws-card.tone-need { border-color: rgba(122, 53, 168, 0.4); background: rgba(122, 53, 168, 0.07); }
+html[data-theme="light"] .ws-card.tone-ready { border-color: rgba(21, 122, 50, 0.35); background: rgba(21, 122, 50, 0.07); }
+html[data-theme="light"] .ws-card.tone-busy { border-color: rgba(138, 75, 0, 0.35); background: rgba(138, 75, 0, 0.07); }
 .ws-card-t { font-size: 13px; font-weight: 600; }
 .ws-card-s { font-size: 11.5px; color: var(--low); }
 .ws-grid3btn { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
@@ -853,6 +890,15 @@ nav.ws-nav button.on .lbl {
   color: var(--mid); font: 600 12px/1.15 var(--font-mono); flex: 0 0 auto;
 }
 .ws-pillbtn:hover { color: var(--hi); }
+html[data-theme="light"] .ws-pillbtn:not(.on) {
+  border-color: #c5cedb;
+  background: #fff;
+  color: var(--body-dim);
+}
+html[data-theme="light"] .ws-pillbtn:not(.on):hover {
+  border-color: #8b97ab;
+  color: var(--hi);
+}
 .ws-pillbtn.on { border-color: rgba(255, 180, 84, 0.5); background: rgba(255, 180, 84, 0.13); color: var(--amber-ink); }
 .ws-pillbtn.ico { width: 34px; padding: 0; justify-content: center; }
 .ws-toolsseg {
@@ -1734,6 +1780,11 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   border-color: rgba(255, 180, 84, 0.3);
   background: rgba(255, 180, 84, 0.07);
 }
+.ws-wizard-refs.bad {
+  border-color: rgba(255, 128, 128, 0.32);
+  background: rgba(255, 128, 128, 0.07);
+}
+.ws-wizard-refs.bad .ws-wizard-refs-copy .t { color: #ffb3b3; }
 
 .ws-wizard-refs-say {
   display: flex;
@@ -1753,6 +1804,19 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   color: #dfe5f1;
 }
 .ws-wizard-refs.warn .ws-wizard-refs-copy .t { color: #ffd9a3; }
+/* The titles and chips above are light gold, written for the dark page.
+   On white they disappear into the wash and the bar reads as switched off. */
+html[data-theme="light"] .ws-wizard-refs-copy .t { color: var(--hi); }
+html[data-theme="light"] .ws-wizard-refs.warn {
+  border-color: rgba(138, 75, 0, 0.28);
+  background: rgba(255, 180, 84, 0.18);
+}
+html[data-theme="light"] .ws-wizard-refs.warn .ws-wizard-refs-copy .t { color: var(--amber-ink); }
+html[data-theme="light"] .ws-wizard-refs.bad {
+  border-color: rgba(180, 35, 35, 0.32);
+  background: rgba(180, 35, 35, 0.08);
+}
+html[data-theme="light"] .ws-wizard-refs.bad .ws-wizard-refs-copy .t { color: var(--red-ink); }
 .ws-wizard-refs-copy .t .also { font-weight: 400; color: var(--mid); }
 .ws-wizard-refs-copy .d {
   font-size: 11.5px;
@@ -1791,6 +1855,18 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   border-color: rgba(255, 180, 84, 0.5);
   color: #ffe0b0;
 }
+html[data-theme="light"] .ws-wizard-refs-names button,
+html[data-theme="light"] .ws-wizard-refs-names .more {
+  color: var(--amber-ink);
+  border-color: rgba(138, 75, 0, 0.32);
+  background: rgba(255, 180, 84, 0.28);
+}
+html[data-theme="light"] .ws-wizard-refs-names button:hover {
+  background: rgba(255, 180, 84, 0.42);
+  border-color: rgba(138, 75, 0, 0.5);
+  color: #5c3200;
+}
+html[data-theme="light"] .ws-wizard-refs-names .more { color: #6b5340; }
 /* The rest are named in the title rather than dropped — a count with no way
    to see what it counts is the paragraph's problem again, one step in. */
 .ws-wizard-refs-names .more {
@@ -1830,6 +1906,12 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
 }
 .ws-wizard-refs-go:hover:not(:disabled) { background: rgba(255, 180, 84, 0.24); }
 .ws-wizard-refs-go:disabled { opacity: .55; cursor: default; }
+html[data-theme="light"] .ws-wizard-refs-go {
+  background: #ffb454;
+  border-color: #e39a30;
+  color: #3d2200;
+}
+html[data-theme="light"] .ws-wizard-refs-go:hover:not(:disabled) { background: #ffc36e; }
 
 /* "Redraw all" — the QUIET twin of the button above, and quiet on purpose:
    it is the only control on this bar that spends renders on work that is
@@ -1860,6 +1942,16 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   background: var(--press);
   border-color: var(--a20);
   color: #dfe5ef;
+}
+html[data-theme="light"] .ws-wizard-refs-redraw {
+  border-color: #c5cedb;
+  background: #fff;
+  color: var(--body-dim);
+}
+html[data-theme="light"] .ws-wizard-refs-redraw:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: #8b97ab;
+  color: var(--hi);
 }
 .ws-wizard-refs-redraw:disabled { opacity: .5; cursor: default; }
 
@@ -3347,6 +3439,7 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   object-fit: contain; background: #000;
   opacity: 0; pointer-events: none;
 }
+html[data-theme="light"] .pv-layer { background: transparent; }
 .pv-layer.active { opacity: 1; }
 /* the outgoing clip of a dissolve, on its last frame under the incoming ramp */
 .pv-layer.held { opacity: 1; }
@@ -3380,6 +3473,7 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--low); font-size: 13px; padding: 20px; text-align: center;
 }
+html[data-theme="light"] .tl-prev-empty { color: var(--mid); }
 
 /* ═══ inspector extras: FLF bridge, post-chain checkboxes ═══ */
 .ws-icobtn.lg { width: 34px; height: 34px; border-radius: 13px; }
@@ -3484,6 +3578,15 @@ html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
   white-space: nowrap;
 }
 .ws-microbtn:hover { color: var(--hi); }
+html[data-theme="light"] .ws-microbtn:not(.accent):not(.danger):not(.ghost):not(.ws-remotechip) {
+  border-color: #c5cedb;
+  background: #fff;
+  color: var(--body-dim);
+}
+html[data-theme="light"] .ws-microbtn:not(.accent):not(.danger):not(.ghost):not(.ws-remotechip):hover {
+  border-color: #8b97ab;
+  color: var(--hi);
+}
 .ws-microbtn.accent { flex: 1; border-color: rgba(90, 162, 255, 0.38); background: rgba(90, 162, 255, 0.09); color: var(--blue-ink); }
 .ws-microbtn.accent:hover { background: rgba(90, 162, 255, 0.18); }
 .ws-microbtn.sq { width: 28px; height: 28px; flex: 0 0 auto; padding: 0; }

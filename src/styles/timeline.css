@@ -9,6 +9,7 @@
   height: min(42vh, 480px);
   border-bottom: 1px solid var(--line);
 }
+html[data-theme="light"] .tl-preview { background: var(--well); }
 /* `img` is not decoration: a video lane legitimately holds stills (a dropped
    photo, and the placeholder every generate action leaves while the GPU
    works), and PreviewPlayer mounts those as <img> because a <video> can never
@@ -207,6 +208,7 @@
 
 /* bare mode: the workspace stage supplies chrome; media fills the frame */
 .tl-preview-bare { border: none; border-radius: 0; width: 100%; height: 100%; aspect-ratio: auto; background: #000; }
+html[data-theme="light"] .tl-preview-bare { background: var(--well); }
 
 /* Custom Timeline Block Context Menu */
 .tl-contextmenu {

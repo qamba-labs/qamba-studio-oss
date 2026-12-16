@@ -4074,10 +4074,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const vInflight = voiceInFlight(c.id) || voiceQueuingId === c.id;
                         const isPlayingVoice = playingVoiceId === c.id;
                         return (
-                          <div key={c.id} className="ws-card"
-                               style={{ display: "flex", gap: 13,
-                                        borderColor: ready ? "rgba(111,208,140,.28)" : inflight ? "rgba(232,194,104,.3)" : "rgba(201,122,255,.3)",
-                                        background: ready ? "rgba(111,208,140,.05)" : inflight ? "rgba(232,194,104,.05)" : "rgba(201,122,255,.04)" }}>
+                          <div key={c.id}
+                               className={"ws-card " + (ready ? "tone-ready" : inflight ? "tone-busy" : "tone-need")}
+                               style={{ display: "flex", gap: 13 }}>
                             <div style={{ width: 74, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                               <button title={`Open ${c.name} — every reference, and the fields that drive them`}
                                       onClick={() => setEntryModal(c.id)}
