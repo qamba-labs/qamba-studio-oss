@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  FileJson, Film, FolderOpen, Gauge, SlidersHorizontal, Users, Volume2,
+  Film, FolderOpen, Gauge, ScrollText, SlidersHorizontal, Users, Volume2,
 } from "lucide-react";
 import { useWorkspaceStore, type PanelKind } from "../../stores/useWorkspaceStore";
 
@@ -11,7 +11,7 @@ const PANELS: { id: PanelKind; title: string; icon: React.ReactNode }[] = [
   { id: "queue", title: "Render queue & GPU", icon: <Gauge size={18} /> },
   { id: "models", title: "Project settings", icon: <SlidersHorizontal size={18} /> },
   { id: "library", title: "Quick media bin", icon: <FolderOpen size={18} /> },
-  { id: "file", title: "project.json", icon: <FileJson size={18} /> },
+  { id: "file", title: "Project log", icon: <ScrollText size={18} /> },
 ];
 
 export default function IconRail() {

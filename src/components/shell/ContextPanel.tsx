@@ -4,8 +4,8 @@
 // Audio & voice studio (TTS voiceover jobs into A1/A2/A3-ready assets),
 // Render queue (live jobs + retry), Project settings
 // (style presets, model defaults and the post-processing chain every clip
-// inherits), Quick media bin (recent assets, drag to lanes), project.json
-// (the open local project's on-disk document).
+// inherits), Quick media bin (recent assets, drag to lanes), the project log
+// (each row of the open local project's project.json, as an item).
 //
 // Mounted on every project view (Workspace.tsx), not just the timeline —
 // the panels that need an episode show an empty state when there isn't one.
@@ -38,6 +38,7 @@ import { useTimelineStore } from "../../stores/useTimelineStore";
 import { supabase } from "../../lib/supabase";
 import { appDataDir } from "../../lib/desktop";
 import { localStoreFor } from "../../lib/localPlane";
+import { projectLog, type LogSection } from "../../lib/projectLog";
 import { assetUrl, loadAssets } from "../../lib/db/assets";
 import { loadCatalog } from "../../lib/catalog";
 import { chunkIds, clipOf, shotAssetIds, shotTakeOf, shotTakePlan } from "../../lib/shotsRail";
@@ -455,7 +456,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
     shots: `Shots${episode ? ` · ${episode.code}` : ""}`,
     refs: "Cast & references", audio: "Audio & voice studio",
     queue: "Render queue & GPU", models: "Project settings", library: "Quick media bin",
-    file: "project.json",
+    file: "Log",
   };
   const say = (msg: string, bad = true) => setNote({ msg, bad });
 
@@ -1526,12 +1527,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
   );
 }
 
-/* --------------------------------------------------------- project.json --- */
-
-// Pretty-print stays cheap. A real project.json has been measured at 11MB,
-// and drawing that whole document into this 288px panel locks the webview.
-const PRETTY_LIMIT = 1_500_000;
-const DRAW_LIMIT = 400_000;
+/* ------------------------------------------------------------ project log --- */
 
 function byteLabel(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -1546,29 +1542,49 @@ function projectFilePath(root: string | null, projectId: string): string {
   return [root.replace(/[\\/]+$/, ""), ...rel].join(sep);
 }
 
+function whenLabel(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  return new Date(t).toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
 /** The open project's `project.json`, from the in-memory store — the same
- *  document the persister writes under `local/<id>/project.json`. Mounted
- *  only while this rail panel is open, and not subscribed to table ticks:
- *  stringifying the whole project on every job progress write is the cost
- *  `local_store_list` already refuses. Refresh reads it again. */
+ *  document the persister writes under `local/<id>/project.json`. Each row is
+ *  an item. The raw document is what Copy puts on the clipboard, and it is
+ *  not drawn: a real one has been measured at 11MB, and painting that into
+ *  this 288px column locks the webview. Mounted only while this rail panel
+ *  is open, and not subscribed to table ticks — stringifying the whole
+ *  project on every job progress write is the cost `local_store_list`
+ *  already refuses. Refresh reads it again. */
 function ProjectFilePanel({ projectId }: { projectId: string }) {
   const [copyLabel, setCopyLabel] = useState<"Copy" | "Copied" | "Couldn't copy">("Copy");
+  const [open, setOpen] = useState<Set<string>>(() => new Set(["jobs"]));
   const { data, loading, error, reload } = useLiveQuery(
     async () => {
       const store = localStoreFor(projectId);
       if (!store) return null;
       const raw = store.snapshotJson();
       const where = projectFilePath(await appDataDir(), projectId);
-      if (raw.length > PRETTY_LIMIT) {
-        return { text: raw.slice(0, DRAW_LIMIT), bytes: raw.length, clipped: true, where };
-      }
-      let text = raw;
-      try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch { /* keep the compact form */ }
-      return { text, bytes: raw.length, clipped: false, where };
+      let log = projectLog(null);
+      try { log = projectLog(JSON.parse(raw)); } catch { /* unreadable — Copy still has the file */ }
+      return { bytes: raw.length, where, log };
     },
     [],
     [projectId],
   );
+
+  // Jobs start open. A project with no jobs opens the first section instead,
+  // so the panel is a list of items rather than a stack of closed headings.
+  useEffect(() => {
+    const sections = data?.log.sections;
+    if (!sections?.length) return;
+    setOpen((cur) => {
+      if (sections.some((s) => cur.has(s.id))) return cur;
+      return new Set([sections[0].id]);
+    });
+  }, [data]);
 
   const copy = async () => {
     const raw = localStoreFor(projectId)?.snapshotJson();
@@ -1583,10 +1599,17 @@ function ProjectFilePanel({ projectId }: { projectId: string }) {
     window.setTimeout(() => setCopyLabel("Copy"), 1500);
   };
 
+  const toggle = (id: string) => setOpen((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
   if (loading && !data) {
     return (
       <div style={{ padding: "11px 12px", display: "flex", gap: 8, alignItems: "center", color: "var(--low)", fontSize: 12 }}>
-        <Loader2 size={13} className="ns-spin" /> Reading project.json
+        <Loader2 size={13} className="ns-spin" /> Reading the project log
       </div>
     );
   }
@@ -1596,10 +1619,11 @@ function ProjectFilePanel({ projectId }: { projectId: string }) {
   if (!data) {
     return (
       <div style={{ padding: "11px 12px", color: "var(--low)", fontSize: 12, lineHeight: 1.45 }}>
-        Open a project stored on this computer to see its project.json.
+        Open a project stored on this computer to see its log.
       </div>
     );
   }
+  const sections = data.log.sections;
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px" }}>
@@ -1607,28 +1631,63 @@ function ProjectFilePanel({ projectId }: { projectId: string }) {
               title={data.where}>
           {byteLabel(data.bytes)}
         </span>
-        <button type="button" className="ws-microbtn ghost" onClick={() => void copy()}>
+        <button type="button" className="ws-microbtn ghost" title="Copy project.json" onClick={() => void copy()}>
           {copyLabel}
         </button>
-        <button type="button" className="ws-microbtn ghost" title="Read project.json again" onClick={() => reload()}>
+        <button type="button" className="ws-microbtn ghost" title="Read the log again" onClick={() => reload()}>
           <RefreshCw size={11} />
         </button>
       </div>
       <div className="mono" style={{ padding: "0 12px 8px", fontSize: 10.5, lineHeight: 1.4, color: "var(--low)", wordBreak: "break-all" }}>
         {data.where}
       </div>
-      {data.clipped && (
-        <div style={{ padding: "0 12px 8px", fontSize: 11, lineHeight: 1.4, color: "var(--st-generating-ink)" }}>
-          The first {byteLabel(DRAW_LIMIT)} of this {byteLabel(data.bytes)} file are shown. Copy takes the whole file.
+      {!data.log.readable && (
+        <div style={{ padding: "0 12px 12px", fontSize: 12, lineHeight: 1.45, color: "var(--red-ink)" }}>
+          This project file could not be read. Copy still takes the file as it is.
         </div>
       )}
-      <pre className="mono" aria-label="project.json" style={{
-        margin: 0, padding: "4px 12px 16px",
-        font: "400 10.5px/1.45 var(--font-mono)",
-        whiteSpace: "pre-wrap", overflowWrap: "anywhere",
-        color: "var(--mid)",
-      }}>{data.text}</pre>
+      {data.log.readable && sections.length === 0 && (
+        <div style={{ padding: "0 12px 12px", fontSize: 12, lineHeight: 1.45, color: "var(--low)" }}>
+          Nothing has been recorded in this project yet.
+        </div>
+      )}
+      <div className="pjlog">
+        {sections.map((s) => (
+          <LogSectionView key={s.id} section={s} open={open.has(s.id)} onToggle={() => toggle(s.id)} />
+        ))}
+      </div>
     </div>
+  );
+}
+
+function LogSectionView({ section, open, onToggle }: {
+  section: LogSection; open: boolean; onToggle: () => void;
+}) {
+  const hidden = section.total - section.items.length;
+  return (
+    <section className="pjlog-sec">
+      <button type="button" className="pjlog-sum" aria-expanded={open} onClick={onToggle}>
+        <ChevronDown size={13} aria-hidden />
+        <span>{section.label}</span>
+        <span className="n">{section.total}</span>
+      </button>
+      {open && (
+        <ul className="pjlog-list">
+          {section.items.map((it) => (
+            <li key={it.key} className={"pjlog-item" + (it.tone === "neutral" ? "" : ` ${it.tone}`)}>
+              <div className="t">{it.title}</div>
+              {it.detail && <div className="d">{it.detail}</div>}
+              {it.when && <time className="w" dateTime={it.when}>{whenLabel(it.when)}</time>}
+            </li>
+          ))}
+          {hidden > 0 && (
+            <li className="pjlog-more">
+              {hidden} older {hidden === 1 ? "event is" : "events are"} not listed.
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
   );
 }
 
