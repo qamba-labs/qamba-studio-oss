@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { FFMPEG_KINDS, LOCAL_PROJECT_KINDS, PY_KINDS, RENDER_KINDS,
+import { decideImageLane, FFMPEG_KINDS, LOCAL_PROJECT_KINDS, PY_KINDS, RENDER_KINDS,
          planLanes, podStillNeeded, speechNeedOf } from "./desktopPlanner.ts";
 
 test("a plan's lanes are claimed per KIND, and only when this machine can serve one", () => {
@@ -138,6 +138,41 @@ test("a sheet is a Python kind because a sheet is not one picture", () => {
   // is b2_get, a graph, b2_put. Demanding ffmpeg would refuse a machine that
   // could draw the sheet.
   assert.ok(!FFMPEG_KINDS.has("image_gen"));
+});
+
+test("an image job follows the model: local, ready, hosted, or a named refusal", () => {
+  assert.deepEqual(decideImageLane({
+    localId: true, modelKey: "", desktop: null,
+    hostedProvider: null, hasHostedKey: false,
+  }), { lane: "local" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "ready", why: "krea2, on this machine" },
+    hostedProvider: null, hasHostedKey: false,
+  }), { lane: "local" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "unready", why: "krea2 is not downloaded yet — missing weights" },
+    hostedProvider: null, hasHostedKey: false,
+  }), { error: "krea2 is not downloaded yet — missing weights" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "absent", why: "not in the map" },
+    hostedProvider: "openai", hasHostedKey: true,
+  }), { lane: "local", hostedProvider: "openai" });
+  const nokey = decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "absent", why: "not in the map" },
+    hostedProvider: "openai", hasHostedKey: false,
+  });
+  assert.match("error" in nokey ? nokey.error : "", /openai key/);
+  // A missing pipeline refuses even a keyed hosted row: that branch is Python.
+  const blocked = decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "blocked", why: "the local engine's Python is not installed" },
+    hostedProvider: "openai", hasHostedKey: true,
+  });
+  assert.match("error" in blocked ? blocked.error : "", /Python is not installed/);
 });
 
 test("a LOCAL project's image job is decided by the MODEL, not by the kind", () => {
