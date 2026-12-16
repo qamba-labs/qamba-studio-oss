@@ -1259,6 +1259,33 @@ nav.ws-nav button.on .lbl {
   border-left: 1px solid var(--dk-line);
   color: var(--dk-text);
 }
+/* The dock's palette is its own, so the app-wide light theme does not reach
+   it. These are the same roles, drawn for a light page. --dk-amber stays the
+   bright fill: the pay button prints dark ink on it. */
+html[data-theme="light"] .ws-dock {
+  --dk-bg: #ffffff;
+  --dk-raise: #f3f5f9;
+  --dk-line: #d5dbe6;
+  --dk-line-hi: #b4bdcc;
+  --dk-text: #141820;
+  --dk-prose: #243044;
+  --dk-mute: #5c677a;
+  --dk-blue: #1859b8;
+  --dk-violet: #6d3bb5;
+  --dk-green: #157a32;
+  --dk-red: #b42323;
+}
+html[data-theme="light"] .ws-dock-notice .act {
+  color: #8a4b00; border-color: rgba(138, 75, 0, 0.35);
+}
+html[data-theme="light"] .ws-dock-notice .act:not(:disabled):hover {
+  background: rgba(138, 75, 0, 0.08);
+}
+html[data-theme="light"] .ws-proposal .hd { color: #8a4b00; }
+html[data-theme="light"] .ws-proposal .hd .n { color: #6b5340; }
+html[data-theme="light"] .ws-proposal .items li.more,
+html[data-theme="light"] .ws-proposal .why { color: #5c677a; }
+html[data-theme="light"] .ws-proposal .why.bad { color: #b42323; }
 /* Every interactive element, not the browser default — the panel is dark and
    the UA ring is a thin black-on-black line on most of these. */
 .ws-dock :is(button, textarea, input, [tabindex]):focus-visible {
