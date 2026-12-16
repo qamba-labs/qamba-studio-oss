@@ -278,6 +278,26 @@ export function pipelineBackendId(id: string | undefined): string | undefined {
   return id;   // ollama-local, or anything the worker already understands
 }
 
+/** OpenAI model the staged planner runs on. Twin of `DEFAULT_PIPELINE_MODEL`
+ *  in `worker/llm.py`. */
+export const PIPELINE_LLM_MODEL = "gpt-6-luna";
+
+/**
+ * The `llm_model` a queued plan should carry, or nothing.
+ *
+ * Only an OpenAI backend can resolve this name. Sending it with Claude asks
+ * Anthropic for `gpt-6-luna` on the plan's first call, and that 404 does not
+ * fall forward — the modal stops at "Planning failed". Claude and Ollama use
+ * their own configured defaults. A `byok:openai` id is OpenAI too: the worker
+ * collapses it to `openai-compat`, and omitting the model here used to let a
+ * plan that had fallen through onto Claude carry this name anyway.
+ */
+export function pipelineLlmModel(id: string | undefined): string | undefined {
+  const backend = pipelineBackendId(id);
+  return backend === "openai-compat" || backend === "byok:openai"
+    ? PIPELINE_LLM_MODEL : undefined;
+}
+
 /**
  * Every backend, in tier order — INCLUDING the ones this account cannot use.
  *

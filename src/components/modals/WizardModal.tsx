@@ -82,7 +82,7 @@ import {
 } from "../../../director/brief.js";
 import {
   DIRECTOR_BACKENDS, backendLabel, describeDirectorError, enhancePrompt,
-  pipelineBackendId, queueLocalBriefTurn, queueLocalDirectorTurn,
+  pipelineBackendId, pipelineLlmModel, queueLocalBriefTurn, queueLocalDirectorTurn,
   type ChatAttachment, type DirectorEvent,
 } from "../../lib/director";
 import {
@@ -1072,29 +1072,6 @@ const RES_HINT: Record<keyof typeof RES_DIMS, string> = {
   "1080p": "Native 1080p — no upscale pass needed, at H3's own per-second render cost.",
 };
 
-/** The pipeline model a queued plan should carry, given the backend it will
- *  run on — and NOTHING when that backend cannot resolve the name.
- *
- *  `llm_model` used to be an openai-compat-only knob, so sending it beside any
- *  backend was harmless. It is not any more: `_complete_backend`'s Claude
- *  branch reads the same argument (`model or ANTHROPIC_MODEL`) so the take
- *  reviewer can run on Haiku — which makes an OpenAI model name sent with a
- *  Claude backend a 404 on the plan's FIRST call, and an absent `backend`
- *  resolves through `pick_backend` to Claude whenever the worker holds an
- *  Anthropic key. That is the "backend and llm_model must be set TOGETHER"
- *  rule, which the Haiku default made sharper rather than moot.
- *  Ollama ignores it either way (its branch sends `OLLAMA_MODEL`). */
-//
-// GPT-6 LUNA since COSTU-60 (2026-09-23): measured equal to GPT-5.6 Luna on a
-// real script import at half its price (and a twentieth of GPT-5.6 Terra,
-// which this named until then), and the worker re-runs any stage whose
-// answer is not readable JSON once on GPT-5.6 Luna (`llm.complete_stage`).
-// Keep it in step with the worker's DEFAULT_PIPELINE_MODEL.
-const PIPELINE_MODEL = "gpt-6-luna";
-const pipelineModel = (id: string | undefined): string | undefined =>
-  (id ?? "").startsWith("openai-compat") ? PIPELINE_MODEL : undefined;
-
-
 /** DEV fixture only: mounts the real render step over an already seeded local
  * storyboard. Production ignores this prop, and no fixture may enqueue work. */
 export type WizardRenderFixture = { initialStep: 4 };
@@ -1205,7 +1182,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   }, [sideDraft, project.id, threadId]);
 
   const [experts, setExperts] = useState<string[]>(["writing", "directing", "vfx"]);
-  // openai-compat (GPT-6 Luna, see PIPELINE_MODEL) is the studio default for
+  // openai-compat (GPT-6 Luna, see pipelineLlmModel) is the studio default for
   // pipeline LLM work; the fallback chain still walks Claude and the pod when
   // it is down.
   // A row the menu LISTS: "openai-compat" was the studio's direct key, which
@@ -2353,7 +2330,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     const providers = here
       ? [...new Set([...here.providers, ...(await speechProvidersHere())])] : [];
     const planBackend = pipelineBackendId(backend);
-    const planModel = pipelineModel(planBackend);
+    const planModel = pipelineLlmModel(backend);
     // WHAT THIS PLAN DRAWS ON ITS OWN. Split across the payload and the brief
     // because that is where the worker reads each one — see `planAutoFlags`,
     // which is pinned against `llm.py` precisely because a flag on the wrong
@@ -2458,7 +2435,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     try {
       const compiled = briefToPlan(brief, { lengthS, experts, medium });
       const planBackend = pipelineBackendId(backend);
-      const planModel = pipelineModel(planBackend);
+      const planModel = pipelineLlmModel(backend);
       const j = await enqueueJob(replanJob({
         note: choice.note,
         previousStoryboardId: world.storyboard.id,

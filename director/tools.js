@@ -2240,8 +2240,8 @@ async function clearVoicePins(entry, projectId) {
  */
 function pipelineBackendId(id) {
   if (!id) return id;
-  if (id.startsWith("claude-api")) return "claude-api";
-  if (id.startsWith("openai-compat")) return "openai-compat";
+  if (id.startsWith("claude-api") || id.startsWith("studio-claude-")) return "claude-api";
+  if (id.startsWith("openai-compat") || id.startsWith("studio-gpt-")) return "openai-compat";
   return id;   // ollama-local, byok:*, or anything the worker already understands
 }
 

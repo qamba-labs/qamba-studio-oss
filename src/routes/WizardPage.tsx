@@ -8,7 +8,7 @@ import { registerAsset } from "../lib/db/assets";
 import { probedUploadMeta } from "../lib/mediaProbe";
 import { enqueueJob } from "../lib/db/jobs";
 import { supabase } from "../lib/supabase";
-import { availableBackends } from "../lib/director";
+import { availableBackends, pipelineBackendId, pipelineLlmModel } from "../lib/director";
 import { useIsAdmin } from "../lib/auth";
 import { useByok } from "../hooks/useByok";
 import { buildPersona } from "../../director/personas.js";
@@ -136,9 +136,11 @@ export default function WizardPage() {
             ...(lyrics.length ? { lyrics } : {}),
           }
         : undefined;
+      const planBackend = pipelineBackendId(effectiveBackend);
+      const planModel = pipelineLlmModel(effectiveBackend);
       const j = await enqueueJob({
         kind: "llm_task", lane: "llm", priority: 20,
-        project_id: pid, episode_id: ep?.id, model_id: effectiveBackend,
+        project_id: pid, episode_id: ep?.id, model_id: planBackend,
         payload: {
           task: "plan_storyboard", project_id: pid, episode_id: ep?.id,
           brief: {
@@ -147,8 +149,8 @@ export default function WizardPage() {
             audio_asset_id: audio?.assetId ?? null,
             ...(audioMeta ? { audio_meta: audioMeta } : {}),
           },
-          tier, auto_launch: tier === 1, backend: effectiveBackend,
-          llm_model: "gpt-6-luna",
+          tier, auto_launch: tier === 1, backend: planBackend,
+          ...(planModel ? { llm_model: planModel } : {}),
           image_model: "krea2",
           persona: buildPersona({
             medium: project.medium, genre: project.genre, style: project.style,
