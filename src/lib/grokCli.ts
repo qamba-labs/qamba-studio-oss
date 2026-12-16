@@ -12,6 +12,7 @@
 import { invoke, invokeStrict, isDesktop } from "./desktop.ts";
 import type { ChatTurnReq } from "./localDirector.ts";
 import type { TurnMessage } from "./byokChat.ts";
+import { grokDuration, grokVideoAspect, grokVideoResolution } from "./grokMedia.ts";
 
 export interface GrokCliStatus {
   installed: boolean;
@@ -221,6 +222,69 @@ export function grokVideoPrompt(opts: {
   return lines.join("\n");
 }
 
+/**
+ * A prompt a person can paste into Grok or Cursor when this machine has no
+ * xAI key to render the clip itself.
+ *
+ * It names the model, the length, the frame, and every picture, then the
+ * same `reference_to_video` call the CLI would make and the JSON body the
+ * API would take. A missing url is said as missing rather than invented.
+ */
+export function grokHandoffPrompt(opts: {
+  prompt: string;
+  model?: string | null;
+  seconds?: number | null;
+  width?: number | null;
+  height?: number | null;
+  firstFrame?: string | null;
+  lastFrame?: string | null;
+  images?: (string | null)[];
+}): string {
+  const model = opts.model || "grok-imagine-video-1.5";
+  const seconds = grokDuration(opts.seconds);
+  const resolution = grokVideoResolution(opts.width, opts.height);
+  const aspect = grokVideoAspect(opts.width, opts.height) ?? "16:9";
+  const prompt = opts.prompt.trim() || "Animate the first frame.";
+  const images = (opts.images ?? []).filter((u): u is string => !!u);
+  const line = (label: string, url?: string | null) =>
+    `${label}: ${url || "(none — describe it in the prompt)"}`;
+  const body: Record<string, unknown> = {
+    model, prompt, duration: seconds, resolution, aspect_ratio: aspect,
+  };
+  if (opts.firstFrame) body.image = { url: opts.firstFrame };
+  if (images.length) body.reference_images = images.map((url) => ({ url }));
+  return [
+    "Build this video. Paste this into Grok or Cursor and generate it there.",
+    "Use Grok Imagine Video. Do not change the prompt, the length, or the pictures.",
+    "",
+    `Model: ${model}`,
+    `Duration: ${seconds} seconds`,
+    `Resolution: ${resolution}`,
+    `Aspect ratio: ${aspect}`,
+    "",
+    "Prompt:",
+    prompt,
+    "",
+    line("First frame", opts.firstFrame),
+    line("Last frame", opts.lastFrame),
+    images.length
+      ? "Reference images:\n" + images.map((u, i) => `${i + 1}. ${u}`).join("\n")
+      : "Reference images: none",
+    "",
+    "If you are in the Grok CLI, call reference_to_video once with:",
+    grokVideoPrompt({
+      prompt, aspect, resolution, seconds,
+      firstFrame: opts.firstFrame ?? null,
+      lastFrame: opts.lastFrame ?? null,
+      images,
+    }),
+    "",
+    "If you are calling the API, POST https://api.x.ai/v1/videos/generations",
+    "with this JSON body:",
+    JSON.stringify(body, null, 2),
+  ].join("\n");
+}
+
 export async function refreshGrokCli(force = false): Promise<GrokCliStatus> {
   if (!isDesktop()) return status;
   if (!force && fetchedAt && Date.now() - fetchedAt < 30_000) return status;
@@ -237,6 +301,15 @@ export interface GrokRunResult {
   mediaB64: string | null;
   mediaType: string | null;
 }
+
+/**
+ * Video through the CLI does not return a clip: `reference_to_video` needs an
+ * S3 bucket in `~/.grok/config.toml` under `[tools.zdr_video_output_s3]`
+ * (bucket, endpoint, region, and `read_write` access_key_id /
+ * secret_access_key), and even then the tool fails. Stills and chat stay on
+ * the CLI. Set this to true when a headless video run writes a file we can read.
+ */
+export const GROK_CLI_VIDEO = false;
 
 export async function grokCliReady(): Promise<boolean> {
   const s = await refreshGrokCli();

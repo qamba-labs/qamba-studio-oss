@@ -19,7 +19,7 @@ import {
 } from "../lib/byokCatalog";
 import { providersFor, type ByokUnlock } from "../lib/byokProviders";
 import { isDesktop } from "../lib/desktop";
-import { grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../lib/grokCli";
+import { GROK_CLI_VIDEO, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../lib/grokCli";
 import type { ModelCatalogRow } from "../lib/db/types";
 
 export interface Byok {
@@ -82,19 +82,25 @@ export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): Mode
   useEffect(() => { void refreshGrokCli(); }, []);
   const have = useMemo(() => {
     const next = new Set(keyed);
-    // A `grok login` session spends Imagine without a pasted xAI key.
+    // A `grok login` session spends Imagine stills without a pasted xAI key.
     if (cli.loggedIn) next.add("xai");
     return next;
   }, [keyed, cli.loggedIn]);
   return useMemo(
-    () => (catalog?.length
-      // Rows for the providers you HAVE a key for, and nothing else. The
-      // keyless "add your openai key" offers (`byokOfferRows`) were dropped
-      // from every picker 2026-10-17 at the owner's request: with no key
-      // stored the "Your API keys" section is simply absent, and keys are
-      // added from the engine window's API keys tab.
-      ? byokRows(catalog, have, config)
-      : []),
-    [catalog, have, config],
+    () => {
+      const rows = catalog?.length
+        // Rows for the providers you HAVE a key for, and nothing else. The
+        // keyless "add your openai key" offers (`byokOfferRows`) were dropped
+        // from every picker 2026-10-17 at the owner's request: with no key
+        // stored the "Your API keys" section is simply absent, and keys are
+        // added from the engine window's API keys tab.
+        ? byokRows(catalog, have, config)
+        : [];
+      // Video is the xAI API until `GROK_CLI_VIDEO` is turned on. A CLI login
+      // alone must not offer a clip the key is what can render.
+      if (GROK_CLI_VIDEO || keyed.has("xai")) return rows;
+      return rows.filter((r) => !(r.provider === "xai" && r.kind === "video"));
+    },
+    [catalog, have, config, keyed],
   );
 }

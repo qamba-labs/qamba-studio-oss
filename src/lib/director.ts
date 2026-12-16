@@ -249,7 +249,8 @@ export const DIRECTOR_BACKENDS: DirectorBackend[] = [
     id: "grok-cli:grok-4.7", tier: "local", label: "Grok CLI · grok-4.7",
     model: "Grok 4.7", short: "Grok CLI", connection: "Grok CLI",
     hint: "The grok command on this machine, signed in with `grok login`. "
-        + "Chat, stills and video use that session. The storyboard planner does not.",
+        + "Chat and stills use that session. Video uses an xAI API key. "
+        + "The storyboard planner does not use this CLI.",
   },
   {
     id: "grok-cli:grok-4.6", tier: "local", label: "Grok CLI · grok-4.6",

@@ -18,6 +18,7 @@ import { loadCatalog } from "../../lib/catalog";
 import { tierOf, type ModelTier } from "../../lib/localModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useByok, useByokRows } from "../../hooks/useByok";
+import { grokHandoffPrompt } from "../../lib/grokCli";
 import {
   backendLabel, describeDirectorError, enhanceAlignment, enhanceGuide, enhancePrompt,
 } from "../../lib/director";
@@ -211,7 +212,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
   // than awaited inside the effect below, because the hook has to see it.
   const [catalog, setCatalog] = useState<ModelCatalogRow[] | null>(null);
   const byokRows = useByokRows(catalog);
-  const { config: byokCfg } = useByok();
+  const { config: byokCfg, has: hasKey } = useByok();
   /** Carry the predecessor's MOTION across the join, not just its last frame.
    *  On by default, and offered as a switch because it is the one knob worth
    *  an A/B — see the payload below for what it costs. */
@@ -1183,6 +1184,30 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                   style={{ display: "flex", alignItems: "center", gap: 6 }}
                 >
                   <FolderOpen size={14} /> From Library
+                </button>
+              )}
+              {!hasKey("xai") && (
+                <button
+                  type="button"
+                  className="ws-ghost"
+                  disabled={!prompt.trim()}
+                  title="No xAI key on this machine. Copy a prompt you can paste into Grok or Cursor to build this clip."
+                  onClick={() => {
+                    const text = grokHandoffPrompt({
+                      prompt: prompt.trim(),
+                      model: model?.provider === "xai" ? model.id : "grok-imagine-video-1.5",
+                      seconds: durMs / 1000,
+                      width: dims?.w, height: dims?.h,
+                      firstFrame: mode === "add_after" ? null : (curAsset ? mediaUrl(curAsset.b2_key) : null),
+                      lastFrame: mode === "chain" && nextAsset ? mediaUrl(nextAsset.b2_key) : null,
+                      images: refs.map((r) => mediaUrl(r.b2_key)),
+                    });
+                    void navigator.clipboard?.writeText(text)
+                      .then(() => setNote("Prompt copied — paste it into Grok or Cursor."))
+                      .catch(() => setError("Could not copy — the clipboard is blocked."));
+                  }}
+                >
+                  Copy prompt
                 </button>
               )}
               <button

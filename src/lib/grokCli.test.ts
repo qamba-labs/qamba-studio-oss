@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  grokChatPrompt, grokImagePrompt, grokVideoPrompt, mediaPathsFromStream, parseGrokModels, parseGrokResult,
+  GROK_CLI_VIDEO, grokChatPrompt, grokHandoffPrompt, grokImagePrompt, grokVideoPrompt,
+  mediaPathsFromStream, parseGrokModels, parseGrokResult,
 } from "./grokCli.ts";
+
+test("video stays on the API until the CLI can finish a clip", () => {
+  assert.equal(GROK_CLI_VIDEO, false);
+});
 
 test("grok models output names the login and the model list", () => {
   const parsed = parseGrokModels(`You are logged in with grok.com.
@@ -57,6 +62,28 @@ test("a director prompt lists studio tools only when the turn has them", () => {
   });
   assert.match(tools, /add_scene/);
   assert.match(tools, /Do not call any built-in Grok tool/);
+});
+
+test("a handoff prompt carries the shot so it can be pasted into Grok or Cursor", () => {
+  const text = grokHandoffPrompt({
+    prompt: "push in on the lake",
+    model: "grok-imagine-video-1.5",
+    seconds: 8,
+    width: 1280,
+    height: 736,
+    firstFrame: "https://cdn.example/start.png",
+    lastFrame: null,
+    images: ["https://cdn.example/face.png"],
+  });
+  assert.match(text, /Paste this into Grok or Cursor/);
+  assert.match(text, /push in on the lake/);
+  assert.match(text, /grok-imagine-video-1\.5/);
+  assert.match(text, /720p/);
+  assert.match(text, /16:9/);
+  assert.match(text, /https:\/\/cdn\.example\/start\.png/);
+  assert.match(text, /https:\/\/cdn\.example\/face\.png/);
+  assert.match(text, /reference_to_video/);
+  assert.match(text, /\/v1\/videos\/generations/);
 });
 
 test("image and video prompts name the one tool they may call", () => {

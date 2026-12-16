@@ -28,7 +28,7 @@ import { wanBody, wanInferMode, WAN_PER_SECOND, WAN_STATUS_DONE, WAN_STATUS_BAD,
 import { minimaxBody, minimaxInferMode } from "./minimaxVideo.ts";
 import { grokImage, grokVideo, grokImageAspect, grokImageEstimate, grokImageResolution,
          grokVideoAspect, grokVideoEstimate, grokVideoResolution, grokDuration } from "./grokMedia.ts";
-import { grokCliReady, grokImagePrompt, grokVideoPrompt, grokCliRun } from "./grokCli.ts";
+import { GROK_CLI_VIDEO, grokCliReady, grokImagePrompt, grokVideoPrompt, grokCliRun } from "./grokCli.ts";
 
 /** The one call an adapter is allowed to make. */
 export type Transport = <T = unknown>(
@@ -727,7 +727,13 @@ async function grokCliVideo(req: ByokRequest): Promise<ByokOutput> {
     timeoutSecs: 900,
     downloads,
   });
-  if (!run.mediaB64) throw new ByokAdapterError(run.stderr.trim() || "Grok CLI did not return a video.");
+  if (!run.mediaB64) {
+    const why = run.stderr.trim();
+    throw new ByokAdapterError(why
+      || "Grok CLI did not return a video. Add an S3 bucket to ~/.grok/config.toml "
+        + "under [tools.zdr_video_output_s3]: bucket, endpoint, region, and "
+        + "read_write access_key_id and secret_access_key.");
+  }
   const inputImages = (start ? 1 : 0) + images.length + (end ? 1 : 0);
   return {
     kind: "video", b64: run.mediaB64, contentType: run.mediaType || "video/mp4",
@@ -761,7 +767,8 @@ export async function runAdapter(req: ByokRequest, http: Transport): Promise<Byo
       }, http);
     }
     case "xai-video": {
-      if (await grokCliReady()) return grokCliVideo(req);
+      // Off until the CLI can finish a clip. See `GROK_CLI_VIDEO`.
+      if (GROK_CLI_VIDEO && await grokCliReady()) return grokCliVideo(req);
       return grokVideo({
         model: req.spec.model ?? "grok-imagine-video-1.5",
         prompt: req.prompt, width: req.width, height: req.height,

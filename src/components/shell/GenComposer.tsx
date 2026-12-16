@@ -36,6 +36,7 @@ import { useJobCancel } from "../../hooks/useJobCancel";
 import { supabase } from "../../lib/supabase";
 import { planeIsLocal } from "../../lib/planeRouter";
 import { assetUrl, loadAssets, loadAssetsByIds, registerAsset } from "../../lib/db/assets";
+import { grokHandoffPrompt } from "../../lib/grokCli";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
 import { enqueueJob, loadJobsByIds, type JobProgress } from "../../lib/db/jobs";
@@ -337,7 +338,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
   // beside it: `byokRows` re-enables the row it was given, so keeping both
   // would put "GPT Image 2" in the menu twice — once runnable, once greyed.
   const byokRows = useByokRows(data?.catalog);
-  const { config: byokCfg } = useByok();
+  const { config: byokCfg, has: hasKey } = useByok();
   const models = useMemo(
     () => [...(data?.catalog ?? []).filter((m) => !byokRows.some((b) => b.id === m.id)),
            ...byokRows, ...engine.rows]
@@ -2075,6 +2076,26 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
               );
             })()}
 
+            {kind === "video" && !hasKey("xai") && (
+              <button type="button" className="gd-round" title="No xAI key on this machine. Copy a prompt you can paste into Grok or Cursor to build this clip."
+                      disabled={!prompt.trim()}
+                      onClick={() => {
+                        const text = grokHandoffPrompt({
+                          prompt: prompt.trim(),
+                          model: model?.provider === "xai" ? model.id : "grok-imagine-video-1.5",
+                          seconds: Math.round(realMs / 1000),
+                          width: size.w, height: size.h,
+                          firstFrame: assetUrl(startAsset),
+                          lastFrame: assetUrl(endAsset),
+                          images: refs.map((r) => assetUrl(r)),
+                        });
+                        void navigator.clipboard?.writeText(text)
+                          .then(() => say("Prompt copied — paste it into Grok or Cursor.", false))
+                          .catch(() => say("Could not copy — the clipboard is blocked."));
+                      }}>
+                <ClipboardPaste size={14} /> Copy prompt
+              </button>
+            )}
             <button className="gd-go" disabled={busy || !!memBlocked}
                     onClick={() => void go()} title={memBlocked ?? undefined}>
               {busy ? <Loader2 size={14} className="ns-spin" /> : <Sparkles size={14} />}

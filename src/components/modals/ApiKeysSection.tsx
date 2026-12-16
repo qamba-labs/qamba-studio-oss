@@ -392,8 +392,8 @@ export default function ApiKeysSection() {
       <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
         A key here also decides which backends the director and the one-shot interview
         offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
-        A Grok CLI signed in with `grok login` does the same for Grok chat, stills and
-        video, without pasting a key. Anthropic, OpenAI and Google also run the
+        A Grok CLI signed in with `grok login` does the same for Grok chat and stills,
+        without pasting a key. Video uses the xAI key on this card. Anthropic, OpenAI and Google also run the
         storyboard planner. With no key and no Grok CLI the director falls back to a
         local model through Ollama — see the Local LLM tab.
       </p>
