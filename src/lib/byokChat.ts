@@ -31,6 +31,8 @@ export interface TurnMessage {
   tool_calls?: { function?: { name?: string; arguments?: unknown } }[];
   /** Tokens the vendor billed for this one call. `cached` is a subset of `prompt`. */
   usage?: { prompt: number; completion: number; cached: number };
+  /** Dollars the Grok CLI reported for this call (`total_cost_usd`). */
+  costUsd?: number;
 }
 
 /** An OpenAI-shaped tool, which is what `asOllamaTools` already produces. */

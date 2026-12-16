@@ -206,6 +206,8 @@ interface OllamaMessage {
   tool_calls?: OllamaToolCall[];
   /** Present when the vendor reported tokens. `cached` is a subset of `prompt`. */
   usage?: { prompt: number; completion: number; cached: number };
+  /** Dollars a CLI backend already computed, so the ledger does not reprice it. */
+  costUsd?: number;
 }
 
 export interface ChatTurnReq {

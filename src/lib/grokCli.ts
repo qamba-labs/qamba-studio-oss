@@ -1,0 +1,293 @@
+// The Grok CLI on this machine (`grok`, signed in with `grok login`), not the
+// xAI HTTP API. Chat, stills and video all go through that one binary: a
+// headless `grok -p` using the session already stored under ~/.grok.
+//
+// THE DIRECTOR STILL OWNS THE TOOL LOOP. The CLI is an agent with its own
+// tools, so a director turn disallows those and asks for one JSON object
+// (`content` plus `tool_calls`) that this file turns back into the shape the
+// loop already reads. Image and video are the opposite: those turns allow
+// only `image_gen`, `image_edit` or `reference_to_video`, and the picture or
+// clip is the file path the tool result names.
+
+import { invoke, invokeStrict, isDesktop } from "./desktop.ts";
+import type { ChatTurnReq } from "./localDirector.ts";
+import type { TurnMessage } from "./byokChat.ts";
+
+export interface GrokCliStatus {
+  installed: boolean;
+  path: string;
+  version: string;
+  loggedIn: boolean;
+  /** "grok.com" when `grok models` says so. Never a token. */
+  account: string;
+  defaultModel: string;
+  models: string[];
+}
+
+export const EMPTY_GROK_CLI: GrokCliStatus = {
+  installed: false, path: "", version: "", loggedIn: false,
+  account: "", defaultModel: "", models: [],
+};
+
+const listeners = new Set<() => void>();
+let status: GrokCliStatus = EMPTY_GROK_CLI;
+let fetchedAt = 0;
+
+export function grokCliSnapshot(): GrokCliStatus {
+  return status;
+}
+
+export function subscribeGrokCli(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+
+function publish(next: GrokCliStatus) {
+  status = next;
+  fetchedAt = Date.now();
+  for (const cb of listeners) cb();
+}
+
+/** What `grok models` prints. Pure. */
+export function parseGrokModels(text: string): Pick<GrokCliStatus, "loggedIn" | "account" | "defaultModel" | "models"> {
+  const loggedIn = /you are logged in/i.test(text);
+  const account = /logged in with\s+(\S+)/i.exec(text)?.[1]?.replace(/\.$/, "") ?? "";
+  const def = /default model:\s*(\S+)/i.exec(text)?.[1] ?? "";
+  const models: string[] = [];
+  for (const line of text.split("\n")) {
+    const m = /^\s*[*+-]\s+(\S+)/.exec(line);
+    if (m && !m[1].startsWith("(")) models.push(m[1]);
+  }
+  return { loggedIn, account, defaultModel: def || models[0] || "", models };
+}
+
+/** One headless JSON result. `structured_output` is set when `--json-schema` was. */
+export function parseGrokResult(stdout: string): {
+  text: string;
+  structured: { content?: string; tool_calls?: { name?: string; arguments?: unknown }[] } | null;
+  costUsd: number | null;
+  prompt: number;
+  completion: number;
+  cached: number;
+  error: string | null;
+} {
+  const trimmed = stdout.trim();
+  let obj: Record<string, unknown> | null = null;
+  if (trimmed.startsWith("{")) {
+    try { obj = JSON.parse(trimmed) as Record<string, unknown>; } catch { obj = null; }
+  }
+  if (!obj) {
+    const lines = trimmed.split("\n").filter((l) => l.startsWith("{"));
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const row = JSON.parse(lines[i]) as Record<string, unknown>;
+        if (row.type === "result") { obj = row; break; }
+      } catch { /* keep looking */ }
+    }
+  }
+  if (!obj) return { text: trimmed, structured: null, costUsd: null, prompt: 0, completion: 0, cached: 0, error: null };
+  const usage = (obj.usage ?? {}) as Record<string, number>;
+  const prompt = num(usage.inputTokens ?? usage.input_tokens);
+  const completion = num(usage.outputTokens ?? usage.output_tokens);
+  const cached = num(usage.cacheReadTokens ?? usage.cache_read_input_tokens);
+  const cost = obj.total_cost_usd;
+  const structured = (obj.structured_output ?? obj.structuredOutput ?? null) as
+    { content?: string; tool_calls?: { name?: string; arguments?: unknown }[] } | null;
+  const err = obj.is_error ? String(obj.result ?? obj.error ?? "grok failed") : null;
+  const text = typeof obj.text === "string" ? obj.text
+    : typeof obj.result === "string" ? obj.result : "";
+  return {
+    text, structured: structured && typeof structured === "object" ? structured : null,
+    costUsd: typeof cost === "number" && cost > 0 ? cost : null,
+    prompt, completion, cached, error: err,
+  };
+}
+
+/** Absolute media paths named by an `image_gen` / `reference_to_video` result. */
+export function mediaPathsFromStream(stdout: string): string[] {
+  const out: string[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.includes("\"path\"")) continue;
+    let obj: unknown;
+    try { obj = JSON.parse(line); } catch { continue; }
+    walk(obj, out);
+  }
+  return out;
+}
+
+function walk(node: unknown, out: string[]) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) { for (const x of node) walk(x, out); return; }
+  const rec = node as Record<string, unknown>;
+  if (typeof rec.path === "string" && rec.path.startsWith("/") && /\.(jpe?g|png|webp|mp4|webm)$/i.test(rec.path)) {
+    out.push(rec.path);
+  }
+  for (const v of Object.values(rec)) walk(v, out);
+}
+
+const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : 0);
+
+const CHAT_SCHEMA = JSON.stringify({
+  type: "object",
+  properties: {
+    content: { type: "string" },
+    tool_calls: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          arguments: { type: "object" },
+        },
+        required: ["name", "arguments"],
+      },
+    },
+  },
+  required: ["content", "tool_calls"],
+});
+
+interface FnTool {
+  function?: { name?: string; description?: string; parameters?: unknown };
+}
+
+/** The prompt file a director turn sends. The CLI must not use its own tools. */
+export function grokChatPrompt(req: ChatTurnReq): string {
+  const tools = (req.tools ?? []) as FnTool[];
+  const lines = [req.system.trim()];
+  if (tools.length) {
+    lines.push(
+      "",
+      "Reply ONLY as the JSON object you were given a schema for.",
+      "Put the reply in content. When you need a studio tool, add one tool_calls entry",
+      "and leave content empty. Do not call any built-in Grok tool.",
+      "",
+      "Studio tools:",
+    );
+    for (const t of tools) {
+      const name = t.function?.name ?? "";
+      if (!name) continue;
+      lines.push(`- ${name}: ${t.function?.description ?? ""}`);
+      lines.push(`  parameters: ${JSON.stringify(t.function?.parameters ?? {})}`);
+    }
+  }
+  lines.push("", "Conversation:");
+  for (const m of req.messages as { role?: string; content?: string; tool_calls?: { function?: { name?: string; arguments?: unknown } }[] }[]) {
+    if (m.role === "tool") {
+      lines.push(`tool result: ${m.content ?? ""}`);
+      continue;
+    }
+    if (m.tool_calls?.length) {
+      lines.push("assistant tool_calls: " + m.tool_calls.map((c) =>
+        `${c.function?.name} ${JSON.stringify(c.function?.arguments ?? {})}`).join("; "));
+      continue;
+    }
+    lines.push(`${m.role ?? "user"}: ${m.content ?? ""}`);
+  }
+  return lines.join("\n");
+}
+
+export function grokImagePrompt(opts: {
+  prompt: string; aspect: string | null; resolution: string; editPaths: string[];
+}): string {
+  if (opts.editPaths.length) {
+    return [
+      "Call image_edit exactly once, then stop.",
+      `prompt: ${opts.prompt}`,
+      `image files: ${opts.editPaths.join(", ")}`,
+      opts.aspect ? `aspect_ratio: ${opts.aspect}` : "",
+    ].filter(Boolean).join("\n");
+  }
+  return [
+    "Call image_gen exactly once, then stop.",
+    `prompt: ${opts.prompt}`,
+    opts.aspect ? `aspect_ratio: ${opts.aspect}` : "aspect_ratio: auto",
+  ].join("\n");
+}
+
+export function grokVideoPrompt(opts: {
+  prompt: string; aspect: string | null; resolution: string; seconds: number;
+  firstFrame: string | null; lastFrame: string | null; images: string[];
+}): string {
+  const lines = [
+    "Call reference_to_video exactly once, then stop.",
+    `prompt: ${opts.prompt || "Animate the first frame."}`,
+    `duration: ${opts.seconds}`,
+    `resolution_name: ${opts.resolution}`,
+    `aspect_ratio: ${opts.aspect || "16:9"}`,
+  ];
+  if (opts.firstFrame) lines.push(`first_frame: ${opts.firstFrame}`);
+  if (opts.lastFrame) lines.push(`last_frame: ${opts.lastFrame}`);
+  if (opts.images.length) lines.push(`images: ${opts.images.join(", ")}`);
+  return lines.join("\n");
+}
+
+export async function refreshGrokCli(force = false): Promise<GrokCliStatus> {
+  if (!isDesktop()) return status;
+  if (!force && fetchedAt && Date.now() - fetchedAt < 30_000) return status;
+  const next = await invoke<GrokCliStatus>("grok_cli_status");
+  publish(next ?? EMPTY_GROK_CLI);
+  return status;
+}
+
+export interface GrokRunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  /** set when a media tool wrote a file we were allowed to read */
+  mediaB64: string | null;
+  mediaType: string | null;
+}
+
+export async function grokCliReady(): Promise<boolean> {
+  const s = await refreshGrokCli();
+  return s.installed && s.loggedIn;
+}
+
+export async function grokCliRun(opts: {
+  kind: "chat" | "image" | "video";
+  prompt: string;
+  model: string;
+  tools?: string;
+  jsonSchema?: string;
+  timeoutSecs: number;
+  downloads: { url: string; name: string }[];
+}): Promise<GrokRunResult> {
+  return await invokeStrict<GrokRunResult>("grok_cli_run", {
+    kind: opts.kind,
+    prompt: opts.prompt,
+    model: opts.model,
+    tools: opts.tools ?? "",
+    jsonSchema: opts.jsonSchema ?? "",
+    timeoutSecs: opts.timeoutSecs,
+    downloads: opts.downloads,
+  });
+}
+
+export async function grokCliTurn(req: ChatTurnReq, model: string): Promise<TurnMessage> {
+  const run = await grokCliRun({
+    kind: "chat",
+    prompt: grokChatPrompt(req),
+    model,
+    tools: "",
+    jsonSchema: req.tools?.length ? CHAT_SCHEMA : "",
+    timeoutSecs: 180,
+    downloads: [],
+  });
+  if (run.code !== 0 && !run.stdout.trim()) {
+    throw new Error(run.stderr.trim() || `grok exited ${run.code}`);
+  }
+  const parsed = parseGrokResult(run.stdout);
+  if (parsed.error) throw new Error(parsed.error);
+  const calls = parsed.structured?.tool_calls ?? [];
+  const content = (parsed.structured?.content ?? parsed.text ?? "").trim();
+  return {
+    content,
+    tool_calls: calls.filter((c) => c.name).map((c) => ({
+      function: { name: c.name, arguments: c.arguments ?? {} },
+    })),
+    ...(parsed.prompt || parsed.completion ? {
+      usage: { prompt: parsed.prompt + parsed.cached, completion: parsed.completion, cached: parsed.cached },
+    } : {}),
+    ...(parsed.costUsd != null ? { costUsd: parsed.costUsd } : {}),
+  };
+}
