@@ -207,7 +207,7 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
           <div style={{ display: "flex", gap: 11, padding: 14, borderRadius: 18,
                         background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)", marginBottom: 4 }}>
             <Sparkles size={15} style={{ color: "var(--purple-ink)", flexShrink: 0, marginTop: 2 }} />
-            <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
+            <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.65, color: "var(--purple-ink)" }}>
               The previous beat already moves ({prevMove}). Two moving shots back to back reads as
               restless — the director suggests holding this one static and letting the moment land.
             </span>

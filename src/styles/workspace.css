@@ -207,7 +207,8 @@
    carries the name for screen readers either way. */
 nav.ws-nav button { padding: 0 10px; position: relative; }
 nav.ws-nav button.on { padding: 0 14px 0 12px; }
-nav.ws-nav button .lbl {
+nav.ws-nav button .lbl,
+.ws-scenenav .hit .lbl {
   position: absolute; top: calc(100% + 8px); left: 50%;
   padding: 5px 9px; border-radius: 8px; white-space: nowrap;
   background: #12161f; border: 1px solid var(--a10);
@@ -217,7 +218,18 @@ nav.ws-nav button .lbl {
   transition: opacity .1s ease, transform .1s ease;
 }
 nav.ws-nav button:not(.on):hover .lbl,
-nav.ws-nav button:not(.on):focus-visible .lbl { opacity: 1; transform: translate(-50%, 0); }
+nav.ws-nav button:not(.on):focus-visible .lbl,
+.ws-scenenav .hit:hover .lbl,
+.ws-scenenav .hit:focus-within .lbl { opacity: 1; transform: translate(-50%, 0); }
+/* The chip is a fixed dark fill. In the light theme --hi is dark ink, so the
+   name was painted in near-black on near-black and the chip looked empty. */
+html[data-theme="light"] nav.ws-nav button:not(.on) .lbl,
+html[data-theme="light"] .ws-scenenav .hit .lbl {
+  background: #fff;
+  color: var(--hi);
+  border-color: #c5cedb;
+  box-shadow: 0 8px 20px -6px rgba(18, 24, 38, 0.28);
+}
 nav.ws-nav button.on .lbl {
   position: static; opacity: 1; pointer-events: none; transform: none;
   padding: 0; border: none; background: none; box-shadow: none;
@@ -3623,6 +3635,11 @@ html[data-theme="light"] .ws-microbtn:not(.accent):not(.danger):not(.ghost):not(
   border-radius: 9px; background: rgba(90, 162, 255, 0.16); border: 1px solid rgba(90, 162, 255, 0.3);
   font-size: 10.5px; font-weight: 700; color: #cfe4ff; white-space: nowrap;
 }
+html[data-theme="light"] .ws-campart {
+  color: var(--blue-ink);
+  background: rgba(24, 89, 184, 0.1);
+  border-color: rgba(24, 89, 184, 0.32);
+}
 .ws-speakerpill {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px;
   border-radius: 15px; background: rgba(255, 180, 84, 0.1); border: 1px solid rgba(255, 180, 84, 0.3);
@@ -4614,6 +4631,10 @@ html[data-theme="light"] .ws-microbtn:not(.accent):not(.danger):not(.ghost):not(
   border: 1px solid var(--a14); cursor: pointer; padding: 0;
 }
 .ws-swatch:hover { border-color: rgba(255, 90, 90, 0.6); }
+/* A pale colour on the light card is the card. The edge is what says a chip is there. */
+html[data-theme="light"] .ws-swatch:not(.add) {
+  border-color: #8b97ab;
+}
 .ws-swatch.add {
   display: grid; place-items: center; border-style: dashed; color: var(--low);
   background: var(--a03);
@@ -6075,13 +6096,19 @@ button.sb-chev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; 
   display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px;
   background: #0b0e15; border: 1px solid #1c2331; flex: none;
 }
+.ws-scenenav .hit { position: relative; display: grid; }
 .ws-scenenav button {
   width: 24px; height: 24px; display: grid; place-items: center; border: 0;
   background: none; color: var(--mid); border-radius: 6px; cursor: pointer;
 }
 .ws-scenenav button:hover:not(:disabled) { color: var(--hi); background: var(--a06); }
 .ws-scenenav button:disabled { color: #3a4256; cursor: default; }
-.ws-scenenav span { font: 400 10.5px/1 var(--font-mono); color: var(--mid); padding: 0 4px; }
+.ws-scenenav .n { font: 400 10.5px/1 var(--font-mono); color: var(--mid); padding: 0 4px; }
+html[data-theme="light"] .ws-scenenav {
+  background: #fff;
+  border-color: #c5cedb;
+}
+html[data-theme="light"] .ws-scenenav button:disabled { color: #8b97ab; }
 .ws-dirty {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   font: 400 10.5px/1 var(--font-mono); color: var(--amber-ink);

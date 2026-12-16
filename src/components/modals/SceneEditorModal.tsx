@@ -907,14 +907,20 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                      saveScene(scene.id, { slug: e.target.value }).then(reload)} />
             {/* Scene nav: reading the next scene shouldn't cost closing this. */}
             <span className="ws-scenenav">
-              <button title="Previous scene" aria-label="Previous scene" disabled={sceneAt <= 0} onClick={() => goScene(-1)}>
-                <ChevronLeft size={14} />
-              </button>
-              <span>{sceneAt + 1} / {data.scenes.length}</span>
-              <button title="Next scene" aria-label="Next scene" disabled={sceneAt >= data.scenes.length - 1}
-                      onClick={() => goScene(1)}>
-                <ChevronRight size={14} />
-              </button>
+              <span className="hit">
+                <button aria-label="Previous scene" disabled={sceneAt <= 0} onClick={() => goScene(-1)}>
+                  <ChevronLeft size={14} />
+                </button>
+                <span className="lbl">Previous scene</span>
+              </span>
+              <span className="n">{sceneAt + 1} / {data.scenes.length}</span>
+              <span className="hit">
+                <button aria-label="Next scene" disabled={sceneAt >= data.scenes.length - 1}
+                        onClick={() => goScene(1)}>
+                  <ChevronRight size={14} />
+                </button>
+                <span className="lbl">Next scene</span>
+              </span>
             </span>
           </span>
         }
@@ -1374,7 +1380,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                           background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)" }}>
               <Sparkles size={15} style={{ color: "var(--purple-ink)", flexShrink: 0, marginTop: 2 }} />
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 9 }}>
-                <span style={{ fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
+                <span style={{ fontSize: 12.5, lineHeight: 1.65, color: "var(--purple-ink)" }}>
                   Want a second pair of eyes? The directing expert can propose an insert or re-pace
                   these beats{blocks.length
                     ? ` against the ${blocks.length}-block plan.`
