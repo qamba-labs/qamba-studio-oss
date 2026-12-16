@@ -26,6 +26,7 @@ import AssetPickerModal from "./AssetPickerModal";
 import Lightbox, { stepIndex } from "../ui/Lightbox";
 import Dropdown from "../ui/Dropdown";
 import ImageModelPicker, { refCapacity, validLoras } from "../ui/ImageModelPicker";
+import { useMarkedCatalog } from "../../hooks/useSheetModels";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
@@ -326,6 +327,12 @@ export default function BibleEntryModal({ entryId, onClose }: {
     requestAnimationFrame(syncActive);
   }, [syncActive]);
 
+  // The raw catalogue leaves every hosted row disabled, and it has no Grok CLI
+  // row at all — that one exists only while the switch is on. The same merge
+  // the library and the project settings use: a stored xAI key moves Imagine
+  // up, and the CLI card appears beside it.
+  const imageModels = useMarkedCatalog(data?.catalog).filter((m) => m.kind === "image");
+
   if (!data || !entry) {
     return (
       <ModalShell width={1080} maxH={760} tall z={93} onClose={close}
@@ -364,7 +371,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
   const anchorFirst = [...refs].sort((a, b) =>
     Number(b.link.role === sheet.anchor) - Number(a.link.role === sheet.anchor));
   const hasAnchor = refs.some((r) => r.link.role === sheet.anchor);
-  const model = data.catalog.find((m: ModelCatalogRow) => m.id === (modelId ?? "")) ?? null;
+  const model = imageModels.find((m) => m.id === (modelId ?? "")) ?? null;
   // `multiRef` is the ceiling the catalog actually writes. Reading `refs`
   // alone reported 0 for GPT Image (eight references) and the sheet warned
   // that the worker would swap the model.
@@ -460,7 +467,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
       const project_id = entry.project_id ?? undefined;
       // Only send a LoRA the chosen model actually declares — switching models
       // with one selected would otherwise ask the worker for a missing file.
-      const ok = validLoras(data.catalog.find((m: ModelCatalogRow) => m.id === chosen), loras);
+      const ok = validLoras(imageModels.find((m) => m.id === chosen), loras);
       // NOTE: anchored regenerations deliberately do NOT auto-add the
       // Identity Edit LoRA. On a fresh composition it normalizes wardrobe —
       // armor and prosthetics get erased (measured on NEONFALL tier 1) —
@@ -1124,7 +1131,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                   : <>No {sheet.anchorLabel} {sheet.refWord} yet — one is queued first, and the rest
                       anchor on it.</>}
               </div>
-              <ImageModelPicker models={data.catalog} value={modelId} onPick={setModelId}
+              <ImageModelPicker models={imageModels} value={modelId} onPick={setModelId}
                                 withRefs={hasAnchor || entry.kind === "character"}
                                 loras={loras} onLoras={setLoras} />
               {willSubstitute && (

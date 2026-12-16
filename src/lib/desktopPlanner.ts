@@ -656,6 +656,15 @@ export async function imageLaneFor(job: {
   const modelId = String(
     job.model_id || (typeof p.model_id === "string" ? p.model_id : ""),
   ).trim();
+  // The grok command is not a catalog row and it does not spend the xAI key.
+  // A missing key must not refuse it, and a missing switch must not run it.
+  if (modelId === "grok-cli-image") {
+    const { grokCliEnabled } = await import("./grokCli.ts");
+    if (!grokCliEnabled()) {
+      return { error: "turn on Grok CLI under API keys to draw with the grok command" };
+    }
+    return { lane: "local", hostedProvider: "grok-cli" };
+  }
   const rawKey = typeof p.model_key === "string" ? p.model_key.trim() : "";
   const localId = isLocalId(modelId) || isLocalId(rawKey);
   const modelKey = !localId && rawKey && !isLocalId(rawKey)
