@@ -174,7 +174,7 @@ export default function WorkspaceDemo() {
 
   return (
     <div className="ws">
-      <header className="ws-top">
+      <header className="ws-top" data-tauri-drag-region="deep">
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <span className="ws-mark"><img src="/logo/mark.png" alt="" /></span><span className="ws-brand">QAMBA</span>
         </div>

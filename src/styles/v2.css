@@ -18,6 +18,7 @@
 
 .v2-bar {
   position: sticky; top: 0; z-index: 5;
+  user-select: none;
   display: flex; align-items: center; gap: 12px;
   padding: 14px 18px;
   background: linear-gradient(180deg, var(--bg), rgba(var(--rgb-7-9-14), 0.92));

@@ -58,7 +58,9 @@ function Menu({ open, onClose, children, width = 260 }: {
     };
   }, [open, onClose]);
   if (!open) return null;
-  return <div className="ws-menu ns-l2 ns-pop" style={{ width }} ref={ref}>{children}</div>;
+  // The bar around this menu moves the window. A press on the menu itself
+  // must not: "false" stops the drag walk before it reaches the bar.
+  return <div className="ws-menu ns-l2 ns-pop" data-tauri-drag-region="false" style={{ width }} ref={ref}>{children}</div>;
 }
 
 export default function TopBar({
@@ -136,7 +138,7 @@ export default function TopBar({
   };
 
   return (
-    <header className="ws-top">
+    <header className="ws-top" data-tauri-drag-region="deep">
       {/* The identity cluster is the only part that carries user-supplied text,
           so it is the only part allowed to shrink. Everything to its right is
           fixed-size chrome that used to get squeezed by a long episode title. */}

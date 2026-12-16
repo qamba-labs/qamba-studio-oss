@@ -18,7 +18,10 @@
 //
 // WHICH SURFACES OPT IN is a real decision, not a sweep: only the ones that
 // actually touch the window's left edge. `.ws-top` does, and so does a
-// full-width `V2Shell` bar. The legacy studio (`.app`, max-width 440) and a
+// full-width `V2Shell` bar. Those same bars are also the drag region
+// (`data-tauri-drag-region="deep"`): Overlay replaces the native title
+// strip, so without that attribute a windowed app has nowhere to grab.
+// The legacy studio (`.app`, max-width 440) and a
 // narrow `.v2` (max-width 640) are centred columns inside a 1024px-minimum
 // window, so they clear the buttons by hundreds of pixels — padding them would
 // indent a back arrow for nothing.

@@ -118,6 +118,9 @@
 /* ------------------------------------------------------------ top bar ----- */
 .ws-top {
   flex: 0 0 auto; height: 58px; display: flex; align-items: center; gap: 14px;
+  /* Overlay title bar: the native drag strip is the page itself, so this bar
+     carries data-tauri-drag-region. Don't let a drag select the wordmark. */
+  user-select: none;
   /* `max()`, not `+`: --titlebar-inset is the width of the region the OS
      reserves, not an extra indent, so on the web (0px) the bar keeps exactly
      the 16px it always had and on macOS the NS mark clears the traffic
