@@ -204,6 +204,8 @@ interface OllamaMessage {
   thinking?: string;
   provider_state?: { model: string; parts: unknown[] };
   tool_calls?: OllamaToolCall[];
+  /** Present when the vendor reported tokens. `cached` is a subset of `prompt`. */
+  usage?: { prompt: number; completion: number; cached: number };
 }
 
 export interface ChatTurnReq {

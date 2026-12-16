@@ -9,7 +9,7 @@ import {
   writeConfig, type ByokConfig, type CustomModel,
 } from "./byokCatalog.ts";
 import {
-  BYOK_PROVIDERS, providersFor, visibleProviders,
+  BYOK_BASE, BYOK_PROVIDERS, providersFor, visibleProviders,
 } from "./byokProviders.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
 
@@ -403,6 +403,7 @@ test("every provider is offered, and each says what a key there buys", () => {
   for (const p of all) {
     assert.ok(p.unlocks.length, `${p.id} unlocks nothing — the card would say why not`);
     assert.ok(p.keysUrl.startsWith("https://"), `${p.id} has nowhere to get a key`);
+    assert.ok(BYOK_BASE[p.id]?.startsWith("https://"), `${p.id} has no base url — a stored key could not be spent`);
   }
 });
 

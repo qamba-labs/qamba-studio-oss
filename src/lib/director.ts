@@ -16,7 +16,7 @@ import { isDesktop } from "./desktop";
 import { installedDirectorModel, ollamaChat, ollamaStatus } from "./ollamaLocal";
 import type { ChatFn } from "./localDirector";
 import type { ModelTier } from "./localModels";
-import { byokBackendId, byokBackendProvider, byokModelFor, chatFor,
+import { byokBackendId, byokBackendProvider, byokModelFor, chatFor, grokCost,
          CHAT_MODELS, CHAT_PROVIDERS, type ChatProvider } from "./byokChat";
 import { hasKey, refreshByok } from "./byok";
 import { localDirectorModel, runLocalDirectorTurn } from "./localDirector";
@@ -189,7 +189,7 @@ export interface DirectorBackend {
  *  id: "your google key" is what the keys tab calls it, "your Google key" is
  *  what a person calls it. */
 const PROVIDER_NAME: Record<ChatProvider, string> = {
-  anthropic: "Anthropic", openai: "OpenAI", google: "Google",
+  anthropic: "Anthropic", openai: "OpenAI", google: "Google", xai: "xAI",
 };
 
 /**
@@ -590,12 +590,24 @@ export async function queueLocalDirectorTurn(
         brief,
         onBrief: (b) => onEvent({ t: "brief", brief: b }),
       });
+      // Every model call this turn makes, including the prompt check's extra
+      // one, so a tool round is not the only thing that gets priced.
+      const spent = { prompt: 0, completion: 0, cached: 0 };
+      const chat: ChatFn | undefined = desk.chat && (async (req) => {
+        const msg = await desk.chat!(req);
+        if (msg.usage) {
+          spent.prompt += msg.usage.prompt;
+          spent.completion += msg.usage.completion;
+          spent.cached += msg.usage.cached;
+        }
+        return msg;
+      });
       try {
         const { text } = await runLocalDirectorTurn({
           system: personaHere, history, model: localModel,
           // Undefined for the Ollama path, which is its own default — the loop
           // is provider-agnostic and this is the one call that is not.
-          chat: desk.chat,
+          chat,
           ...(isDirector ? { finalize: (text: string, chat: ChatFn) => finishPromptDraft({
             text, source: body.text, vm: videoModel,
           }, async (request: string) => (await chat({ system: personaHere, model: localModel,
@@ -635,11 +647,20 @@ export async function queueLocalDirectorTurn(
           },
         });
         if (msgId) {
+          // Dollars only when a rate table names this model. Tokens with no
+          // rate stay on the row and the Costs page shows the turn as unpriced
+          // rather than as free.
+          const cost = grokCost(localModel, spent);
           await supabase.from("chat_messages").update({
             content: [...blocks,
                       ...(hasChanges(journal) ? [{ type: "changes", ops: journal }] : []),
                       { type: "text", text }],
             streaming: false,
+            ...(spent.prompt || spent.completion ? {
+              tokens_in: spent.prompt,
+              tokens_out: spent.completion,
+              ...(cost == null ? {} : { cost_usd: cost }),
+            } : {}),
           }).eq("id", msgId);
         }
         onEvent({ t: "done", message_id: msgId ?? undefined, backend: desk.backendId });
@@ -917,19 +938,25 @@ async function desktopEnhance(
     await refreshByok();
     if (!hasKey(chosen)) return null;             // let the pod have it
     const model = byokModelFor(body.backend);
+    const spent = { prompt: 0, completion: 0, cached: 0 };
     const prompt = await askWithRetry(body, loadSystem ? await loadSystem() : system, async (sys) => {
       const out = await chatFor(chosen, model)({
         system: sys, model, messages: [{ role: "user", content: body.prompt }],
       });
+      if (out.usage) {
+        spent.prompt += out.usage.prompt;
+        spent.completion += out.usage.completion;
+        spent.cached += out.usage.cached;
+      }
       return (out?.content ?? "").trim();
     });
     if (!prompt) return null;
     return {
       prompt, backend: byokBackendId(chosen, model), guide,
-      // The provider bills this and does not report a figure on a text turn,
-      // so it is left UNSET rather than written as 0 — a zero here would sit
-      // in the Costs page as a claim that it was free.
-      cost_usd: undefined,
+      // A text turn reports tokens, not dollars. Grok 4.7's published rates
+      // turn those into a figure. Every other key is left unset rather than
+      // written as 0 — a zero here would sit in the Costs page as free.
+      cost_usd: grokCost(model, spent) ?? undefined,
       fell_back: fellBack,
     };
   }

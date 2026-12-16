@@ -114,3 +114,11 @@ test("groupBackendsByProvider organizes Director models under vendor headers new
   );
   assert.ok(compareVersionDesc("Gemini 4 Carbon", "Gemini 3.8 Flash") < 0);
 });
+
+test("a Grok backend groups under xAI", () => {
+  const groups = groupBackendsByProvider([
+    { id: "byok:xai:grok-4.7", tier: "byok", model: "Grok 4.7" },
+  ]);
+  assert.equal(groups[0].provider, "xai");
+  assert.equal(groups[0].label, "xAI Grok");
+});

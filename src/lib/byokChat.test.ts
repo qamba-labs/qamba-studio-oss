@@ -5,11 +5,12 @@ import {
   openaiResponsesTurn, responsesInput, responsesMessage, responsesTools, toolTransport,
   OPENAI_REASONING_EFFORT, openaiReasoningEffort, setOpenaiReasoningEffort,
   reasoningEffortOf,
-  geminiContents, geminiTurn, openaiMessages, openaiTurn, DEFAULT_CHAT_MODEL,
+  geminiContents, geminiTurn, grokCost, grokTurn, openaiMessages, openaiTurn, DEFAULT_CHAT_MODEL,
   byokBackendId, byokBackendModel, byokModelFor, byokBackendProvider,
   CHAT_MODELS, CHAT_PROVIDERS,
   isChatProvider,
 } from "./byokChat.ts";
+import { providersFor } from "./byokProviders.ts";
 
 /** The neutral history exactly as `runLocalDirectorTurn` builds it: a user
  *  turn, an assistant message carrying N tool calls, then N tool results in
@@ -402,14 +403,82 @@ test("the tool converters are not interchangeable", () => {
   assert.ok(!("function" in resp), "responses tools are flat");
 });
 
+test("grok posts the OpenAI message shape to xAI, and not OpenAI's reasoning field", async () => {
+  // `reasoning_effort` is what an OpenAI turn always sends. Forwarding it
+  // here would bill a Grok turn at whatever an OpenAI key on this machine
+  // last stored, or 400 the turn if xAI rejects the field.
+  const seen: { provider: string; path: string; body: Record<string, unknown> }[] = [];
+  const http = (async (provider: string, path: string, init: { body?: unknown } = {}) => {
+    seen.push({ provider, path, body: (init.body ?? {}) as Record<string, unknown> });
+    return { choices: [{ message: { content: "ok", tool_calls: [
+      { function: { name: "update_scene", arguments: "{\"id\":\"S3\"}" } },
+    ] } }], usage: { prompt_tokens: 1000, completion_tokens: 200,
+                    prompt_tokens_details: { cached_tokens: 400 } } };
+  }) as never;
+  const out = await grokTurn(
+    { system: "you are the director", messages: CONVO, model: "grok-4.7", tools: TOOLS }, http);
+  assert.equal(seen[0].provider, "xai");
+  assert.equal(seen[0].path, "/v1/chat/completions");
+  assert.equal(seen[0].body.model, "grok-4.7");
+  assert.equal("reasoning_effort" in seen[0].body, false);
+  const msgs = seen[0].body.messages as { role: string; tool_call_id?: string }[];
+  assert.equal(msgs[0].role, "system");
+  assert.equal(msgs.filter((m) => m.role === "tool").length, 2);
+  assert.equal(out.content, "ok");
+  assert.equal(out.tool_calls?.[0]?.function?.name, "update_scene");
+  assert.deepEqual(out.usage, { prompt: 1000, completion: 200, cached: 400 });
+});
+
+test("grok 4.7 prices short context at $2/$6, cache at a quarter, and the whole request at 200k", () => {
+  // 1,000 fresh in, 400 cached, 200 out: 1000*2 + 400*0.5 + 200*6, per million.
+  assert.equal(grokCost("grok-4.7", { prompt: 1400, completion: 200, cached: 400 }), 0.0034);
+  // 100k in and 100k out stays under the long-context line: $2 + $6 per million.
+  assert.equal(grokCost("grok-4.7-latest", { prompt: 100_000, completion: 100_000, cached: 0 }), 0.8);
+  // A million-token prompt is past 200k, so both sides are on the long rate.
+  assert.equal(grokCost("grok-4.7", { prompt: 1_000_000, completion: 1_000_000, cached: 0 }), 16);
+  // The threshold reprices EVERY token, not only the ones past it.
+  const at = grokCost("grok-4.7", { prompt: 200_000, completion: 1000, cached: 0 });
+  assert.equal(at, (200_000 * 4 + 1000 * 12) / 1e6);
+  const under = grokCost("grok-4.7", { prompt: 199_999, completion: 1000, cached: 0 });
+  assert.equal(under, (199_999 * 2 + 1000 * 6) / 1e6);
+  assert.ok(at! > under!);
+  // A cached token follows the rate the request is actually on.
+  assert.equal(
+    grokCost("grok-4.7", { prompt: 200_000, completion: 0, cached: 200_000 }),
+    (200_000 * 1) / 1e6,
+  );
+  // No rate, or no tokens, is not $0 — that would read as a free turn.
+  assert.equal(grokCost("grok-4.6", { prompt: 1000, completion: 1000, cached: 0 }), null);
+  assert.equal(grokCost("grok-4.7", { prompt: 0, completion: 0, cached: 0 }), null);
+  // Cached cannot exceed the prompt it is a subset of.
+  assert.equal(grokCost("grok-4.7", { prompt: 100, completion: 0, cached: 500 }), 0.00005);
+});
+
+test("xAI's model list keeps Grok and drops imagine and voice", async () => {
+  const ids = await chatModels("xai", say({ data: [
+    { id: "grok-4.7" }, { id: "grok-imagine-image" },
+    { id: "grok-imagine-video-1.5" }, { id: "grok-voice-3.0" },
+  ] }));
+  assert.deepEqual(ids, ["grok-4.7"]);
+});
+
 test("chatFor binds the provider and falls back to that provider's default", async () => {
   assert.equal(isChatProvider("anthropic"), true);
+  assert.equal(isChatProvider("xai"), true);
   assert.equal(isChatProvider("fal"), false);
-  for (const p of ["anthropic", "openai", "google"] as const) {
+  for (const p of CHAT_PROVIDERS) {
     assert.ok(DEFAULT_CHAT_MODEL[p], `${p} has no default model`);
+    assert.equal(typeof chatFor(p, ""), "function");
   }
-  const fn = chatFor("anthropic", "");
-  assert.equal(typeof fn, "function");
+});
+
+test("a chat card and a chat turn name the same providers", () => {
+  // A card with no turn is a key the Check button can store and the director
+  // can never spend. A turn with no card is a backend nobody can add a key for.
+  assert.deepEqual(
+    providersFor("chat").map((p) => p.id).sort(),
+    [...CHAT_PROVIDERS].sort(),
+  );
 });
 
 test("Gemini tool history retains the original signature only for the model that produced it", () => {

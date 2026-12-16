@@ -109,6 +109,17 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
     },
   },
   {
+    id: "xai",
+    label: "Grok",
+    blurb: "Grok as the director, the one-shot interview and the enhance button.",
+    keysUrl: "https://console.x.ai/",
+    // Chat only. Image and video exist on this same key and are not wired,
+    // and the staged planner has no xAI backend, so the card claims neither.
+    unlocks: ["chat"],
+    looksLike: { prefix: ["xai-"], note: "xAI keys start with xai-" },
+    verify: { path: "/v1/models" },
+  },
+  {
     id: "elevenlabs",
     label: "ElevenLabs",
     blurb: "The voices the pipeline casts characters into — and the only clone that can be cast onto one.",
@@ -218,6 +229,7 @@ export const BYOK_BASE: Record<string, string> = {
   openai: "https://api.openai.com",
   anthropic: "https://api.anthropic.com",
   google: "https://generativelanguage.googleapis.com",
+  xai: "https://api.x.ai",
   fal: "https://queue.fal.run",
   elevenlabs: "https://api.elevenlabs.io",
   fish: "https://api.fish.audio",

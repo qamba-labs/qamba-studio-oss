@@ -1,9 +1,9 @@
 // The director, the one-shot interview and the enhance button, on your own key.
 //
-// ONE LOOP, FOUR BACKENDS. `runLocalDirectorTurn` already ran the whole
+// ONE LOOP, FIVE BACKENDS. `runLocalDirectorTurn` already ran the whole
 // forty-tool director against Ollama on this machine; the only part of it that
 // was provider-specific was the model call, so that is now injected and this
-// file supplies the other three. Every vendor's wire format is translated back
+// file supplies the other four. Every vendor's wire format is translated back
 // to the ONE shape that loop reads — `{content, tool_calls}` — so the round
 // discipline, the loose-tool-call recovery and the out-of-rounds summary are
 // shared rather than reimplemented per provider.
@@ -29,6 +29,8 @@ export interface TurnMessage {
   thinking?: string;
   provider_state?: { model: string; parts: unknown[] };
   tool_calls?: { function?: { name?: string; arguments?: unknown } }[];
+  /** Tokens the vendor billed for this one call. `cached` is a subset of `prompt`. */
+  usage?: { prompt: number; completion: number; cached: number };
 }
 
 /** An OpenAI-shaped tool, which is what `asOllamaTools` already produces. */
@@ -147,6 +149,11 @@ export async function anthropicTurn(
 interface OpenAiReply {
   choices?: { message?: { content?: string | null;
                           tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[];
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
 }
 
 /** OpenAI needs the same positional pairing Anthropic does — a `tool` message
@@ -467,9 +474,80 @@ export async function geminiTurn(req: ChatTurnReq, http = byokJson): Promise<Tur
   };
 }
 
+/* ── xAI Grok ───────────────────────────────────────────────────────────── */
+
+/**
+ * Grok on `api.x.ai`, which takes the OpenAI chat-completions body.
+ *
+ * The messages are `openaiMessages`, tool-call ids included, so this and the
+ * OpenAI turn cannot disagree about which result answers which call. What is
+ * NOT copied across is `reasoning_effort`. That field is OpenAI's, the effort
+ * picker is OpenAI's, and a field this endpoint rejects is a 400 on the whole
+ * turn. Grok 4.7 does reason — its own default is high — and leaving the
+ * field off is how that default stays the vendor's rather than whatever an
+ * OpenAI key on this machine last stored.
+ */
+export async function grokTurn(req: ChatTurnReq, http = byokJson): Promise<TurnMessage> {
+  const body: Record<string, unknown> = {
+    model: req.model,
+    messages: openaiMessages(req.messages as NeutralMsg[], req.system),
+  };
+  if (req.tools?.length) body.tools = req.tools;
+  const r = await http<OpenAiReply>("xai", "/v1/chat/completions", { method: "POST", body });
+  const msg = r.choices?.[0]?.message;
+  const usage = grokUsage(r.usage);
+  return {
+    content: msg?.content ?? "",
+    tool_calls: (msg?.tool_calls ?? []).map((c) => ({
+      function: { name: c.function?.name, arguments: c.function?.arguments },
+    })),
+    ...(usage ? { usage } : {}),
+  };
+}
+
+/** Tokens off one chat-completions `usage` block, or nothing when it is absent.
+ *
+ *  `completion_tokens` already includes reasoning tokens on this API, so they
+ *  are not added again. `cached_tokens` is a subset of `prompt_tokens`. */
+export function grokUsage(raw: OpenAiReply["usage"]): { prompt: number; completion: number; cached: number } | null {
+  if (!raw || (raw.prompt_tokens == null && raw.completion_tokens == null)) return null;
+  const prompt = Math.max(0, Number(raw.prompt_tokens) || 0);
+  const completion = Math.max(0, Number(raw.completion_tokens) || 0);
+  const cached = Math.min(prompt, Math.max(0, Number(raw.prompt_tokens_details?.cached_tokens) || 0));
+  return { prompt, completion, cached };
+}
+
+/**
+ * Dollars for one Grok 4.7 call, from the tokens xAI reports.
+ *
+ * Read off xAI's model list on 2026-12-16. Short context is $2 / $6 per
+ * million tokens, and a cached prompt token is a quarter of the input rate
+ * ($0.50). At 200,000 prompt tokens the WHOLE request moves to the long-context
+ * rate, $4 / $12, cached at $1 — the same whole-request reprice OpenAI uses
+ * above its own threshold, and what `longContextThreshold` is for. A model
+ * this table does not name, or a call that reported no tokens, is null: a
+ * zero written down would be a turn the Costs page calls free.
+ */
+export function grokCost(
+  model: string,
+  usage: { prompt: number; completion: number; cached: number },
+): number | null {
+  if (!String(model || "").startsWith("grok-4.7")) return null;
+  const prompt = Math.max(0, usage.prompt);
+  const completion = Math.max(0, usage.completion);
+  if (prompt === 0 && completion === 0) return null;
+  const cached = Math.min(prompt, Math.max(0, usage.cached));
+  const long = prompt >= 200_000;
+  const pin = long ? 4 : 2;
+  const pout = long ? 12 : 6;
+  const pc = long ? 1 : 0.5;
+  const usd = ((prompt - cached) * pin + cached * pc + completion * pout) / 1e6;
+  return Math.round(usd * 1e6) / 1e6;
+}
+
 /* ── choosing one ───────────────────────────────────────────────────────── */
 
-export const CHAT_PROVIDERS = ["anthropic", "openai", "google"] as const;
+export const CHAT_PROVIDERS = ["anthropic", "openai", "google", "xai"] as const;
 export type ChatProvider = (typeof CHAT_PROVIDERS)[number];
 
 export const isChatProvider = (p: string): p is ChatProvider =>
@@ -587,6 +665,14 @@ export const CHAT_MODELS: ChatModelDef[] = [
     model: "Gemini 3.5 Flash-Lite", short: "Flash-Lite",
     hint: "The cheapest and quickest Gemini — short turns rather than long "
         + "tool chains." },
+  // Checked against xAI's model list on 2026-12-16. Grok 4.7 is the flagship
+  // they name for code and chat: function calling, 500k context, $2/$6 per
+  // million tokens. Older Grok rows are still published; this picker offers
+  // the one the vendor tells you to use.
+  { provider: "xai", api: "grok-4.7",
+    model: "Grok 4.7", short: "4.7",
+    hint: "xAI's flagship for code and agentic tool calling — $2/$6 per "
+        + "million tokens — on an xAI API key." },
 ];
 
 /**
@@ -611,6 +697,7 @@ export const DEFAULT_CHAT_MODEL: Record<ChatProvider, string> = {
   anthropic: "claude-opus-5-5",
   openai: "gpt-5.6-luna",
   google: "gemini-3.8-flash",
+  xai: "grok-4.7",
 };
 
 /** How each provider lists what a key can see, and where the ids are. */
@@ -634,6 +721,12 @@ const MODEL_LIST: Record<ChatProvider, { path: string; pick: (b: unknown) => str
         || m.supportedGenerationMethods.includes("generateContent"))
       .map((m) => (m.name ?? "").replace(/^models\//, "")).filter(Boolean),
   },
+  // Same list shape as OpenAI. Imagine and voice rows are dropped below.
+  xai: {
+    path: "/v1/models",
+    pick: (b) => ((b as { data?: { id?: string }[] })?.data ?? [])
+      .map((m) => m.id ?? "").filter(Boolean),
+  },
 };
 
 /** Chat-capable model ids this key can see. Empty on any failure — a picker
@@ -643,9 +736,11 @@ export async function chatModels(provider: ChatProvider, http = byokJson): Promi
   try {
     const spec = MODEL_LIST[provider];
     const ids = spec.pick(await http<unknown>(provider, spec.path));
-    // Image, audio, embedding and moderation rows are not chat models, and a
-    // list with 60 of them in it is one nobody reads.
-    return ids.filter((id) => !/embed|tts|whisper|image|audio|moderation|veo|imagen/i.test(id));
+    // Image, video, voice, audio, embedding and moderation rows are not chat
+    // models, and a list with 60 of them in it is one nobody reads. `video`
+    // and `voice` are here for xAI, whose imagine and voice models share this
+    // list with Grok 4.7.
+    return ids.filter((id) => !/embed|tts|whisper|image|audio|moderation|veo|imagen|video|voice/i.test(id));
   } catch {
     return [];
   }
@@ -654,7 +749,8 @@ export async function chatModels(provider: ChatProvider, http = byokJson): Promi
 /** Bind a turn function to a provider and a model. */
 export function chatFor(provider: ChatProvider, model: string) {
   const fn = provider === "anthropic" ? anthropicTurn
-    : provider === "openai" ? openaiTurn : geminiTurn;
+    : provider === "openai" ? openaiTurn
+    : provider === "xai" ? grokTurn : geminiTurn;
   return (req: ChatTurnReq) => fn({ ...req, model: model || DEFAULT_CHAT_MODEL[provider] });
 }
 

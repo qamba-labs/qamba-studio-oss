@@ -391,9 +391,9 @@ export default function ApiKeysSection() {
 
       <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
         A key here also decides which backends the director and the one-shot interview
-        offer: an Anthropic, OpenAI or Google key runs those chats on this machine, as
-        does the storyboard planner. With no key at all the director falls back to a
-        local model through Ollama — see the Local LLM tab.
+        offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
+        Anthropic, OpenAI and Google also run the storyboard planner. With no key at
+        all the director falls back to a local model through Ollama — see the Local LLM tab.
       </p>
     </div>
   );
