@@ -165,6 +165,9 @@
     "auto_download": "there is no `fetchmodel` on a desktop; the engine window is the downloader"
   },
   "_precision": {
+    "LTX-2.5-Distilled-Q3_K_M.gguf": "gguf",
+    "LTX-2.5-Distilled-Q4_K_M.gguf": "gguf",
+    "LTX-2.5-Distilled-Q5_K_M.gguf": "gguf",
     "MiniMax-H3-FL2VA-Q3_K_M.gguf": "gguf",
     "MiniMax-H3-FL2VA-Q4_K_M.gguf": "gguf",
     "MiniMax-H3-FL2VA-Q5_K_M.gguf": "gguf",
@@ -833,6 +836,111 @@
           "split": 0.25,
           "lora_scale": 0.65,
           "turbo_scale": 0.29
+        }
+      },
+      "ltx-25-q5": {
+        "vae": "ltx-2.5-video-vae-conv-bf16.safetensors",
+        "audio_vae": "ltx-2.5-audio-vae-bf16.safetensors",
+        "text_encoders": [
+          "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 8,
+        "frame_rem": 1,
+        "dim_step": 64,
+        "latent_scale": 0.5,
+        "latent_upscaler": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+        "msr_lora": "LTX-2.5-Licon-MSR-V1.safetensors",
+        "extra_nodes": [
+          "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
+        ],
+        "modes": {
+          "t2v": {
+            "workflow": "ltx25_t2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q5_K_M.gguf"
+          },
+          "i2v": {
+            "workflow": "ltx25_i2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q5_K_M.gguf"
+          },
+          "flf": {
+            "workflow": "ltx25_flf_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q5_K_M.gguf"
+          },
+          "r2v": {
+            "workflow": "ltx25_r2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q5_K_M.gguf"
+          }
+        }
+      },
+      "ltx-25-q4": {
+        "vae": "ltx-2.5-video-vae-conv-bf16.safetensors",
+        "audio_vae": "ltx-2.5-audio-vae-bf16.safetensors",
+        "text_encoders": [
+          "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 8,
+        "frame_rem": 1,
+        "dim_step": 64,
+        "latent_scale": 0.5,
+        "latent_upscaler": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+        "msr_lora": "LTX-2.5-Licon-MSR-V1.safetensors",
+        "extra_nodes": [
+          "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
+        ],
+        "modes": {
+          "t2v": {
+            "workflow": "ltx25_t2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q4_K_M.gguf"
+          },
+          "i2v": {
+            "workflow": "ltx25_i2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q4_K_M.gguf"
+          },
+          "flf": {
+            "workflow": "ltx25_flf_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q4_K_M.gguf"
+          },
+          "r2v": {
+            "workflow": "ltx25_r2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q4_K_M.gguf"
+          }
+        }
+      },
+      "ltx-25-q3": {
+        "vae": "ltx-2.5-video-vae-conv-bf16.safetensors",
+        "audio_vae": "ltx-2.5-audio-vae-bf16.safetensors",
+        "text_encoders": [
+          "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        ],
+        "fps": 24,
+        "frame_base": 8,
+        "frame_rem": 1,
+        "dim_step": 64,
+        "latent_scale": 0.5,
+        "latent_upscaler": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+        "msr_lora": "LTX-2.5-Licon-MSR-V1.safetensors",
+        "extra_nodes": [
+          "https://github.com/liconstudio/ComfyUI-LTX2.5-MSR"
+        ],
+        "modes": {
+          "t2v": {
+            "workflow": "ltx25_t2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q3_K_M.gguf"
+          },
+          "i2v": {
+            "workflow": "ltx25_i2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q3_K_M.gguf"
+          },
+          "flf": {
+            "workflow": "ltx25_flf_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q3_K_M.gguf"
+          },
+          "r2v": {
+            "workflow": "ltx25_r2v_gguf.json",
+            "checkpoint": "LTX-2.5-Distilled-Q3_K_M.gguf"
+          }
         }
       }
     },

@@ -169,6 +169,7 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
         <WizardModelPicker
           label="Video model" offers={videoOffers(VIDEO_CHOICES, facts)}
           value={video} onPick={setVideo} cloudOpen={facts.cloudOpen}
+          appleSilicon={facts.desktop}
           onFix={(tab) => setFixes((f) => [...f, tab])} />
         <WizardModelPicker
           label="Dialogue voice" offers={voiceOffers(VOICE_CHOICES, facts)}

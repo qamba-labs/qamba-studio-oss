@@ -8,8 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  VIDEO_CHOICES, VOICE_CHOICES, defaultChoice, localReason, localVoiceReason,
-  packReason, parsePick, pickOf, pickedOffer, videoOffers, voiceOffers,
+  VIDEO_CHOICES, VOICE_CHOICES, appleSiliconOffers, defaultChoice, localReason,
+  localVoiceReason, packReason, parsePick, pickOf, pickedOffer, videoOffers, voiceOffers,
   type WizardFacts, type WizardOffer,
 } from "./wizardModels.ts";
 import type { BreezeStatus } from "./breezeLocal.ts";
@@ -155,6 +155,22 @@ test("a quantised rung is offered only once its weights are down", () => {
   // "download 20GB" under a model already on screen is what this filter is
   // for — the rung is chosen in the engine window, not here.
   assert.ok(!rows.some((r) => r.id === "h3-q5-local"));
+  assert.ok(!rows.some((r) => r.id === "ltx-25-q5-local"));
+});
+
+test("an installed LTX Q5 rung is pickable", () => {
+  const rows = videoOffers(VIDEO_CHOICES, {
+    ...DESKTOP,
+    models: [...READY, { key: "ltx-25-q5", ready: true, missing: [] }],
+  });
+  assert.equal(blockOf(rows, "ltx-25-q5-local"), null);
+  assert.deepEqual(planes(rows, "ltx-25-q5-local"), ["local"]);
+  const bare = { ...DESKTOP, nodes: [] as string[],
+    models: [...READY, { key: "ltx-25-q5", ready: true, missing: [] }] };
+  assert.match(blockOf(videoOffers(VIDEO_CHOICES, bare), "ltx-25-q5-local")!.why,
+               /ComfyUI-GGUF/);
+  assert.match(blockOf(videoOffers(VIDEO_CHOICES, bare), "ltx-25-q5-local")!.why,
+               /MSR/);
 });
 
 test("WEIGHTS ON DISK IS NOT AVAILABILITY — the loader has to be there too", () => {
@@ -389,6 +405,30 @@ test("the studio's card never carries a sentence about this machine", () => {
     assert.match(r.blocked!.why, /coming soon/, r.id);
   }
   assert.match(blockOf(rows, "h3-local")!.why, /Python is not installed/);
+});
+
+test("the Apple silicon filter keeps the cards this GPU can run", () => {
+  const why = "its weights are int8 (x.safetensors), which Apple silicon's GPU cannot run in this engine";
+  const models: RenderableModel[] = [
+    ...READY.map((m) => (m.key === "minimax-h3" || m.key === "minimax-h3-pdd" || m.key === "ltx-25"
+      ? { ...m, unrunnable: why } : m)),
+    { key: "ltx-25-q5", ready: true, missing: [] },
+  ];
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, models });
+  const kept = appleSiliconOffers(rows).map((o) => o.id);
+  assert.ok(kept.includes("ltx-25-q5-local"));
+  assert.ok(kept.includes("h3-q4-local"));
+  assert.ok(!kept.includes("ltx-25-local"));
+  assert.ok(!kept.includes("h3-local"));
+  assert.ok(!kept.includes("h3-pdd-local"));
+  assert.ok(!kept.includes("h3-turbo-local"));
+  assert.ok(!kept.includes("minimax-h3-sol-local"));
+  assert.ok(rows.filter((o) => o.tier === "cloud").every((o) => o.runsOnGpu == null));
+  // Before the probe, local cards stay. An empty list for one poll is the
+  // flash the filter is not allowed to make.
+  const pending = appleSiliconOffers(videoOffers(VIDEO_CHOICES, { ...DESKTOP, models: null }));
+  assert.ok(pending.some((o) => o.id === "ltx-25-local"));
+  assert.ok(pending.every((o) => o.tier === "local"));
 });
 
 test("a model this Mac's GPU cannot run says so, and offers no download", () => {

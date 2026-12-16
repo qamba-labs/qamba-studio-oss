@@ -9,10 +9,10 @@
 // be picked, and the sentence when it cannot — is `wizardModels.ts`, which is
 // pure and tested against machines this repo cannot produce on demand. What is
 // here is the layout, and `/ui/wizmodels` is where it is looked at.
-import React from "react";
+import React, { useState } from "react";
 import { TIER_ORDER, TIER_META, type ModelTier } from "../../lib/localModels";
 import { TierIcon } from "../ui/TieredModelMenu";
-import type { WizardBlock, WizardOffer } from "../../lib/wizardModels";
+import { appleSiliconOffers, type WizardBlock, type WizardOffer } from "../../lib/wizardModels";
 
 /** Where a refusal's fix lives, as the button that goes there. Naming the
  *  DESTINATION rather than the problem — "download it" beside "not downloaded
@@ -30,7 +30,7 @@ const FIX_LABEL: Record<NonNullable<WizardBlock["fix"]>, string> = {
 };
 
 export default function WizardModelPicker({
-  label, offers, value, onPick, onFix, cloudOpen, blurbs,
+  label, offers, value, onPick, onFix, cloudOpen, blurbs, appleSilicon,
 }: {
   /** the `.ws-mlabel` above the whole group ("Video model") */
   label: string;
@@ -39,6 +39,13 @@ export default function WizardModelPicker({
   onPick: (id: string) => void;
   /** open the engine window on the tab that performs a refusal's fix */
   onFix: (tab: NonNullable<WizardBlock["fix"]>) => void;
+  /**
+   * This machine is Apple silicon. Offers the filter that hides cards whose
+   * weights this GPU cannot run — fp8 and int8 checkpoints, and anything the
+   * desktop map does not carry. Absent on a discrete GPU, where the question
+   * does not come up.
+   */
+  appleSilicon?: boolean;
   /**
    * Whether the studio's own account is this user's to spend.
    *
@@ -60,9 +67,11 @@ export default function WizardModelPicker({
    */
   blurbs?: Partial<Record<ModelTier, string>>;
 }) {
+  const [gpuOnly, setGpuOnly] = useState(false);
+  const shown = appleSilicon && gpuOnly ? appleSiliconOffers(offers) : offers;
   const groups = TIER_ORDER
     .map((tier) => {
-      const rows = offers.filter((o) => o.tier === tier);
+      const rows = shown.filter((o) => o.tier === tier);
       // A REFUSAL THE WHOLE SECTION SHARES IS SAID ONCE, on the heading. Every
       // row of the studio's cloud is refused to a member for the same reason,
       // and to a local project for another — repeated per row that is the same
@@ -73,9 +82,28 @@ export default function WizardModelPicker({
     .filter((g) => g.rows.length);
 
   return (
-    <div data-picker={label} role="radiogroup" aria-label={label}
+    <div data-picker={label}
          style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>{label}</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>{label}</span>
+        {appleSilicon && (
+          <div className="wz-gpu" role="radiogroup" aria-label="Filter video models">
+            <button type="button" role="radio" aria-checked={!gpuOnly}
+                    className={gpuOnly ? "" : "on"}
+                    onClick={() => setGpuOnly(false)}>All</button>
+            <button type="button" role="radio" aria-checked={gpuOnly}
+                    className={gpuOnly ? "on" : ""}
+                    onClick={() => setGpuOnly(true)}>Apple silicon</button>
+          </div>
+        )}
+      </div>
+      <div role="radiogroup" aria-label={label}
+           style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+      {appleSilicon && gpuOnly && groups.length === 0 && (
+        <div className="wz-why" style={{ margin: "0 2px" }}>
+          Nothing here runs on Apple silicon's GPU yet. A GGUF version does, once it is downloaded.
+        </div>
+      )}
       {groups.map((g) => (
         <React.Fragment key={g.tier}>
           <div className="wz-tier">
@@ -119,6 +147,7 @@ export default function WizardModelPicker({
           ))}
         </React.Fragment>
       ))}
+      </div>
     </div>
   );
 }

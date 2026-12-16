@@ -28,7 +28,7 @@ import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
 import { breezeStatus, type BreezeStatus } from "../../lib/breezeLocal";
 import { qwenStatus, type QwenStatus } from "../../lib/qwenLocal";
 import { LOCAL_ENGINES } from "../../lib/speechProviders";
-import { detectHardware, isDesktop } from "../../lib/desktop";
+import { detectHardware, isDesktop, machineHost } from "../../lib/desktop";
 import { byIds, useDragReorder } from "../../hooks/useDragReorder";
 import { supabase, mediaUrl } from "../../lib/supabase";
 import { assetUrl, registerAsset } from "../../lib/db/assets";
@@ -4907,6 +4907,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
               {finalPhase === "models" && <div className="wz-model-grid">
                 <WizardModelPicker
                   label="Video model" offers={videoRows} value={videoValue}
+                  appleSilicon={machineHost(hw).mps}
                   onPick={(p) => {
                     const { id, tier } = parsePick(p);
                     setVideoModel(id);

@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildDesktopMap, loraEntryFiles } from "../../scripts/gen_desktop_model_map.mjs";
+import { modelKeyOf } from "../../director/model_keys.js";
 
 const CHECKED_IN = JSON.parse(readFileSync("infra/model_map.desktop.json", "utf8"));
 const { map, report } = buildDesktopMap();
@@ -289,21 +290,53 @@ test("the quantised H3 entries load through the GGUF loader, and only that diffe
   }
 });
 
+test("the quantised LTX entries load the same GGUF through the GGUF loader", () => {
+  // Unlike H3, LTX has one transformer for every mode — t2v, i2v, flf and the
+  // r2v an episode actually renders. The int8 checkpoint is what Apple silicon
+  // cannot run; these three filenames are the copies that can.
+  const models = map.desktop.models as Record<string, any>;
+  const quants = Object.keys(models).filter((k) => /^ltx-25-q\d$/.test(k));
+  assert.deepEqual(quants.sort(), ["ltx-25-q3", "ltx-25-q4", "ltx-25-q5"]);
+
+  const base = models["ltx-25"];
+  const files: Record<string, string> = {
+    "ltx-25-q5": "LTX-2.5-Distilled-Q5_K_M.gguf",
+    "ltx-25-q4": "LTX-2.5-Distilled-Q4_K_M.gguf",
+    "ltx-25-q3": "LTX-2.5-Distilled-Q3_K_M.gguf",
+  };
+  for (const k of quants) {
+    const m = models[k];
+    assert.deepEqual(Object.keys(m.modes).sort(), Object.keys(base.modes).sort(), k);
+    for (const [mode, spec] of Object.entries(m.modes) as [string, any][]) {
+      assert.equal(spec.checkpoint, files[k], `${k}/${mode}`);
+      assert.equal(spec.workflow, `ltx25_${mode}_gguf.json`, `${k}/${mode}`);
+    }
+    for (const key of ["fps", "frame_base", "frame_rem", "dim_step", "text_encoders",
+                       "vae", "audio_vae", "latent_upscaler", "msr_lora"]) {
+      assert.deepEqual(m[key], base[key], `${k}.${key} drifted from ltx-25`);
+    }
+    assert.equal(m.gguf, undefined, `${k} sets gguf, which would misdirect ensure_model`);
+  }
+});
+
 test("every GGUF template is a real file that loads through UnetLoaderGGUF", () => {
   // A `workflow` naming a template that is not on disk is a job that dies at
   // resolve time; one that kept `UNETLoader` is a job that dies at submit.
-  for (const mode of ["i2v", "t2v", "flf", "r2v"]) {
-    const p = new URL(`../../workflows/minimax_h3_${mode}_gguf.json`, import.meta.url);
-    const g = JSON.parse(readFileSync(p, "utf8")) as Record<string, any>;
-    const loaders = Object.values(g).filter(
-      (n) => typeof n === "object" && n && String(n.class_type ?? "").includes("Loader"));
-    const unet = loaders.filter((n: any) => /UNETLoader|UnetLoaderGGUF/.test(n.class_type));
-    assert.equal(unet.length, 1, `${mode}: ${unet.length} model loaders`);
-    assert.equal(unet[0].class_type, "UnetLoaderGGUF", mode);
-    // `UnetLoaderGGUF` declares ONLY `unet_name` — read off the pod's own live
-    // /object_info. Sending `weight_dtype` fails validation at submit.
-    assert.deepEqual(Object.keys(unet[0].inputs), ["unet_name"], mode);
-    assert.match(unet[0].inputs.unet_name, /\.gguf$/, mode);
+  for (const stem of ["minimax_h3", "ltx25"]) {
+    for (const mode of ["i2v", "t2v", "flf", "r2v"]) {
+      const name = `${stem}_${mode}`;
+      const p = new URL(`../../workflows/${name}_gguf.json`, import.meta.url);
+      const g = JSON.parse(readFileSync(p, "utf8")) as Record<string, any>;
+      const loaders = Object.values(g).filter(
+        (n) => typeof n === "object" && n && String(n.class_type ?? "").includes("Loader"));
+      const unet = loaders.filter((n: any) => /UNETLoader|UnetLoaderGGUF/.test(n.class_type));
+      assert.equal(unet.length, 1, `${name}: ${unet.length} model loaders`);
+      assert.equal(unet[0].class_type, "UnetLoaderGGUF", name);
+      // `UnetLoaderGGUF` declares ONLY `unet_name` — read off the pod's own live
+      // /object_info. Sending `weight_dtype` fails validation at submit.
+      assert.deepEqual(Object.keys(unet[0].inputs), ["unet_name"], name);
+      assert.match(unet[0].inputs.unet_name, /\.gguf$/, name);
+    }
   }
 });
 
@@ -337,13 +370,18 @@ test("the wizard's quantised rows translate, and exist only in the desktop map",
   const rows = [...wiz.matchAll(
     /id:\s*"([a-z0-9-]+)",\s*key:\s*"([a-z0-9.-]+)",\s*home:\s*"local"/g)]
     .map((m) => ({ id: m[1], key: m[2] }));
-  assert.equal(rows.length, 3, `the wizard offers ${rows.length} quantised rows`);
+  assert.equal(rows.length, 6, `the wizard offers ${rows.length} quantised rows`);
 
   for (const { key, id } of rows) {
     assert.ok(map.desktop.models[key], `the wizard offers ${id} -> ${key}, which the map lacks`);
     assert.ok(!full.full.models[key],
       `${key} is in the source map too, so the desktop-only framing is wrong`);
-    // Both translation tables, and they have to agree with each other.
+    assert.equal(modelKeyOf(id), key, `${id} does not resolve to ${key}`);
+    // An id whose `-local` strip already IS the map key must not also sit in
+    // the exception table — that table is for the rows the strip gets wrong.
+    // One that the strip misses has to be in every copy, or the worker and
+    // the browser send different keys.
+    if (id.replace(/-local$/, "") === key) continue;
     for (const [lang, src] of [["js", js], ["py", py], ["worker", wk]] as const) {
       assert.ok(src.includes(`"${id}": "${key}"`),
         `${lang}'s MODEL_KEY_EXCEPTIONS is missing ${id} -> ${key}`);

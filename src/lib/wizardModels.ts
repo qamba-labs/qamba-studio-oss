@@ -132,6 +132,17 @@ export interface WizardOffer extends WizardChoice {
    *  more, and two cards of one model must not both light up. */
   pick: string;
   blocked: WizardBlock | null;
+  /**
+   * This machine's GPU can execute the weights, for the Apple silicon filter.
+   *
+   * Set on local video cards only. `true` once the desktop map has a row and
+   * the planner did not mark it unrunnable (fp8 and int8 on Apple silicon).
+   * `false` when the row is missing or refused — Turbo, Sol, the int8 LTX
+   * checkpoint. `undefined` while `models` has not been read, so the filter
+   * does not blank the list for the length of one poll. Cloud cards leave it
+   * unset: they run on the studio's GPU.
+   */
+  runsOnGpu?: boolean;
 }
 
 /** `${id}@${tier}` — the value a picker stores and a caller takes apart. */
@@ -422,7 +433,15 @@ export function videoOffers(
   for (const c of choices) {
     // A RUNG IS ONLY EVER OFFERED READY. See `WizardChoice.rung`.
     if (c.rung && !f.models?.some((r) => r.key === c.key && r.ready)) continue;
-    if (f.desktop && c.key) out.push(offerFor(c, f, "local", localReason));
+    if (f.desktop && c.key) {
+      const row = f.models?.find((r) => r.key === c.key);
+      out.push({
+        ...offerFor(c, f, "local", localReason),
+        // Unknown until the probe lands. A missing row is a real answer
+        // (Turbo, Sol): this build has no graph for it here.
+        runsOnGpu: f.models == null ? undefined : !!row && !row.unrunnable,
+      });
+    }
     if (c.home === "cloud") out.push(offerFor(c, f, "cloud", localReason));
   }
   return out;
@@ -479,6 +498,19 @@ export function defaultChoice(
 
 /** The offer for an id, or null — so a caller reading `.blocked` cannot be
  *  reading it off the wrong row. */
+/**
+ * The cards the Apple silicon filter keeps.
+ *
+ * A local card whose weights this GPU can run, including one that still needs
+ * a download or a node pack. Cloud cards run on the studio's GPU, and a local
+ * card the planner called unrunnable — or that the desktop map does not carry
+ * — is the one the filter exists to take off the list. While the probe has
+ * not landed, local cards stay: hiding them would flash an empty picker.
+ */
+export function appleSiliconOffers(offers: readonly WizardOffer[]): WizardOffer[] {
+  return offers.filter((o) => o.tier === "local" && o.runsOnGpu !== false);
+}
+
 export function pickedOffer(
   offers: readonly WizardOffer[], pick: string | null | undefined,
 ): WizardOffer | null {
@@ -585,6 +617,24 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     blurb: "Lossy on a model whose whole point is fidelity, and the slowest of the "
       + "three — but the only one measured rendering inside a hard 6GB ceiling on "
       + "23GB of RAM." },
+  // LTX's int8 transformer is the collapsed "won't run here" row on Apple
+  // silicon. These GGUFs are the copies that GPU can run, and an episode
+  // block is r2v, so the MSR pack stays required the way it is on the int8 row.
+  { id: "ltx-25-q5-local", key: "ltx-25-q5", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q5_K_M", price: "GGUF · runs here",
+    blurb: "The same LTX 2.5 recipe on the Q5 GGUF, which is the copy Apple silicon's "
+      + "GPU can run. Episode blocks still need the MSR reference pack." },
+  { id: "ltx-25-q4-local", key: "ltx-25-q4", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q4_K_M", price: "GGUF · smaller",
+    blurb: "A smaller LTX 2.5 GGUF of the same recipe. Episode blocks still need the "
+      + "MSR reference pack." },
+  { id: "ltx-25-q3-local", key: "ltx-25-q3", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q3_K_M", price: "GGUF · smallest",
+    blurb: "The smallest LTX 2.5 GGUF of the same recipe, and the softest. Episode "
+      + "blocks still need the MSR reference pack." },
 ];
 
 /**
