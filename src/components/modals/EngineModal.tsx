@@ -50,6 +50,7 @@ import {
   type EngineFile, type FamilyAddon, type FitHost, type ModelVariant, type PostTool,
 } from "../../lib/engineCatalog";
 import { NO_RECIPE, localRecipe } from "../../lib/localGraphs";
+import { getHfToken, setHfToken } from "../../lib/hfToken";
 import { markFor } from "../../lib/desktopRows";
 import EngineMemoryCard from "./EngineMemoryCard";
 import EngineUpdateCard from "./EngineUpdateCard";
@@ -530,6 +531,10 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   const [filter, setFilter] = useState<ModelFilter>("fits");
   /** families whose won't-run variants are expanded */
   const [showAllOf, setShowAllOf] = useState<Record<string, boolean>>({});
+  /** Hugging Face token for gated weights. Saved means the draft matches
+   *  what downloads will actually send. */
+  const [hfDraft, setHfDraft] = useState(() => getHfToken() ?? "");
+  const [hfSaved, setHfSaved] = useState(() => !!getHfToken());
   /** the FILE each of this mount's downloads is on, for Stop */
   const curFile = useRef<Record<string, string>>({});
   /** keys the user stopped — the loop must not move on to the next file */
@@ -732,21 +737,29 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         // and belongs to every Wan variant) marks the whole family as
         // downloading.
         // WHERE THE BYTES COME FROM is resolved per file, not baked into the
-        // catalogue: the studio's own mirror wins when it has the file, and
-        // for an upstream-gated one it is the ONLY source. A file with
-        // neither refuses HERE rather than starting a download that answers
-        // 401 once the progress bar is already on screen.
-        const src = resolveSource(f, mirror);
+        // catalogue. A saved Hugging Face token downloads that host directly.
+        // Without one, the studio mirror wins when it has the file, and a
+        // gated file with neither refuses HERE rather than starting a
+        // download that answers 401 once the progress bar is on screen.
+        // Ask the index promise when React has not stored it yet, so a click
+        // during that fetch still uses the mirror instead of refusing.
+        const index = mirror ?? await mirrorIndex();
+        const src = resolveSource(f, index, getHfToken());
         if (!src.url) throw new Error(`${f.filename}: ${src.why ?? "no source"}`);
         await invokeStrict<string>("download_model_file",
-          { id: f.filename, url: src.url, dest, owner: key });
+          { id: f.filename, url: src.url, dest, owner: key,
+            ...(src.token ? { token: src.token } : {}) });
       }
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
       if (stopped.current.has(key) || isCanceled(msg)) {
         setRowNote((m) => ({ ...m, [key]: "Stopped — what arrived is kept. Resume continues from it." }));
       } else {
-        setRowErr((m) => ({ ...m, [key]: msg }));
+        const refused = /\b(401|403)\b/.test(msg) || msg.toLowerCase().includes("html page");
+        const shown = refused && getHfToken()
+          ? `${msg} (hugging face token was sent)`
+          : msg;
+        setRowErr((m) => ({ ...m, [key]: shown }));
       }
     } finally {
       delete curFile.current[key];
@@ -1299,6 +1312,43 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               )}
             </div>
           )}
+        </div>
+
+        <div className="ws-card" style={{ padding: "10px 12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <KeyRound size={12} style={{ color: hfSaved ? OK : MUTE, flex: "none" }} />
+            <span style={{ fontSize: 12 }}>Hugging Face token</span>
+            <div style={{ flex: 1 }} />
+            <button type="button" className="ws-link mono"
+                    onClick={() => { void openExternal("https://huggingface.co/settings/tokens"); }}
+                    style={{ fontSize: 10.5, color: MUTE, background: "none", border: 0, padding: 0,
+                      cursor: "pointer", textDecoration: "underline dotted" }}>
+              Get one
+            </button>
+          </div>
+          <p style={{ fontSize: 10.5, color: MUTE, margin: "6px 0", lineHeight: 1.5 }}>
+            With a token, gated weights download straight from Hugging Face — accept that
+            model's licence on its page or the server still refuses. Without a token, those
+            files come from the studio mirror.
+          </p>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input className="ws-input mono" type="password" autoComplete="off" spellCheck={false}
+                   style={{ flex: 1, fontSize: 11 }}
+                   placeholder="hf_…"
+                   value={hfDraft}
+                   onChange={(e) => { setHfDraft(e.target.value); setHfSaved(false); }} />
+            <button className="ws-actbtn" style={{ fontSize: 11 }}
+                    disabled={!hfDraft.trim() || hfSaved}
+                    onClick={() => { setHfToken(hfDraft); setHfSaved(true); }}>
+              {hfSaved ? <><Check size={11} /> Saved</> : "Save"}
+            </button>
+            {(hfSaved || getHfToken()) && (
+              <button className="ws-actbtn" style={{ fontSize: 11 }}
+                      onClick={() => { setHfToken(null); setHfDraft(""); setHfSaved(false); }}>
+                Remove
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ── the machine, and what to show ───────────────────────────────

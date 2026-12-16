@@ -136,11 +136,27 @@ export function usePausedDownloads(active: DownloadRow[] = []): {
 
   const resume = useCallback(async (p: PausedDownload) => {
     const { invoke } = await import("../lib/desktop");
+    const cat = await import("../lib/engineCatalog");
+    const { getHfToken } = await import("../lib/hfToken");
     const dest = await invoke<string>("engine_model_path",
       { kind: p.dir, filename: p.filename });
     if (!dest) return;
+    // Same choice as a fresh Get: a token goes straight to Hugging Face,
+    // and without one a gated file stays on the mirror.
+    const entry = cat.fileIndex().get(p.filename);
+    let url: string | null = p.url;
+    let token: string | undefined;
+    let why: string | undefined;
+    if (entry) {
+      const src = cat.resolveSource(entry.file, await cat.mirrorIndex(), getHfToken());
+      url = src.url;
+      token = src.token;
+      why = src.why;
+    }
+    if (!url) throw new Error(`${p.filename}: ${why ?? "no source"}`);
     await invoke<string>("download_model_file",
-      { id: p.filename, url: p.url, dest, owner: p.owner });
+      { id: p.filename, url, dest, owner: p.owner,
+        ...(token ? { token } : {}) });
     setNonce((n) => n + 1);
   }, []);
 

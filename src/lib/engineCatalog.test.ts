@@ -77,7 +77,7 @@ test("audio has no studio default, and that is not an oversight", () => {
 /* ── the first-run recommendation ───────────────────────────────────────── */
 
 import {
-  bestFor, bestVariant, FAMILIES as ALL, blockedFiles, familyBlocker, fitNote, primeMirror,
+  bestFor, bestVariant, FAMILIES as ALL, blockedFiles, familyBlocker, fitNote, primeMirror, resolveSource,
 } from "./engineCatalog.ts";
 
 test("a first run is pointed at the STUDIO DEFAULT when it fits", () => {
@@ -124,6 +124,38 @@ test("the mirror makes a gated family recommendable again", () => {
   assert.deepEqual(
     blockedFiles(gatedFam, v, { files: all, at: null, base: "https://cdn.example" }), []);
   primeMirror(null);
+});
+
+test("a huggingface token fetches a gated file from Hugging Face, not the mirror", () => {
+  const ltx = ALL.find((f) => f.id === "ltx25")!;
+  const enc = ltx.shared.find((f) => f.filename.startsWith("gemma4"))!;
+  const mirror = { files: new Set([enc.filename]), at: null, base: "https://cdn.example" };
+  const mirrored = resolveSource(enc, mirror);
+  assert.equal(mirrored.via, "mirror");
+  assert.equal(mirrored.token, undefined);
+  const direct = resolveSource(enc, mirror, "hf_abc");
+  assert.equal(direct.url, enc.url);
+  assert.equal(direct.via, "upstream");
+  assert.equal(direct.token, "hf_abc");
+  // Blank is the same as absent: the mirror stays the source.
+  assert.equal(resolveSource(enc, mirror, "   ").via, "mirror");
+  const open = ltx.shared.find((f) => !f.gated)!;
+  const openMirror = { files: new Set([open.filename]), at: null, base: "https://cdn.example" };
+  assert.equal(resolveSource(open, openMirror).via, "mirror");
+  assert.equal(resolveSource(open, openMirror, "hf_abc").url, open.url);
+  assert.equal(blockedFiles(ltx, ltx.variants[0]!, null, "hf_abc").length, 0,
+    "a token is a source for every gated LTX file");
+  assert.ok(blockedFiles(ltx, ltx.variants[0]!, null).length,
+    "without a token and without a mirror, LTX stays unfetchable");
+});
+
+test("a huggingface token does not unlock a Civitai gate", () => {
+  const h3 = ALL.find((f) => f.id === "minimax-h3")!;
+  const combat = h3.addons!.find((a) => a.id === "h3-combat")!.files[0]!;
+  const src = resolveSource(combat, null, "hf_abc");
+  assert.equal(src.url, null);
+  assert.equal(src.token, undefined);
+  assert.match(src.why ?? "", /signed-in/);
 });
 
 test("a file the studio declines to host must be fetchable without it", () => {
