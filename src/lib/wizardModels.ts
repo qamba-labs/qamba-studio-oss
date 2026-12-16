@@ -195,6 +195,21 @@ export interface WizardFacts {
   qwen?: QwenStatus | null;
   /** speech providers with a key on this machine */
   speechKeys: readonly string[];
+  /**
+   * Every provider with a key on this machine.
+   *
+   * Video rows that spend one (Grok) sit under "Needs a key" until the key is
+   * stored, then move to "Your API keys". Absent is the same as none — the
+   * voice list has its own field and must not be read as this.
+   */
+  providerKeys?: readonly string[];
+  /**
+   * Grok CLI is turned on under API keys. The video card is that command,
+   * not the xAI key, so it is absent until the switch is on.
+   */
+  grokCli?: boolean;
+  /** Why the command cannot run, once it has been checked. Null is usable. */
+  grokCliWhy?: string | null;
 }
 
 /** Word for word `rowBlocked`'s, because it is the same refusal — and the
@@ -433,6 +448,32 @@ export function videoOffers(
   for (const c of choices) {
     // A RUNG IS ONLY EVER OFFERED READY. See `WizardChoice.rung`.
     if (c.rung && !f.models?.some((r) => r.key === c.key && r.ready)) continue;
+    // A HOSTED VIDEO MODEL. No model_map key, so it never grows a local
+    // checkpoint card, and it is not the studio's cloud either: with no key
+    // it sits under "Needs a key", and with one it moves to "Your API keys".
+    // The web build does not draw these — a browser episode still renders on
+    // the pod, which has no xAI key to spend.
+    if (c.provider === "xai") {
+      if (!f.desktop) continue;
+      const keyed = (f.providerKeys ?? []).includes("xai");
+      out.push(keyed
+        ? offerFor(c, f, "byok", () => null)
+        : {
+          ...c, tier: "cloud", pick: pickOf(c.id, "cloud"),
+          blocked: { why: "add your xAI key", fix: "keys" },
+        });
+      continue;
+    }
+    // The grok command. Off, it is not a card — a missing xAI key does not
+    // stand in for it. On, it renders on this machine, under the local heading.
+    if (c.provider === "grok-cli") {
+      if (!f.desktop || !f.grokCli) continue;
+      out.push(f.grokCliWhy
+        ? { ...c, tier: "local", pick: pickOf(c.id, "local"),
+            blocked: { why: f.grokCliWhy, fix: "keys" } }
+        : offerFor(c, f, "local", () => null));
+      continue;
+    }
     if (f.desktop && c.key) {
       const row = f.models?.find((r) => r.key === c.key);
       out.push({
@@ -592,6 +633,24 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
   { id: "h3-api", home: "cloud",
     name: "MiniMax H3 · hosted", price: "per-second",
     blurb: "Same model via the official API — runs off the GPU entirely, 2K mastering." },
+  // xAI Imagine. No checkpoint and no studio account: the card is "Needs a
+  // key" until the xAI key is stored, then "Your API keys". The episode is
+  // cut into clips of at most 15s, which is as long as that API will make.
+  { id: "grok-imagine-video-1.5", provider: "xai", home: "cloud",
+    name: "Grok Imagine Video 1.5", price: "$0.14/s at 720p",
+    blurb: "Text, a still, or up to fourteen references. The block's shots and "
+      + "reference stills, on your xAI key. Up to 15 seconds a clip." },
+  { id: "grok-imagine-video-1.5-lite", provider: "xai", home: "cloud",
+    name: "Grok Imagine Video 1.5 Lite", price: "$0.03/s at 720p",
+    blurb: "The cheaper Grok video model. Text or one still, up to 15 seconds "
+      + "a clip. No reference set." },
+  // The local `grok` command. Listed only while Grok CLI is turned on under
+  // API keys — see `videoOffers`. A clip still needs the S3 bucket that
+  // command reads from ~/.grok/config.toml.
+  { id: "grok-cli-video", provider: "grok-cli", home: "local",
+    name: "Grok CLI · Video", price: "grok.com session",
+    blurb: "The grok command on this machine, signed in with grok login. A clip "
+      + "needs the S3 bucket in ~/.grok/config.toml. Up to 15 seconds." },
   // THE QUANTISED RUNGS. Desktop-only — see `WizardChoice.home` — and offered
   // only once downloaded, see `rung`.
   { id: "h3-q5-local", key: "minimax-h3-q5", home: "local", rung: true,

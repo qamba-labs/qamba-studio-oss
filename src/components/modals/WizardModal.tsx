@@ -10,7 +10,7 @@
 // interviewer with the note_brief tool, and everything it establishes lands in
 // chat_threads.brief. The panel under the transcript renders that row, so what
 // you see picked up is literally what gets handed to the planner.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
   FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Lock, Maximize2, Mic, MicOff,
@@ -38,7 +38,9 @@ import { isLocalProject } from "../../lib/localPlane";
 import { modelKeyOf, resolveDefaults } from "../../lib/projectSettings";
 import { useSheetModels } from "../../hooks/useSheetModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
-import { useByok } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
+import { isGrokEpisodeModel } from "../../lib/grokMaster";
 import { providersFor } from "../../lib/byokProviders";
 import WizardModelPicker from "./WizardModelPicker";
 import DialogueModePicker from "../ui/DialogueModePicker";
@@ -1289,7 +1291,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * and reaches exactly one place, `planLanesHere`, which is what decides the
    * lane the blocks are queued on.
    */
-  const [videoPlane, setVideoPlane] = useState<"local" | "cloud">("cloud");
+  const [videoPlane, setVideoPlane] = useState<ModelTier>("cloud");
+  // A byok pick renders here: the key is on this machine. `planLanesHere`
+  // only knows local and cloud.
+  const renderLane: "local" | "cloud" = videoPlane === "cloud" ? "cloud" : "local";
   /** Where the dialogue is RECORDED — `dialogueProvider`'s other half, and up
    *  here beside its twin because the plan-where effect below reads both in
    *  its dependency list, which a `const` declared later cannot be in.
@@ -1328,7 +1333,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
           why: here.why,
           pod: podStillNeeded(await planLanesHere(
             imageModel, project.id, key,
-            { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
+            { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
         }
         : null);
     })();
@@ -1417,6 +1422,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
     void qwenStatus().then(setQwenSvc);
   }, []);
   const byok = useByok();
+  const grokCli = useGrokCliEnabled();
+  const grokCliStatus = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
   /**
    * WHERE EACH PICK WOULD ACTUALLY RUN, on this machine and this account.
    *
@@ -1446,9 +1454,16 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // `unlocks: ["speak"]` is the declaration, and `speechProvidersHere`
     // filters the same way for the plan this picker is choosing for.
     speechKeys: providersFor("speak").map((p) => p.id).filter((id) => byok.keyed.has(id)),
+    providerKeys: [...byok.keyed],
+    grokCli,
+    grokCliWhy: !grokCli || !grokCliProbed() ? null
+      : !grokCliStatus.installed ? "the grok command is not installed"
+      : !grokCliStatus.loggedIn ? "Grok CLI is not signed in — run grok login"
+      : null,
   }), [engine.desktop, engine.videoModels, engine.planner, engine.status?.ffmpeg,
        engine.status?.nodes, engine.status?.nodes_broken,
-       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed]);
+       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed,
+       grokCli, grokCliStatus]);
   const videoRows = useMemo(() => videoOffers(VIDEO_CHOICES, facts), [facts]);
   const voiceRows = useMemo(() => voiceOffers(VOICE_CHOICES, facts), [facts]);
   const videoValue = pickOf(videoModel, videoPlane);
@@ -1465,7 +1480,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * decides where it renders today is whether anything is still missing.
    */
   const whyNotHere = videoPick ? localReason(videoPick, facts) : { why: "" };
-  const renderHere = videoPlane === "local" && !!videoPick && !videoPick.blocked;
+  const renderHere = renderLane === "local" && !!videoPick && !videoPick.blocked;
+  const grokEpisode = isGrokEpisodeModel(videoModel);
   /**
    * A HARDWARE BLOCK CAP, stated rather than applied silently. On a machine
    * that cannot hold a full 15-second pass at this size, the launch packs
@@ -1476,7 +1492,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    */
   const hw = useHardware();
   const hwCap = useMemo(() => {
-    if (!renderHere) return null;
+    // Grok is an API call. This machine's VRAM says nothing about how long a
+    // clip it will accept — 15s is the provider's own ceiling, applied when
+    // the episode is packed.
+    if (!renderHere || grokEpisode) return null;
     const { w, h } = RES_DIMS[res];
     const cap = blockCap(modelKeyOf(videoModel) ?? videoModel, w, h, hw,
                          { passFrames: MAX_FRAMES, warmupF: DEFAULT_WARMUP_F });
@@ -1487,7 +1506,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     }
     return { ms: cap.ms, note: `This machine renders up to ${(cap.ms / 1000).toFixed(1)}s per `
       + `block at ${w}×${h}, so the episode is cut into more, shorter blocks — same film.` };
-  }, [renderHere, videoModel, res, hw]);
+  }, [renderHere, grokEpisode, videoModel, res, hw]);
   /** A VIDEO pick that cannot be queued at all — a member on the studio's
    *  cloud, a project on this disk the pod cannot see, weights that are not
    *  down. Every one of those is an episode whose blocks each fail a minute
@@ -1520,7 +1539,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     if (!next || next === videoValue) return;
     const { id, tier } = parsePick(next);
     setVideoModel(id);
-    setVideoPlane(tier === "local" ? "local" : "cloud");
+    setVideoPlane(tier);
   }, [videoRows, videoValue]);
   useEffect(() => {
     const next = defaultChoice(voiceRows, voiceValue);
@@ -1593,7 +1612,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const droppedLoras = renderHere ? 0 : hubLoras.length;
 
   const episodeParams: Record<string, unknown> = {
-    ...(videoModel.endsWith("-local")
+    ...(grokEpisode
+      ? { model_id: videoModel }
+      : videoModel.endsWith("-local")
       ? { model_key: modelKeyOf(videoModel),
           ...(sentLoras.length ? { loras: sentLoras } : {}) }
       : {}),
@@ -2362,7 +2383,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // computed from `renderableHere` alone would overrule the card they chose.
     const lanes = here
       ? await planLanesHere(imageModel, project.id, modelKeyOf(videoModel),
-                            { render: videoPlane,
+                            { render: renderLane,
                               speech: voicePlane === "cloud" ? "cloud" : "local" })
       : {};
     // A SPEECH KEY IS SPENT BY THE PLAN ITSELF, not only by the voice jobs it
@@ -3192,7 +3213,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
       // step is a reaction to, one kind over.
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = lanes.tts ?? "cpu";
       const presetOf = (r: SpeakingRole): string => {
@@ -3228,7 +3249,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = (lanes.tts ?? "cpu") as JobLane;
 
@@ -4934,7 +4955,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   onPick={(p) => {
                     const { id, tier } = parsePick(p);
                     setVideoModel(id);
-                    setVideoPlane(tier === "local" ? "local" : "cloud");
+                    setVideoPlane(tier);
                   }}
                   cloudOpen={cloudOpen}
                   onFix={(tab) => ws.openModal({ kind: "engine", tab })} />

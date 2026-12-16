@@ -49,6 +49,10 @@ const planes = (rows: WizardOffer[], id: string) =>
 test("on the web there is only the studio's, and no rung is offered", () => {
   const rows = videoOffers(VIDEO_CHOICES, WEB);
   assert.ok(rows.every((r) => r.tier === "cloud"));
+  // Grok renders on this machine's key. A browser has no such worker, so the
+  // card is not offered there — a web episode would otherwise queue it and
+  // the pod would have nothing to call.
+  assert.equal(rows.some((r) => r.provider === "xai"), false);
   // The quantised rungs exist in the DESKTOP map alone. Offering one in a
   // browser is an episode whose every block dies on `model 'minimax-h3-q4'
   // not available on tier 'aws'`.
@@ -391,9 +395,43 @@ test("every video row names a model_map key, or is hosted", () => {
   // `desktopModelMap.test.ts` pins the map itself; this pins that we named
   // one at all.
   for (const c of VIDEO_CHOICES) {
-    if (c.id === "h3-api") { assert.equal(c.key, undefined); continue; }
+    if (c.id === "h3-api" || c.provider === "xai" || c.provider === "grok-cli") {
+      assert.equal(c.key, undefined, c.id);
+      continue;
+    }
     assert.ok(c.key, `${c.id} names no key`);
   }
+});
+
+test("Grok sits under Needs a key until an xAI key is stored", () => {
+  const rows = videoOffers(VIDEO_CHOICES, DESKTOP);
+  for (const id of ["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"]) {
+    assert.deepEqual(planes(rows, id), ["cloud"], id);
+    const blocked = blockOf(rows, id, "cloud");
+    assert.equal(blocked?.fix, "keys", id);
+    assert.equal(blocked?.tier, undefined, id);
+    assert.match(blocked!.why, /xAI key/);
+  }
+  const keyed = videoOffers(VIDEO_CHOICES, { ...DESKTOP, providerKeys: ["xai"] });
+  for (const id of ["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"]) {
+    assert.deepEqual(planes(keyed, id), ["byok"], id);
+    assert.equal(blockOf(keyed, id, "byok"), null, id);
+  }
+  // The CLI is a switch, not a key. Off, it is not a card at all.
+  assert.equal(planes(rows, "grok-cli-video").length, 0);
+  assert.equal(planes(keyed, "grok-cli-video").length, 0);
+});
+
+test("Grok CLI video is listed on this machine while the switch is on", () => {
+  const on = videoOffers(VIDEO_CHOICES, { ...DESKTOP, grokCli: true });
+  assert.deepEqual(planes(on, "grok-cli-video"), ["local"]);
+  assert.equal(blockOf(on, "grok-cli-video"), null);
+  const down = videoOffers(VIDEO_CHOICES, {
+    ...DESKTOP, grokCli: true, grokCliWhy: "the grok command is not installed",
+  });
+  assert.equal(blockOf(down, "grok-cli-video")?.fix, "keys");
+  assert.match(blockOf(down, "grok-cli-video")!.why, /not installed/);
+  assert.equal(videoOffers(VIDEO_CHOICES, WEB).some((r) => r.id === "grok-cli-video"), false);
 });
 
 test("the studio's card never carries a sentence about this machine", () => {
@@ -401,8 +439,14 @@ test("the studio's card never carries a sentence about this machine", () => {
   // sat under Turbo in the studio's section, naming a fix that would move
   // nothing. A card answers for its own plane and nothing else.
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false, cloudOpen: false });
-  for (const r of rows.filter((o) => o.tier === "cloud")) {
+  for (const r of rows.filter((o) => o.tier === "cloud" && o.provider !== "xai")) {
     assert.match(r.blocked!.why, /coming soon/, r.id);
+  }
+  // Grok's refusal is the key, on the same heading, and it does not borrow
+  // the studio's sentence — adding a key is something the reader can do.
+  for (const r of rows.filter((o) => o.provider === "xai")) {
+    assert.match(r.blocked!.why, /xAI key/, r.id);
+    assert.equal(r.blocked!.tier, undefined, r.id);
   }
   assert.match(blockOf(rows, "h3-local")!.why, /Python is not installed/);
 });

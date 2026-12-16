@@ -73,11 +73,13 @@ export default function WizardModelPicker({
     .map((tier) => {
       const rows = shown.filter((o) => o.tier === tier);
       // A REFUSAL THE WHOLE SECTION SHARES IS SAID ONCE, on the heading. Every
-      // row of the studio's cloud is refused to a member for the same reason,
-      // and to a local project for another — repeated per row that is the same
-      // grey sentence two and three times, in place of what each model is.
-      const all = rows.length > 0 && rows.every((o) => o.blocked?.tier);
-      return { tier, rows, tierBlock: all ? rows[0].blocked! : null };
+      // studio card is refused to a member for the same reason, and to a local
+      // project for another. A row that is refused for its OWN reason — Grok,
+      // which wants an xAI key rather than the studio's account — still sits
+      // in the section, and the shared sentence stays on the heading so the
+      // other cards are not left grey with nothing said about why.
+      const tierBlock = rows.find((o) => o.blocked?.tier)?.blocked ?? null;
+      return { tier, rows, tierBlock };
     })
     .filter((g) => g.rows.length);
 
