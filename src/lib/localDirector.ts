@@ -208,6 +208,9 @@ interface OllamaMessage {
 
 export interface ChatTurnReq {
   system: string; messages: unknown[]; model: string; tools?: unknown[];
+  /** OpenAI only. `low` / `medium` / `high`. Anything else is ignored and the
+   *  stored choice, or medium, is what the request carries. */
+  reasoningEffort?: string | null;
 }
 
 /** One model call. The loop below is provider-agnostic and this is the only

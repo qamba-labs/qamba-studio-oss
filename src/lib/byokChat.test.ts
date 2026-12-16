@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   anthropicMessages, anthropicTools, anthropicTurn, chatFor, chatModels,
   openaiResponsesTurn, responsesInput, responsesMessage, responsesTools, toolTransport,
+  OPENAI_REASONING_EFFORT, openaiReasoningEffort, setOpenaiReasoningEffort,
+  reasoningEffortOf,
   geminiContents, geminiTurn, openaiMessages, openaiTurn, DEFAULT_CHAT_MODEL,
   byokBackendId, byokBackendModel, byokModelFor, byokBackendProvider,
   CHAT_MODELS, CHAT_PROVIDERS,
@@ -117,16 +119,62 @@ test("openai arguments are a STRING, which is what that API takes", () => {
   assert.deepEqual(JSON.parse(args as string), { id: "S3", slug: "THE_PRESS" });
 });
 
-test("reasoning is turned off ONLY on a tool-carrying turn", async () => {
-  // Measured on the pod: /v1/chat/completions refuses function tools from a
-  // reasoning model unless reasoning is explicitly off. A plain turn keeps it.
+test("every OpenAI turn names a reasoning level, and never none", async () => {
+  // GPT-6.2 Astra and Sol reject `none`. A turn that omits the field used to
+  // be how a plain call avoided that 400; these models have no such level.
   const withTools = spy({ choices: [{ message: { content: "hi" } }] });
   await openaiTurn({ system: "s", messages: [], model: "m", tools: TOOLS }, withTools.http);
-  assert.equal(withTools.seen[0].body.reasoning_effort, "none");
+  assert.equal(withTools.seen[0].body.reasoning_effort, OPENAI_REASONING_EFFORT);
+  assert.notEqual(withTools.seen[0].body.reasoning_effort, "none");
 
   const plain = spy({ choices: [{ message: { content: "hi" } }] });
   await openaiTurn({ system: "s", messages: [], model: "m" }, plain.http);
-  assert.equal("reasoning_effort" in plain.seen[0].body, false);
+  assert.equal(plain.seen[0].body.reasoning_effort, OPENAI_REASONING_EFFORT);
+});
+
+test("a chosen effort is what the next turn sends, and none is never stored", async () => {
+  const prev = globalThis.localStorage;
+  const bag = new Map<string, string>();
+  globalThis.localStorage = {
+    getItem: (k: string) => bag.get(k) ?? null,
+    setItem: (k: string, v: string) => { bag.set(k, v); },
+    removeItem: (k: string) => { bag.delete(k); },
+    clear: () => bag.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+  try {
+    setOpenaiReasoningEffort("none");
+    assert.equal(openaiReasoningEffort(), "medium");
+    assert.equal(bag.size, 0, "none was written");
+    setOpenaiReasoningEffort("low");
+    assert.equal(openaiReasoningEffort(), "low");
+
+    const chat = spy({ choices: [{ message: { content: "hi" } }] });
+    await openaiTurn({ system: "s", messages: [], model: "gpt-6.2-sol" }, chat.http);
+    assert.equal(chat.seen[0].body.reasoning_effort, "low");
+
+    const resp = spy({ output: [] });
+    await openaiResponsesTurn(
+      { system: "s", messages: [], model: "gpt-6.2-astra", tools: TOOLS }, resp.http);
+    assert.deepEqual(resp.seen[0].body.reasoning, { effort: "low" });
+
+    // An explicit legal effort on this call wins over what is stored.
+    const over = spy({ choices: [{ message: { content: "hi" } }] });
+    await openaiTurn(
+      { system: "s", messages: [], model: "m", reasoningEffort: "high" }, over.http);
+    assert.equal(over.seen[0].body.reasoning_effort, "high");
+
+    // `none` on the request falls back to the stored level, which is legal.
+    const bad = spy({ choices: [{ message: { content: "hi" } }] });
+    await openaiTurn(
+      { system: "s", messages: [], model: "m", reasoningEffort: "none" }, bad.http);
+    assert.equal(bad.seen[0].body.reasoning_effort, "low");
+    assert.equal(reasoningEffortOf("xhigh"), "low");
+  } finally {
+    if (prev === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else globalThis.localStorage = prev;
+  }
 });
 
 test("openai reads a null content back as an empty string", async () => {
@@ -246,10 +294,9 @@ test("every offered model names a real provider and a non-empty id", () => {
 });
 
 test("a model whose tools need Responses is routed there, and nothing else is", async () => {
-  // GPT-6 Astra rejects `reasoning_effort: "none"` — the one value that gets
-  // function tools past chat completions on a reasoning model — so its tools
-  // go to the Responses endpoint. Routed on the TOOLS, not on the model: a
-  // tool-less turn works on chat completions and `enhancePrompt` is one.
+  // Chat completions does not support function calling on GPT-6 Astra, so
+  // its tools go to the Responses endpoint. Routed on the TOOLS, not on the
+  // model: a tool-less turn works on chat completions and `enhancePrompt` is one.
   const routed = CHAT_MODELS.find((m) => m.toolTransport);
   assert.ok(routed, "no model declares a tool transport — is the field gone?");
   assert.equal(toolTransport(routed!.api), "responses");
@@ -287,6 +334,9 @@ test("the Responses body is that dialect, not the other one wearing its url", as
   assert.equal(body.tool_choice, "auto");
   // The user's storyboard must not sit on a third party's servers for 30 days.
   assert.equal(body.store, false);
+  // Astra rejects `none`. The level is the same one chat completions sends.
+  assert.deepEqual(body.reasoning, { effort: OPENAI_REASONING_EFFORT });
+  assert.notEqual((body.reasoning as { effort: string }).effort, "none");
 });
 
 test("the history becomes input items, paired by a call_id minted here", () => {

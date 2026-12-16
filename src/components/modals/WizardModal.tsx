@@ -60,7 +60,8 @@ import {
   assignVoices, pickTtsVoice, providerForEntry, speakingRoles, voiceRefPayload, type SpeakingRole,
 } from "../../lib/voiceRefs";
 import { EL_VOICES } from "../../lib/elVoices";
-import BackendMenu from "../ui/BackendMenu";
+import BackendMenu, { useOpenaiReasoningEffort } from "../ui/BackendMenu";
+import { byokBackendProvider, reasoningEffortLabel } from "../../lib/byokChat";
 import {
   confirmDraftSession, deleteDraftEntry, deleteThread, detachRef,
   discardDraftSession, loadBible, loadBibleAssets,
@@ -1189,6 +1190,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // the picker no longer offers, so the closed control named a model that
   // was not in its own list.
   const [backend, setBackend] = useState("studio-gpt-6-luna");
+  const reasoningEffort = useOpenaiReasoningEffort();
   /** Where the plan will run — see the effect beside `imageModel`. */
   const [planWhere, setPlanWhere] = useState<{ why: string; pod: string[] } | null>(null);
   /** This project's rows are a file on this machine, so nothing it queues can
@@ -3695,11 +3697,16 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     // the chat header's 210px cap cut the name mid-word here.
                     <button className="ws-threadbtn" onClick={toggle}
                             style={{ maxWidth: "none", width: "100%", height: 34, padding: "0 11px" }}
-                            title="Which model runs the interview">
+                            title={byokBackendProvider(backend) === "openai"
+                              ? `Which model runs the interview. Reasoning: ${reasoningEffort}.`
+                              : "Which model runs the interview"}>
                       <span className="t">
                         {ranOn && ranOn !== backend ? `${backendLabel(ranOn)} (fell back)`
                           : backendLabel(backend)}
                       </span>
+                      {byokBackendProvider(backend) === "openai" && (
+                        <span className="n">{reasoningEffortLabel(reasoningEffort)}</span>
+                      )}
                       <ChevronDown size={12} style={{ flex: "none", color: "var(--low)" }} />
                     </button>
                   )}>

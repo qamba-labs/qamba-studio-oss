@@ -116,4 +116,8 @@ test("the shared menu decides blocked rows, and cannot forget the inputs", () =>
   assert.match(menu, /useIsAdmin\(\)/);
   assert.match(menu, /useByok\(\)/);
   assert.match(menu, /backendBlocked\(/);
+  // OpenAI has no "none". The effort is chosen here, once, for every surface
+  // that renders this menu — a second picker would be free to forget it.
+  assert.match(menu, /setOpenaiReasoningEffort/);
+  assert.match(menu, /REASONING_EFFORTS\.map/);
 });

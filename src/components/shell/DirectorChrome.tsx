@@ -81,11 +81,10 @@ export function ModelChip({
 
 /** The composer's director-LLM chip: which model answers THIS message.
  *
- *  `level` is the handoff's reasoning-level slot. No backend here exposes one,
- *  and the handoff says to hide it when a model has none — so the dock passes
- *  the backend's CONNECTION instead, which is the fact that slot has to carry
- *  in this app: two rows are both "Opus 5" and differ only by whether they run
- *  on the subscription or on an API key. */
+ *  `level` is the handoff's reasoning-level slot. An OpenAI model fills it
+ *  with the effort the next turn will send. Every other backend fills it with
+ *  the connection, which is how two rows that share a name say whether they
+ *  run on a subscription or on an API key. */
 export function LlmChip({
   model, level, onClick, title, disabled,
 }: {

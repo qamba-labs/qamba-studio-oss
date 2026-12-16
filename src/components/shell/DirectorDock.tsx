@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import TieredModelMenu, { TierIcon, type Quality } from "../ui/TieredModelMenu";
-import BackendMenu from "../ui/BackendMenu";
+import BackendMenu, { backendChipLevel, useOpenaiReasoningEffort } from "../ui/BackendMenu";
+import { byokBackendProvider } from "../../lib/byokChat";
 import { useLocalEngine, type LocalEngine } from "../../hooks/useLocalEngine";
 import { TIER_META, TIER_ORDER, tierOf, type ModelTier } from "../../lib/localModels";
 import { useIsAdmin } from "../../lib/auth";
@@ -447,6 +448,7 @@ export default function DirectorDock({
   }, [draft, project?.id, threadId]);
 
   const [backend, setBackend] = useState(DIRECTOR_BACKENDS[0].id);
+  const reasoningEffort = useOpenaiReasoningEffort();
   const isAdmin = useIsAdmin();
   const { keyed: byokKeys } = useByok();
   /** The session lapsed mid-turn. Named for what it now is — there is no key
@@ -1335,8 +1337,12 @@ export default function DirectorDock({
               the header with the checkpoints that render pictures. */}
           <Dropdown width={360} align="left"
             trigger={({ toggle }) => (
-              <LlmChip model={currentBackend.model} level={currentBackend.connection}
-                       title={currentBackend.label} onClick={toggle} />
+              <LlmChip model={currentBackend.model}
+                       level={backendChipLevel(currentBackend.id, reasoningEffort)}
+                       title={byokBackendProvider(currentBackend.id) === "openai"
+                         ? `${currentBackend.label}. Reasoning: ${reasoningEffort}.`
+                         : currentBackend.label}
+                       onClick={toggle} />
             )}>
             {(close) => (
               <>

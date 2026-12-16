@@ -178,6 +178,66 @@ export function openaiMessages(convo: NeutralMsg[], system: string): unknown[] {
   return out;
 }
 
+/**
+ * Reasoning efforts every OpenAI model this app calls will accept.
+ *
+ * `none` is not among them: GPT-6.2 Astra and Sol reject it with a 400.
+ * `xhigh` and `max` exist on some models and not others, and an effort a
+ * model rejects is a 400 on the whole turn — so the picker offers the three
+ * every one of them takes. `medium` is what they use when the field is left
+ * off, and the default until someone chooses.
+ */
+export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export const OPENAI_REASONING_EFFORT: ReasoningEffort = "medium";
+
+const EFFORT_KEY = "qamba.byok.reasoningEffort";
+const effortListeners = new Set<() => void>();
+
+export function isReasoningEffort(v: string | null | undefined): v is ReasoningEffort {
+  return (REASONING_EFFORTS as readonly string[]).includes(v ?? "");
+}
+
+/** The effort the next OpenAI turn will send. A stored value this set does
+ *  not contain — `none` above all — falls back to medium rather than being
+ *  forwarded. */
+export function openaiReasoningEffort(store?: Pick<Storage, "getItem">): ReasoningEffort {
+  try {
+    const s = store ?? (typeof localStorage === "undefined" ? null : localStorage);
+    const v = s?.getItem(EFFORT_KEY);
+    return isReasoningEffort(v) ? v : OPENAI_REASONING_EFFORT;
+  } catch { return OPENAI_REASONING_EFFORT; }
+}
+
+/** Remember a choice on this machine. An effort the models reject is not
+ *  stored, so a bad write cannot become the next turn's 400. */
+export function setOpenaiReasoningEffort(effort: string, store?: Storage): void {
+  if (!isReasoningEffort(effort)) return;
+  try {
+    const s = store ?? (typeof localStorage === "undefined" ? null : localStorage);
+    if (!s) return;
+    s.setItem(EFFORT_KEY, effort);
+  } catch { return; }
+  for (const cb of effortListeners) cb();
+}
+
+export function subscribeOpenaiReasoningEffort(cb: () => void): () => void {
+  effortListeners.add(cb);
+  return () => { effortListeners.delete(cb); };
+}
+
+/** What one request should name. An explicit legal effort wins; otherwise
+ *  the stored choice; otherwise medium. */
+export function reasoningEffortOf(
+  raw?: string | null, store?: Pick<Storage, "getItem">,
+): ReasoningEffort {
+  return isReasoningEffort(raw) ? raw : openaiReasoningEffort(store);
+}
+
+export function reasoningEffortLabel(e: ReasoningEffort): string {
+  return e.charAt(0).toUpperCase() + e.slice(1);
+}
+
 /** Which endpoint serves this model's function tools. Looked up by the id the
  *  VENDOR takes, so it answers for a model reached by a bare
  *  `byok:<provider>` id and a stored default too — neither of which the picker
@@ -199,14 +259,13 @@ export async function openaiTurn(req: ChatTurnReq, http = byokJson): Promise<Tur
   const body: Record<string, unknown> = {
     model: req.model,
     messages: openaiMessages(req.messages as NeutralMsg[], req.system),
+    // Every OpenAI model here reasons, and `none` is not a level they accept.
+    // The picker chooses among low, medium and high; a missing or rejected
+    // value resolves to the stored choice, then to medium.
+    reasoning_effort: reasoningEffortOf(req.reasoningEffort),
   };
   if (req.tools?.length) {
     body.tools = req.tools;
-    // The pod's own OpenAI path documents this: `/v1/chat/completions` refuses
-    // function tools from a reasoning model unless reasoning is explicitly
-    // off, and measured, only "none" is accepted. Tool-carrying requests ONLY
-    // — a plain turn keeps the model's own reasoning.
-    body.reasoning_effort = "none";
   }
   const r = await http<OpenAiReply>("openai", "/v1/chat/completions", { method: "POST", body });
   const msg = r.choices?.[0]?.message;
@@ -220,10 +279,10 @@ export async function openaiTurn(req: ChatTurnReq, http = byokJson): Promise<Tur
 
 /* ── OpenAI: the Responses API ──────────────────────────────────────────── */
 //
-// A SECOND OPENAI DIALECT, for one model and one reason. GPT-6 Astra rejects
-// `reasoning_effort: "none"`, and that is the only value chat completions
-// accepts alongside function tools from a reasoning model — so the director's
-// forty tools reach it here or nowhere.
+// A SECOND OPENAI DIALECT, for one model and one reason. Chat completions
+// does not support function calling with GPT-6 Astra, so the director's
+// forty tools reach it here or nowhere. The effort rides `reasoning.effort`
+// rather than `reasoning_effort` — same level, the other field's name.
 //
 // Three things it does NOT share with the dialect above, each a silent wrong
 // answer if copied across:
@@ -325,6 +384,8 @@ export async function openaiResponsesTurn(
     // bible and conversation on a third party's servers. The loop re-sends
     // the whole history every round anyway, so there is nothing to gain.
     store: false,
+    // Same level as chat completions, under this endpoint's own field name.
+    reasoning: { effort: reasoningEffortOf(req.reasoningEffort) },
   };
   if (req.tools?.length) {
     body.tools = responsesTools(req.tools as FnTool[]);
@@ -429,11 +490,12 @@ export interface ChatModelDef {
    * WHICH OPENAI ENDPOINT SERVES THIS MODEL'S FUNCTION TOOLS. Absent means
    * `/v1/chat/completions`, which is every model here but one.
    *
-   * GPT-6 Astra is the exception and the reason this field exists: it rejects
-   * `reasoning_effort: "none"`, which is the one value that gets function
-   * tools past chat completions on a reasoning model, so a tool-carrying turn
-   * has no legal shape there at all. The vendor's answer is `/v1/responses`,
-   * and `openaiResponsesTurn` is it.
+   * GPT-6 Astra is the exception and the reason this field exists: chat
+   * completions does not support function calling on it, so a tool-carrying
+   * turn has no legal shape there at all. The vendor's answer is
+   * `/v1/responses`, and `openaiResponsesTurn` is it. The effort still goes
+   * with the turn — Astra rejects `none`, so the Responses body names
+   * `OPENAI_REASONING_EFFORT` rather than leaving reasoning off.
    *
    * A fact about the TRANSPORT rather than about the model, which is why it
    * lives beside `api` — the other thing only this table knows. Tool-LESS
@@ -479,9 +541,9 @@ export const CHAT_MODELS: ChatModelDef[] = [
     model: "Claude Haiku 5.5", short: "Haiku 5.5",
     hint: "The fastest Claude model with the full tool set — quick edits and "
         + "short turns, on the same Anthropic API key." },
-  // GPT-6.2 ASTRA'S TOOLS GO THROUGH /v1/responses, for GPT-6 Astra's reason:
-  // its `reasoning.effort` rejects `none`, the one value chat completions
-  // needs before it will accept function tools from a reasoning model.
+  // GPT-6.2 ASTRA'S TOOLS GO THROUGH /v1/responses: chat completions does
+  // not support function calling on GPT-6 Astra. Its `reasoning.effort`
+  // also rejects `none`, so the Responses body names a real level.
   // OpenAI standard tier 2026-11-22: GPT-6.2 Astra $8/$40 and Sol $2/$10
   // replaced GPT-6 Astra $10/$50 and Sol $2/$10; GPT-6.1 Terra $1/$5
   // replaced GPT-5.6 Terra $2/$12; GPT-5.6 Sol is gone (GPT-6.2 Sol costs

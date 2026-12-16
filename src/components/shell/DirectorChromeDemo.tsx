@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import TieredModelMenu, { type Quality } from "../ui/TieredModelMenu";
-import BackendMenu, { backendShort, backendTierLabel } from "../ui/BackendMenu";
+import BackendMenu, { backendChipLevel, backendShort, useOpenaiReasoningEffort } from "../ui/BackendMenu";
 import { tierOf } from "../../lib/localModels";
 import type { ModelCatalogRow } from "../../lib/db/types";
 import { DirectorMsg } from "./DirectorDock";
@@ -177,6 +177,7 @@ export default function DirectorChromeDemo() {
   // A backend ID now, not a display name — the real menu picks by id and
   // `backendLabel` is what turns it back into words for the chip.
   const [llm, setLlm] = React.useState("claude-api");
+  const reasoningEffort = useOpenaiReasoningEffort();
   const [draft, setDraft] = React.useState("");
   // The same grow-with-content the dock does. Worth reproducing rather than
   // leaving to the dock: the two-row composer exists FOR the paragraph-length
@@ -287,7 +288,8 @@ export default function DirectorChromeDemo() {
             <button className="ws-cbtn" title="Attach"><Paperclip size={14} /></button>
             <Dropdown width={360} align="left"
               trigger={({ toggle }) => (
-                <LlmChip model={backendShort(llm)} level={backendTierLabel(llm)} onClick={toggle} />
+                <LlmChip model={backendShort(llm)}
+                         level={backendChipLevel(llm, reasoningEffort)} onClick={toggle} />
               )}>
               {/* THE REAL MENU, not a stub of it. The two model pickers above
                   have always been the real `TieredModelMenu`, and this one was
