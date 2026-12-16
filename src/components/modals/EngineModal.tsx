@@ -45,7 +45,7 @@ import { clearSetup } from "./FirstRunSetupModal";
 import {
   POST_PROCESS, audioFamilies, bestVariant, blockedFiles, fitNote, fits, fmtSize,
   precisionBlocker,
-  coreBlocker, familyBlocker, imageFamilies, mirrorIndex, ramNeedGb, resolveSource, type MirrorIndex,
+  coreBlocker, familyBlocker, hfModelPage, imageFamilies, mirrorIndex, ramNeedGb, resolveSource, type MirrorIndex,
   variantFiles, variantInstalled, variantMb, variantRemainingMb, videoFamilies,
   type EngineFile, type FamilyAddon, type FitHost, type ModelVariant, type PostTool,
 } from "../../lib/engineCatalog";
@@ -464,8 +464,8 @@ function ConfirmFetch({ what, needMb, freeMb, afterMb, diskWhy, license, license
 /** A download that ended badly, said as what happened and what to do — the
  *  raw sentence from the downloader kept underneath for whoever needs it. A
  *  stop the user asked for is NOT one of these; it is a quiet note instead. */
-function FetchFailure({ raw, onRetry, onDismiss }: {
-  raw: string; onRetry?: () => void; onDismiss: () => void;
+function FetchFailure({ raw, page, onRetry, onDismiss }: {
+  raw: string; page?: string; onRetry?: () => void; onDismiss: () => void;
 }) {
   const f = explainFailure(raw);
   return (
@@ -478,6 +478,16 @@ function FetchFailure({ raw, onRetry, onDismiss }: {
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 11.5, fontWeight: 600, color: BAD }}>{f.headline}</div>
         <div style={{ fontSize: 11, color: INK, marginTop: 2 }}>{f.action}</div>
+        {page && (
+          <button type="button" className="ws-link mono"
+                  onClick={() => { void openExternal(page); }}
+                  style={{ display: "inline-flex", gap: 4, alignItems: "center",
+                    fontSize: 11, marginTop: 4, padding: 0, background: "none", border: 0,
+                    cursor: "pointer", textDecoration: "underline dotted",
+                    wordBreak: "break-all", textAlign: "left" }}>
+            {page} <ExternalLink size={11} />
+          </button>
+        )}
         <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 3, wordBreak: "break-word" }}>
           {raw}
         </div>
@@ -524,8 +534,9 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
    *  open confirms would be two different disk-after figures, each wrong. */
   const [asking, setAsking] = useState<string | null>(null);
   /** A download's failure, per row — beside the Get it belongs to, not in a
-   *  banner above a list forty rows long. */
-  const [rowErr, setRowErr] = useState<Record<string, string>>({});
+   *  banner above a list forty rows long. `page` is the model card to open
+   *  when Hugging Face refused a token, so the licence can be accepted. */
+  const [rowErr, setRowErr] = useState<Record<string, { raw: string; page?: string }>>({});
   /** "stopped" — a stop the user asked for, which is not a failure. */
   const [rowNote, setRowNote] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<ModelFilter>("fits");
@@ -756,10 +767,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         setRowNote((m) => ({ ...m, [key]: "Stopped — what arrived is kept. Resume continues from it." }));
       } else {
         const refused = /\b(401|403)\b/.test(msg) || msg.toLowerCase().includes("html page");
-        const shown = refused && getHfToken()
-          ? `${msg} (hugging face token was sent)`
-          : msg;
-        setRowErr((m) => ({ ...m, [key]: shown }));
+        const withToken = refused && !!getHfToken();
+        const shown = withToken ? `${msg} (hugging face token was sent)` : msg;
+        const failed = files.find((file) => file.filename === curFile.current[key]);
+        const page = withToken && failed ? hfModelPage(failed.url) ?? undefined : undefined;
+        setRowErr((m) => ({ ...m, [key]: { raw: shown, page } }));
       }
     } finally {
       delete curFile.current[key];
@@ -954,7 +966,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             onGo={() => void get(key, files)} onCancel={() => setAsking(null)} />
         )}
         {rowErr[key] && !(key in dl) && (
-          <FetchFailure raw={rowErr[key]} onRetry={() => void get(key, files)}
+          <FetchFailure raw={rowErr[key].raw} page={rowErr[key].page}
+            onRetry={() => void get(key, files)}
             onDismiss={() => setRowErr((m) => { const n = { ...m }; delete n[key]; return n; })} />
         )}
         {rowNote[key] && !(key in dl) && !rowErr[key] && (

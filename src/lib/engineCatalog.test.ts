@@ -77,7 +77,7 @@ test("audio has no studio default, and that is not an oversight", () => {
 /* ── the first-run recommendation ───────────────────────────────────────── */
 
 import {
-  bestFor, bestVariant, FAMILIES as ALL, blockedFiles, familyBlocker, fitNote, primeMirror, resolveSource,
+  bestFor, bestVariant, FAMILIES as ALL, blockedFiles, familyBlocker, fitNote, hfModelPage, primeMirror, resolveSource,
 } from "./engineCatalog.ts";
 
 test("a first run is pointed at the STUDIO DEFAULT when it fits", () => {
@@ -143,6 +143,8 @@ test("a huggingface token fetches a gated file from Hugging Face, not the mirror
   const openMirror = { files: new Set([open.filename]), at: null, base: "https://cdn.example" };
   assert.equal(resolveSource(open, openMirror).via, "mirror");
   assert.equal(resolveSource(open, openMirror, "hf_abc").url, open.url);
+  assert.equal(hfModelPage(enc.url), "https://huggingface.co/Lightricks/LTX-2.5");
+  assert.equal(hfModelPage("https://civitai.com/api/download/models/1"), null);
   assert.equal(blockedFiles(ltx, ltx.variants[0]!, null, "hf_abc").length, 0,
     "a token is a source for every gated LTX file");
   assert.ok(blockedFiles(ltx, ltx.variants[0]!, null).length,

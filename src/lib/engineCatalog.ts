@@ -2255,6 +2255,15 @@ export function primeMirror(index: MirrorIndex | null): void {
 
 const HF_HOST = "https://huggingface.co/";
 
+/** The model card for a Hugging Face file URL — the page where a gated
+ *  repo's licence is accepted. Anything that is not `org/repo/...` is null. */
+export function hfModelPage(url: string): string | null {
+  if (!url.startsWith(HF_HOST)) return null;
+  const [org, repo] = url.slice(HF_HOST.length).split("/");
+  if (!org || !repo) return null;
+  return `${HF_HOST}${org}/${repo}`;
+}
+
 /**
  * Where a file should actually be fetched from, and whether it can be at all.
  *
