@@ -16,11 +16,16 @@
 .wz-review dl div { min-width: 0; }
 .wz-review dt { font: 600 10.5px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mid); }
 .wz-review dd { margin: 5px 0 0; color: var(--hi); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.wz-scope { margin: 0; padding: 13px; border: 1px solid var(--line2); border-radius: var(--radius-card, 10px); }
+.wz-scope { margin: 0; padding: 13px; border: 1px solid var(--line2); border-radius: var(--radius-card, 10px);
+  min-width: 0; width: 100%; box-sizing: border-box; }
 .wz-scope legend { padding: 0 4px; font: 600 10.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mid); }
 .wz-scope label { display: block; margin-top: 8px; color: var(--hi); font-size: 13px; }
 .wz-scope input { margin: 0 7px 0 0; accent-color: var(--blue); }
-.wz-scope p { margin: 10px 0 0; max-width: 62ch; color: var(--mid); font-size: 12px; line-height: 1.5; }
+.wz-scope p { margin: 10px 0 0; max-width: 62ch; color: var(--mid); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.wz-scope-scenes { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 0 22px; }
+.wz-scope-scenes label { display: flex; align-items: center; gap: 8px; margin-top: 0; min-width: 0; }
+.wz-scope-scenes .wz-scope-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wz-scope-scenes .mono { margin-left: auto; flex-shrink: 0; color: var(--low); font-size: 11px; font-variant-numeric: tabular-nums; }
 .wz-review-rail { display: flex; flex-direction: column; gap: 10px; }
 .wz-review-rail p { margin: 0; color: var(--mid); font-size: 12px; line-height: 1.5; }
 .wz-review-error, .wz-review-warning { color: var(--amber-ink); font-size: 12px; line-height: 1.5; }

@@ -49,6 +49,7 @@ import {
   voiceRefEngine, type WizardFacts, type WizardVoiceId,
 } from "../../lib/wizardModels";
 import { loadCatalog } from "../../lib/catalog";
+import { formatBlockRefs, pilotBlocks } from "../../lib/renderScope";
 import ImageModelPicker, { styleLoras, takesRefine, validLoras } from "../ui/ImageModelPicker";
 import CastWorldRefsBar, { type RefEntry } from "./CastWorldRefsBar";
 import RedrawSheetsDialog from "./RedrawSheetsDialog";
@@ -1537,6 +1538,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  storyboards.md §2.2. Rides the plan job AND the launch, because blocks
    *  exist only once launch_render has planned them. */
   const [boards, setBoards] = useState(false);
+  /** Whole storyboard, or the scenes named on the review step. The worker
+   *  queues a subset when `render_scenes` is set and leaves the rest planned. */
+  const [renderScope, setRenderScope] = useState<"all" | "scenes">("all");
+  const [pickedScenes, setPickedScenes] = useState<Set<string>>(() => new Set());
   // The block-shaping flags, in ONE place. They have to reach two different
   // enqueues (the plan job, which tier 1 forwards to its own launch_render,
   // and the wizard's own launch_render), and keeping two hand-written spread
@@ -2272,6 +2277,20 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // used to scale is gone with the rest of the estimate card.
   const isTurbo = videoModel.includes("turbo");
   const isLtx = videoModel.startsWith("ltx");
+  /** What "Selected scenes" will actually queue. Null on a whole-project launch.
+   *  Block membership follows the current plan; a launch re-packs, so the count
+   *  is the plan on screen, which is the one the worker filters. */
+  const launchScope = useMemo(() => {
+    if (renderScope !== "scenes") return null;
+    const scenes = world?.scenes ?? [];
+    const picked = scenes.filter((s) => pickedScenes.has(s.id));
+    const ids = picked.map((s) => s.id);
+    return {
+      ids,
+      pilot: pilotBlocks(world?.blocks ?? [], new Set(ids)),
+      durMs: picked.reduce((n, s) => n + s.duration_ms, 0),
+    };
+  }, [renderScope, pickedScenes, world]);
 
   useEffect(() => {
     if (step !== 4) return;
@@ -2504,6 +2523,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
   const queueEpisode = async () => {
     if (fixtureMode || !world || !ep || launchJobId || !launchGateRef.current.start()) return;
+    if (launchScope && launchScope.ids.length === 0) { launchGateRef.current.release(); return; }
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -2526,6 +2546,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
         payload: {
           storyboard_id: world.storyboard.id, dims: RES_DIMS[res],
           model_id: videoModel,
+          // A pilot: only blocks that touch these scenes are queued. Absent,
+          // the launch renders the whole storyboard, as it always has.
+          ...(launchScope && launchScope.ids.length ? { render_scenes: launchScope.ids } : {}),
           // Sent BOTH ways: the worker composes boards unless told not to.
           block_sheets: boards,
           // `launch_render` copies these onto every generation_block it plans,
@@ -5018,19 +5041,55 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     </button>
                   </div>
                   <dl>
-                    <div><dt>Duration</dt><dd>{totalS.toFixed(1)} seconds</dd></div>
-                    <div><dt>Scenes</dt><dd>{world?.scenes.length ?? 0} scenes · {blockCount} blocks</dd></div>
+                    <div><dt>Duration</dt><dd>{((launchScope && launchScope.ids.length) ? launchScope.durMs / 1000 : totalS).toFixed(1)} seconds</dd></div>
+                    <div><dt>Scenes</dt><dd>{launchScope && launchScope.ids.length
+                      ? `${launchScope.ids.length} of ${world?.scenes.length ?? 0} scenes`
+                        + ((world?.blocks.length ?? 0) > 0
+                          ? ` · ${launchScope.pilot.queued.length} of ${world?.blocks.length ?? 0} blocks`
+                          : "")
+                      : `${world?.scenes.length ?? 0} scenes · ${blockCount} blocks`}</dd></div>
                     <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel} · {renderHere ? "this machine" : "studio cloud"}</dd></div>
                     <div><dt>Resolution</dt><dd>{res}</dd></div>
                   </dl>
                   <fieldset className="wz-scope">
                     <legend>Submission scope</legend>
-                    <label><input type="radio" name="render-scope" checked readOnly /> Whole project</label>
                     <label>
-                      <input type="radio" name="render-scope" disabled /> Selected scenes
+                      <input type="radio" name="render-scope" checked={renderScope === "all"}
+                             onChange={() => setRenderScope("all")} /> Whole project
                     </label>
-                    <p>Selected scenes cannot be queued from this wizard yet. Use Whole project to submit the approved storyboard.</p>
-                    <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    <label>
+                      <input type="radio" name="render-scope" checked={renderScope === "scenes"}
+                             onChange={() => setRenderScope("scenes")} /> Selected scenes
+                    </label>
+                    {renderScope === "scenes" && (
+                      <div className="wz-scope-scenes">
+                        {(world?.scenes ?? []).map((s) => {
+                          const name = (s.slug ?? "").replace(/[_-]+/g, " ").trim();
+                          return (
+                            <label key={s.id}>
+                              <input type="checkbox" checked={pickedScenes.has(s.id)}
+                                     onChange={() => setPickedScenes((prev) => {
+                                       const next = new Set(prev);
+                                       if (!next.delete(s.id)) next.add(s.id);
+                                       return next;
+                                     })} />
+                              <span className="wz-scope-name">{name ? `S${s.idx + 1} ${name}` : `Scene ${s.idx + 1}`}</span>
+                              <span className="mono">{(s.duration_ms / 1000).toFixed(1)}s</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {renderScope === "all" ? (
+                      <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    ) : launchScope && launchScope.ids.length > 0 ? (
+                      <p>Queues every block that touches a checked scene. Unchecked scenes are planned and not rendered. Launching the whole project afterwards replaces this plan, including takes from this pass.</p>
+                    ) : (
+                      <p>Check the scenes to queue. The whole plan is still written; unchecked scenes stay planned and are not rendered.</p>
+                    )}
+                    {launchScope && launchScope.pilot.opensCold.length > 0 && (
+                      <p>{formatBlockRefs(launchScope.pilot.opensCold)} {launchScope.pilot.opensCold.length === 1 ? "opens" : "open"} without the previous block's last frame, because that block is outside this launch.</p>
+                    )}
                   </fieldset>
                 </section>
               )}
@@ -5109,7 +5168,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   hidden while every number here was a constant (no master pass
                   had ever recorded a size). Per block, per model, and it says
                   how sure it is. */}
-              <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
+              <RenderTimeCard eta={eta} blocks={launchScope && launchScope.ids.length
+                ? ((world?.blocks.length && launchScope.pilot.queued.length)
+                  ? launchScope.pilot.queued.length
+                  : Math.max(1, Math.round(blockCount * launchScope.durMs / Math.max(1, totalS * 1000))))
+                : blockCount} cap={hwCap?.note ?? null}
                               where={renderHere ? "on this machine" : "in the studio cloud"} />
               <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                 <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>How much should it decide?</span>
@@ -5160,13 +5223,19 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   it was amber, the colour everything else here uses for a
                   warning. Disabled (not faded) when it cannot run, and the
                   reason is said above it in words. */}
+              {launchScope && launchScope.ids.length === 0 && (
+                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--amber-ink)" }}>
+                  Check at least one scene.
+                </div>
+              )}
               <button className="ws-primary"
-                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId}
+                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId
+                        || (!!launchScope && launchScope.ids.length === 0)}
                       onClick={() => void queueEpisode()}
                       title={queueBlocked?.why}
                       style={{ justifyContent: "center", gap: 8, height: 42, fontSize: 14.5 }}>
                 {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
-                {launching ? "Queueing…" : "Queue the episode"}
+                {launching ? "Queueing…" : launchScope ? "Queue selected scenes" : "Queue the episode"}
               </button>
               </>}
             </aside>
