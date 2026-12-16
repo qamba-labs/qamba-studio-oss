@@ -1359,6 +1359,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  take one (OpenAI's). Null is the model's own default. */
   const [sheetQuality, setSheetQuality] = useState<Quality | null>(null);
   const imageQTiers = qualityTiers(sheetModels.find((m) => m.id === imageModel));
+  /** What Re-draw actually queues. The storyboard step has no picker, so the
+   *  name has to sit on the button or the click is a guess. */
+  const panelModelName = sheetModels.find((m) => m.id === imageModel)?.display_name ?? imageModel;
   const imageQuality: Quality | undefined = imageQTiers.length
     ? (sheetQuality ?? undefined) : undefined;
   // Wrapped so a hub-downloaded adapter on this machine survives `validLoras`,
@@ -4701,7 +4704,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   style={{ height: 26, fontSize: 10.5, flex: 1, justifyContent: "center" }}
                                   disabled={panelJob || queuingSceneId === s.id || !shots.length}
                                   title={shots.length
-                                    ? "One panel per shot, anchored on this scene's cast and location sheets"
+                                    ? `One panel per shot on ${panelModelName}, anchored on this scene's cast and location sheets`
                                     : "This scene has no shots to draw yet"}
                                   onClick={() => void generatePanels(s)}>
                             {panelJob || queuingSceneId === s.id
@@ -4721,6 +4724,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   onClick={() => void generateStill(s)}>
                             {stillJob ? <Loader2 size={10} className="ns-spin" /> : <ImagePlus size={11} />}
                           </button>
+                        </div>
+                        {/* The model this button queues. One line: the column is
+                            176px, and a wrapped name shoves the shot count
+                            down. The title keeps the full name when it clips. */}
+                        <div className="sb-stillnote" title={panelModelName}
+                             style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {panelModelName}
                         </div>
                         {/* No "· key still kept" tail here, unlike the page's
                             200px column: at 176px it wraps the 9px note onto a
