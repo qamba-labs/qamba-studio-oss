@@ -113,8 +113,8 @@ function Section({ title, note, tiles, value, onPick }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
         <span className="ws-mlabel">{title}</span>
-        <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-        {note && <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>{note}</span>}
+        <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--a12), transparent)" }} />
+        {note && <span className="mono" style={{ fontSize: 11.5, color: "var(--low)" }}>{note}</span>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 11 }}>
         {tiles.map((t) => {
@@ -127,8 +127,8 @@ function Section({ title, note, tiles, value, onPick }: {
                 </svg>
               </span>
               <span style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: on ? "#8fc2ff" : "#eaeef6" }}>{t.label}</span>
-                <span style={{ fontSize: 11, lineHeight: 1.4, color: "#7d869a" }}>{t.note}</span>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: on ? "var(--blue-soft)" : "var(--hi)" }}>{t.label}</span>
+                <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--low)" }}>{t.note}</span>
               </span>
             </button>
           );
@@ -161,10 +161,10 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
       width={1060} tall z={96}
       icon={<Camera size={16} />}
       title="Camera"
-      context={<>{context} · currently <span style={{ color: "#8fc2ff" }}>{current || "unset"}</span></>}
+      context={<>{context} · currently <span style={{ color: "var(--blue-soft)" }}>{current || "unset"}</span></>}
       onClose={onClose}
       footer={<>
-        <span className="sum" style={{ color: "#9aa4b6" }}>{compound}</span>
+        <span className="sum" style={{ color: "var(--mid)" }}>{compound}</span>
         <button className="ws-ghost" onClick={onClose}>Cancel</button>
         <button className="ws-primary glow"
                 onClick={() => onApply([size, angle, move, lens, feel].filter(Boolean).join(", "))}>
@@ -183,21 +183,21 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
             <span className="ws-mlabel">Lens & feel</span>
-            <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
+            <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--a12), transparent)" }} />
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             {LENSES.map((l) => (
               <button key={l} className={"ws-pill mono" + (lens === l ? "" : "")} onClick={() => setLens((s) => (s === l ? null : l))}
                       style={{ height: 32, fontSize: 12.5, fontWeight: 600,
-                               ...(lens === l ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" } : {}) }}>
+                               ...(lens === l ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "var(--blue-soft)" } : {}) }}>
                 {l}
               </button>
             ))}
-            <span style={{ width: 1, height: 22, background: "rgba(255,255,255,.1)", margin: "0 4px" }} />
+            <span style={{ width: 1, height: 22, background: "var(--a10)", margin: "0 4px" }} />
             {FEELS.map((f) => (
               <button key={f} className="ws-pill" onClick={() => setFeel((s) => (s === f ? null : f))}
                       style={{ height: 32, fontSize: 12.5,
-                               ...(feel === f ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" } : {}) }}>
+                               ...(feel === f ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "var(--blue-soft)" } : {}) }}>
                 {f}
               </button>
             ))}
@@ -206,7 +206,7 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
         {restless && (
           <div style={{ display: "flex", gap: 11, padding: 14, borderRadius: 18,
                         background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)", marginBottom: 4 }}>
-            <Sparkles size={15} style={{ color: "#c97aff", flexShrink: 0, marginTop: 2 }} />
+            <Sparkles size={15} style={{ color: "var(--purple-ink)", flexShrink: 0, marginTop: 2 }} />
             <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
               The previous beat already moves ({prevMove}). Two moving shots back to back reads as
               restless — the director suggests holding this one static and letting the moment land.

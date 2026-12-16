@@ -24,7 +24,7 @@
 .pj-sort { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .pj-sort select { height: 32px; padding: 0 8px; border-radius: var(--radius-ctl); border: 1px solid #6b7488; background: var(--surface); color: var(--hi); font: 500 12px var(--font-ui); }
 .pj-state { display: flex; align-items: center; gap: 10px; padding: 18px; color: var(--mid); font-size: 13px; border: 1px dashed var(--line2); border-radius: var(--radius-card); }
-.pj-state.err { color: var(--red); border-color: rgba(255, 90, 90, 0.3); background: var(--red-dim); }
+.pj-state.err { color: var(--red-ink); border-color: rgba(255, 90, 90, 0.3); background: var(--red-dim); }
 .pj-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 32px; max-width: 520px; border: 1px dashed var(--line2); border-radius: var(--radius-card); color: var(--mid); }
 .pj-empty .t { color: var(--hi); font-size: 16px; font-weight: 600; }
 .pj-empty .d { font-size: 13px; line-height: 1.55; }
@@ -34,7 +34,7 @@
 .pj-card:focus-within { border-color: var(--blue); }
 .pj-open { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .pj-open:focus-visible { outline: none; }
-.pj-cover { position: relative; aspect-ratio: 16 / 9; background: #0b0e14; overflow: hidden; display: grid; place-items: center; color: var(--low); transition: transform var(--dur-fast) var(--ease-out); }
+.pj-cover { position: relative; aspect-ratio: 16 / 9; background: var(--well); overflow: hidden; display: grid; place-items: center; color: var(--low); transition: transform var(--dur-fast) var(--ease-out); }
 .pj-cover video, .pj-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .pj-body { display: flex; flex-direction: column; gap: 7px; padding: 12px 14px 14px; min-width: 0; }
 .pj-name { font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; color: var(--hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -44,17 +44,17 @@
 .pj-loc {
   position: absolute; left: 10px; top: 10px; z-index: 1;
   display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 7px;
-  border-radius: 999px; background: rgba(7, 9, 14, 0.78); border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px; background: rgba(var(--rgb-7-9-14), 0.78); border: 1px solid var(--a12);
   font: 600 var(--fs-2xs)/1 var(--font-ui); color: var(--body-dim); white-space: nowrap;
 }
 .pj-loc.local { color: var(--hi); border-color: rgba(111, 208, 140, 0.45); }
-.pj-loc.local svg { color: var(--st-generated); }
+.pj-loc.local svg { color: var(--st-generated-ink); }
 /* Loading skeleton: the card's own shape, still tone blocks. The breathing is
    decoration and stops under reduced motion. */
 .pj-skel { pointer-events: none; }
-.pj-skel .pj-cover { background: linear-gradient(140deg, #141a26, #0e121a); }
-.pj-skel .pj-body i { display: block; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.06); }
-.pj-skel .pj-body i:first-child { height: 14px; background: rgba(255, 255, 255, 0.09); }
+.pj-skel .pj-cover { background: linear-gradient(140deg, var(--elev), #0e121a); }
+.pj-skel .pj-body i { display: block; height: 10px; border-radius: 5px; background: var(--a06); }
+.pj-skel .pj-body i:first-child { height: 14px; background: var(--a09); }
 @media (prefers-reduced-motion: no-preference) {
   .pj-skel { animation: pj-breathe 1.6s ease-in-out infinite; }
 }
@@ -66,9 +66,9 @@
 .pj-acts { position: absolute; top: 10px; right: 10px; display: inline-flex; gap: 6px; opacity: 0; transition: opacity var(--dur-fast) ease; }
 .pj-card:hover .pj-acts, .pj-card:focus-within .pj-acts { opacity: 1; }
 @media (hover: none) { .pj-acts { opacity: 1; } }
-.pj-act { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-ctl); border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(7, 9, 14, 0.78); color: var(--body-dim); cursor: pointer; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
-.pj-act:hover { color: var(--blue); border-color: rgba(90, 162, 255, 0.55); }
-.pj-act.danger:hover { color: var(--red); border-color: rgba(255, 90, 90, 0.55); }
+.pj-act { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-ctl); border: 1px solid var(--a14); background: rgba(var(--rgb-7-9-14), 0.78); color: var(--body-dim); cursor: pointer; transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.pj-act:hover { color: var(--blue-ink); border-color: rgba(90, 162, 255, 0.55); }
+.pj-act.danger:hover { color: var(--red-ink); border-color: rgba(255, 90, 90, 0.55); }
 .pj-search button:focus-visible, .pj-seg button:focus-visible, .pj-sort select:focus-visible,
 .pj-act:focus-visible, .pj-state button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 @media (max-width: 640px) {
@@ -105,8 +105,8 @@
 .ws-shot.sr .sr-main .mt .tc { white-space: nowrap; }
 .sr-st { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .sr-st i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
-.sr-st.st-generating { color: var(--blue); }
-.sr-st.st-failed { color: var(--red); }
+.sr-st.st-generating { color: var(--blue-ink); }
+.sr-st.st-failed { color: var(--red-ink); }
 .sr-st.st-generated { color: #8fdca6; }
 /* Row actions. With a pointer that hovers they OVERLAY the row's tail and
    the text fades out beneath them (a mask, so no backdrop colour has to match
@@ -138,7 +138,7 @@
   transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .sr-act:hover { color: var(--hi); border-color: var(--blue); }
-.sr-act.bad { color: var(--red); border-color: rgba(255, 128, 128, 0.5); }
+.sr-act.bad { color: var(--red-ink); border-color: rgba(255, 128, 128, 0.5); }
 /* 88px wide: exactly the footprint of the three row icons it replaces, so the
    retry icon's spot is under it (where the double-click guard catches a
    second click) and nothing new is covered. */
@@ -173,7 +173,7 @@
 /* Read-only facts (Timing): label left, value right, one line each. */
 .ps-facts { display: flex; flex-direction: column; gap: 4px; margin: 0; }
 .ps-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03);
+  padding: 7px 10px; border-radius: 10px; background: var(--a03);
   border: 1px solid var(--line); }
 .ps-facts dt { font-size: 12px; color: var(--mid); }
 .ps-facts dd { margin: 0; font: 600 12px/1.2 var(--font-ui); color: var(--hi);
@@ -215,7 +215,7 @@
 .sb-stage.img { color: #b9a6f5; }
 .sb-stage.vid { color: #8fb8ff; }
 .sb-stage.take { color: #8fdca6; }
-.sb-stage.run { color: var(--st-generating); }
+.sb-stage.run { color: var(--st-generating-ink); }
 .sb-quote { font-size: 11px; color: var(--hi); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line2); }
 /* IN A COLLAPSED ROW THE COUNTS DO NOT SHRINK. Given any share of a shortfall
    they wrapped whole items onto a hidden line while the cast beside them still
@@ -232,7 +232,7 @@
 /* ── Scene editor (COSTU-56) ──────────────────────────────────────────── */
 .sc-step {
   display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
-  font: 600 10.5px var(--font-mono); color: var(--blue); border: 1px solid var(--blue);
+  font: 600 10.5px var(--font-mono); color: var(--blue-ink); border: 1px solid var(--blue);
 }
 /* Paired with `.ws-input`, which it refines — so it is written as the pair:
    a bare `.sc-brieftext` TIED `.ws-input`, and its padding and size were
@@ -240,7 +240,7 @@
    other field; the extra outline this used to add tied that rule too, so it
    drew a second focus signal in some builds and not others. */
 .ws-input.sc-brieftext { width: 100%; resize: vertical; min-height: 64px; font: 400 13px/1.5 var(--font-ui); padding: 8px 10px; }
-.sc-adv { flex-shrink: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.02); }
+.sc-adv { flex-shrink: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--a02); }
 .sc-adv .ws-card { background: none; border: 0; padding: 0; }
 
 /* Layout. Beats take the wide column, the brief/references rail the narrow
@@ -289,7 +289,7 @@
   position: absolute; right: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px;
   height: 24px; padding: 0 8px; border-radius: var(--radius-ctl); cursor: pointer;
   font: 600 10.5px/1 var(--font-mono); font-variant-numeric: tabular-nums;
-  color: #dcd3ff; background: rgba(9, 13, 21, 0.84); border: 1px solid rgba(185, 166, 245, 0.55);
+  color: #dcd3ff; background: rgba(var(--rgb-9-13-21), 0.84); border: 1px solid rgba(185, 166, 245, 0.55);
   transition: background-color var(--dur-fast) ease;
 }
 .ws-libbatch:hover { background: rgba(185, 166, 245, 0.22); }
@@ -340,7 +340,7 @@
   .sb-blockrow { grid-template-columns: minmax(0, 1fr); }
   .sb-blockrow > .sb-blockhead, .sb-blockrow > .sb-beat, .sb-blockrow > .sb-beatpanel { grid-column: 1; }
   .sb-blockrow > .sb-beatpanel {
-    padding: 10px 0 0 12px; border-top: 1px solid rgba(255, 255, 255, 0.05);
+    padding: 10px 0 0 12px; border-top: 1px solid var(--a05);
     border-left: 2px solid var(--acc-line, rgba(90, 162, 255, 0.35));
   }
   .sb-blockrow > .sb-beatpanel .sb-panelgrid { max-width: 320px; }
@@ -352,14 +352,14 @@
    time. Same height as the Re-draw button beside them. */
 .sb-textbtn {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-  border-radius: var(--radius-ctl, 8px); border: 1px solid #222a39; background: #11151e;
-  color: #c8cfdb; font: 600 12px/1 var(--font-ui); white-space: nowrap; flex: 0 0 auto;
+  border-radius: var(--radius-ctl, 8px); border: 1px solid var(--line2); background: var(--surface);
+  color: var(--body-dim); font: 600 12px/1 var(--font-ui); white-space: nowrap; flex: 0 0 auto;
   cursor: pointer;
   transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease,
     transform var(--dur-press, 120ms) var(--ease-out);
 }
-.sb-textbtn svg { flex: none; color: #9aa4b6; }
-.sb-textbtn:hover { color: #eaeef6; border-color: rgba(90, 162, 255, 0.45); }
+.sb-textbtn svg { flex: none; color: var(--mid); }
+.sb-textbtn:hover { color: var(--hi); border-color: rgba(90, 162, 255, 0.45); }
 .sb-textbtn:hover svg { color: inherit; }
 .sb-textbtn:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .sb-textbtn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -369,7 +369,7 @@
 .ws-batchtrunc {
   position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 400; max-width: min(560px, calc(100vw - 32px));
   padding: 9px 14px; border-radius: var(--radius-card); font-size: 12.5px; line-height: 1.45;
-  color: var(--amber); background: #1a1508; border: 1px solid rgba(255, 180, 84, 0.5);
+  color: var(--amber-ink); background: #1a1508; border: 1px solid rgba(255, 180, 84, 0.5);
 }
 
 /* ── Storyboard selection + launch confirm (COSTU-55) ──────────────────── */
@@ -379,7 +379,7 @@
 }
 .sb-pick input {
   appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 0; cursor: pointer;
-  border-radius: 5px; border: 1.5px solid var(--line-ctl); background: rgba(7, 9, 14, 0.6);
+  border-radius: 5px; border: 1.5px solid var(--line-ctl); background: rgba(var(--rgb-7-9-14), 0.6);
   display: grid; place-items: center;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
@@ -407,7 +407,7 @@
 @media (pointer: coarse) { .sb-pick { width: 44px; height: 44px; } }
 
 /* ── Engine window at narrow widths (COSTU-51) ─────────────────────────── */
-/* Five tabs do not fit 390px: they scroll sideways rather than wrapping
+/* The engine tabs do not fit 390px: they scroll sideways rather than wrapping
    "Local LLM" onto two lines and pushing "API keys" off the edge.
    `flex: 0 0 auto` is mandatory: an overflow-x scroller inside a flex column
    has an automatic minimum height of 0, so without it tall tabs (Models, API
@@ -415,8 +415,8 @@
 .en-tabs {
   display: flex; align-items: center; gap: 4px; flex: 0 0 auto;
   padding: 2px 22px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(11, 15, 22, 0.45);
+  border-bottom: 1px solid var(--line);
+  background: rgba(var(--rgb-11-15-22), 0.45);
   overflow-x: auto; scrollbar-width: none;
   scroll-snap-type: inline proximity;
 }
@@ -430,7 +430,7 @@
   background: none; border: 0; border-radius: 8px 8px 0 0; cursor: pointer;
   transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
-.en-tab:hover { color: var(--hi); background: rgba(255, 255, 255, 0.035); }
+.en-tab:hover { color: var(--hi); background: var(--a035); }
 .en-tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .en-tab[aria-selected="true"] { color: var(--hi); }
 .en-tab[aria-selected="true"]::after {
@@ -466,14 +466,14 @@
 .bp-tags .bp-item {
   display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-height: 26px;
   padding: 3px 5px 3px 10px; border-radius: 8px; font-size: 12px; line-height: 1.35; color: var(--mid);
-  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--a035); border: 1px solid var(--press);
 }
 .bp-tags .bp-text { min-width: 0; overflow-wrap: anywhere; }
 .bp-list[data-kind="gaps"] .bp-item {
   background: none; border-style: dashed; border-color: rgba(232, 194, 104, 0.34); color: #d6c08e;
 }
 .bp-rules { display: flex; flex-direction: column; gap: 8px; }
-.bp-rules .bp-item { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; line-height: 1.5; color: #c8cfdb; }
+.bp-rules .bp-item { display: flex; align-items: flex-start; gap: 9px; font-size: 12.5px; line-height: 1.5; color: var(--body-dim); }
 .bp-rules .bp-lock { flex: none; margin-top: 4px; color: var(--low); }
 /* In full: a rule clipped to two lines was a rule nobody could read once the
    list was short enough to have no "+N more". The cap is on the COUNT. */
@@ -485,7 +485,7 @@
 }
 /* The glyph is small; the hit area is not. */
 .bp-drop::after { content: ""; position: absolute; inset: -4px; }
-.bp-drop:hover { color: #ff8080; background: rgba(255, 128, 128, 0.1); }
+.bp-drop:hover { color: var(--red-ink); background: rgba(255, 128, 128, 0.1); }
 .bp-drop:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 @media (hover: hover) {
   .bp-drop { opacity: 0; }
@@ -494,7 +494,7 @@
 @media (pointer: coarse) { .bp-drop::after { inset: -13px; } }
 .bp-more {
   margin-top: 8px; padding: 2px 0; border: 0; background: none; cursor: pointer;
-  color: #8fc2ff; font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.4;
+  color: var(--blue-soft); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1.4;
 }
 .bp-more:hover { color: #b7d6ff; }
 .bp-more:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: 4px; }

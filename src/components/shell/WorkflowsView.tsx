@@ -140,7 +140,7 @@ function ContractLine({ row }: { row: ContractRow }) {
       <Icon size={13} style={{ color, flex: "none", marginTop: 2 }} />
       <div style={{ minWidth: 0 }}>
         <span style={{ fontSize: 12.5, fontWeight: 600 }}>{row.label}</span>
-        <span style={{ fontSize: 12, color: row.status === "risk" ? "#eaeef6" : INK_MUTE }}>
+        <span style={{ fontSize: 12, color: row.status === "risk" ? "var(--hi)" : INK_MUTE }}>
           {" — "}{row.detail}
         </span>
       </div>
@@ -187,7 +187,7 @@ function SideItem({ on, onClick, name, sub }: {
       display: "block", width: "100%", textAlign: "left", padding: "7px 9px",
       borderRadius: 10, marginBottom: 2,
       background: on ? "rgba(90,162,255,0.13)" : "transparent",
-      color: on ? "#5aa2ff" : "#eaeef6",
+      color: on ? "var(--blue-ink)" : "var(--hi)",
     }}>
       <span className="mono" style={{
         fontSize: 11.5, display: "block", overflow: "hidden",
@@ -260,8 +260,8 @@ function EditInComfyButton({ name, source }: {
         <div style={{
           marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10, width: "100%",
           color: err ? "#f0b9a4" : "#c7cddb",
-          background: err ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+          background: err ? "rgba(232,115,74,0.09)" : "var(--a035)",
+          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "var(--line)"}`,
         }}>
           {err ?? <>
             {done!.opened ? "Opened in ComfyUI as " : "Saved as "}
@@ -360,7 +360,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
               </div>
               {items.map((d) => (
                 <div key={d.key} style={{ display: "flex", gap: 8, padding: "2px 0", fontSize: 11.5 }}>
-                  <span className="mono" style={{ width: 176, flex: "none", color: "#eaeef6" }}>
+                  <span className="mono" style={{ width: 176, flex: "none", color: "var(--hi)" }}>
                     {d.key}
                   </span>
                   <span style={{ color: INK_MUTE, minWidth: 0 }}>{d.why}</span>
@@ -395,7 +395,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
               </div>
               {prov.strippedKeys.map((k) => (
                 <div key={k.key} style={{ display: "flex", gap: 8, padding: "2px 0", fontSize: 11.5 }}>
-                  <span className="mono" style={{ width: 176, flex: "none", color: "#eaeef6" }}>
+                  <span className="mono" style={{ width: 176, flex: "none", color: "var(--hi)" }}>
                     {k.key}
                   </span>
                   <span style={{ color: INK_MUTE, minWidth: 0 }}>{k.why}</span>
@@ -877,7 +877,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
 
         <div style={{
           marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10, color: "#c7cddb",
-          background: "rgba(255,255,255,0.035)", border: "1px solid rgba(255,255,255,0.07)",
+          background: "var(--a035)", border: "1px solid var(--line)",
         }}>
           This graph runs: pick it in the composer&rsquo;s Workflow control and the render is
           driven by the slots below rather than by a model recipe, in the cloud or on
@@ -935,7 +935,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
             <table className="mono" style={{ fontSize: 11, borderCollapse: "collapse", width: "100%" }}>
               <tbody>
                 {w.requirements.files.map((f, i) => (
-                  <tr key={i} style={{ borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+                  <tr key={i} style={{ borderTop: "1px solid var(--a05)" }}>
                     <td style={{ padding: "4px 10px 4px 0", color: INK_MUTE, whiteSpace: "nowrap" }}>
                       {f.input}
                     </td>
@@ -1045,8 +1045,8 @@ function SavedInComfyDetail({ w, onImported }: {
         <div style={{
           marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10,
           color: err ? "#f0b9a4" : "#c7cddb",
-          background: err ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+          background: err ? "rgba(232,115,74,0.09)" : "var(--a035)",
+          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "var(--line)"}`,
         }}>{err ?? note}</div>
       )}
     </div>
@@ -1137,7 +1137,7 @@ function LocalRecipeDetail({ row, onPick, have }: {
           return (
             <div key={v.id} style={{
               display: "flex", gap: 8, alignItems: "baseline", padding: "4px 0",
-              borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 12,
+              borderTop: "1px solid var(--a05)", fontSize: 12,
             }}>
               {v.installed
                 ? <Check size={12} style={{ color: C_OK, flex: "none" }} />
@@ -1217,8 +1217,8 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
           <div style={{
             marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10,
             color: row.health === "broken" ? "#f0b9a4" : "#c7cddb",
-            background: row.health === "broken" ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-            border: `1px solid ${row.health === "broken" ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+            background: row.health === "broken" ? "rgba(232,115,74,0.09)" : "var(--a035)",
+            border: `1px solid ${row.health === "broken" ? "rgba(232,115,74,0.28)" : "var(--line)"}`,
           }}>{row.note}</div>
         )}
 
@@ -1317,7 +1317,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
               <table className="mono" style={{ fontSize: 11, borderCollapse: "collapse", width: "100%" }}>
                 <tbody>
                   {p.nodes.map((n) => (
-                    <tr key={n.id} style={{ borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+                    <tr key={n.id} style={{ borderTop: "1px solid var(--a05)" }}>
                       <td style={{ padding: "5px 8px 5px 0", color: INK_MUTE, verticalAlign: "top", width: 30 }}>
                         #{n.id}
                       </td>

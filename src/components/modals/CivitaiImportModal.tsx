@@ -109,7 +109,7 @@ function ResultCard({ m, onOpen, chips }: { m: CivitaiModel; onOpen: () => void;
             {isVideo(media) && (
               <span style={{
                 position: "absolute", right: 5, bottom: 5, padding: "1px 4px", borderRadius: 5,
-                background: "rgba(6,9,14,0.72)", display: "inline-flex", gap: 3,
+                background: "rgba(var(--rgb-6-9-14), 0.72)", display: "inline-flex", gap: 3,
                 alignItems: "center", fontSize: 10.5, color: "#c7cddb",
               }}><Film size={8} /> video</span>
             )}
@@ -705,9 +705,9 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
                         style={{
                           display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12,
                           padding: "6px 11px", borderRadius: 9,
-                          background: tab === t.id ? "rgba(90,162,255,0.14)" : "rgba(255,255,255,0.04)",
-                          color: tab === t.id ? "#5aa2ff" : "#c7cddb",
-                          border: `1px solid ${tab === t.id ? "rgba(90,162,255,0.35)" : "rgba(255,255,255,0.07)"}`,
+                          background: tab === t.id ? "rgba(90,162,255,0.14)" : "var(--a04)",
+                          color: tab === t.id ? "var(--blue-ink)" : "#c7cddb",
+                          border: `1px solid ${tab === t.id ? "rgba(90,162,255,0.35)" : "var(--line)"}`,
                         }}>
                   {t.icon}{t.label}
                 </button>
@@ -788,7 +788,7 @@ export default function CivitaiImportModal({ projectId }: { projectId?: string |
                           onChange={(e) => setFilters({ period: e.target.value as HubPeriod })}>
                     {HUB_PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
                   </select>
-                  <span style={{ width: 1, height: 18, background: "rgba(255,255,255,0.08)", margin: "0 2px" }} />
+                  <span style={{ width: 1, height: 18, background: "var(--press)", margin: "0 2px" }} />
                   <button className="ws-actbtn" style={chipStyle(!filters.families.length)}
                           onClick={() => setFilters({ families: [] })}>
                     Any model

@@ -369,7 +369,7 @@ export default function PanelRegenModal({
                                       flexDirection: "column", gap: 12 }}>
       <div className="pr-row" style={{ flexWrap: "wrap" }}>
         <span className="pr-st">{copy.refsLabel}</span>
-        <span className="pr-meta" style={{ color: overRefs ? "#ff8080" : undefined }}>
+        <span className="pr-meta" style={{ color: overRefs ? "var(--red-ink)" : undefined }}>
           {shownRefs.length + (editing ? 1 : 0)}/{maxRefs}
         </span>
         <span className="pr-grow" />
@@ -413,7 +413,7 @@ export default function PanelRegenModal({
                            width, height, denoise: editing ? denoise : undefined })}
         </span>
         {note && (
-          <span className="mono" style={{ fontSize: 12, color: note.bad ? "#ff8080" : "#6fd08c",
+          <span className="mono" style={{ fontSize: 12, color: note.bad ? "var(--red-ink)" : "var(--st-generated-ink)",
                                           maxWidth: 340, textAlign: "right", lineHeight: 1.4 }}>
             {note.text}
           </span>
@@ -468,7 +468,7 @@ export default function PanelRegenModal({
               is still there to protect. */}
           <div style={{ width: "100%", aspectRatio: `${width} / ${height}`, maxHeight: 400,
                         borderRadius: 14, overflow: "hidden",
-                        border: "1px solid rgba(255,255,255,.08)", background: "#000",
+                        border: "1px solid var(--press)", background: "#000",
                         display: "grid", placeItems: "center", flex: "none" }}>
             <img src={assetUrl(asset) ?? undefined} alt=""
                  style={{ width: "100%", height: "100%", objectFit: "contain" }} />
@@ -542,11 +542,11 @@ export default function PanelRegenModal({
                             onClick={() => { close(); setSeedMode("roll"); setSeed(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>Roll a new one</span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "var(--low)", lineHeight: 1.45 }}>
                           A genuinely different picture. Written on queue.
                         </span>
                       </span>
-                      {seedMode === "roll" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "roll" && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                     <button className={"ws-menu-row" + (seedMode === "hold" ? " on" : "")}
                             disabled={!canHold}
@@ -558,11 +558,11 @@ export default function PanelRegenModal({
                         <span style={{ display: "block", fontSize: 12.5 }}>
                           Hold this panel's{canHold ? ` (${heldSeed(asset.meta)})` : ""}
                         </span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "var(--low)", lineHeight: 1.45 }}>
                           Same roll — only your changes move.
                         </span>
                       </span>
-                      {seedMode === "hold" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "hold" && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                     <div className="ws-menu-label">or type one</div>
                     <div style={{ padding: "0 8px 8px" }}>
@@ -607,7 +607,7 @@ export default function PanelRegenModal({
               <>
                 <div className="pr-row" style={{ gap: 8 }}>
                   <span className="pr-meta" style={{ flex: 1 }}>how much may change</span>
-                  <span className="mono" style={{ fontSize: 11, color: "#8fc2ff" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--blue-soft)" }}>
                     {Math.round(denoise * 100)}%
                   </span>
                 </div>

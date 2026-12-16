@@ -12,17 +12,20 @@
 // own rather than inheriting a sentence written for the other.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-export const INK = "#c7cddb";
-export const MUTE = "#7d869a";
-export const OK = "#6fd08c";
-export const WARN = "#e8a13a";
-export const ACCENT = "#5aa2ff";
+export const INK = "var(--body-dim)";
+export const MUTE = "var(--low)";
+export const OK = "var(--st-generated-ink)";
+export const WARN = "var(--warn)";
+export const ACCENT = "var(--blue-ink)";
 
 export function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
+  // color-mix, not a hex alpha glued on the end: a token (`var(--blue-ink)`)
+  // cannot take a suffix, and these tones follow the theme.
+  const wash = (pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
   return (
     <span className="mono" style={{
       fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      color: tone, background: wash(10), border: `1px solid ${wash(24)}`,
     }}>{children}</span>
   );
 }
@@ -31,7 +34,7 @@ export function Bar({ pct }: { pct: number }) {
   const indeterminate = pct < 0;
   return (
     <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "rgba(255,255,255,0.07)",
+      height: 4, borderRadius: 3, background: "var(--line)",
       overflow: "hidden",
     }}>
       <i style={{

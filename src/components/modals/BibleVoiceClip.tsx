@@ -113,12 +113,12 @@ function ProviderRow({ id, provider, name, chip, chipColor, sub, onPick }: {
             {chip}
           </span>
         </span>
-        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
+        <span style={{ display: "block", fontSize: 10.5, color: "var(--low)",
                        marginTop: 2 }}>
           {sub}
         </span>
       </span>
-      {on && <Check size={12} style={{ color: "#5aa2ff", flexShrink: 0 }} />}
+      {on && <Check size={12} style={{ color: "var(--blue-ink)", flexShrink: 0 }} />}
     </button>
   );
 }
@@ -368,16 +368,16 @@ export default function BibleVoiceClip({
                   ? isRunning
                     ? "rgba(90, 162, 255, 0.08)"
                     : "rgba(232, 194, 104, 0.08)"
-                  : "rgba(255, 255, 255, 0.03)",
+                  : "var(--a03)",
                 border: isInFlight
                   ? isRunning
                     ? "1px solid rgba(90, 162, 255, 0.3)"
                     : "1px solid rgba(232, 194, 104, 0.35)"
-                  : "1px dashed rgba(255, 255, 255, 0.12)",
+                  : "1px dashed var(--a12)",
                 color: isInFlight
                   ? isRunning
-                    ? "#8fc2ff"
-                    : "#e8c268"
+                    ? "var(--blue-soft)"
+                    : "var(--st-generating-ink)"
                   : "#727d90",
               }}
             >
@@ -386,7 +386,7 @@ export default function BibleVoiceClip({
                   <Loader2
                     size={13}
                     className="ns-spin"
-                    style={{ color: isRunning ? "#5aa2ff" : "#e8c268", flexShrink: 0 }}
+                    style={{ color: isRunning ? "var(--blue-ink)" : "var(--st-generating-ink)", flexShrink: 0 }}
                   />
                   <span
                     className="mono"
@@ -430,10 +430,10 @@ export default function BibleVoiceClip({
                   borderRadius: 16,
                   border: open
                     ? `1px solid rgba(${tintOf(provider).rgb}, 0.6)`
-                    : "1px solid rgba(255, 255, 255, 0.1)",
+                    : "1px solid var(--a10)",
                   background: open
-                    ? "rgba(255, 255, 255, 0.08)"
-                    : "rgba(255, 255, 255, 0.04)",
+                    ? "var(--press)"
+                    : "var(--a04)",
                   cursor: isInFlight ? "not-allowed" : "pointer",
                 }}
               >
@@ -451,7 +451,7 @@ export default function BibleVoiceClip({
                 >
                   TTS
                 </span>
-                <span style={{ color: "#eaeef6", fontWeight: 600, fontSize: 11.5 }}>
+                <span style={{ color: "var(--hi)", fontWeight: 600, fontSize: 11.5 }}>
                   {engineName}
                 </span>
                 {voiceDetail && (
@@ -459,7 +459,7 @@ export default function BibleVoiceClip({
                     className="mono"
                     style={{
                       fontSize: 10.5,
-                      color: "#9aa4b6",
+                      color: "var(--mid)",
                       maxWidth: 85,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -520,11 +520,11 @@ export default function BibleVoiceClip({
                       flexDirection: "column",
                       gap: 5,
                       background: "rgba(232,194,104,.04)",
-                      borderTop: "1px solid rgba(255,255,255,.05)",
-                      borderBottom: "1px solid rgba(255,255,255,.05)",
+                      borderTop: "1px solid var(--a05)",
+                      borderBottom: "1px solid var(--a05)",
                     }}
                   >
-                    <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)" }}>
                       Select cast voice:
                     </span>
                     <div
@@ -573,11 +573,11 @@ export default function BibleVoiceClip({
                       flexDirection: "column",
                       gap: 5,
                       background: "rgba(111,208,140,.04)",
-                      borderTop: "1px solid rgba(255,255,255,.05)",
-                      borderBottom: "1px solid rgba(255,255,255,.05)",
+                      borderTop: "1px solid var(--a05)",
+                      borderBottom: "1px solid var(--a05)",
                     }}
                   >
-                    <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c" }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generated-ink)" }}>
                       Select preset:
                     </span>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
@@ -606,7 +606,7 @@ export default function BibleVoiceClip({
                 <div
                   style={{
                     padding: "8px 10px 4px",
-                    borderTop: "1px solid rgba(255,255,255,.07)",
+                    borderTop: "1px solid var(--line)",
                     marginTop: 4,
                   }}
                 >
@@ -662,20 +662,20 @@ export default function BibleVoiceClip({
                 ? {
                     background: "rgba(232, 194, 104, 0.14)",
                     borderColor: "rgba(232, 194, 104, 0.4)",
-                    color: "#e8c268",
+                    color: "var(--st-generating-ink)",
                     opacity: 1,
                   }
                 : isRunning
                 ? {
                     background: "rgba(90, 162, 255, 0.16)",
                     borderColor: "rgba(90, 162, 255, 0.5)",
-                    color: "#8fc2ff",
+                    color: "var(--blue-soft)",
                     opacity: 1,
                   }
                 : {
                     background: "rgba(90, 162, 255, 0.12)",
                     borderColor: "rgba(90, 162, 255, 0.35)",
-                    color: "#8fc2ff",
+                    color: "var(--blue-soft)",
                   }),
             }}
           >
@@ -684,7 +684,7 @@ export default function BibleVoiceClip({
                 size={13}
                 className="ns-spin"
                 style={{
-                  color: isQueued ? "#e8c268" : "#8fc2ff",
+                  color: isQueued ? "var(--st-generating-ink)" : "var(--blue-soft)",
                 }}
               />
             ) : (
@@ -761,7 +761,7 @@ export default function BibleVoiceClip({
                 size={14}
                 className="ns-spin"
                 style={{
-                  color: isRunning ? "#5aa2ff" : "#e8c268",
+                  color: isRunning ? "var(--blue-ink)" : "var(--st-generating-ink)",
                   flexShrink: 0,
                 }}
               />
@@ -771,7 +771,7 @@ export default function BibleVoiceClip({
                     style={{
                       fontSize: 11.5,
                       fontWeight: 600,
-                      color: isRunning ? "#8fc2ff" : "#e8c268",
+                      color: isRunning ? "var(--blue-soft)" : "var(--st-generating-ink)",
                     }}
                   >
                     {isRunning ? "Synthesizing voice timbre" : "Voice synthesis queued"}
@@ -780,8 +780,8 @@ export default function BibleVoiceClip({
                     className="mono"
                     style={{
                       fontSize: 10.5,
-                      color: "#9aa4b6",
-                      background: "rgba(255, 255, 255, 0.06)",
+                      color: "var(--mid)",
+                      background: "var(--a06)",
                       padding: "1px 5px",
                       borderRadius: 4,
                     }}
@@ -804,7 +804,7 @@ export default function BibleVoiceClip({
                   style={{
                     width: 90,
                     height: 5,
-                    background: "rgba(255, 255, 255, 0.1)",
+                    background: "var(--a10)",
                     borderRadius: 3,
                     overflow: "hidden",
                   }}
@@ -813,14 +813,14 @@ export default function BibleVoiceClip({
                     style={{
                       width: `${Math.max(8, Math.round(voiceJob.progress * 100))}%`,
                       height: "100%",
-                      background: "linear-gradient(90deg, #5aa2ff, #8fc2ff)",
+                      background: "linear-gradient(90deg, var(--blue), var(--blue-soft))",
                       transition: "width 0.25s ease-out",
                     }}
                   />
                 </div>
                 <span
                   className="mono"
-                  style={{ fontSize: 10.5, color: "#8fc2ff", fontWeight: 700 }}
+                  style={{ fontSize: 10.5, color: "var(--blue-soft)", fontWeight: 700 }}
                 >
                   {Math.round(voiceJob.progress * 100)}%
                 </span>
@@ -831,7 +831,7 @@ export default function BibleVoiceClip({
                 style={{
                   fontSize: 10.5,
                   fontWeight: 700,
-                  color: isRunning ? "#8fc2ff" : "#e8c268",
+                  color: isRunning ? "var(--blue-soft)" : "var(--st-generating-ink)",
                   letterSpacing: "0.05em",
                   padding: "2px 7px",
                   borderRadius: 6,
@@ -863,7 +863,7 @@ export default function BibleVoiceClip({
               borderRadius: 10,
               background: "rgba(255, 90, 90, 0.1)",
               border: "1px solid rgba(255, 90, 90, 0.3)",
-              color: "#ff8080",
+              color: "var(--red-ink)",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -909,7 +909,7 @@ export default function BibleVoiceClip({
               borderRadius: "50%",
               marginTop: 5,
               flexShrink: 0,
-              background: asset ? "#5aa2ff" : isInFlight ? "#e8c268" : "#4e5666",
+              background: asset ? "var(--blue)" : isInFlight ? "var(--st-generating)" : "#4e5666",
               boxShadow: asset
                 ? "0 0 6px rgba(90, 162, 255, 0.55)"
                 : isInFlight
@@ -921,14 +921,14 @@ export default function BibleVoiceClip({
             {asset ? (
               <>
                 Every block this character is in is handed this clip as their voice timbre (
-                <span style={{ color: "#eaeef6", fontWeight: 600 }}>{engineName}</span>
-                {voiceDetail ? <span style={{ color: "#9aa4b6" }}> · {voiceDetail}</span> : null}
+                <span style={{ color: "var(--hi)", fontWeight: 600 }}>{engineName}</span>
+                {voiceDetail ? <span style={{ color: "var(--mid)" }}> · {voiceDetail}</span> : null}
                 ).
               </>
             ) : (
               <>
                 Without a clip, each block invents a voice per shot. Record one with{" "}
-                <span style={{ color: "#eaeef6", fontWeight: 600 }}>{engineName}</span> or upload an audio file.
+                <span style={{ color: "var(--hi)", fontWeight: 600 }}>{engineName}</span> or upload an audio file.
               </>
             )}
           </span>

@@ -259,7 +259,7 @@ export default function DirectorChromeDemo() {
         <ErrorRow message="rate limited — try again in a moment"
                   onRetry={() => setRetried((n) => n + 1)} />
         {retried > 0 && (
-          <div className="ws-tool-row" style={{ color: "#8fc2ff" }}>
+          <div className="ws-tool-row" style={{ color: "var(--blue-soft)" }}>
             retried {retried}x — the dock re-runs the held turn here
           </div>
         )}

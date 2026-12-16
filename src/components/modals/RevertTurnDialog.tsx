@@ -124,7 +124,7 @@ export default function RevertTurnDialog({
                 </li>
               )}
             </ul>
-            <div className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+            <div className="mono" style={{ fontSize: 11, color: "var(--low)" }}>
               Rows are restored to what they held before this turn; edits made since
               to the same fields are lost with it.
             </div>

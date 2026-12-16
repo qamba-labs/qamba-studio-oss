@@ -33,7 +33,7 @@ export default function PlanAutoCard({
   const forced = tier === 1;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>
+      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>
         When the plan lands
       </span>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -56,23 +56,23 @@ export default function PlanAutoCard({
                       padding: "9px 10px", borderRadius: 12, textAlign: "left",
                       cursor: off ? "default" : "pointer",
                       opacity: off && !checked ? .5 : 1,
-                      border: `1px solid ${checked ? "rgba(90,162,255,.35)" : "rgba(255,255,255,.08)"}`,
-                      background: checked ? "rgba(90,162,255,.1)" : "rgba(255,255,255,.02)",
+                      border: `1px solid ${checked ? "rgba(90,162,255,.35)" : "var(--press)"}`,
+                      background: checked ? "rgba(90,162,255,.1)" : "var(--a02)",
                     }}>
               <span style={{ width: 15, height: 15, borderRadius: 5, flexShrink: 0, marginTop: 1,
                              display: "grid", placeItems: "center",
-                             border: `1px solid ${checked ? "rgba(90,162,255,.7)" : "rgba(255,255,255,.2)"}`,
+                             border: `1px solid ${checked ? "rgba(90,162,255,.7)" : "var(--a20)"}`,
                              background: checked ? "rgba(90,162,255,.3)" : "transparent",
                              color: "#dfe5f1" }}>
                 {checked && <Check size={10} />}
               </span>
               <span style={{ minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 12.5, fontWeight: 600,
-                               color: checked ? "#bfd8ff" : "#9aa4b6" }}>
+                               color: checked ? "#bfd8ff" : "var(--mid)" }}>
                   {s.label}
                 </span>
                 <span style={{ display: "block", fontSize: 11, lineHeight: 1.45,
-                               color: "#7d869a", marginTop: 2 }}>
+                               color: "var(--low)", marginTop: 2 }}>
                   {blocked ?? s.blurb}
                 </span>
               </span>
@@ -80,7 +80,7 @@ export default function PlanAutoCard({
           );
         })}
       </div>
-      <div style={{ display: "flex", gap: 7, fontSize: 11, lineHeight: 1.5, color: "#7d869a" }}>
+      <div style={{ display: "flex", gap: 7, fontSize: 11, lineHeight: 1.5, color: "var(--low)" }}>
         <Sparkles size={12} style={{ flexShrink: 0, marginTop: 2, opacity: .7 }} />
         <span>
           {forced

@@ -899,7 +899,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                                    alt={`Last frame of ${clip.label ?? "block A"}`} />
                       <FrameStamp clip={clip} asset={curAsset} position="last" />
                     </div>
-                    <ArrowRight size={18} style={{ color: "#7d869a", flexShrink: 0 }} />
+                    <ArrowRight size={18} style={{ color: "var(--low)", flexShrink: 0 }} />
                     <div className="bam-frame-item">
                       <span>Frame B · Start</span>
                       {nextClip && (
@@ -915,7 +915,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
               {/* Prompt */}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <div className="bam-promptbar">
-                  <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "#7d869a" }}>
+                  <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--low)" }}>
                     Prompt
                   </label>
                   <span style={{ flex: 1 }} />

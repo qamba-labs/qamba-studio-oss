@@ -342,9 +342,9 @@ export default function FirstRunSetupModal() {
                 already running it is the only one that ends in a render. */}
             <button className="ws-card" onClick={() => setEngine("install")}
                     style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "install" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+                             border: `1px solid ${engine === "install" ? "rgba(90,162,255,0.5)" : "var(--line)"}` }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <Rocket size={14} style={{ color: engine === "install" ? "#5aa2ff" : INK_MUTE }} />
+                <Rocket size={14} style={{ color: engine === "install" ? "var(--blue-ink)" : INK_MUTE }} />
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Install a private engine</span>
                 <span className="mono" style={{
                   fontSize: 10.5, padding: "2px 6px", borderRadius: 999, color: C_OK,
@@ -360,9 +360,9 @@ export default function FirstRunSetupModal() {
 
             <button className="ws-card" onClick={() => setEngine("local")}
                     style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "local" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+                             border: `1px solid ${engine === "local" ? "rgba(90,162,255,0.5)" : "var(--line)"}` }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <Plug size={14} style={{ color: engine === "local" ? "#5aa2ff" : INK_MUTE }} />
+                <Plug size={14} style={{ color: engine === "local" ? "var(--blue-ink)" : INK_MUTE }} />
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Use a ComfyUI on this machine</span>
                 {status?.reachable && <span className="mono" style={{ fontSize: 10.5, color: C_OK }}>· detected</span>}
               </div>
@@ -415,9 +415,9 @@ export default function FirstRunSetupModal() {
 
             <button className="ws-card" onClick={() => setEngine("keys")}
                     style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "keys" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+                             border: `1px solid ${engine === "keys" ? "rgba(90,162,255,0.5)" : "var(--line)"}` }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <KeyRound size={14} style={{ color: engine === "keys" ? "#5aa2ff" : INK_MUTE }} />
+                <KeyRound size={14} style={{ color: engine === "keys" ? "var(--blue-ink)" : INK_MUTE }} />
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Use your own API keys</span>
               </div>
               <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>

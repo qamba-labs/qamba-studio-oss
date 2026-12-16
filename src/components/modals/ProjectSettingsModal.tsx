@@ -152,7 +152,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
           <input type="checkbox" checked={alsoGlobal} onChange={(e) => setAlsoGlobal(e.target.checked)} />
           <Globe size={12} /> also make these my defaults for new projects
         </label>
-        {note && <span className="mono" style={{ fontSize: 12, color: "#6fd08c" }}>{note}</span>}
+        {note && <span className="mono" style={{ fontSize: 12, color: "var(--st-generated-ink)" }}>{note}</span>}
         <button className="ws-ghost" onClick={ws.closeModal}>Done</button>
       </>}
     >
@@ -163,7 +163,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
             <span style={{ fontSize: 14, fontWeight: 600 }}>Style guide</span>
             <span style={{ flex: 1 }} />
-            {busy && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
+            {busy && <Loader2 size={13} className="ns-spin" style={{ color: "var(--low)" }} />}
           </div>
           {/* The same picture tiles as the project settings sidebar: one
               choice, one control, wherever it is opened. A preset is ACTIVE
@@ -189,7 +189,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
                         void save({ style_guide: guide ?? "" }, "Style guide");
                       }
                     }} />
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a", marginTop: 7 }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)", marginTop: 7 }}>
             Say what it must <i>not</i> look like as well as what it should — "no 3D shading,
             no photographic skin" is what stops an anime project drifting halfway to render.
             Leave it empty to fall back to the project's <span className="mono">style</span> tag
@@ -206,14 +206,14 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
             <HardDrive size={14} /> Storage
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ flex: 1, fontSize: 13, color: "#c8cfdb" }}>
+            <span style={{ flex: 1, fontSize: 13, color: "var(--body-dim)" }}>
               On this computer
-              <span className="mono" style={{ marginLeft: 8, fontSize: 11, color: "#7d869a" }}>
+              <span className="mono" style={{ marginLeft: 8, fontSize: 11, color: "var(--low)" }}>
                 {fmtBytes(localProjectBytes(projectId))} of media on disk
               </span>
             </span>
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)" }}>
             Rows and media live in this app&rsquo;s own folder. Nothing is uploaded
             anywhere and nothing is backing it up — copy that folder if you want
             one.
@@ -232,7 +232,7 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
                          value={eff.video_model}
                          onPick={(id) => void save({ video_model: id }, "Video model")} />
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)" }}>
             {settings.image_model || settings.video_model
               ? "Set on this project — new projects use your defaults below."
               : app.image_model || app.video_model
@@ -250,13 +250,13 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
               empty itself every time you switched between the two. */}
           {loras.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 8,
-                          borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 12 }}>
+                          borderTop: "1px solid var(--line)", paddingTop: 12 }}>
               <span className="ws-mlabel">LoRA stack</span>
               <LoraStack model={imageModels.find((m) => m.id === eff.image_model)}
                          value={validLoras(imageModels.find((m) => m.id === eff.image_model),
                                            eff.image_loras)}
                          onChange={(v) => void save({ image_loras: v }, "LoRA stack")} />
-              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)" }}>
                 Applied in order to every reference and still on{" "}
                 {imageModels.find((m) => m.id === eff.image_model)?.display_name ?? eff.image_model}.
                 Local weights only — a hosted model ignores them.
@@ -266,12 +266,12 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
 
           {vLoras.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 8,
-                          borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 12 }}>
+                          borderTop: "1px solid var(--line)", paddingTop: 12 }}>
               <span className="ws-mlabel">Video LoRA stack</span>
               <LoraStack model={videoRow}
                          value={validLoras(videoRow, eff.video_loras)}
                          onChange={(v) => void save({ video_loras: v }, "Video LoRA stack")} />
-              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)" }}>
                 Carried onto every block of an episode queued from the wizard, so
                 the look cannot change shot to shot. Adapters you downloaded from
                 the hub are offered here too, and render on this machine.
@@ -296,13 +296,13 @@ export default function ProjectSettingsModal({ projectId }: { projectId: string 
               Said here, where it can change the choice, rather than only on
               each take. */}
           {eff.dialogue_mode === "locked_fx" && (
-            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#ffb454" }}>
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--amber-ink)" }}>
               When rendering on this computer, there is no voice-stripping step for
               the effects bed yet — its lines will play over room tone, as with
               "Recorded voices only".
             </div>
           )}
-          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--low)" }}>
             {settings.dialogue_mode
               ? "Set on this project."
               : "The studio's default — pick one to pin it for this project."}

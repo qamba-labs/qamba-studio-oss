@@ -269,12 +269,12 @@ export default function RenderSettingsModal({
           <div className="ws-mono" style={{ flex: 1, minWidth: 0, lineHeight: 1.5 }}>
             {size.w}x{size.h} · {o.fps ?? timeline.fps}fps · {encoderOf(o, hwFamily)}
             {" · "}
-            <span style={{ color: gpu ? "var(--amber)" : undefined }}>
+            <span style={{ color: gpu ? "var(--amber-ink)" : undefined }}>
               {gpu ? "this machine · engine" : "this machine"}
             </span>
             <br />
             <span style={{ opacity: 0.6,
-                           color: needsRef || nowhere ? "var(--amber)" : undefined }}>
+                           color: needsRef || nowhere ? "var(--amber-ink)" : undefined }}>
               {/* One line, so the FIRST thing standing between this click and
                   a render is what it says. */}
               {nowhere

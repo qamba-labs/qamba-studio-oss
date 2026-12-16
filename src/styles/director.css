@@ -3,7 +3,7 @@
 
 /* ------------------------------------------------------------ primitives -- */
 .dir-card {
-  background: var(--glass-soft, rgba(16, 20, 30, 0.6));
+  background: var(--glass-soft, rgba(var(--rgb-16-20-30), 0.6));
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px;
@@ -70,7 +70,7 @@
 .dir-check { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--mid); }
 .dir-hint {
   display: flex; gap: 8px; align-items: center; margin-top: 12px;
-  font-size: 12px; color: var(--amber, #e8c268);
+  font-size: 12px; color: var(--amber, var(--st-generating-ink));
 }
 .dir-footnote {
   display: flex; gap: 6px; align-items: center; justify-content: center;
@@ -90,10 +90,10 @@
 .projcard-action-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--a05); border: 1px solid var(--a10);
   color: var(--mid); cursor: pointer; padding: 0; transition: all 0.15s ease;
 }
-.projcard-action-btn:hover { background: rgba(90, 162, 255, 0.2); border-color: var(--blue); color: var(--blue); }
+.projcard-action-btn:hover { background: rgba(90, 162, 255, 0.2); border-color: var(--blue); color: var(--blue-ink); }
 .projcard-action-btn.delete:hover { background: rgba(235, 87, 87, 0.2); border-color: rgba(235, 87, 87, 0.5); color: #ff6b6b; }
 .projcard-sub { display: flex; gap: 6px; margin-top: 6px; }
 .projcard-log { color: var(--mid); font-size: 12px; margin-top: 7px; }
@@ -103,14 +103,14 @@
 .hubgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
 .hubtile { display: flex; gap: 11px; align-items: center; text-decoration: none; color: inherit; }
 .hubtile:hover { border-color: var(--blue); }
-.hubtile-icon { color: var(--blue); display: flex; }
+.hubtile-icon { color: var(--blue-ink); display: flex; }
 .hubtile-title { font-size: 13px; font-weight: 700; }
 .hubtile-sub { font-size: 11px; color: var(--mid); margin-top: 2px; }
 .dir-eprow {
   display: block; padding: 9px 4px; text-decoration: none; color: var(--hi);
   border-bottom: 1px solid var(--line); font-size: 13px;
 }
-.dir-eprow:hover { color: var(--blue); }
+.dir-eprow:hover { color: var(--blue-ink); }
 
 /* ------------------------------------------------------------ block strip -- */
 .blockstrip { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
@@ -122,7 +122,7 @@
 }
 .blockcell { position: relative; display: inline-flex; flex-direction: column; gap: 2px; align-items: center; }
 .blockprog { display: block; height: 3px; background: var(--blue); border-radius: 2px; align-self: flex-start; }
-.blockstale { font-size: 10.5px; color: #c98fe8; }
+.blockstale { font-size: 10.5px; color: var(--st-stale); }
 .blockretake {
   position: absolute; top: -6px; right: -6px;
   background: var(--surface); border: 1px solid var(--line) !important;
@@ -150,13 +150,13 @@
   border-radius: 14px; font-size: 13.5px; line-height: 1.55;
 }
 .chatmsg.user { margin-left: auto; background: var(--blue-dim); border: 1px solid var(--line2); }
-.chatmsg.assistant { background: var(--glass-soft, rgba(16, 20, 30, 0.6)); border: 1px solid var(--line); }
+.chatmsg.assistant { background: var(--glass-soft, rgba(var(--rgb-16-20-30), 0.6)); border: 1px solid var(--line); }
 .chatmsg.error { background: var(--red-dim); border: 1px solid var(--red); font-size: 12px; }
 .chatmsg-text { white-space: pre-wrap; word-break: break-word; }
 /* an attached picture, read-only — this route has no modal layer to open into */
 .chatmsg-thumb {
   display: block; max-width: 220px; max-height: 160px; margin-top: 8px;
-  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); object-fit: cover;
+  border-radius: 10px; border: 1px solid var(--a12); object-fit: cover;
 }
 .toolchip {
   display: inline-flex; align-items: center; gap: 5px;
@@ -165,9 +165,9 @@
   border: 1px solid var(--line); color: var(--mid);
   font-family: var(--font-mono);
 }
-.toolchip.result { color: var(--blue); }
+.toolchip.result { color: var(--blue-ink); }
 .toolchip.result a { color: inherit; }
-.toolchip.err { color: var(--red); }
+.toolchip.err { color: var(--red-ink); }
 .composer {
   display: flex; gap: 8px; align-items: flex-end;
   padding: 10px 0 4px; border-top: 1px solid var(--line);
@@ -179,7 +179,7 @@
   padding: 10px 12px; font: inherit; font-size: 13.5px; resize: none;
 }
 .composer-input:focus { outline: none; border-color: var(--blue); }
-.composer .mic.on { color: var(--red); border-color: var(--red) !important; }
+.composer .mic.on { color: var(--red-ink); border-color: var(--red) !important; }
 .composer .send { padding: 10px 14px; }
 
 /* ---------------------------------------------------------------- wizard -- */
@@ -199,7 +199,7 @@
 }
 .wiz-status { font-size: 13.5px; color: var(--mid); }
 .wiz-status.ok { color: var(--hi); }
-.wiz-status.err { color: var(--red); }
+.wiz-status.err { color: var(--red-ink); }
 .wiz-bar {
   width: 240px; height: 5px; border-radius: 3px; background: var(--surface); overflow: hidden;
 }
@@ -217,8 +217,8 @@
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--a05);
+  border: 1px solid var(--a10);
   color: var(--mid);
   display: inline-flex;
   align-items: center;
@@ -272,10 +272,10 @@
 .revcard { border-top: 1px dashed var(--line); padding: 9px 0; }
 .revnote { font-size: 12px; color: var(--mid); margin-bottom: 5px; }
 .revdiff { font-size: 12px; display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
-.revdiff s { color: var(--red); opacity: 0.75; }
-.revdiff ins { color: #6fd08c; text-decoration: none; }
-.statuschip.draft { color: var(--amber, #e8c268); }
-.statuschip.confirmed { color: #6fd08c; }
+.revdiff s { color: var(--red-ink); opacity: 0.75; }
+.revdiff ins { color: var(--st-generated-ink); text-decoration: none; }
+.statuschip.draft { color: var(--amber, var(--st-generating-ink)); }
+.statuschip.confirmed { color: var(--st-generated-ink); }
 
 /* ---------------------------------------------------------------- mobile -- */
 @media (max-width: 720px) {
@@ -294,5 +294,5 @@
 .cost-row.sub { font-size: 11.5px; color: var(--mid); padding: 3px 0; border: none; }
 .cost-sub { font-size: 11px; color: var(--mid); flex: 1; text-align: right; margin-right: 8px; }
 
-.dir-ghost.danger { color: var(--red); border-color: var(--red-dim) !important; }
+.dir-ghost.danger { color: var(--red-ink); border-color: var(--red-dim) !important; }
 .dir-ghost.danger:hover { border-color: var(--red) !important; }

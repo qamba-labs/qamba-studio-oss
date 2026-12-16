@@ -75,7 +75,7 @@ export default function WizardModelPicker({
   return (
     <div data-picker={label} role="radiogroup" aria-label={label}
          style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>{label}</span>
+      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>{label}</span>
       {groups.map((g) => (
         <React.Fragment key={g.tier}>
           <div className="wz-tier">

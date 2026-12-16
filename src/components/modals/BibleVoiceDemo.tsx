@@ -82,7 +82,7 @@ function Case({ title, why, entry: e }: { title: string; why: string; entry: Bib
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
         <span className="mono" style={{ fontSize: 11, letterSpacing: ".08em",
-                                        textTransform: "uppercase", color: "#5aa2ff" }}>
+                                        textTransform: "uppercase", color: "var(--blue-ink)" }}>
           {title}
         </span>
         <span style={{ fontSize: 11.5, color: "#7a8398", flex: 1, minWidth: 220 }}>

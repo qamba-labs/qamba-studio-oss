@@ -105,7 +105,7 @@ export default function ScenePanelGrid({ beats, sceneNo, assetOf, busy, onOpen, 
             )}
             {isBusy ? (
               <div className={"sb-panel-busy" + (isDrawing ? " drawing" : " queued")}>
-                <Loader2 size={13} className="ns-spin" style={{ color: isDrawing ? "#8fc2ff" : "#ffb454" }} />
+                <Loader2 size={13} className="ns-spin" style={{ color: isDrawing ? "var(--blue-soft)" : "var(--amber-ink)" }} />
                 <span className="sb-panel-status">
                   {isDrawing ? "drawing…" : "in queue"}
                 </span>

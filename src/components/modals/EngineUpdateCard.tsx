@@ -11,7 +11,7 @@
 import { Loader2, RefreshCw, Undo2 } from "lucide-react";
 import type { EngineStatus } from "../../lib/desktop";
 
-const MUTE = "#8a93a6";
+const MUTE = "var(--low)";
 
 export default function EngineUpdateCard({ status, installing, onUpdate, onRollback }: {
   status: EngineStatus;

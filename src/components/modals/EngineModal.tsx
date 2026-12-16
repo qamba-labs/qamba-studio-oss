@@ -22,14 +22,19 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Boxes, Check, ChevronDown, Cpu, Download, ExternalLink, Film, FolderOpen, HardDrive, Loader2,
-  Mic, Play, Plug, KeyRound, RotateCcw, Square, Terminal, Trash2, TriangleAlert, X, Zap,
+  Mic, Play, Plug, KeyRound, RotateCcw, Settings2, Square, Terminal, Trash2, TriangleAlert, X, Zap,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import OllamaSection from "./OllamaSection";
 import BreezeSection from "./BreezeSection";
 import QwenSection from "./QwenSection";
 import ApiKeysSection from "./ApiKeysSection";
+import PreferencesSection from "./PreferencesSection";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
+// Tab chrome lives in redesign.css. The workspace loads that sheet through
+// the shell; this import is what styles the tabs when the window is opened
+// on its own (the desktop harness).
+import "../../styles/redesign.css";
 import {
   activeDownloads, cancelDownload, detectHardware, invoke, invokeStrict, isDesktop, listen, machineBudgetGb,
   machineHost, machineRamGb, openExternal, pickComfyDir, setLinkedComfy,
@@ -58,10 +63,10 @@ import {
 // same token rather than appending a hex alpha, which a `var()` cannot take.
 const INK = "var(--body-dim)";
 const MUTE = "var(--low)";
-const OK = "var(--st-generated)";
-const WARN = "var(--amber)";
-const BAD = "var(--red)";
-const ACCENT = "var(--blue)";
+const OK = "var(--st-generated-ink)";
+const WARN = "var(--amber-ink)";
+const BAD = "var(--red-ink)";
+const ACCENT = "var(--blue-ink)";
 const HI = "var(--hi)";
 const tint = (tone: string, pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
 
@@ -81,7 +86,7 @@ interface DlProgress { id: string; received: number; total: number; done: boolea
  *  ENGINE AND MODELS STAY APART for the reason the module header already gives
  *  for keeping them visually separate — the engine is ~2GB and identical for
  *  everyone, the weights are the part that depends on the machine. */
-type Tab = "engine" | "models" | "llm" | "speech" | "keys";
+type Tab = "engine" | "models" | "llm" | "speech" | "keys" | "preferences";
 
 const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = [
   { id: "engine", label: "Engine", icon: <Boxes size={12} />,
@@ -94,6 +99,8 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = 
     note: "a voice engine on this machine" },
   { id: "keys", label: "API keys", icon: <KeyRound size={12} />,
     note: "hosted models on your own keys" },
+  { id: "preferences", label: "Preferences", icon: <Settings2 size={12} />,
+    note: "appearance on this machine" },
 ];
 
 /** Module-level rather than a store: it is one enum, read and written by one
@@ -1720,6 +1727,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         {/* The one tab that needs no engine at all: a key renders on someone
             else's GPU, so it works on a machine that has downloaded nothing. */}
         {tab === "keys" && <ApiKeysSection />}
+
+        {tab === "preferences" && <PreferencesSection />}
 
         {showLog && tab === "engine" && (
           <div className="ws-card">

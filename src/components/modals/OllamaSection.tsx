@@ -27,17 +27,17 @@ import {
 } from "../../lib/ollamaLocal";
 import { openExternal } from "../../lib/desktop";
 
-const INK = "#c7cddb";
-const MUTE = "#7d869a";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const ACCENT = "#5aa2ff";
+const INK = "var(--body-dim)";
+const MUTE = "var(--low)";
+const OK = "var(--st-generated-ink)";
+const WARN = "var(--warn)";
+const ACCENT = "var(--blue-ink)";
 
 function Bar({ pct }: { pct: number }) {
   const indeterminate = pct < 0;
   return (
     <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "rgba(255,255,255,0.07)",
+      height: 4, borderRadius: 3, background: "var(--line)",
       overflow: "hidden", position: "relative",
     }}>
       <div style={{
@@ -52,10 +52,11 @@ function Bar({ pct }: { pct: number }) {
 }
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
+  const wash = (pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
   return (
     <span className="mono" style={{
       fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      color: tone, background: wash(10), border: `1px solid ${wash(24)}`,
     }}>{children}</span>
   );
 }

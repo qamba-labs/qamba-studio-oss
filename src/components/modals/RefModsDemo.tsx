@@ -63,7 +63,7 @@ export default function RefModsDemo() {
       : [];
   return (
     <div style={{ padding: 24, maxWidth: 720, margin: "0 auto" }}>
-      <div className="mono" style={{ fontSize: 11, color: "#7d869a", marginBottom: 8 }}>
+      <div className="mono" style={{ fontSize: 11, color: "var(--low)", marginBottom: 8 }}>
         /ui/refmods · fixture={fixture} · nothing here queues or writes
       </div>
       <BibleRefMods entry={entry} links={links} assets={assets} onChanged={() => {}}
@@ -73,7 +73,7 @@ export default function RefModsDemo() {
           enqueue: (async (j: { payload?: unknown }) => { setQueued(JSON.stringify(j.payload)); return {} as never; }) as never,
           saveDoc: async (doc) => setMods(((doc.refmods as RefModule[]) ?? [])),
         }} />
-      {queued && <pre className="mono" data-testid="queued" style={{ fontSize: 10.5, color: "#8fc2ff", whiteSpace: "pre-wrap" }}>would queue: {queued}</pre>}
+      {queued && <pre className="mono" data-testid="queued" style={{ fontSize: 10.5, color: "var(--blue-soft)", whiteSpace: "pre-wrap" }}>would queue: {queued}</pre>}
     </div>
   );
 }

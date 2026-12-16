@@ -89,7 +89,7 @@ export type Modal =
   // `tab` lets a caller land on the screen that answers its own
   // refusal — "add your openai key" opens the keys tab, not the
   // engine installer.
-  | { kind: "engine"; tab?: "engine" | "models" | "llm" | "speech" | "keys" };
+  | { kind: "engine"; tab?: "engine" | "models" | "llm" | "speech" | "keys" | "preferences" };
 
 interface WorkspaceState extends Persisted {
   queueOpen: boolean;

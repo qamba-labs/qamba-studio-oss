@@ -100,7 +100,7 @@ export default function AudioPreviewThumb({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "radial-gradient(ellipse at 50% 35%, rgba(138, 75, 255, 0.22), rgba(8, 11, 17, 0.95))",
+        background: "radial-gradient(ellipse at 50% 35%, rgba(138, 75, 255, 0.22), rgba(var(--rgb-8-11-17), 0.95))",
         borderRadius: 8,
         userSelect: "none",
         ...style,

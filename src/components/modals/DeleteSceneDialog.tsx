@@ -84,7 +84,7 @@ export default function DeleteSceneDialog({
             <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
               <b>{label}</b> is gone — but {warning}.
             </div>
-            <div style={{ fontSize: 12.5, lineHeight: 1.5, color: "#9aa4b6" }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--mid)" }}>
               Both are recoverable and neither loses work: drag any scene to
               re-close the numbering, and a re-launch re-plans the blocks from
               the scenes that are left.
@@ -108,7 +108,7 @@ export default function DeleteSceneDialog({
               </li>
               <li>Panels and stills already drawn stay in the library.</li>
             </ul>
-            <div className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+            <div className="mono" style={{ fontSize: 11, color: "var(--low)" }}>
               This cannot be undone.
             </div>
           </>
@@ -118,7 +118,7 @@ export default function DeleteSceneDialog({
         {/* A failure is reported HERE rather than on the page behind, whose
             note strip is styled green for a success — and this is the one
             place a retry costs no clicks. */}
-        <span className="sum" style={error ? { color: "#ff8080" } : undefined}>{error}</span>
+        <span className="sum" style={error ? { color: "var(--red-ink)" } : undefined}>{error}</span>
         {warning ? (
           <button className="ws-primary" autoFocus onClick={onDeleted}>Close</button>
         ) : (

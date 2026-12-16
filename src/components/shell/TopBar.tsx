@@ -149,12 +149,12 @@ export default function TopBar({
       <div style={{ position: "relative", minWidth: 0 }}>
         <button className="ws-switch" title={project?.title ?? "Switch project"}
                 onClick={() => setMenu((m) => (m === "project" ? null : "project"))}>
-          {project?.medium === "music_video" ? <Music size={13} style={{ color: "#9aa4b6" }} />
-            : project?.medium === "film" ? <Clapperboard size={13} style={{ color: "#9aa4b6" }} />
-            : <Tv size={13} style={{ color: "#9aa4b6" }} />}
+          {project?.medium === "music_video" ? <Music size={13} style={{ color: "var(--mid)" }} />
+            : project?.medium === "film" ? <Clapperboard size={13} style={{ color: "var(--mid)" }} />
+            : <Tv size={13} style={{ color: "var(--mid)" }} />}
           <span className="t">{project?.title ?? "Projects"}</span>
           {project && <span className="chip">{MEDIUM_CHIP[project.medium] ?? project.medium}</span>}
-          <ChevronDown size={13} style={{ color: "#7d869a" }} />
+          <ChevronDown size={13} style={{ color: "var(--low)" }} />
         </button>
         <Menu open={menu === "project"} onClose={() => setMenu(null)} width={300}>
           <div className="ws-menu-label">Projects</div>
@@ -169,16 +169,16 @@ export default function TopBar({
                 {p.title}
               </span>
               <span className="chip mono">{MEDIUM_CHIP[p.medium] ?? p.medium}</span>
-              {p.id === project?.id && <Check size={13} style={{ color: "#5aa2ff" }} />}
+              {p.id === project?.id && <Check size={13} style={{ color: "var(--blue-ink)" }} />}
             </button>
           ))}
           {projects && !projects.length && <div className="ws-menu-empty">No projects yet.</div>}
           <div className="ws-menu-sep" />
           <button className="ws-menu-row" onClick={() => { setMenu(null); nav("/"); }}>
-            <LayoutList size={13} style={{ color: "#7d869a" }} />All projects
+            <LayoutList size={13} style={{ color: "var(--low)" }} />All projects
           </button>
           <button className="ws-menu-row" onClick={() => { setMenu(null); ws.openModal({ kind: "newProject" }); }}>
-            <Plus size={13} style={{ color: "#7d869a" }} />New project…
+            <Plus size={13} style={{ color: "var(--low)" }} />New project…
           </button>
         </Menu>
       </div>
@@ -189,7 +189,7 @@ export default function TopBar({
                   title={`Switch episode — ${episode.code}${episode.title ? ` · ${episode.title}` : ""}`}
                   onClick={() => setMenu((m) => (m === "episode" ? null : "episode"))}>
             <span className="ep-badge">{episode.code}</span>
-            <ChevronDown size={13} style={{ color: "#7d869a", flex: "none" }} />
+            <ChevronDown size={13} style={{ color: "var(--low)", flex: "none" }} />
           </button>
           <Menu open={menu === "episode"} onClose={() => setMenu(null)} width={280}>
             <div className="ws-menu-label">Episodes</div>
@@ -200,7 +200,7 @@ export default function TopBar({
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {ep.title || `Episode ${ep.code}`}
                 </span>
-                {ep.id === episode.id && <Check size={13} style={{ color: "#5aa2ff", flex: "none" }} />}
+                {ep.id === episode.id && <Check size={13} style={{ color: "var(--blue-ink)", flex: "none" }} />}
               </button>
             ))}
             {project?.medium === "series" && role.canEdit && (
@@ -216,7 +216,7 @@ export default function TopBar({
                     nav(`/project/${project.id}/ep/${newEp.id}/${view === "projects" ? "timeline" : view}`);
                   }}
                 >
-                  <Plus size={13} style={{ color: "#7d869a" }} />New episode…
+                  <Plus size={13} style={{ color: "var(--low)" }} />New episode…
                 </button>
               </>
             )}

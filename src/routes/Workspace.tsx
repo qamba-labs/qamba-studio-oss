@@ -415,7 +415,7 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
                     </b>
                   )}
                   {selected && (
-                    <span style={{ color: "#7d869a", fontWeight: 400 }}>
+                    <span style={{ color: "var(--low)", fontWeight: 400 }}>
                       {" / "}{(selected.duration_ms / 1000).toFixed(1)}s
                     </span>
                   )}
@@ -548,7 +548,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 600 }}>Documents</span>
-        <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--low)" }}>
           {docs.length ? `${docs.length} · retrieved a passage at a time` : "retrieved a passage at a time"}
         </span>
         <span style={{ flex: 1 }} />
@@ -572,14 +572,14 @@ function LoreShelf({ projectId }: { projectId: string }) {
               <button key={d.id} className="ws-card ws-lorerow"
                       title="Open the document"
                       onClick={() => ws.openModal({ kind: "loreDoc", docId: d.id, projectId })}>
-                <FileText size={15} style={{ color: "#8fc2ff", flex: "0 0 auto" }} />
+                <FileText size={15} style={{ color: "var(--blue-soft)", flex: "0 0 auto" }} />
                 <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3,
                                textAlign: "left" }}>
                   <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden",
                                  textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {d.title}
                   </span>
-                  <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                     {d.kind} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}
                     {d.source ? ` · ${d.source}` : ""}
                   </span>
@@ -588,20 +588,20 @@ function LoreShelf({ projectId }: { projectId: string }) {
                     surfacing here — it is a decision waiting on the user, not a
                     status. It outranks the index state for that reason. */}
                 {(data?.proposals.get(d.id) ?? 0) > 0 && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)", flex: "0 0 auto" }}>
                     {data!.proposals.get(d.id)} proposed
                   </span>
                 )}
                 {live ? (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--blue-soft)", flex: "0 0 auto" }}>
                     indexing {d.embedded}/{d.chunks}
                   </span>
                 ) : pending > 0 ? (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)", flex: "0 0 auto" }}>
                     {d.embedded ? `${pending} not indexed` : "not indexed yet"}
                   </span>
                 ) : (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generated-ink)", flex: "0 0 auto" }}>
                     indexed
                   </span>
                 )}
@@ -710,12 +710,12 @@ export function BibleView({ projectId }: { projectId: string }) {
                     <span className="meta">
                       <span className="nm">
                         {e.name}
-                        <span className="mono tag" style={{ color: e.status === "confirmed" ? "#6fd08c" : "#e8c268" }}>
+                        <span className="mono tag" style={{ color: e.status === "confirmed" ? "var(--st-generated-ink)" : "var(--st-generating-ink)" }}>
                           v{e.version} · {e.status}
                         </span>
                       </span>
                       <span className="ln">{e.summary ?? "no summary — the planner sees this line"}</span>
-                      <span className="mono cnt" style={{ color: "#7d869a" }}>
+                      <span className="mono cnt" style={{ color: "var(--low)" }}>
                         {words ? `${words.toLocaleString()} words` : "summary only"}
                       </span>
                     </span>
@@ -757,12 +757,12 @@ export function BibleView({ projectId }: { projectId: string }) {
                   <span className="meta">
                     <span className="nm">
                       {e.name}
-                      <span className="mono tag" style={{ color: e.status === "confirmed" ? "#6fd08c" : "#e8c268" }}>
+                      <span className="mono tag" style={{ color: e.status === "confirmed" ? "var(--st-generated-ink)" : "var(--st-generating-ink)" }}>
                         v{e.version} · {e.status}
                       </span>
                     </span>
                     <span className="ln">{e.identity_line ?? e.summary ?? "no identity line yet"}</span>
-                    <span className="mono cnt" style={{ color: mine.length ? "#7d869a" : "#e8c268" }}>
+                    <span className="mono cnt" style={{ color: mine.length ? "var(--low)" : "var(--st-generating-ink)" }}>
                       {mine.length ? `${mine.length} ref${mine.length === 1 ? "" : "s"}`
                                    : "no refs — identity will drift"}
                     </span>
@@ -797,7 +797,7 @@ export function BibleView({ projectId }: { projectId: string }) {
             <div style={{ fontSize: 15, fontWeight: 600 }}>{sel.name}</div>
             <div className="ws-mlabel" style={{ margin: "12px 0 6px" }}>Identity line</div>
             <textarea className="ws-input" rows={4} defaultValue={sel.identity_line ?? ""}
-                      style={{ fontSize: 12.5, color: "#dfe4ec" }}
+                      style={{ fontSize: 12.5, color: "var(--text-soft)" }}
                       onBlur={async (e) => {
                         if (e.target.value !== (sel.identity_line ?? "")) {
                           await supabase.from("bible_entries").update({ identity_line: e.target.value }).eq("id", sel.id);
@@ -1389,7 +1389,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           )}
           {pasteNote && <div className="ws-pastenote">{pasteNote}</div>}
           {reuseErr && (
-            <div className="mono" style={{ fontSize: 11.5, color: "#e8c268", padding: "0 2px" }}>
+            <div className="mono" style={{ fontSize: 11.5, color: "var(--st-generating-ink)", padding: "0 2px" }}>
               Couldn't reuse {reuseErr}
             </div>
           )}
@@ -1432,10 +1432,10 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 </span>
                 <span style={{ display: "block", padding: "9px 11px 11px" }}>
                   <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden",
-                                 textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#8fc2ff" }}>
+                                 textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--blue-soft)" }}>
                     {p.payload?.prompt?.slice(0, 60) || "generating…"}
                   </span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                     {p.progress_note || p.model_id || p.kind}
                   </span>
                 </span>
@@ -1467,7 +1467,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {a.b2_key.split("/").pop()}
                     </span>
-                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 3 }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)", marginTop: 3 }}>
                       {a.kind}{a.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
                       {a.width ? ` · ${a.width}×${a.height}` : ""}
                     </span>
@@ -1540,7 +1540,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           </div>
           {hasMore && (
             <div ref={sentinelRef} style={{ display: "flex", justifyContent: "center", padding: "10px 0" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a",
+              <span className="mono" style={{ fontSize: 10.5, color: "var(--low)",
                                                display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Loader2 size={12} className="ns-spin" />Loading more…
               </span>

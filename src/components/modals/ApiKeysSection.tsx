@@ -33,18 +33,19 @@ import { loadCatalog } from "../../lib/catalog";
 import { openExternal } from "../../lib/desktop";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
-const INK = "#c7cddb";
-const MUTE = "#7d869a";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const BAD = "#e8734a";
-const ACCENT = "#5aa2ff";
+const INK = "var(--body-dim)";
+const MUTE = "var(--low)";
+const OK = "var(--st-generated-ink)";
+const WARN = "var(--warn)";
+const BAD = "var(--bad)";
+const ACCENT = "var(--blue-ink)";
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
+  const wash = (pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
   return (
     <span className="mono" style={{
       fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      color: tone, background: wash(10), border: `1px solid ${wash(24)}`,
     }}>{children}</span>
   );
 }

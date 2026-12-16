@@ -130,14 +130,14 @@ export default function RenderSettingsDemo() {
   const output: RenderOutput = normalizeOutput({ format });
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#07090e" }}>
+    <div style={{ position: "fixed", inset: 0, background: "var(--bg)" }}>
       {!open && (
         <div style={{ position: "absolute", top: 20, left: 20, display: "flex",
                       flexDirection: "column", gap: 10 }}>
           <button className="ws-primary" onClick={() => { setOpen(true); setLast(""); }}>
             Reopen
           </button>
-          <pre className="ws-mono" style={{ fontSize: 11, color: "#9aa4b6" }}>{last}</pre>
+          <pre className="ws-mono" style={{ fontSize: 11, color: "var(--mid)" }}>{last}</pre>
         </div>
       )}
       {open && (

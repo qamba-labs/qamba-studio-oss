@@ -38,7 +38,7 @@ export default function DialogueModePicker({ value, onPick, disabled, note = tru
               <span className="wz-name">
                 <b style={{ fontSize: 13 }}>{d.label}</b>
                 {d.id === DIALOGUE_MODES[0].id && (
-                  <span style={{ color: "#6fd08c", font: "600 10.5px/1 var(--font-mono)" }}>
+                  <span style={{ color: "var(--st-generated-ink)", font: "600 10.5px/1 var(--font-mono)" }}>
                     recommended
                   </span>
                 )}
@@ -49,7 +49,7 @@ export default function DialogueModePicker({ value, onPick, disabled, note = tru
         );
       })}
       {note && (
-        <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "#7d869a" }}>
+        <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "var(--low)" }}>
           {DIALOGUE_FREE_NOTE}
         </span>
       )}

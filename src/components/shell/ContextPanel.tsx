@@ -79,7 +79,7 @@ function ThumbImg({ src }: { src: string | null | undefined }) {
   if (!src || failed) {
     return (
       <i title="This file could not be loaded"
-         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
         <ImageOff size={12} />
       </i>
     );
@@ -114,7 +114,7 @@ function MediaRow({
          title={onDragStart ? "Drag onto a timeline lane (A1–A3 for audio), or drop into the generate dock" : undefined}>
       <span className="th">
         {tk === "audio"
-          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
               {playing ? <Square size={10} /> : <Play size={10} />}
             </i>
           : tk === "still"
@@ -130,7 +130,7 @@ function MediaRow({
                      }} />
           : tk === "picture"
             ? <ThumbImg src={url} />
-            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
                 <FileText size={12} />
               </i>}
       </span>
@@ -487,13 +487,13 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     number. */}
                 {shots ? (
                   <>
-                    <span style={{ fontSize: 12.5, color: "#9aa4b6" }}>
+                    <span style={{ fontSize: 12.5, color: "var(--mid)" }}>
                       {blocks.length} blocks · {(totalMs / 1000).toFixed(1)}s
                     </span>
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#6fd08c" }}>{kept} kept</span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--st-generated-ink)" }}>{kept} kept</span>
                   </>
                 ) : (
-                  <span style={{ fontSize: 12.5, color: "#9aa4b6" }} role="status">
+                  <span style={{ fontSize: 12.5, color: "var(--mid)" }} role="status">
                     {shotsErr ? "Shots unavailable" : "Loading shots…"}
                   </span>
                 )}
@@ -506,7 +506,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     : jobFor(b.id)?.status === "queued" ? "queued"
                     : displayBlockStatus(b.status, !!b.active_take_id);
                   return <span key={b.id} title={`${blockRef(b.idx)} · ${STATUS_WORD[st] ?? st}`}
-                               style={{ background: ST[st] ?? "#7d869a" }} />;
+                               style={{ background: ST[st] ?? "var(--low)" }} />;
                 })}
               </div>
             </div>
@@ -615,7 +615,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                       <span className="sr-txt" style={{ flex: 1, minWidth: 0 }}>
                         {/* "Extension 19", "Chain 17", "Block 20": the same noun
                             the lane and the director use. */}
-                        <span className="nm" style={st === "planned" ? { color: "#9aa4b6" } : undefined}>
+                        <span className="nm" style={st === "planned" ? { color: "var(--mid)" } : undefined}>
                           {blockLabel(blockKind(b), b.idx)}
                         </span>
                         <span className="mt">
@@ -629,7 +629,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                           <span className={"sr-st st-" + st}>
                             {st === "generating"
                               ? <Loader2 size={10} className="ns-spin" aria-hidden="true" />
-                              : <i aria-hidden="true" style={{ background: ST[st] ?? "#7d869a" }} />}
+                              : <i aria-hidden="true" style={{ background: ST[st] ?? "var(--low)" }} />}
                             {stWord}
                           </span>
                         </span>
@@ -705,7 +705,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                             {b.status === "failed" && (
                               <button type="button" role="menuitem" className="ws-menu-row"
                                       onClick={() => { close(); void retry(); }}>
-                                <RefreshCw size={13} aria-hidden style={{ color: "var(--red)", flex: "none" }} />
+                                <RefreshCw size={13} aria-hidden style={{ color: "var(--red-ink)", flex: "none" }} />
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                   <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>Render again</span>
                                   <span style={{ display: "block", fontSize: 11, color: "var(--mid)" }}>
@@ -786,7 +786,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                 </button>
               </div>
               {addErr && (
-                <div className="mono" style={{ margin: "0 4px", fontSize: 10.5, color: "#ff8080", lineHeight: 1.5 }}>
+                <div className="mono" style={{ margin: "0 4px", fontSize: 10.5, color: "var(--red-ink)", lineHeight: 1.5 }}>
                   {addErr}
                 </div>
               )}
@@ -807,7 +807,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     </span>
                   );
                 })}
-                {!cast.length && <span style={{ fontSize: 12, color: "#7d869a" }}>No cast yet.</span>}
+                {!cast.length && <span style={{ fontSize: 12, color: "var(--low)" }}>No cast yet.</span>}
               </div>
             </div>
 
@@ -947,19 +947,19 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 )}
                 {isVid && (
-                  <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
+                  <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "var(--a16)" }}>
+                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "var(--hi)" }} />
                   </div>
                 )}
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(var(--rgb-7-9-14), 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 10.5, fontWeight: 600, color: "var(--hi)" }}>
                   {shotHover.label}{isVid ? " · scrub to preview" : ""}
                 </span>
               </div>
               <div style={{ padding: 11, display: "flex", gap: 7 }}>
                 <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid rgba(90,162,255,.45)",
-                                 background: "rgba(90,162,255,.11)", color: "#5aa2ff",
+                                 background: "rgba(90,162,255,.11)", color: "var(--blue-ink)",
                                  fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -968,8 +968,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   Open takes
                 </button>
                 <button title="Prompt & references"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--press)",
+                                 background: "var(--a04)", color: "var(--mid)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -978,8 +978,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   <Wand2 size={14} />
                 </button>
                 <button title="Choose take from library"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--press)",
+                                 background: "var(--a04)", color: "var(--mid)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -1099,11 +1099,11 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
             <div className="ws-jobhead">
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="k" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "#e8c268" }} />}
+                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "var(--st-generating-ink)" }} />}
                 {jobLabel(j)}
                 <span className="m">{j.model_id ?? ""}</span>
               </div>
-              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "#ff8080" : undefined }}>
+              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "var(--red-ink)" : undefined }}>
                 {stopping ? "cancelling…"
                   : j.status === "error" ? (j.error_msg ?? "failed").slice(0, 70)
                   : j.status === "running" ? (j.progress_note ?? `${pctv}%`)
@@ -1124,7 +1124,7 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
                         : "Retry — requeues this job and anything that failed with it"}
                       onClick={() => void retry(j)}>
                 {retrying(j.id) ? <Loader2 size={11} className="ns-spin" />
-                  : retriedCount(j.id) ? <Check size={11} style={{ color: "#6fd08c" }} />
+                  : retriedCount(j.id) ? <Check size={11} style={{ color: "var(--st-generated-ink)" }} />
                   : <RotateCcw size={11} />}
               </button>
             )}
@@ -1186,7 +1186,7 @@ function ModelPickerDropdown({
           <span className="ws-model-select-title">
             {current?.display_name ?? value}
             {lorasCount > 0 && (
-              <span style={{ color: "#c97aff", marginLeft: 6, fontSize: 10.5 }}>
+              <span style={{ color: "var(--purple-ink)", marginLeft: 6, fontSize: 10.5 }}>
                 · {lorasCount} LoRA{lorasCount === 1 ? "" : "s"}
               </span>
             )}
@@ -1195,7 +1195,7 @@ function ModelPickerDropdown({
             size={13}
             style={{
               flex: "none",
-              color: "#7d869a",
+              color: "var(--low)",
               transform: open ? "rotate(180deg)" : "rotate(0deg)",
               transition: "transform 0.15s ease",
             }}
@@ -1406,7 +1406,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
                           {d.hint}
                         </span>
                       </span>
-                      {sel && <Check size={13} aria-hidden style={{ flex: "none", color: "var(--blue)" }} />}
+                      {sel && <Check size={13} aria-hidden style={{ flex: "none", color: "var(--blue-ink)" }} />}
                     </button>
                   );
                 })}
@@ -1440,8 +1440,8 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           <div style={{
             display: "flex", flexDirection: "column", gap: 6,
             padding: "8px 10px", borderRadius: 12,
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.06)",
+            background: "var(--a03)",
+            border: "1px solid var(--a06)",
             marginTop: 2, marginBottom: 2,
           }}>
             <LoraStack
@@ -1467,8 +1467,8 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           <div style={{
             display: "flex", flexDirection: "column", gap: 6,
             padding: "8px 10px", borderRadius: 12,
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.06)",
+            background: "var(--a03)",
+            border: "1px solid var(--a06)",
             marginTop: 2, marginBottom: 2,
           }}>
             <LoraStack

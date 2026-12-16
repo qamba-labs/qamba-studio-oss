@@ -32,7 +32,7 @@ export default function LoraStackDemo() {
   const [b, setB] = useState<LoraPick[]>([{ key: "hubstyle.safetensors", strength: 1.2 }]);
   return (
     <div style={{ position: "fixed", inset: 0, display: "grid", placeItems: "center",
-                  background: "#07090d", color: "#c8cfdb", fontFamily: "var(--font-ui)" }}>
+                  background: "#07090d", color: "var(--body-dim)", fontFamily: "var(--font-ui)" }}>
       <div className="ws-card" style={{ width: 360, display: "flex", flexDirection: "column", gap: 14 }}>
         <div data-demo="studio">
           <div className="ws-mlabel">studio render · split pass on</div>

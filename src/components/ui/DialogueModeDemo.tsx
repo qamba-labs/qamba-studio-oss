@@ -20,7 +20,7 @@ function Copy({ title, width }: { title: string; width: number }) {
          style={{ width, display: "flex", flexDirection: "column", gap: 10 }}>
       <span style={{ fontSize: 14, fontWeight: 600 }}>{title}</span>
       <DialogueModePicker value={mode} onPick={setMode} />
-      <code className="mono" data-flags style={{ fontSize: 11, color: "#9aa4b6" }}>
+      <code className="mono" data-flags style={{ fontSize: 11, color: "var(--mid)" }}>
         {JSON.stringify(dialogueModeParams(mode))}
       </code>
     </div>

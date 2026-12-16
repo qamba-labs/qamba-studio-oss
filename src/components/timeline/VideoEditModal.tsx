@@ -51,15 +51,15 @@ export default function VideoEditModal({
 
   return createPortal(
     <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "grid", placeItems: "center",
-                  background: "rgba(4,6,10,.66)", backdropFilter: "blur(6px)" }}
+                  background: "rgba(var(--rgb-4-6-10), 0.66)", backdropFilter: "blur(6px)" }}
          onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div style={{ width: 620, maxWidth: "94vw", maxHeight: "88vh", overflowY: "auto",
-                    borderRadius: 20, background: "#10141d", border: "1px solid rgba(255,255,255,.1)",
+                    borderRadius: 20, background: "#10141d", border: "1px solid var(--a10)",
                     padding: 18, display: "flex", flexDirection: "column", gap: 13 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-          <Film size={15} style={{ color: "#c97aff" }} />
+          <Film size={15} style={{ color: "var(--purple-ink)" }} />
           <span style={{ fontSize: 14.5, fontWeight: 600 }}>AI edit</span>
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
             the source video is the model's input — framing, timing and subjects
             are preserved except where you change them
           </span>
@@ -69,7 +69,7 @@ export default function VideoEditModal({
 
         <video src={assetUrl(source) ?? undefined} controls muted playsInline preload="metadata"
                style={{ width: "100%", borderRadius: 14, background: "#000",
-                        border: "1px solid rgba(255,255,255,.08)" }} />
+                        border: "1px solid var(--press)" }} />
 
         <textarea rows={3} className="ws-input" value={prompt} autoFocus
                   placeholder="What changes — e.g. make it night; rain streaks the windows; her jacket is now oxblood red"
@@ -77,21 +77,21 @@ export default function VideoEditModal({
                   style={{ fontSize: 13.5, lineHeight: 1.6 }} />
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
             optional image refs (a look, a wardrobe change, a face to hold)
           </span>
           <span style={{ flex: 1 }} />
           {refs.map((r, i) => (
             <span key={r.asset.id} style={{ position: "relative", width: 44, height: 44,
                                             borderRadius: 10, overflow: "hidden",
-                                            border: "1px solid rgba(255,255,255,.12)" }}>
+                                            border: "1px solid var(--a12)" }}>
               <img src={assetUrl(r.asset) ?? undefined} alt=""
                    style={{ width: "100%", height: "100%", objectFit: "cover" }} />
               <button onClick={() => setRefs(refs.filter((_, j) => j !== i))}
                       title="Remove"
                       style={{ position: "absolute", right: 1, top: 1, width: 16, height: 16,
                                display: "grid", placeItems: "center", borderRadius: 6,
-                               background: "rgba(7,9,14,.8)", border: 0, color: "#ff8080",
+                               background: "rgba(var(--rgb-7-9-14), 0.8)", border: 0, color: "var(--red-ink)",
                                cursor: "pointer" }}>
                 <Trash2 size={9} />
               </button>
@@ -104,7 +104,7 @@ export default function VideoEditModal({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {note && <span className="mono" style={{ fontSize: 11.5, color: "#6fd08c", flex: 1 }}>{note}</span>}
+          {note && <span className="mono" style={{ fontSize: 11.5, color: "var(--st-generated-ink)", flex: 1 }}>{note}</span>}
           <span style={{ flex: 1 }} />
           <button className="ws-ghost" onClick={onClose}>Cancel</button>
           <button className="ws-primary glow" disabled={busy} onClick={() => void queue()}>

@@ -143,7 +143,7 @@ export default function WorkflowRepairPanel(
         return (
           <label key={r.id} style={{
             display: "flex", gap: 9, alignItems: "flex-start", padding: "8px 0",
-            borderTop: "1px solid rgba(255,255,255,0.06)",
+            borderTop: "1px solid var(--a06)",
             cursor: r.patch ? "pointer" : "default", opacity: r.patch ? 1 : 0.78,
           }}>
             <input type="checkbox" disabled={!r.patch} checked={!!pick[r.id]}

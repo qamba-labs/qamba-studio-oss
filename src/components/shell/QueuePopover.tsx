@@ -43,7 +43,7 @@ function DownloadRowView({ d }: { d: DownloadRow }) {
       <div className="ws-jobhead">
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="k" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <Loader2 size={12} className="ns-spin" style={{ color: "#5aa2ff" }} />
+            <Loader2 size={12} className="ns-spin" style={{ color: "var(--blue-ink)" }} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {d.name}
             </span>
@@ -140,7 +140,7 @@ export default function QueuePopover() {
         <span className="ws-mlabel">
           Queue · {active.length + downloads.length} active
         </span>
-        <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
+        <span className="mono" style={{ fontSize: 11.5, color: "var(--low)" }}>
           {running} running{downloads.length ? ` · ${downloads.length} downloading` : ""}
         </span>
         <span style={{ flex: 1 }} />
@@ -153,7 +153,7 @@ export default function QueuePopover() {
         <div style={{ display: "flex", gap: 3, padding: "10px 15px 4px", flexWrap: "wrap" }}>
           {strip.map((b) => (
             <span key={b.id} title={`${blockRef(b.idx)} · ${b.status}`}
-                  style={{ width: 16, height: 6, borderRadius: 2, background: ST[b.status] ?? "#7d869a" }} />
+                  style={{ width: 16, height: 6, borderRadius: 2, background: ST[b.status] ?? "var(--low)" }} />
           ))}
         </div>
       )}
@@ -167,7 +167,7 @@ export default function QueuePopover() {
             {downloads.map((d) => <DownloadRowView key={d.id} d={d} />)}
             {/* The one thing worth saying out loud: these do not need the
                 screen that started them, and they DO die with the app. */}
-            <div className="m" style={{ fontSize: 10.5, color: "#7d869a", margin: "-2px 0 4px" }}>
+            <div className="m" style={{ fontSize: 10.5, color: "var(--low)", margin: "-2px 0 4px" }}>
               Keeps going if you close the engine window · resumes where it
               stopped if you quit
             </div>
@@ -199,7 +199,7 @@ export default function QueuePopover() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="k" style={{ display: "flex", alignItems: "center", gap: 7 }}>
                     {j.status === "running" && <Loader2 size={12} className="ns-spin"
-                      style={{ color: j.lane === "local" ? "#54c08a" : "#e8c268" }} />}
+                      style={{ color: j.lane === "local" ? "#54c08a" : "var(--st-generating-ink)" }} />}
                     {jobLabel(j)}
                     {/* A local render and a pod render are the same row shape
                         and cost wildly different things — the laptop mark is
@@ -207,7 +207,7 @@ export default function QueuePopover() {
                     {j.lane === "local" && <Laptop size={11} style={{ color: "#54c08a", flex: "none" }} />}
                     <span className="m">{jobWhere(j)}</span>
                   </div>
-                  <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "#ff8080" : undefined }}>
+                  <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "var(--red-ink)" : undefined }}>
                     {stopping ? "cancelling…"
                       : j.status === "error" ? (j.error_msg ?? "failed").slice(0, 70)
                       : j.status === "running" ? (j.progress_note ?? `${pctv}%`)
@@ -231,7 +231,7 @@ export default function QueuePopover() {
                             : "Retry — requeues this job and anything that failed with it"}
                           onClick={() => void retry(j)}>
                     {retrying(j.id) ? <Loader2 size={13} className="ns-spin" />
-                      : retriedCount(j.id) ? <Check size={13} style={{ color: "#6fd08c" }} />
+                      : retriedCount(j.id) ? <Check size={13} style={{ color: "var(--st-generated-ink)" }} />
                       : <RotateCcw size={13} />}
                   </button>
                 )}
@@ -263,7 +263,7 @@ export default function QueuePopover() {
       {note && (
         <div style={{
           padding: "8px 15px 12px", fontSize: 11.5, lineHeight: 1.4,
-          color: note.bad ? "#ff8080" : "#8f97aa",
+          color: note.bad ? "var(--red-ink)" : "#8f97aa",
         }}>
           {note.msg}
         </div>

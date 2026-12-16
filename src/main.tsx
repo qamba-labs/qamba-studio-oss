@@ -2,8 +2,14 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { watchTitlebar } from "./lib/titlebar";
+import { bootTheme } from "./lib/theme";
 import { CrashBoundary } from "./components/app/CrashScreen";
 import "./styles/tokens.css";
+
+// index.html paints the saved theme before this module loads. This covers
+// any entry that did not run that script, and sets color-scheme for native
+// controls once the document exists.
+bootTheme();
 
 const Workspace = React.lazy(() => import("./routes/Workspace"));
 const TimelineDemoLazy = React.lazy(() => import("./routes/TimelineDemoPage"));

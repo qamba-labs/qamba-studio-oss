@@ -164,7 +164,7 @@ export function ErrorRow({
 }) {
   return (
     <div className="ws-tool-row">
-      <X size={12} style={{ color: "#ff8080", flex: "none" }} />
+      <X size={12} style={{ color: "var(--red-ink)", flex: "none" }} />
       <span style={{ flex: 1, minWidth: 0 }}>{message}</span>
       {onRetry && (
         <button type="button" className="ws-msg-act" disabled={busy}

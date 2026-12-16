@@ -91,11 +91,11 @@ function ClipRenders({ clip }: { clip: Clip }) {
         <div className="ws-takes-head">
           <span style={{ fontSize: 13.5, fontWeight: 600 }}>{clip.label ?? "Clip"}</span>
           {live.length > 0 && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#e8c268", display: "flex", alignItems: "center", gap: 5 }}>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--st-generating-ink)", display: "flex", alignItems: "center", gap: 5 }}>
               <Loader2 size={11} className="ns-spin" />rendering
             </span>
           )}
-          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 12, color: "var(--low)" }}>
             · the clip is holding a still until it lands
           </span>
           <span style={{ flex: 1 }} />
@@ -106,10 +106,10 @@ function ClipRenders({ clip }: { clip: Clip }) {
             <div key={j.id} className="ws-take ws-take-live"
                  title={j.progress_note ?? (j.status === "queued" ? "Waiting for a worker" : "Rendering")}>
               <span className="th">
-                <Loader2 size={16} className="ns-spin" style={{ color: "#e8c268" }} />
+                <Loader2 size={16} className="ns-spin" style={{ color: "var(--st-generating-ink)" }} />
                 <JobPreview job={j} />
               </span>
-              <span className="lbl" style={{ color: "#e8c268" }}>
+              <span className="lbl" style={{ color: "var(--st-generating-ink)" }}>
                 {j.cancel_requested ? "canceling…"
                   : j.status === "queued" ? "queued"
                   : `${Math.round((j.progress || 0) * 100)}%`}
@@ -314,16 +314,16 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
           <span style={{ fontSize: 13.5, fontWeight: 600 }}>
             {blockLabel(blockKind(block), block.idx)}
           </span>
-          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 12, color: "var(--low)" }}>
             · {takes.length} take{takes.length === 1 ? "" : "s"}
           </span>
           {block.status === "generating" && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#e8c268", display: "flex", alignItems: "center", gap: 5 }}>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--st-generating-ink)", display: "flex", alignItems: "center", gap: 5 }}>
               <Loader2 size={11} className="ns-spin" />rendering
             </span>
           )}
           {dragOver && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#5aa2ff", marginLeft: "auto" }}>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--blue-ink)", marginLeft: "auto" }}>
               Drop asset or video file to add take
             </span>
           )}
@@ -381,10 +381,10 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
           })}
           {uploadPct != null && (
             <div className="ws-take" style={{ opacity: 0.85 }}>
-              <span className="th" style={{ display: "grid", placeItems: "center", border: "1px dashed #5aa2ff", background: "rgba(90,162,255,.08)" }}>
-                <Loader2 size={16} className="ns-spin" style={{ color: "#5aa2ff" }} />
+              <span className="th" style={{ display: "grid", placeItems: "center", border: "1px dashed var(--blue)", background: "rgba(90,162,255,.08)" }}>
+                <Loader2 size={16} className="ns-spin" style={{ color: "var(--blue-ink)" }} />
               </span>
-              <span className="lbl" style={{ color: "#5aa2ff" }}>
+              <span className="lbl" style={{ color: "var(--blue-ink)" }}>
                 {Math.round(uploadPct * 100)}%
               </span>
             </div>
@@ -392,7 +392,7 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
           {takes.length > 1 && (
             <button className="ws-take add" onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}
                     title="Compare these takes, or cut the best parts of each into one">
-              <span className="th" style={{ borderColor: "rgba(90,162,255,.4)", color: "#8fc2ff" }}>
+              <span className="th" style={{ borderColor: "rgba(90,162,255,.4)", color: "var(--blue-soft)" }}>
                 <Scissors size={15} /> Assemble
               </span>
               <span className="lbl">Best of {takes.length}</span>
@@ -442,25 +442,25 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
                          if (v.duration) v.currentTime = v.duration * 0.35;
                        }}
                        style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                  <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
+                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "var(--a16)" }}>
+                  <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "var(--hi)" }} />
                 </div>
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(var(--rgb-7-9-14), 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 10.5, fontWeight: 600, color: "var(--hi)" }}>
                   {hover.label} · scrub to preview
                 </span>
               </div>
               <div style={{ padding: 11, display: "flex", gap: 7 }}>
                 <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid rgba(90,162,255,.45)",
-                                 background: "rgba(90,162,255,.11)", color: "#5aa2ff",
+                                 background: "rgba(90,162,255,.11)", color: "var(--blue-ink)",
                                  fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
                         onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}>
                   {takes.length > 1 ? `Assemble ${takes.length} takes` : "Open full size"}
                 </button>
                 <button title="Retake with notes"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--press)",
+                                 background: "var(--a04)", color: "var(--mid)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
                   <RefreshCw size={14} />

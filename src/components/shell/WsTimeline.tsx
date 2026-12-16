@@ -1333,9 +1333,9 @@ export default function WsTimeline({
       <div className="takes">
         {takes.slice(0, 6).map((t) => (
           <span key={t.id} style={
-            t.state === "kept" ? { height: 11, background: "#ffb454" }
+            t.state === "kept" ? { height: 11, background: "var(--amber)" }
               : t.state === "rejected" ? { height: 8, background: "rgba(255,90,90,.5)" }
-              : { height: 8, background: "rgba(255,255,255,.16)" }
+              : { height: 8, background: "var(--a16)" }
           } />
         ))}
       </div>
@@ -1409,11 +1409,11 @@ export default function WsTimeline({
               background: "linear-gradient(90deg, rgba(201,122,255,.55), transparent)",
             }} />
           )}
-          <span className="lbl" style={status === "planned" ? { color: "#8b93a7" } : undefined}>
+          <span className="lbl" style={status === "planned" ? { color: "var(--st-queued)" } : undefined}>
             {c.label ?? asset?.b2_key.split("/").pop() ?? "clip"}
           </span>
           <span className="sub" style={
-            status === "planned" ? { color: "#7d869a" } : undefined
+            status === "planned" ? { color: "var(--low)" } : undefined
           }>{sub}</span>
           {/* A silent picture has to say it is silent — otherwise "detach"
               reads as "the audio vanished". */}

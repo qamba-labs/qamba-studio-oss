@@ -166,12 +166,12 @@ function PostSection({ clip, projectChain, onChange }: {
                     : "This clip overrides the project's defaults"}>
             <span className="ws-model-select-title">
               {inherit ? "Inherit project settings" : "Custom"}
-              <span className="mono" style={{ color: ops.length ? "#8fc2ff" : "#7d869a", marginLeft: 6, fontSize: 10.5 }}>
+              <span className="mono" style={{ color: ops.length ? "var(--blue-soft)" : "var(--low)", marginLeft: 6, fontSize: 10.5 }}>
                 · {describeChain(chain)}
               </span>
             </span>
             <ChevronDown size={13} style={{
-              flex: "none", color: "#7d869a",
+              flex: "none", color: "var(--low)",
               transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.15s ease",
             }} />
           </button>
@@ -185,11 +185,11 @@ function PostSection({ clip, projectChain, onChange }: {
                 <span style={{ display: "block", fontSize: 12.5, fontWeight: inherit ? 600 : 400 }}>
                   Inherit project settings
                 </span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)", marginTop: 1 }}>
                   {describeChain(projectChain)}
                 </span>
               </span>
-              {inherit && <Check size={12} style={{ color: "#5aa2ff", flex: "none", marginLeft: 6 }} />}
+              {inherit && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none", marginLeft: 6 }} />}
             </button>
             <button type="button" className={`ws-menu-row ${!inherit ? "on" : ""}`}
                     onClick={() => { close(); onChange({ ...chain }); }}>
@@ -197,11 +197,11 @@ function PostSection({ clip, projectChain, onChange }: {
                 <span style={{ display: "block", fontSize: 12.5, fontWeight: !inherit ? 600 : 400 }}>
                   Custom
                 </span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)", marginTop: 1 }}>
                   pick the passes for this clip
                 </span>
               </span>
-              {!inherit && <Check size={12} style={{ color: "#5aa2ff", flex: "none", marginLeft: 6 }} />}
+              {!inherit && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none", marginLeft: 6 }} />}
             </button>
           </>
         )}
@@ -851,9 +851,9 @@ export default function InspectorRail({ clip, track, projectId }: {
                   // director banner's to report (lib/staleBlocks).
                   const st = displayBlockStatus(block.status, !!block.active_take_id);
                   return (
-                    <span className="mono chip" style={{ color: ST[st] ?? "#8b93a7",
-                                                         borderColor: `${ST[st] ?? "#7d869a"}55`,
-                                                         background: `${ST[st] ?? "#7d869a"}1f` }}>
+                    <span className="mono chip" style={{ color: ST[st] ?? "var(--st-queued)",
+                                                         borderColor: `${ST[st] ?? "var(--low)"}55`,
+                                                         background: `${ST[st] ?? "var(--low)"}1f` }}>
                       {st === "generated" ? "kept" : st}
                     </span>
                   );
@@ -871,7 +871,7 @@ export default function InspectorRail({ clip, track, projectId }: {
             {infoOpen && (
               <div className="ws-info-body">
                 <Row k={block ? blockLabel(blockKind(block), block.idx) : "Clip"}>
-                  <span style={{ color: "#eaeef6" }}>{clip.label ?? asset?.b2_key.split("/").pop()}</span>
+                  <span style={{ color: "var(--hi)" }}>{clip.label ?? asset?.b2_key.split("/").pop()}</span>
                 </Row>
                 <Row k="Time">
                   {fmtClock(clip.t_start_ms)} – {fmtClock(clip.t_start_ms + clip.duration_ms)}
@@ -991,7 +991,7 @@ export default function InspectorRail({ clip, track, projectId }: {
                 </span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>Take {i + 1}</span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                     {t.kind} · {t.state}{a?.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
                   </span>
                 </span>
@@ -1005,7 +1005,7 @@ export default function InspectorRail({ clip, track, projectId }: {
                             reload();
                           }}>use</button>
                 )}
-                {active && <Check size={14} style={{ color: "#6fd08c" }} />}
+                {active && <Check size={14} style={{ color: "var(--st-generated-ink)" }} />}
               </div>
             );
           })}
@@ -1029,14 +1029,14 @@ export default function InspectorRail({ clip, track, projectId }: {
         <div style={{ padding: "12px 15px 18px", display: "flex", flexDirection: "column", gap: 7 }}>
           {(data?.jobs ?? []).map((j) => (
             <div key={j.id} className="ws-histrow">
-              <span style={{ color: j.status === "error" ? "#ff8080" : j.status === "done" ? "#6fd08c" : "#e8c268" }}>
+              <span style={{ color: j.status === "error" ? "var(--red-ink)" : j.status === "done" ? "var(--st-generated-ink)" : "var(--st-generating-ink)" }}>
                 {j.status === "done" ? <Check size={12} />
                   : j.status === "error" ? <X size={12} />
                   : <Clock size={12} />}
               </span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 12, fontWeight: 600 }}>{j.kind}</span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                   {new Date(j.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                   {j.model_id ? ` · ${j.model_id}` : ""}
                 </span>

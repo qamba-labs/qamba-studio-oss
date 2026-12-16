@@ -71,7 +71,7 @@ export default function ReplanModal({
                  onChange={(e) => setWithPrevious(e.target.checked)} />
           <span style={{ fontSize: 12 }}>
             Show the writer the current plan
-            <div style={{ fontSize: 11, color: "#8b93a7", marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: "var(--st-queued)", marginTop: 2 }}>
               {withPrevious
                 ? "It revises what is on screen, so anything your note doesn't touch survives."
                 : "It writes from the brief alone — a genuinely different structure, and nothing "
@@ -85,7 +85,7 @@ export default function ReplanModal({
                  onChange={(e) => setPanels(e.target.checked)} />
           <span style={{ fontSize: 12 }}>
             Draw storyboard panels for the new shots
-            <div style={{ fontSize: 11, color: "#8b93a7", marginTop: 2 }}>
+            <div style={{ fontSize: 11, color: "var(--st-queued)", marginTop: 2 }}>
               {panels
                 ? `One render per shot — ${beats} of them at this length, `
                   + "drawn after the plan lands."
@@ -100,9 +100,9 @@ export default function ReplanModal({
             every entry it can match and only draws sheets for something it had
             to invent. */}
         <div style={{ display: "flex", gap: 8, padding: "9px 11px", borderRadius: 12,
-                      border: "1px solid rgba(255,255,255,.07)", background: "rgba(255,255,255,.025)",
-                      fontSize: 11.5, color: "#9aa4b6", lineHeight: 1.5 }}>
-          <Sparkles size={13} style={{ flexShrink: 0, marginTop: 1, color: "#c97aff" }} />
+                      border: "1px solid var(--line)", background: "var(--a025)",
+                      fontSize: 11.5, color: "var(--mid)", lineHeight: 1.5 }}>
+          <Sparkles size={13} style={{ flexShrink: 0, marginTop: 1, color: "var(--purple-ink)" }} />
           <span>
             Your cast, locations and props are reused as they stand — nothing already
             drawn is redrawn. A new version is added beside this one; neither replaces
@@ -112,7 +112,7 @@ export default function ReplanModal({
       </div>
 
       <div className="ws-modal-foot">
-        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: 1,
+        <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", flex: 1,
                                         minWidth: 0, overflow: "hidden",
                                         textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {blocker ?? (has ? "" : "say what should change")}

@@ -237,7 +237,7 @@ export default function TieredModelMenu({
                           which one is in force — "GPT Image 2" and "GPT Image
                           2 · High" are a 6x price difference. */}
                       {qs.length > 0 && (
-                        <span style={{ color: "#ffb454" }}>
+                        <span style={{ color: "var(--amber-ink)" }}>
                           {" · "}{q[0].toUpperCase() + q.slice(1)}
                         </span>
                       )}
@@ -247,7 +247,7 @@ export default function TieredModelMenu({
                         {modelChips(m).map((c) => <span key={c} className="tm-chip">{c}</span>)}
                       </span>
                     ) : (
-                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                       {/* A blocked row says ONE thing: what is wrong. The
                           caller's own note ("your key") beside "add your
                           openai key" is the same fact twice. */}
@@ -297,7 +297,7 @@ export default function TieredModelMenu({
                       <Download size={12} style={{ color: TIER_TINT.local }} />
                     </span>
                   )}
-                  {m.id === value && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                  {m.id === value && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                 </button>
                 {openQ === m.id && qs.length > 0 && (
                   <div className="tm-qrow">

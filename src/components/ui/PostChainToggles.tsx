@@ -47,11 +47,11 @@ export default function PostChainToggles({ chain, onChange, readOnly = false, di
         const on = chain[op.id] === true;
         return (
           <div key={op.id} className="ws-toggrow">
-            <span style={{ color: on ? "#8fc2ff" : "#7d869a", display: "grid", placeItems: "center" }}>
+            <span style={{ color: on ? "var(--blue-soft)" : "var(--low)", display: "grid", placeItems: "center" }}>
               {POST_ICON[op.id]}
             </span>
             <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: "block", fontSize: 12.5, color: on ? "#eaeef6" : "#9aa4b6" }}>
+              <span style={{ display: "block", fontSize: 12.5, color: on ? "var(--hi)" : "var(--mid)" }}>
                 {op.label}
               </span>
               {(op.retired || (op.unavailable && on)) && (

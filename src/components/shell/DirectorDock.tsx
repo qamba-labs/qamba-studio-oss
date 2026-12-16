@@ -269,11 +269,11 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onE
           );
         }
         if (b.type === "tool_use") {
-          return <div key={i} className="ws-tool-row"><Check size={12} style={{ color: "#6fd08c" }} /> {b.name}</div>;
+          return <div key={i} className="ws-tool-row"><Check size={12} style={{ color: "var(--st-generated-ink)" }} /> {b.name}</div>;
         }
         if (b.type === "tool_result") {
           if (b.result?.error) {
-            return <div key={i} className="ws-tool-row"><X size={12} style={{ color: "#ff8080" }} /> {b.name}</div>;
+            return <div key={i} className="ws-tool-row"><X size={12} style={{ color: "var(--red-ink)" }} /> {b.name}</div>;
           }
           // A question with its own answers attached. Clicking one posts the
           // pick as an ordinary user turn, so both backends see it in history.
@@ -318,7 +318,7 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onE
         }
         return null;
       })}
-      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
+      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "var(--low)" }} />}
       {/* Copy always; Revert only where the turn wrote something. The
           journal rides on the message, so a turn made in another tab or by
           the pod's own director is revertable here too. */}
@@ -1189,9 +1189,9 @@ export default function DirectorDock({
       </div>
 
       <div className="ws-thread ns-scroll" ref={scrollRef}>
-        {!project && <div className="ws-amsg" style={{ color: "#7d869a" }}>Open a project to talk to the director.</div>}
+        {!project && <div className="ws-amsg" style={{ color: "var(--low)" }}>Open a project to talk to the director.</div>}
         {project && !messages?.length && !live && (
-          <div className="ws-amsg" style={{ color: "#8b93a7" }}>
+          <div className="ws-amsg" style={{ color: "var(--st-queued)" }}>
             Brief me like a director. I can plan storyboards, design VFX frames,
             evolve the bible, and queue retakes or renders.
           </div>
@@ -1218,20 +1218,20 @@ export default function DirectorDock({
             {live.tools.map((t, i) => (
               <div key={i} className={"ws-tool-row" + (t.status === "run" ? " run" : "")}>
                 {t.status === "run" ? <Loader2 size={12} className="ns-spin" />
-                  : t.status === "err" ? <X size={12} style={{ color: "#ff8080" }} />
-                  : <Check size={12} style={{ color: "#6fd08c" }} />}
+                  : t.status === "err" ? <X size={12} style={{ color: "var(--red-ink)" }} />
+                  : <Check size={12} style={{ color: "var(--st-generated-ink)" }} />}
                 {t.name}
               </div>
             ))}
             {live.text && <div className="ws-amsg"><Markdown text={live.text} /></div>}
-            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "#7d869a" }} />}
+            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "var(--low)" }} />}
           </>
         )}
         {notice && (
           <div className="ws-tool-row" role="status"
-               style={{ color: notice.tone === "info" ? "var(--mid)" : "#e8c268" }}>
+               style={{ color: notice.tone === "info" ? "var(--mid)" : "var(--st-generating-ink)" }}>
             {notice.tone === "info"
-              ? <Check size={12} aria-hidden style={{ color: "#6fd08c" }} />
+              ? <Check size={12} aria-hidden style={{ color: "var(--st-generated-ink)" }} />
               : <AlertTriangle size={12} aria-hidden />}
             {notice.text}
             <button type="button" aria-label="Dismiss"

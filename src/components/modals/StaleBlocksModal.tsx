@@ -129,7 +129,7 @@ export default function StaleBlocksModal({
       </>}
     >
       <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#9aa4b6" }}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--mid)" }}>
           A scene, a shot or a bible entry changed after these rendered. The takes
           on the timeline are still the takes that rendered — nothing is broken —
           they just no longer match what the storyboard says.
@@ -229,7 +229,7 @@ export default function StaleBlocksModal({
           </div>
         )}
 
-        <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.6 }}>
+        <div className="mono" style={{ fontSize: 10.5, color: "var(--low)", lineHeight: 1.6 }}>
           <Film size={10} style={{ verticalAlign: -1, marginRight: 5 }} />
           Each one queues a master pass at your own priority, ahead of the episode
           queue, with its references recomputed against the current bible.
