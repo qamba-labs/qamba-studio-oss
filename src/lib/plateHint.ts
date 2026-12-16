@@ -10,3 +10,12 @@ export function castRefHint(roles: readonly string[]): string {
   if (!face && body) return "Open the picture and generate a face";
   return "Open the picture and generate a face and a full body";
 }
+
+/** The same line for a location or prop with no picture. A location's own entry
+ *  can draw the plate. A prop's cannot — it takes the picture from the library —
+ *  so the sheets bar above the strip is the control that queues one. */
+export function missingPictureHint(kind: string): string {
+  return kind === "prop"
+    ? "Generate its picture from the bar above"
+    : "Open the picture and generate a plate";
+}
