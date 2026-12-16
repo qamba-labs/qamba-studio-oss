@@ -380,7 +380,10 @@ export function startLocalWorker(base = DEFAULT_COMFY): void {
       // project back here would be a database round trip on every poll. An
       // unreachable engine leaves the row QUEUED rather than failing it, which
       // is the difference between "waiting for your engine" and a dead render.
-      const needsComfy = next.job.kind !== "byok_gen"
+      // A hosted image is an API call. Waiting on ComfyUI for it left the
+      // row queued forever on a machine whose only runner is the key.
+      const hosted = (next.job.payload as { runner?: string } | null)?.runner === "hosted";
+      const needsComfy = !hosted && next.job.kind !== "byok_gen"
         && (RENDER_KINDS.has(next.job.kind) || !PY_KINDS.has(next.job.kind)
             || (next.job.payload as { needs_engine?: boolean } | null)?.needs_engine === true);
       if (needsComfy && !(await pingComfy(base)).reachable) continue;
