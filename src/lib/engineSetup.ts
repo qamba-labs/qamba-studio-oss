@@ -157,6 +157,15 @@ export interface Failure {
 export function explainFailure(raw: string): Failure {
   const m = raw.toLowerCase();
   if (m.includes("html page") || /\b(401|403)\b/.test(m)) {
+    // `get` appends this when it sent a Hugging Face token and the host still
+    // refused. The licence gate is the usual reason; Retry is the right next
+    // step once they have accepted it. The mirror sentence would be a lie —
+    // the token path never asked the mirror.
+    if (m.includes("hugging face token was sent")) {
+      return { headline: "Hugging Face refused the download",
+               action: "Accept this model's licence on its page, then Retry. What already arrived is kept.",
+               retry: true };
+    }
     return { headline: "The server refused the download",
              action: "This file is gated upstream and the studio mirror does not carry it.",
              retry: false };

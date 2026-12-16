@@ -106,6 +106,9 @@ test("a stop is recognised as a stop, prefixed by the model key or not", () => {
 test("failures are sorted into what Retry can fix and what it cannot", () => {
   assert.equal(explainFailure("the server sent an HTML page instead of a file").retry, false);
   assert.equal(explainFailure("the server answered 404 Not Found").retry, false);
+  assert.equal(explainFailure("the server answered 403 Forbidden (hugging face token was sent)").headline,
+               "Hugging Face refused the download");
+  assert.equal(explainFailure("the server answered 403 Forbidden (hugging face token was sent)").retry, true);
   assert.equal(explainFailure("the download ended early — 10 of 20 bytes").retry, true);
   assert.equal(explainFailure("request failed: error sending request").retry, true);
   assert.equal(explainFailure("No space left on device (os error 28)").headline,
