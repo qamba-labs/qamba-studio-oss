@@ -183,13 +183,14 @@ export async function runByokJob(
   const refBytes: { name: string; contentType: string; b64: string }[] = [];
   // WHICH ADAPTERS WILL FETCH A URL, and which need the bytes handed over.
   //
-  // fal, Model Studio and MiniMax all take a url and fetch it themselves — the
-  // delivery bucket is public, so nothing is re-uploaded and a 20MB plate never
-  // crosses this process. OpenAI's edit endpoint and both Gemini surfaces take
-  // inline data instead. Written as a SET rather than as `!== "fal-queue"`,
+  // fal, Model Studio, MiniMax, Atlas and xAI all take a url and fetch it
+  // themselves — the delivery bucket is public, so nothing is re-uploaded and
+  // a 20MB plate never crosses this process. OpenAI's edit endpoint and both
+  // Gemini surfaces take inline data instead. Written as a SET rather than as
+  // `!== "fal-queue"`,
   // which is what it was: the moment a second url-taking adapter landed, that
   // test silently started downloading every reference for it.
-  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video", "atlas-image"]);
+  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video", "atlas-image", "xai-image", "xai-video"]);
   const wantsBytes = !URL_ADAPTERS.has(spec.adapter);
 
   /** One asset id -> its public url, or a failure that names WHICH one.

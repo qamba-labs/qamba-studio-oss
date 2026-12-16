@@ -26,6 +26,7 @@ import { falImageRequest } from "./falImage.ts";
 import { wanBody, wanInferMode, WAN_PER_SECOND, WAN_STATUS_DONE, WAN_STATUS_BAD,
          wanResolution } from "./wanVideo.ts";
 import { minimaxBody, minimaxInferMode } from "./minimaxVideo.ts";
+import { grokImage, grokVideo } from "./grokMedia.ts";
 
 /** The one call an adapter is allowed to make. */
 export type Transport = <T = unknown>(
@@ -696,6 +697,21 @@ export async function runAdapter(req: ByokRequest, http: Transport): Promise<Byo
     case "wan-queue": return wanQueue(req, http);
     case "minimax-video": return minimaxVideo(req, http);
     case "gemini-video": return geminiVideo(req, http);
+    case "xai-image": return grokImage({
+      model: req.spec.model ?? "grok-imagine-image-2.0",
+      prompt: req.prompt, width: req.width, height: req.height, mode: req.mode,
+      images: req.refUrls ?? req.shot?.images ?? [],
+      note: req.note,
+    }, http);
+    case "xai-video": return grokVideo({
+      model: req.spec.model ?? "grok-imagine-video-1.5",
+      prompt: req.prompt, width: req.width, height: req.height,
+      seconds: req.seconds, mode: req.mode,
+      start: req.shot?.start ?? null, end: req.shot?.end ?? null,
+      images: req.shot?.images ?? req.refUrls ?? [],
+      audios: req.shot?.audio ?? [],
+      note: req.note, canceled: req.canceled, sleep: req.sleep,
+    }, http);
     default:
       throw new ByokAdapterError(`no adapter for '${(req.spec as HostedSpec).adapter}'`);
   }

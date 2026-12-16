@@ -32,7 +32,8 @@ import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
 export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
-    | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video";
+    | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video"
+    | "xai-image" | "xai-video";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -171,6 +172,9 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // them however many keys you pasted.
   "wan3-video": { adapter: "wan-queue", model: "wan3.0-video" },
   "wan3-video-prime": { adapter: "wan-queue", model: "wan3.0-video-prime" },
+  "grok-imagine-image-2.0": { adapter: "xai-image", model: "grok-imagine-image-2.0" },
+  "grok-imagine-video-1.5": { adapter: "xai-video", model: "grok-imagine-video-1.5" },
+  "grok-imagine-video-1.5-lite": { adapter: "xai-video", model: "grok-imagine-video-1.5-lite" },
   "h3-api-768p": { adapter: "minimax-video", model: "MiniMax-H3" },
   "h3-api-2k": { adapter: "minimax-video", model: "MiniMax-H3" },
   // `h3-api-regen2k` is deliberately ABSENT. It declares `v2v`, which no

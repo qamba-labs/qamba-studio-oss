@@ -20,6 +20,9 @@ export const HOSTED_FIXTURE: ModelCatalogRow[] = ([
   ["nano-banana-2.1", "google", "Nano Banana 2.1", "image", 0.0336],
   ["nano-banana-pro", "google", "Nano Banana Pro", "image", 0.134],
   ["fal-h3-2k", "fal", "MiniMax H3 via fal · 2K", "video", 0.26],
+  ["grok-imagine-image-2.0", "xai", "Grok Imagine Image 2.0", "image", 0.06],
+  ["grok-imagine-video-1.5", "xai", "Grok Imagine Video 1.5", "video", 0.14],
+  ["grok-imagine-video-1.5-lite", "xai", "Grok Imagine Video 1.5 Lite", "video", 0.03],
 ] as const).map(([id, provider, display_name, kind, usd]) => ({
   id, family: "demo", display_name, kind: kind as "image" | "video", provider,
   modes: kind === "video" ? ["t2v", "i2v"] : ["t2i", "edit"],

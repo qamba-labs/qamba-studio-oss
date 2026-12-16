@@ -1454,6 +1454,8 @@ def panel_ref_cap(model_key):
         return 9
     if "gpt-image" in k or "nano-banana" in k:
         return 6
+    if "grok-imagine" in k:
+        return 5
     if "qwen" in k:
         return 3
     return 4

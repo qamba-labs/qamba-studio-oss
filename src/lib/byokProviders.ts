@@ -111,11 +111,10 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
   {
     id: "xai",
     label: "Grok",
-    blurb: "Grok as the director, the one-shot interview and the enhance button.",
+    blurb: "Grok as the director, and Imagine for stills and video.",
     keysUrl: "https://console.x.ai/",
-    // Chat only. Image and video exist on this same key and are not wired,
-    // and the staged planner has no xAI backend, so the card claims neither.
-    unlocks: ["chat"],
+    // The staged planner still has no xAI backend, so the card does not claim it.
+    unlocks: ["generate", "chat"],
     looksLike: { prefix: ["xai-"], note: "xAI keys start with xai-" },
     verify: { path: "/v1/models" },
   },

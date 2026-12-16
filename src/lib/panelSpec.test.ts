@@ -821,6 +821,7 @@ test("the panel ref cap follows the family, like the planner's", () => {
   assert.equal(panelRefCap("qwen-edit"), 3);
   assert.equal(panelRefCap("qwen-image-2.1"), 9);
   assert.equal(panelRefCap("gpt-image-2.5-flare"), 6);
+  assert.equal(panelRefCap("grok-imagine-image-2.0"), 5);
   assert.equal(panelRefCap("krea2"), 4);
   assert.equal(PANEL_PROP_CAP, 2);
 });

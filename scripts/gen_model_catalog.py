@@ -559,6 +559,33 @@ row("flux-3-video", "flux3", "FLUX 3 Video", "video", "fal",
         "audio_flag": "generate_audio", "seed": False}},
     enabled=False, sort=27)
 
+# Grok Imagine video (xAI, read 2026-12-16). One endpoint for every mode:
+# a still is the first frame, reference images select reference-to-video, and
+# there is no last-frame field — a chain is not something this row can claim.
+# 1.5 takes up to 14 reference images and 3 voice clips. Lite is text or one
+# still. The ledger books `usage.cost_in_usd_ticks` (10 billion ticks = $1);
+# `usd` is the 720p quote for the picker.
+_GROK_VIDEO = {"adapter": "xai_video",
+               "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin.",
+               "blocked": _NO_KEY}
+row("grok-imagine-video-1.5", "grok", "Grok Imagine Video 1.5", "video", "xai",
+    modes=["t2v", "i2v", "r2v"], max_seconds=15, fps=24,
+    pricing={"unit": "second", "usd": 0.14, "estimate": True,
+             "by_resolution": {"480p": 0.08, "720p": 0.14, "1080p": 0.25},
+             "note": "$0.08/s 480p, $0.14/s 720p, $0.25/s 1080p, plus $0.01 "
+                     "per input image. The response's cost_in_usd_ticks is booked."},
+    capabilities={**_GROK_VIDEO, "multiRef": 14, "refAudios": 3},
+    local_files={"adapter": "xai_video", "model": "grok-imagine-video-1.5"},
+    enabled=False, sort=28)
+row("grok-imagine-video-1.5-lite", "grok", "Grok Imagine Video 1.5 Lite", "video", "xai",
+    modes=["t2v", "i2v"], max_seconds=15, fps=24,
+    pricing={"unit": "second", "usd": 0.03, "estimate": True,
+             "by_resolution": {"480p": 0.02, "720p": 0.03, "1080p": 0.14},
+             "note": "$0.02/s 480p, $0.03/s 720p, $0.14/s 1080p. Text or one still."},
+    capabilities=_GROK_VIDEO,
+    local_files={"adapter": "xai_video", "model": "grok-imagine-video-1.5-lite"},
+    enabled=False, sort=29)
+
 # Gemini Omni Flash (Google direct, never verified live) was retired
 # 2026-11-22: Omni 1.2 Flash runs through Atlas (billing/atlas_catalog.json).
 # providers/gemini_video.py stays for a user's own Google key.
@@ -842,6 +869,21 @@ row("gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", "openai",
     capabilities={"multiRef": 8, "edit": True,
                   "note": "the faster 2.6 variant; holds a staged cast and follows the written camera"},
     local_files={"model": "gpt-image-2.6-flare"}, sort=60)
+# Grok Imagine Image 2.0 (xAI, 2026-12-16). Medium is what a request serves
+# when `quality` is left off — and the published request has no quality field,
+# so the quote is the medium 1K rate. Edits take up to 5 source images.
+# `cost_in_usd_ticks` on the reply is the figure that gets booked.
+row("grok-imagine-image-2.0", "grok", "Grok Imagine Image 2.0", "image", "xai",
+    modes=["t2i", "edit"],
+    pricing={"unit": "image", "usd": 0.06, "estimate": True,
+             "note": "medium quality: $0.06 at 1K, $0.07 at 1.5K, $0.08 at 2K, "
+                     "plus $0.01 per input image"},
+    capabilities={"multiRef": 5, "edit": True, "adapter": "xai_image",
+                  "blocked": _NO_KEY,
+                  "note": "up to 5 reference images. The response's "
+                          "cost_in_usd_ticks is what gets booked."},
+    local_files={"adapter": "xai_image", "model": "grok-imagine-image-2.0"},
+    enabled=False, sort=61)
 # ---- Gemini image (Nano Banana) -------------------------------------------
 #
 # WHY: measured on Rei E3's storyboard, CITY_CAPTURE_2 b5, one variable changed
