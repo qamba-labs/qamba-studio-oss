@@ -1,7 +1,7 @@
 // v2 job helpers: enqueue with DAG metadata, cancel via RPC, live queue reads.
 import { supabase } from "../supabase";
 import { planeIsLocal } from "../planeRouter.ts";
-import { LOCAL_PROJECT_KINDS } from "../desktopPlanner.ts";
+import { imageLaneFor, LOCAL_PROJECT_KINDS } from "../desktopPlanner.ts";
 import { liveDeps, planRetry, remapDeps } from "../retryPlan";
 import { chainNeedsEngine, type PostChain } from "../postChain";
 import { normalizeOutput, type RenderOutput } from "../renderOutput";
@@ -41,7 +41,11 @@ export interface EnqueueJob {
  * studio that is not part of this build.
  *
  * What CANNOT be corrected is a kind this build has no runner for
- * (`LOCAL_PROJECT_KINDS`), and that is refused by name.
+ * (`LOCAL_PROJECT_KINDS`), and that is refused by name. `image_gen` is the
+ * exception decided per MODEL, before that list: a `local:` id, a downloaded
+ * desktop-map checkpoint, or a hosted row this machine holds a key for all
+ * run here, and a pod-only checkpoint is refused with that model's own reason
+ * rather than queued into `resolve.py`.
  *
  * Doing it here rather than at each call site is deliberate — the composer,
  * the wizard, the director, the storyboard and the timeline all enqueue, and a
@@ -49,7 +53,23 @@ export interface EnqueueJob {
  */
 export async function enqueueJob(j: EnqueueJob): Promise<Job> {
   if (j.lane !== "local" && planeIsLocal()) {
-    if (LOCAL_PROJECT_KINDS.has(j.kind)) {
+    if (j.kind === "image_gen") {
+      const decided = await imageLaneFor(j);
+      if ("error" in decided) throw new Error(decided.error);
+      const payload: Record<string, unknown> = { ...(j.payload ?? {}) };
+      const rawKey = typeof payload.model_key === "string" ? payload.model_key.trim() : "";
+      if (!rawKey && decided.modelKey) payload.model_key = decided.modelKey;
+      if (decided.hostedProvider) {
+        payload.runner = "hosted";
+        const prev = Array.isArray(payload.byok_providers)
+          ? payload.byok_providers.filter((x): x is string => typeof x === "string")
+          : [];
+        if (!prev.includes(decided.hostedProvider)) {
+          payload.byok_providers = [...prev, decided.hostedProvider];
+        }
+      }
+      j = { ...j, lane: "local", payload };
+    } else if (LOCAL_PROJECT_KINDS.has(j.kind)) {
       j = { ...j, lane: "local" };
     } else {
       throw new Error(
