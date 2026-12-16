@@ -150,6 +150,19 @@ const userSupplied = (
   assets?: Map<string, { origin?: string | null }>,
 ) => links.find((l) => assets?.get(l.asset_id)?.origin === "uploaded") ?? null;
 
+/** The line beside "needs refs". A cast card is ready at two plates, and the
+ *  picture is what draws the missing one. The card's refresh icon is the other
+ *  control, and it clears both plates and draws a new pair — so the hint does
+ *  not point at it. A turnaround stands in for the full body: the pipeline
+ *  stages that sheet in its place. */
+function castRefHint(roles: readonly string[]): string {
+  const face = roles.includes("face");
+  const body = roles.includes("full_body") || roles.includes("turnaround");
+  if (face && !body) return "open the picture and generate a full body";
+  if (!face && body) return "open the picture and generate a face";
+  return "open the picture and generate a face and a full body";
+}
+
 /** What the model is doing while it thinks, in the user's language. */
 const TOOL_LABEL: Record<string, string> = {
   note_brief: "writing it down",
@@ -4069,6 +4082,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const inflight = sheetInFlight(c.id);
                         const ready = refs.length >= 2 && !inflight;
+                        const refHint = !ready && !inflight ? castRefHint(refs.map((l) => l.role)) : null;
                         const vAsset = c.voice_ref_asset_id ? world?.assets.get(c.voice_ref_asset_id) : null;
                         const vUrl = vAsset ? assetUrl(vAsset) : null;
                         const vInflight = voiceInFlight(c.id) || voiceQueuingId === c.id;
@@ -4076,13 +4090,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         return (
                           <div key={c.id}
                                className={"ws-card " + (ready ? "tone-ready" : inflight ? "tone-busy" : "tone-need")}
-                               style={{ display: "flex", gap: 13 }}>
-                            <div style={{ width: 74, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                               style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "flex", gap: 13, minWidth: 0 }}>
                               <button title={`Open ${c.name} — every reference, and the fields that drive them`}
                                       onClick={() => setEntryModal(c.id)}
                                       style={{ position: "relative", aspectRatio: "1", borderRadius: 15,
-                                               overflow: "hidden",
-                                               background: "var(--well)", padding: 0, width: "100%",
+                                               overflow: "hidden", flexShrink: 0, width: 74,
+                                               background: "var(--well)", padding: 0,
                                                cursor: "pointer",
                                                border: own ? "1px solid rgba(90,162,255,.5)" : "1px solid var(--press)" }}>
                                 {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
@@ -4095,12 +4109,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   </span>
                                 )}
                               </button>
-                              <span className="mono" style={{ fontSize: 10.5, fontWeight: 500, textAlign: "center",
-                                                              color: ready ? "var(--st-generated-ink)" : inflight ? "var(--st-generating-ink)" : "var(--purple-ink)" }}>
-                                {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
-                              </span>
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                              <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                               <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
                                 <span style={{ fontSize: 14.5, fontWeight: 600, letterSpacing: "-.01em" }}>{c.name}</span>
                                 <span className="mono" style={{ fontSize: 11.5, color: "var(--low)" }}>
@@ -4111,15 +4120,35 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                         onBlur={(e) => e.target.value !== (c.identity_line ?? "") &&
                                           supabase.from("bible_entries").update({ identity_line: e.target.value })
                                             .eq("id", c.id).then(() => reloadWorld())} />
-                              {/* The card is a summary you click INTO — "more
-                                  refs" spent a render from a surface that
-                                  cannot show you what it drew, and the entry
-                                  modal has the same action next to every
-                                  existing sheet, the slots and the fields the
-                                  render reads. What stays here is the pair that
-                                  is about this card: redraw the set, drop the
-                                  draft. */}
-                              <div style={{ display: "flex", gap: 7, marginTop: "auto", flexWrap: "wrap", alignItems: "center" }}>
+                              </div>
+                            </div>
+                            {/* "needs refs" stays under the picture. The hint
+                                sits beside it, on the same line, because the
+                                picture column is only wide enough for the two
+                                words. */}
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 13, minWidth: 0 }}>
+                              <span className="mono" style={{ flex: "none", width: 74, textAlign: "center",
+                                                              whiteSpace: refHint ? "nowrap" : undefined,
+                                                              fontSize: 10.5, fontWeight: 500,
+                                                              color: ready ? "var(--st-generated-ink)" : inflight ? "var(--st-generating-ink)" : "var(--purple-ink)" }}>
+                                {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
+                              </span>
+                              {refHint && (
+                                <span title="The picture opens the sheet. Generate adds the missing plate and keeps the one already there."
+                                      style={{ fontSize: 11.5, lineHeight: 1.35, color: "var(--low)", minWidth: 0 }}>
+                                  {refHint}
+                                </span>
+                              )}
+                            </div>
+                            {/* The card is a summary you click INTO — "more
+                                refs" spent a render from a surface that
+                                cannot show you what it drew, and the entry
+                                modal has the same action next to every
+                                existing sheet, the slots and the fields the
+                                render reads. What stays here is the pair that
+                                is about this card: redraw the set, drop the
+                                draft. */}
+                            <div style={{ display: "flex", gap: 7, marginTop: "auto", paddingLeft: 87, flexWrap: "wrap", alignItems: "center" }}>
                                 {vUrl ? (
                                   <>
                                     <button
@@ -4191,7 +4220,6 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   </button>
                                 )}
                               </div>
-                            </div>
                           </div>
                         );
                       })}
