@@ -92,12 +92,14 @@ void localPlaneReady.then(() => mount(
         <Route path="/projects" element={<Navigate to="/" replace />} />
         <Route path="/queue" element={<Navigate to="/" replace />} />
         <Route path="/workflows" element={<S><Workspace view="workflows" /></S>} />
+        <Route path="/costs" element={<S><Workspace view="costs" /></S>} />
         <Route path="/library" element={<S><Workspace view="library" /></S>} />
         <Route path="/project/:pid/ep/:eid/timeline" element={<S><Workspace view="timeline" /></S>} />
         <Route path="/project/:pid/ep/:eid/storyboard" element={<S><Workspace view="storyboard" /></S>} />
         <Route path="/project/:pid/ep/:eid/bible" element={<S><Workspace view="bible" /></S>} />
         <Route path="/project/:pid/ep/:eid/library" element={<S><Workspace view="library" /></S>} />
         <Route path="/project/:pid/ep/:eid/workflows" element={<S><Workspace view="workflows" /></S>} />
+        <Route path="/project/:pid/ep/:eid/costs" element={<S><Workspace view="costs" /></S>} />
         <Route path="/project/:pid/bible" element={<S><Workspace view="bible" /></S>} />
         <Route path="/project/:pid" element={<S><Workspace view="timeline" /></S>} />
         {/* full-page chat + wizard remain available (the dock links here for long sessions) */}

@@ -23,6 +23,7 @@ import InspectorRail from "../components/shell/InspectorRail";
 import PlayerDock from "../components/shell/PlayerDock";
 import StoryboardView from "../components/shell/StoryboardView";
 import ProjectsView from "../components/shell/ProjectsView";
+import CostsView from "../components/shell/CostsView";
 import BatchCompare from "../components/shell/BatchCompare";
 import { groupByBatch, outputContext } from "../lib/batchGen";
 import { BATCH_SCAN_MAX, loadBatchMembers } from "../lib/db/batchAssets";
@@ -1638,6 +1639,9 @@ export default function Workspace({ view }: { view: WsView }) {
           {view === "storyboard" && episode && pid && <StoryboardView episode={episode} projectId={pid} />}
           {view === "bible" && pid && <BibleView projectId={pid} />}
           {view === "library" && <LibraryView projectId={pid ?? null} />}
+          {view === "costs" && (
+            <CostsView projectId={pid ?? null} projectTitle={project?.title ?? null} />
+          )}
           {view === "workflows" && (
             <React.Suspense fallback={
               <div className="ws-empty" style={{ display: "flex", alignItems: "center",
@@ -1650,7 +1654,7 @@ export default function Workspace({ view }: { view: WsView }) {
           )}
           {/* the studio-wide views need no episode — without them here, the
               "Loading…" placeholder renders underneath the page forever */}
-          {view !== "projects" && view !== "workflows"
+          {view !== "projects" && view !== "workflows" && view !== "costs"
             && view !== "library" && !episode && (
             <div className="ws-empty" style={{ display: "flex", alignItems: "center",
                                                justifyContent: "center", gap: 9 }}>

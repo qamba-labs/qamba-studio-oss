@@ -16,7 +16,7 @@ import { createEpisode, loadEpisodes, loadProjects, mainEpisode } from "../../li
 import type { Episode, Project } from "../../lib/db/types";
 
 export type WsView =
-  | "timeline" | "storyboard" | "bible" | "library" | "workflows" | "projects";
+  | "timeline" | "storyboard" | "bible" | "library" | "workflows" | "costs" | "projects";
 
 const TABS: {
   id: WsView; label: string; icon: React.ReactNode;
@@ -32,6 +32,7 @@ const TABS: {
   // can resolve. It names checkpoint and LoRA filenames — all of them files
   // the user downloaded themselves, onto the engine they run.
   { id: "workflows", label: "Workflows", icon: <Workflow size={16} />, studioWide: true },
+  { id: "costs", label: "Costs", icon: <Wallet size={16} />, studioWide: true },
 ];
 
 const MEDIUM_CHIP: Record<string, string> = { series: "SERIES", film: "FILM", music_video: "MV" };
