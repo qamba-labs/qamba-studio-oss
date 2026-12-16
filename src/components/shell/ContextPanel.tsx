@@ -4,7 +4,8 @@
 // Audio & voice studio (TTS voiceover jobs into A1/A2/A3-ready assets),
 // Render queue (live jobs + retry), Project settings
 // (style presets, model defaults and the post-processing chain every clip
-// inherits), Quick media bin (recent assets, drag to lanes).
+// inherits), Quick media bin (recent assets, drag to lanes), project.json
+// (the open local project's on-disk document).
 //
 // Mounted on every project view (Workspace.tsx), not just the timeline —
 // the panels that need an episode show an empty state when there isn't one.
@@ -35,6 +36,8 @@ import { useJobCancel } from "../../hooks/useJobCancel";
 import { useJobRetry, isRetryable } from "../../hooks/useJobRetry";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import { supabase } from "../../lib/supabase";
+import { appDataDir } from "../../lib/desktop";
+import { localStoreFor } from "../../lib/localPlane";
 import { assetUrl, loadAssets } from "../../lib/db/assets";
 import { loadCatalog } from "../../lib/catalog";
 import { chunkIds, clipOf, shotAssetIds, shotTakeOf, shotTakePlan } from "../../lib/shotsRail";
@@ -452,6 +455,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
     shots: `Shots${episode ? ` · ${episode.code}` : ""}`,
     refs: "Cast & references", audio: "Audio & voice studio",
     queue: "Render queue & GPU", models: "Project settings", library: "Quick media bin",
+    file: "project.json",
   };
   const say = (msg: string, bad = true) => setNote({ msg, bad });
 
@@ -897,6 +901,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   playingId={playingId} toggle={toggle}
                   onDrag={dragData} onOpen={(id) => ws.openModal({ kind: "asset", assetId: id })} />
       )}
+
+      {ws.panel === "file" && <ProjectFilePanel projectId={projectId} />}
 
       {shotHover && createPortal(
         (() => {
@@ -1516,6 +1522,112 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           )}
         </div>
       </details>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------- project.json --- */
+
+// Pretty-print stays cheap. A real project.json has been measured at 11MB,
+// and drawing that whole document into this 288px panel locks the webview.
+const PRETTY_LIMIT = 1_500_000;
+const DRAW_LIMIT = 400_000;
+
+function byteLabel(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function projectFilePath(root: string | null, projectId: string): string {
+  const rel = ["local", projectId, "project.json"];
+  if (!root) return rel.join("/");
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return [root.replace(/[\\/]+$/, ""), ...rel].join(sep);
+}
+
+/** The open project's `project.json`, from the in-memory store — the same
+ *  document the persister writes under `local/<id>/project.json`. Mounted
+ *  only while this rail panel is open, and not subscribed to table ticks:
+ *  stringifying the whole project on every job progress write is the cost
+ *  `local_store_list` already refuses. Refresh reads it again. */
+function ProjectFilePanel({ projectId }: { projectId: string }) {
+  const [copyLabel, setCopyLabel] = useState<"Copy" | "Copied" | "Couldn't copy">("Copy");
+  const { data, loading, error, reload } = useLiveQuery(
+    async () => {
+      const store = localStoreFor(projectId);
+      if (!store) return null;
+      const raw = store.snapshotJson();
+      const where = projectFilePath(await appDataDir(), projectId);
+      if (raw.length > PRETTY_LIMIT) {
+        return { text: raw.slice(0, DRAW_LIMIT), bytes: raw.length, clipped: true, where };
+      }
+      let text = raw;
+      try { text = JSON.stringify(JSON.parse(raw), null, 2); } catch { /* keep the compact form */ }
+      return { text, bytes: raw.length, clipped: false, where };
+    },
+    [],
+    [projectId],
+  );
+
+  const copy = async () => {
+    const raw = localStoreFor(projectId)?.snapshotJson();
+    if (!raw) return;
+    try {
+      await navigator.clipboard.writeText(raw);
+      setCopyLabel("Copied");
+    } catch (e) {
+      console.error("[project.json] copy failed", e);
+      setCopyLabel("Couldn't copy");
+    }
+    window.setTimeout(() => setCopyLabel("Copy"), 1500);
+  };
+
+  if (loading && !data) {
+    return (
+      <div style={{ padding: "11px 12px", display: "flex", gap: 8, alignItems: "center", color: "var(--low)", fontSize: 12 }}>
+        <Loader2 size={13} className="ns-spin" /> Reading project.json
+      </div>
+    );
+  }
+  if (error) {
+    return <div style={{ padding: "11px 12px", color: "var(--red-ink)", fontSize: 12 }}>{error.message}</div>;
+  }
+  if (!data) {
+    return (
+      <div style={{ padding: "11px 12px", color: "var(--low)", fontSize: 12, lineHeight: 1.45 }}>
+        Open a project stored on this computer to see its project.json.
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px" }}>
+        <span className="mono" style={{ flex: 1, minWidth: 0, fontSize: 10.5, color: "var(--low)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={data.where}>
+          {byteLabel(data.bytes)}
+        </span>
+        <button type="button" className="ws-microbtn ghost" onClick={() => void copy()}>
+          {copyLabel}
+        </button>
+        <button type="button" className="ws-microbtn ghost" title="Read project.json again" onClick={() => reload()}>
+          <RefreshCw size={11} />
+        </button>
+      </div>
+      <div className="mono" style={{ padding: "0 12px 8px", fontSize: 10.5, lineHeight: 1.4, color: "var(--low)", wordBreak: "break-all" }}>
+        {data.where}
+      </div>
+      {data.clipped && (
+        <div style={{ padding: "0 12px 8px", fontSize: 11, lineHeight: 1.4, color: "var(--st-generating-ink)" }}>
+          The first {byteLabel(DRAW_LIMIT)} of this {byteLabel(data.bytes)} file are shown. Copy takes the whole file.
+        </div>
+      )}
+      <pre className="mono" aria-label="project.json" style={{
+        margin: 0, padding: "4px 12px 16px",
+        font: "400 10.5px/1.45 var(--font-mono)",
+        whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+        color: "var(--mid)",
+      }}>{data.text}</pre>
     </div>
   );
 }

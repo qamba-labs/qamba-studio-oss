@@ -7,7 +7,7 @@ import type { WsView } from "../components/shell/TopBar";
 
 const LS_KEY = "qamba.ws";
 
-export type PanelKind = "shots" | "refs" | "audio" | "queue" | "models" | "library";
+export type PanelKind = "shots" | "refs" | "audio" | "queue" | "models" | "library" | "file";
 export type Tool = "select" | "blade" | "ripple";
 
 interface Persisted {
@@ -44,7 +44,7 @@ function loadPersisted(): Persisted {
     // nobody's snapping changes under them. After that they are independent.
     const autoAlign = loaded.autoAlign ?? loaded.snap ?? DEFAULTS.autoAlign;
     const snap = loaded.snap ?? autoAlign;
-    const panel = loaded.panel && ["shots", "refs", "audio", "queue", "models", "library"].includes(loaded.panel)
+    const panel = loaded.panel && ["shots", "refs", "audio", "queue", "models", "library", "file"].includes(loaded.panel)
       ? loaded.panel : DEFAULTS.panel;
     return { ...DEFAULTS, ...loaded, autoAlign, snap, panel };
   } catch {
