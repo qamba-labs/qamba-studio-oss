@@ -125,6 +125,22 @@ fn current(app: &AppHandle) -> Result<Option<Origin>, String> {
     Ok(cur)
 }
 
+/// Port and token of the server this run is already listening on.
+///
+/// `None` when nothing is listening. Callers must not start one: a fresh
+/// bind gets a new port, and a URL minted earlier would no longer match it.
+pub(crate) fn media_origin_parts(app: &AppHandle) -> Result<Option<(u16, String)>, String> {
+    Ok(current(app)?.map(|o| (o.port, o.token)))
+}
+
+/// The file a path on this run's media server names, or `None` when the
+/// token, the project, or the key does not. The same check `serve` makes
+/// before it sends bytes.
+pub(crate) fn media_file(app: &AppHandle, token: &str, path: &str) -> Option<PathBuf> {
+    let file = resolve(app, token, path)?;
+    file.is_file().then_some(file)
+}
+
 /// One request, start to finish.
 async fn serve(app: &AppHandle, token: &str, mut sock: TcpStream) -> Result<(), String> {
     let (method, target, headers) = read_head(&mut sock).await?;

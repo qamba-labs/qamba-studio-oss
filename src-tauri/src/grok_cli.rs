@@ -12,13 +12,13 @@
 //! does not get to name an arbitrary file.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,30 +199,134 @@ fn safe_name(name: &str) -> String {
     if cleaned.is_empty() || cleaned.starts_with('.') { format!("ref{cleaned}") } else { cleaned }
 }
 
-async fn download_into(dir: &Path, files: &[GrokDownload]) -> Result<Vec<String>, String> {
-    let client = tauri_plugin_http::reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut paths = Vec::new();
-    for (i, f) in files.iter().enumerate() {
-        let url = tauri_plugin_http::reqwest::Url::parse(&f.url).map_err(|e| format!("bad reference url: {e}"))?;
-        if url.scheme() != "https" {
-            return Err("a Grok CLI reference has to be an https url".into());
+const REF_CAP: usize = 30 * 1024 * 1024;
+
+enum RefKind {
+    /// Someone else's host. Fetched below, and only over https.
+    Https,
+    /// This run's loopback media server. `path` is what `media_file` resolves.
+    Local(String),
+}
+
+/// A reference is either an https URL we download, or a file this project
+/// already has. The CLI's image tools take an absolute path (or a data URL);
+/// they do not fetch a URL themselves. A picture in the project is served as
+/// `http://127.0.0.1`, so refusing every non-https URL drops it before grok
+/// starts. Any other host, including another loopback port, stays refused:
+/// this function must not become a fetch of whatever is listening locally.
+fn classify_ref(raw: &str, origin: Option<(u16, &str)>) -> Result<RefKind, String> {
+    let url = tauri_plugin_http::reqwest::Url::parse(raw)
+        .map_err(|e| format!("bad reference url: {e}"))?;
+    if url.scheme() == "https" {
+        return Ok(RefKind::Https);
+    }
+    let Some((port, token)) = origin else {
+        return Err("a Grok CLI reference has to be a file in this project or an https url".into());
+    };
+    let host = url.host_str().unwrap_or("");
+    let loopback = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
+    if loopback && url.port_or_known_default() == Some(port) {
+        let path = url.path();
+        let prefix = format!("/{token}/");
+        if path.starts_with(&prefix) {
+            return Ok(RefKind::Local(path.to_string()));
         }
+        // Right server, wrong token. Do not fall through to a download.
+        return Err("this reference is not a file on this machine".into());
+    }
+    Err("a Grok CLI reference has to be a file in this project or an https url".into())
+}
+
+/// The name we write under the temp dir. The caller always says `.png`; the
+/// file on disk may be a jpeg, and the CLI tool trusts the extension.
+fn staged_name(requested: &str, src: &Path) -> String {
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "mp4" | "webm") {
+        return requested.to_string();
+    }
+    let stem = Path::new(requested).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("ref");
+    format!("{stem}.{ext}")
+}
+
+fn stage_local(dir: &Path, src: &Path, requested: &str) -> Result<String, String> {
+    let meta = fs::metadata(src).map_err(|_| "this reference is not a file on this machine".to_string())?;
+    if !meta.is_file() {
+        return Err("this reference is not a file on this machine".into());
+    }
+    if meta.len() > REF_CAP as u64 {
+        return Err("a reference is over 30MB".into());
+    }
+    let dest = dir.join(staged_name(requested, src));
+    fs::copy(src, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+/// `(source url, absolute path)` in the caller's order. The prompt still
+/// names the url, because the caller wrote it before this directory existed.
+async fn download_into(app: &AppHandle, dir: &Path, files: &[GrokDownload]) -> Result<Vec<(String, String)>, String> {
+    let origin = crate::mediaserver::media_origin_parts(app)?;
+    let mut client = None;
+    let mut staged = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let view = origin.as_ref().map(|(port, token)| (*port, token.as_str()));
         let name = safe_name(&f.name);
         let name = if name.is_empty() { format!("ref{i}") } else { name };
-        let dest = dir.join(&name);
-        let bytes = client.get(url).send().await.map_err(|e| format!("could not fetch a reference: {e}"))?
-            .error_for_status().map_err(|e| format!("reference download failed: {e}"))?
-            .bytes().await.map_err(|e| e.to_string())?;
-        if bytes.len() > 30 * 1024 * 1024 {
-            return Err("a reference is over 30MB".into());
-        }
-        fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-        paths.push(dest.to_string_lossy().into_owned());
+        let path = match classify_ref(&f.url, view)? {
+            RefKind::Local(path) => {
+                let token = origin.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
+                let src = crate::mediaserver::media_file(app, token, &path)
+                    .ok_or_else(|| "this reference is not a file on this machine".to_string())?;
+                stage_local(dir, &src, &name)?
+            }
+            RefKind::Https => {
+                if client.is_none() {
+                    client = Some(tauri_plugin_http::reqwest::Client::builder()
+                        .timeout(Duration::from_secs(60))
+                        .build()
+                        .map_err(|e| e.to_string())?);
+                }
+                let http = client.as_ref().unwrap();
+                let url = tauri_plugin_http::reqwest::Url::parse(&f.url).map_err(|e| format!("bad reference url: {e}"))?;
+                let dest = dir.join(&name);
+                let bytes = http.get(url).send().await.map_err(|e| format!("could not fetch a reference: {e}"))?
+                    .error_for_status().map_err(|e| format!("reference download failed: {e}"))?
+                    .bytes().await.map_err(|e| e.to_string())?;
+                if bytes.len() > REF_CAP {
+                    return Err("a reference is over 30MB".into());
+                }
+                fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+                dest.to_string_lossy().into_owned()
+            }
+        };
+        staged.push((f.url.clone(), path));
     }
-    Ok(paths)
+    Ok(staged)
+}
+
+/// The tool argument has to be the path we staged. Replace each source url
+/// the prompt named. A url the prompt never mentioned is listed afterwards,
+/// longest first so one url is not a prefix of another.
+fn prompt_with_files(prompt: &str, staged: &[(String, String)]) -> String {
+    let mut order: Vec<usize> = (0..staged.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(staged[i].0.len()));
+    let mut out = prompt.to_string();
+    let mut missing = Vec::new();
+    for i in order {
+        let (url, path) = &staged[i];
+        if url.is_empty() || !out.contains(url.as_str()) {
+            missing.push(path.clone());
+            continue;
+        }
+        out = out.replace(url, path);
+    }
+    if !missing.is_empty() {
+        out.push_str("\n\nLocal files:\n");
+        for p in &missing {
+            out.push_str(p);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Paths a media tool result is allowed to name.
@@ -276,25 +380,23 @@ fn mime_of(path: &Path) -> &'static str {
 }
 
 #[tauri::command]
-pub async fn grok_cli_run(req: GrokRunIn) -> Result<GrokRunOut, String> {
+pub async fn grok_cli_run(app: AppHandle, req: GrokRunIn) -> Result<GrokRunOut, String> {
     let bin = find_bin().ok_or_else(|| "grok is not installed — install the Grok CLI and run `grok login`".to_string())?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("qamba-grok-{stamp}"));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let saved = match download_into(&app, &dir, &req.downloads).await {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    // image_edit / reference_to_video take an absolute path. The prompt was
+    // written with the source url, so swap in the file we just staged.
+    let prompt = prompt_with_files(&req.prompt, &saved);
     let prompt_path = dir.join("prompt.txt");
-    {
-        let mut f = fs::File::create(&prompt_path).map_err(|e| e.to_string())?;
-        f.write_all(req.prompt.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let saved = download_into(&dir, &req.downloads).await?;
-    // The prompt names the files by the paths we just wrote, appended so the
-    // caller does not have to know the temp directory.
-    if !saved.is_empty() {
-        let mut extra = String::from("\n\nLocal files:\n");
-        for p in &saved { extra.push_str(p); extra.push('\n'); }
-        let mut f = fs::OpenOptions::new().append(true).open(&prompt_path).map_err(|e| e.to_string())?;
-        f.write_all(extra.as_bytes()).map_err(|e| e.to_string())?;
-    }
+    fs::write(&prompt_path, prompt).map_err(|e| e.to_string())?;
 
     let kind = req.kind.as_str();
     let format = if kind == "chat" { "json" } else { "stream-json" };
@@ -374,6 +476,70 @@ mod tests {
         assert_eq!(account, "grok.com");
         assert_eq!(def, "grok-4.7");
         assert_eq!(models, vec!["grok-4.7".to_string(), "grok-4.6".to_string()]);
+    }
+
+    #[test]
+    fn a_project_file_is_local_and_anything_else_is_https_or_refused() {
+        let origin = Some((53411u16, "9f2c-token"));
+        let view = origin.as_ref().map(|(p, t)| (*p, *t));
+        let local = "http://127.0.0.1:53411/9f2c-token/11111111-1111-1111-1111-111111111111/images/a.png";
+        match classify_ref(local, view).unwrap() {
+            RefKind::Local(p) => assert_eq!(p, "/9f2c-token/11111111-1111-1111-1111-111111111111/images/a.png"),
+            RefKind::Https => panic!("a project file is not a download"),
+        }
+        let queried = "http://localhost:53411/9f2c-token/11111111-1111-1111-1111-111111111111/images/a.png?qambacors=1";
+        match classify_ref(queried, view).unwrap() {
+            RefKind::Local(p) => assert!(!p.contains('?'), "{p}"),
+            RefKind::Https => panic!("localhost is this machine"),
+        }
+        assert!(matches!(classify_ref("https://cdn.example/a.png", view).unwrap(), RefKind::Https));
+        assert!(matches!(classify_ref("https://cdn.example/a.png", None).unwrap(), RefKind::Https));
+        // Another port on this machine is not our media server, and must not
+        // be fetched. A wrong token on our port is a refusal, not a download.
+        assert!(classify_ref("http://127.0.0.1:1/9f2c-token/p/a.png", view).is_err());
+        assert!(classify_ref("http://127.0.0.1:53411/other/p/a.png", view).is_err());
+        assert!(classify_ref("http://example.com/a.png", view).is_err());
+        assert!(classify_ref("file:///tmp/a.png", view).is_err());
+        assert!(classify_ref(local, None).is_err());
+    }
+
+    #[test]
+    fn the_prompt_names_the_staged_path() {
+        let prompt = "first_frame: http://127.0.0.1:9/t/p/a.png\nimages: https://cdn.example/b.png";
+        let out = prompt_with_files(prompt, &[
+            ("http://127.0.0.1:9/t/p/a.png".into(), "/tmp/start.jpg".into()),
+            ("https://cdn.example/b.png".into(), "/tmp/ref0.png".into()),
+        ]);
+        assert!(out.contains("first_frame: /tmp/start.jpg"), "{out}");
+        assert!(out.contains("images: /tmp/ref0.png"), "{out}");
+        assert!(!out.contains("127.0.0.1"), "{out}");
+    }
+
+    #[test]
+    fn a_path_the_prompt_never_named_is_still_listed() {
+        let out = prompt_with_files("just a prompt", &[
+            ("http://x/a.png".into(), "/tmp/ref0.png".into()),
+        ]);
+        assert!(out.contains("Local files:\n/tmp/ref0.png\n"), "{out}");
+    }
+
+    #[test]
+    fn a_longer_url_is_replaced_before_its_prefix() {
+        let prompt = "images: https://cdn.example/a.png, https://cdn.example/a.png.extra";
+        let out = prompt_with_files(prompt, &[
+            ("https://cdn.example/a.png".into(), "/tmp/short.png".into()),
+            ("https://cdn.example/a.png.extra".into(), "/tmp/long.png".into()),
+        ]);
+        assert!(out.contains("/tmp/long.png"), "{out}");
+        assert!(out.contains("/tmp/short.png"), "{out}");
+        assert!(!out.contains("cdn.example"), "{out}");
+    }
+
+    #[test]
+    fn the_staged_name_keeps_the_file_extension() {
+        assert_eq!(staged_name("start.png", Path::new("/media/a.JPG")), "start.jpg");
+        assert_eq!(staged_name("ref0.png", Path::new("/media/a.png")), "ref0.png");
+        assert_eq!(staged_name("ref0.png", Path::new("/media/a")), "ref0.png");
     }
 
     #[test]
