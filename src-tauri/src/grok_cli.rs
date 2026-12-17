@@ -214,6 +214,11 @@ enum RefKind {
 /// `http://127.0.0.1`, so refusing every non-https URL drops it before grok
 /// starts. Any other host, including another loopback port, stays refused:
 /// this function must not become a fetch of whatever is listening locally.
+///
+/// When this machine's assets live in the user's bucket, a project file is
+/// named `s3://<bucket>/<project>/<key>` instead of being copied into the
+/// temp folder. The CLI is assumed to be able to read that bucket. An https
+/// reference that is not ours is still downloaded: it is not in the bucket.
 fn classify_ref(raw: &str, origin: Option<(u16, &str)>) -> Result<RefKind, String> {
     let url = tauri_plugin_http::reqwest::Url::parse(raw)
         .map_err(|e| format!("bad reference url: {e}"))?;
@@ -274,9 +279,17 @@ async fn download_into(app: &AppHandle, dir: &Path, files: &[GrokDownload]) -> R
         let path = match classify_ref(&f.url, view)? {
             RefKind::Local(path) => {
                 let token = origin.as_ref().map(|(_, t)| t.as_str()).unwrap_or("");
-                let src = crate::mediaserver::media_file(app, token, &path)
-                    .ok_or_else(|| "this reference is not a file on this machine".to_string())?;
-                stage_local(dir, &src, &name)?
+                // The bucket wins over a copy still sitting in the project
+                // folder. The prompt then names the object, and the CLI reads
+                // it itself. A file that has not been uploaded yet is the
+                // same name it will have once it is.
+                if let Some(bucket) = s3_bucket(app)? {
+                    project_s3_uri(&bucket, token, &path)?
+                } else {
+                    let src = crate::mediaserver::media_file(app, token, &path)
+                        .ok_or_else(|| "this reference is not a file on this machine".to_string())?;
+                    stage_local(dir, &src, &name)?
+                }
             }
             RefKind::Https => {
                 if client.is_none() {
@@ -303,9 +316,22 @@ async fn download_into(app: &AppHandle, dir: &Path, files: &[GrokDownload]) -> R
     Ok(staged)
 }
 
-/// The tool argument has to be the path we staged. Replace each source url
-/// the prompt named. A url the prompt never mentioned is listed afterwards,
-/// longest first so one url is not a prefix of another.
+fn s3_bucket(app: &AppHandle) -> Result<Option<String>, String> {
+    Ok(crate::aws_s3::active(app)?.map(|r| r.bucket))
+}
+
+/// `s3://bucket/<project>/<key>` for a media-server path, or an error when
+/// the path is not one of ours. The bucket name is this machine's setting.
+fn project_s3_uri(bucket: &str, token: &str, media_path: &str) -> Result<String, String> {
+    let (project, key) = crate::mediaserver::media_object(token, media_path)
+        .ok_or_else(|| "this reference is not a file in this project".to_string())?;
+    crate::aws_s3::object_uri(bucket, &project, &key)
+}
+
+/// The tool argument has to be the path we staged, or the `s3://` object
+/// when the bucket is on. Replace each source url the prompt named. A url
+/// the prompt never mentioned is listed afterwards, longest first so one
+/// url is not a prefix of another.
 fn prompt_with_files(prompt: &str, staged: &[(String, String)]) -> String {
     let mut order: Vec<usize> = (0..staged.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(staged[i].0.len()));
@@ -320,10 +346,20 @@ fn prompt_with_files(prompt: &str, staged: &[(String, String)]) -> String {
         out = out.replace(url, path);
     }
     if !missing.is_empty() {
-        out.push_str("\n\nLocal files:\n");
-        for p in &missing {
-            out.push_str(p);
-            out.push('\n');
+        let (remote, local): (Vec<_>, Vec<_>) = missing.into_iter().partition(|p| p.starts_with("s3://"));
+        if !local.is_empty() {
+            out.push_str("\n\nLocal files:\n");
+            for p in &local {
+                out.push_str(p);
+                out.push('\n');
+            }
+        }
+        if !remote.is_empty() {
+            out.push_str("\n\nS3 objects:\n");
+            for p in &remote {
+                out.push_str(p);
+                out.push('\n');
+            }
         }
     }
     out
@@ -501,6 +537,25 @@ mod tests {
         assert!(classify_ref("http://example.com/a.png", view).is_err());
         assert!(classify_ref("file:///tmp/a.png", view).is_err());
         assert!(classify_ref(local, None).is_err());
+    }
+
+    #[test]
+    fn a_project_file_is_named_in_the_bucket_when_one_is_set() {
+        let token = "9f2c-token";
+        let url = "http://127.0.0.1:53411/9f2c-token/11111111-1111-1111-1111-111111111111/images/a.png";
+        let path = match classify_ref(url, Some((53411, token))).unwrap() {
+            RefKind::Local(p) => p,
+            RefKind::Https => panic!("a project file is not a download"),
+        };
+        let uri = project_s3_uri("qamba-studio-123456789012", token, &path).unwrap();
+        assert_eq!(
+            uri,
+            "s3://qamba-studio-123456789012/11111111-1111-1111-1111-111111111111/images/a.png",
+        );
+        let out = prompt_with_files(&format!("image files: {url}"), &[(url.into(), uri.clone())]);
+        assert!(out.contains(&format!("image files: {uri}")), "{out}");
+        assert!(!out.contains("127.0.0.1"), "{out}");
+        assert!(project_s3_uri("qamba-studio-1", token, "/9f2c-token/11111111-1111-1111-1111-111111111111/../x.png").is_err());
     }
 
     #[test]

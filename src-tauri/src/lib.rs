@@ -14,6 +14,7 @@
 //! place for the timeout, the error text and the "unreachable ≠ absent"
 //! distinction to be got wrong.
 
+pub mod aws_s3;
 pub mod breeze;
 pub mod qwen;
 pub mod datadir;
@@ -657,6 +658,11 @@ pub fn run() {
             mediaserver::local_media_origin,
             localstore::local_media_upload,
             localstore::local_media_download,
+            aws_s3::asset_storage_get,
+            aws_s3::asset_storage_profiles,
+            aws_s3::asset_storage_preview,
+            aws_s3::asset_storage_save,
+            aws_s3::asset_storage_sync,
             ollama::ollama_status,
             ollama::ollama_active,
             ollama::install_ollama,

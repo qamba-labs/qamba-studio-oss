@@ -1,4 +1,5 @@
-// Appearance, and which models the menus list, on this machine.
+// Appearance, where assets are stored, and which models the menus list, on
+// this machine.
 //
 // It sits in the local-engine window because that window is already the
 // place for things that belong to the machine rather than to a project:
@@ -21,6 +22,7 @@ import {
   GROK_CLI_IMAGE_ID, GROK_CLI_VIDEO_ID, grokCliRow,
 } from "../../lib/grokCli";
 import type { ModelCatalogRow } from "../../lib/db/types";
+import AssetStorageCard from "./AssetStorageCard";
 
 const CHOICES: { id: Theme; label: string; note: string }[] = [
   { id: "dark", label: "Dark", note: "the studio default" },
@@ -195,6 +197,7 @@ export default function PreferencesSection() {
   return (
     <div className="en-prefs">
       <ThemeCard />
+      <AssetStorageCard />
       {catalog && <ModelMenus groups={groups} />}
     </div>
   );

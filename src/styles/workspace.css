@@ -7799,6 +7799,34 @@ html[data-theme="light"] .ws-scenenav button:disabled { color: #8b97ab; }
 .en-theme-name { font-size: 13px; font-weight: 600; }
 .en-theme-note { font-size: 11px; color: var(--low); }
 .en-prefs { display: flex; flex-direction: column; gap: 14px; }
+.en-store-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+/* `.ws-btn` paints its label #d4dae6, which is the dark-theme ink. On the
+   light card that is a pale label on a pale fill, so the copy action
+   disappears next to Save. These buttons take the theme's own text. */
+.en-store .ws-btn:not(.primary) {
+  color: var(--hi);
+  background: var(--bg-2);
+  border-color: var(--line-ctl);
+}
+.en-store .ws-btn:not(.primary):hover:not(:disabled) {
+  color: var(--hi);
+  background: var(--press);
+  border-color: var(--line-ctl);
+}
+.en-store .en-field {
+  display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 180px;
+  font-size: 11px; color: var(--low);
+}
+.en-store .en-field .ws-input { width: 100%; }
+.en-store select.ws-input { height: 34px; }
+.en-store-note { margin: 0; font-size: 12px; line-height: 1.45; color: var(--body-dim); }
+.en-store-err { margin: 0; font-size: 12px; line-height: 1.45; color: var(--red); }
+.en-store-confirm {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border: 1px solid var(--line2); border-radius: 12px;
+}
+.en-store-bar { height: 8px; }
+.en-store-bar i { transition: width .2s linear; }
 .en-pick-kinds { display: flex; gap: 6px; }
 .en-pick-kinds button {
   display: inline-flex; align-items: center; gap: 6px;

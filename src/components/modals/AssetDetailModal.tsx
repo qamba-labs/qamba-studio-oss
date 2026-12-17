@@ -225,9 +225,9 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
       width={1000} z={94}
       icon={isVideo ? <Film size={16} /> : isAudio ? <Music size={16} /> : <ImageIcon size={16} />}
       title={name}
-      context={<>{a.b2_key} · {[fmtS(a.duration_ms), a.width ? `${a.width}×${a.height}` : null, fmtMB(a.bytes)].filter(Boolean).join(" · ")}</>}
+      context={<>{(typeof a.meta?.s3_uri === "string" ? a.meta.s3_uri : a.b2_key)} · {[fmtS(a.duration_ms), a.width ? `${a.width}×${a.height}` : null, fmtMB(a.bytes)].filter(Boolean).join(" · ")}</>}
       footer={<>
-        <span className="sum">Public B2 read URL · signed writes only</span>
+        <span className="sum">{typeof a.meta?.s3_uri === "string" ? "In the S3 bucket" : "In this project's folder"}</span>
         {/* The picture goes with the question. `askDirector` alone handed the
             director a sentence about an image it could not see — which is the
             whole gap the chat's attachments close, so the two are one click. */}

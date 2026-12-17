@@ -328,12 +328,18 @@ export function cliManualPrompt(opts: {
     lastFrame: ordered.find((f) => f.slot === "last_frame")?.path ?? null,
     images: ordered.filter((f) => f.slot === "image" && f.path).map((f) => f.path as string),
   });
+  const onBucket = [opts.outputPath, opts.sourceVideo?.path, ...opts.files.map((f) => f.path)]
+    .some((p) => typeof p === "string" && p.startsWith("s3://"));
   const lines = [
     "Generate this video with the Grok CLI. Paste this whole note into grok.",
-    "Pass the absolute paths below to reference_to_video. They are files on this machine.",
+    onBucket
+      ? "Pass the s3:// paths below to reference_to_video. The CLI can read that bucket."
+      : "Pass the absolute paths below to reference_to_video. They are files on this machine.",
     "",
     opts.outputPath
-      ? `Write the finished mp4 to this exact path, creating the folder if it is not there:\n${opts.outputPath}`
+      ? opts.outputPath.startsWith("s3://")
+        ? `Write the finished mp4 to this object:\n${opts.outputPath}`
+        : `Write the finished mp4 to this exact path, creating the folder if it is not there:\n${opts.outputPath}`
       : "Write the finished mp4 to a file you can find. This project has no local media folder, so a path cannot be named.",
     "",
   ];

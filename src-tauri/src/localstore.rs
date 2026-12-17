@@ -60,7 +60,7 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// A project id from the browser. Ids are generated as uuids, so anything that
 /// is not uuid-shaped is not one of ours and does not get to name a directory.
-fn safe_id(id: &str) -> Result<&str, String> {
+pub(crate) fn safe_id(id: &str) -> Result<&str, String> {
     let ok = id.len() == 36
         && id
             .chars()
@@ -117,6 +117,46 @@ fn media_path(app: &AppHandle, project_id: &str, key: &str) -> Result<PathBuf, S
 /// changed, and the symptom would be renders written where nothing looks.
 pub(crate) fn media_root(app: &AppHandle, project_id: &str) -> Result<PathBuf, String> {
     Ok(project_dir(app, project_id)?.join("media"))
+}
+
+/// One file under a project's media directory. The path the sync uploads.
+pub(crate) struct DiskAsset {
+    pub project_id: String,
+    pub key: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+pub(crate) fn media_file(app: &AppHandle, project_id: &str, key: &str) -> Result<PathBuf, String> {
+    media_path(app, project_id, key)
+}
+
+pub(crate) fn project_ids(app: &AppHandle) -> Result<Vec<String>, String> {
+    let dir = root(app)?;
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if safe_id(&id).is_ok() {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn list_disk_assets(app: &AppHandle) -> Result<Vec<DiskAsset>, String> {
+    let mut out = Vec::new();
+    for id in project_ids(app)? {
+        let media = media_root(app, &id)?;
+        for key in walk_media(&media) {
+            let path = media.join(safe_key(&key)?);
+            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            out.push(DiskAsset { project_id: id.clone(), key, path, bytes });
+        }
+    }
+    Ok(out)
 }
 
 /// Total bytes under a directory. Best effort: a file that vanishes mid-walk
@@ -259,6 +299,7 @@ pub async fn local_media_write(
     key: String,
     data: String,
     append: bool,
+    done: Option<bool>,
 ) -> Result<u64, String> {
     let path = media_path(&app, &project_id, &key)?;
     if let Some(parent) = path.parent() {
@@ -276,6 +317,18 @@ pub async fn local_media_write(
     f.write_all(&bytes).await.map_err(|e| e.to_string())?;
     f.flush().await.map_err(|e| e.to_string())?;
     let len = f.metadata().await.map(|m| m.len()).unwrap_or(bytes.len() as u64);
+    drop(f);
+    // The last chunk of a write, and only then. Earlier chunks are how a
+    // large file crosses IPC; publishing each of them would upload a prefix
+    // and delete it out from under the next append. When S3 is off this is
+    // a no-op and the file stays in the project folder, which is the whole
+    // of local mode.
+    if done.unwrap_or(false) {
+        if crate::aws_s3::active(&app)?.is_some() {
+            crate::aws_s3::publish_file(&app, &project_id, &key, &path).await?;
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+    }
     Ok(len)
 }
 
@@ -286,24 +339,61 @@ pub async fn local_media_delete(
     keys: Vec<String>,
 ) -> Result<u64, String> {
     let mut gone = 0;
+    let mut failed: Option<String> = None;
+    let s3 = crate::aws_s3::active(&app)?.is_some();
     for key in keys {
+        if s3 {
+            // The bucket first. A local delete that landed and an S3 delete
+            // that did not would be a file the bin says is gone and the
+            // bucket still serves.
+            if let Err(e) = crate::aws_s3::delete_key(&app, &project_id, &key).await {
+                failed = Some(e);
+                continue;
+            }
+        }
         let Ok(path) = media_path(&app, &project_id, &key) else { continue };
-        if tokio::fs::remove_file(&path).await.is_ok() {
+        if tokio::fs::remove_file(&path).await.is_ok() || s3 {
             gone += 1;
         }
+    }
+    if let Some(e) = failed {
+        return Err(e);
     }
     Ok(gone)
 }
 
 #[tauri::command]
-pub fn local_media_usage(app: AppHandle, project_id: String) -> Result<MediaUsage, String> {
-    let (bytes, files) = dir_bytes(&project_dir(&app, &project_id)?.join("media"));
+pub async fn local_media_usage(app: AppHandle, project_id: String) -> Result<MediaUsage, String> {
+    let media = project_dir(&app, &project_id)?.join("media");
+    let (mut bytes, mut files) = dir_bytes(&media);
+    // A file that is in both places counts once. During a sync that is the
+    // local copy, which is about to be removed; after it, only the bucket.
+    if crate::aws_s3::active(&app)?.is_some() {
+        match crate::aws_s3::list_project(&app, &project_id).await {
+            Ok(remote) => {
+                let local: std::collections::HashSet<String> = walk_media(&media).into_iter().collect();
+                for (k, sz) in remote {
+                    if !local.contains(&k) {
+                        bytes += sz;
+                        files += 1;
+                    }
+                }
+            }
+            Err(e) => eprintln!("[s3] could not count {project_id}: {e}"),
+        }
+    }
     Ok(MediaUsage { bytes, files })
 }
 
 #[tauri::command]
-pub fn local_media_exists(app: AppHandle, project_id: String, key: String) -> Result<bool, String> {
-    Ok(media_path(&app, &project_id, &key)?.exists())
+pub async fn local_media_exists(app: AppHandle, project_id: String, key: String) -> Result<bool, String> {
+    if media_path(&app, &project_id, &key)?.exists() {
+        return Ok(true);
+    }
+    if crate::aws_s3::active(&app)?.is_some() {
+        return crate::aws_s3::exists_key(&app, &project_id, &key).await;
+    }
+    Ok(false)
 }
 
 /// Every media KEY a local project holds on disk, as relative paths.
@@ -319,8 +409,20 @@ pub fn local_media_exists(app: AppHandle, project_id: String, key: String) -> Re
 /// `.part`/`.tmp` are skipped for `local_media_download`'s reason: a
 /// half-written file must never be counted as present.
 #[tauri::command]
-pub fn local_media_list(app: AppHandle, project_id: String) -> Result<Vec<String>, String> {
-    Ok(walk_media(&project_dir(&app, &project_id)?.join("media")))
+pub async fn local_media_list(app: AppHandle, project_id: String) -> Result<Vec<String>, String> {
+    let mut keys = walk_media(&project_dir(&app, &project_id)?.join("media"));
+    // A failed list must fail the command. Returning only the local walk
+    // would replace the present-set with "nothing is in the bucket" and
+    // every card would go blank for a request that did not answer.
+    if crate::aws_s3::active(&app)?.is_some() {
+        let remote = crate::aws_s3::list_project(&app, &project_id).await?;
+        let mut set: std::collections::BTreeSet<String> = keys.into_iter().collect();
+        for (k, _) in remote {
+            set.insert(k);
+        }
+        keys = set.into_iter().collect();
+    }
+    Ok(keys)
 }
 
 /// The walk itself, apart from the command so the test runs the SAME body —
@@ -408,6 +510,10 @@ pub async fn local_media_download(
     let tmp = path.with_extension("part");
     tokio::fs::write(&tmp, &bytes).await.map_err(|e| e.to_string())?;
     tokio::fs::rename(&tmp, &path).await.map_err(|e| e.to_string())?;
+    if crate::aws_s3::active(&app)?.is_some() {
+        crate::aws_s3::publish_file(&app, &project_id, &key, &path).await?;
+        let _ = tokio::fs::remove_file(&path).await;
+    }
     Ok(bytes.len() as u64)
 }
 

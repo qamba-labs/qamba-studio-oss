@@ -594,6 +594,15 @@ pub async fn plan_run(
             .map_err(|e| format!("could not open the project's media folder: {e}"))?;
         env.insert("QAMBA_MEDIA_ROOT".into(), dir.to_string_lossy().into_owned());
     }
+    // THE USER'S BUCKET, when they turned it on. `media.b2_put` then uploads
+    // and does not keep a copy in the folder above. The key pair is read here
+    // from the profile they named and placed in the child; it is not an
+    // argument the page can see. Clearing the inherited names first is what
+    // stops a token already in this process's environment from being sent
+    // with a key it does not belong to.
+    for (k, v) in crate::aws_s3::child_env(&app, &local_project)? {
+        env.insert(k, v);
+    }
     // THE RENDER TIER. `resolve.py` reads every filename, template, frame grid
     // and sampler out of the map named here, so pointing it at the desktop one
     // is the whole of "this machine renders the same graphs the pod does".
@@ -672,6 +681,14 @@ pub async fn plan_run(
         let mut cmd = std::process::Command::new(&py);
         cmd.arg(&cli).arg("-")
             .current_dir(&dir)
+            .env_remove("AWS_ACCESS_KEY_ID")
+            .env_remove("AWS_SECRET_ACCESS_KEY")
+            .env_remove("AWS_SESSION_TOKEN")
+            .env_remove("AWS_PROFILE")
+            .env_remove("AWS_DEFAULT_REGION")
+            .env_remove("QAMBA_S3_BUCKET")
+            .env_remove("QAMBA_S3_REGION")
+            .env_remove("QAMBA_S3_PREFIX")
             .envs(&env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

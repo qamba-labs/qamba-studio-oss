@@ -63,6 +63,7 @@ import type {
 import { asArray } from "../../lib/jsonb";
 import { blockRef } from "../../../director/refs.js";
 import { cliManualPrompt, grokCliSpec } from "../../lib/grokCli";
+import { currentBucket, s3Uri } from "../../lib/assetStorage";
 import { localKeyOwner, localMediaPath } from "../../lib/localPlane";
 import CliPromptSheet from "../ui/CliPromptSheet";
 
@@ -785,9 +786,15 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             type="button"
             className="ws-ghost"
             onClick={() => {
+              const bucket = currentBucket();
               const fileFor = (asset: Asset | undefined | null): string | null => {
                 const key = asset?.b2_key;
                 if (!key) return null;
+                // The CLI is assumed to be able to read the bucket, so a
+                // project whose bytes live there is named s3:// rather than
+                // as a path in the project folder. That folder may already
+                // be empty.
+                if (bucket && data.projectId) return s3Uri(bucket, data.projectId, key);
                 // Only a key this machine's index holds is a file we can name.
                 // Anything else would be a path that was never written.
                 const owner = localKeyOwner(key);
@@ -816,7 +823,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 width: size?.w, height: size?.h,
                 files,
                 outputPath: data.projectId
-                  ? localMediaPath(data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`)
+                  ? (bucket
+                    ? s3Uri(bucket, data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`)
+                    : localMediaPath(data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`))
                   : null,
                 sourceVideo: mode === "edit" && anchor.take
                   ? { label: `take ${anchor.index}`, path: fileFor(anchorAsset) }

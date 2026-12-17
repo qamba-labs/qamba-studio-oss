@@ -142,6 +142,23 @@ test("a manual CLI prompt names the shot, the files, and the output path", () =>
   assert.doesNotMatch(text, /https?:\/\//);
 });
 
+test("a manual CLI prompt names the bucket when the files live there", () => {
+  const text = cliManualPrompt({
+    prompt: "push in on the lake",
+    seconds: 6,
+    width: 1280,
+    height: 720,
+    outputPath: "s3://qamba-studio-123/p/manual/b1-take-3.mp4",
+    files: [
+      { slot: "first_frame", role: "start frame", label: "gate", path: "s3://qamba-studio-123/p/images/gate.jpg" },
+    ],
+  });
+  assert.match(text, /The CLI can read that bucket/);
+  assert.match(text, /Write the finished mp4 to this object:\ns3:\/\/qamba-studio-123\/p\/manual\/b1-take-3\.mp4/);
+  assert.match(text, /first_frame: s3:\/\/qamba-studio-123\/p\/images\/gate\.jpg/);
+  assert.doesNotMatch(text, /files on this machine/);
+});
+
 test("a manual CLI prompt says when the output folder and the source take are missing", () => {
   const text = cliManualPrompt({
     prompt: "",
