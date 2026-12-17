@@ -7341,6 +7341,12 @@ button.sb-chev:focus-visible { outline: var(--focus-ring); outline-offset: 2px; 
   border: 1px solid #3C3D43; cursor: pointer;
 }
 .wz-radio:checked { border-color: #F2C14E; background: radial-gradient(circle, #F2C14E 0 3px, rgba(255, 255, 255, 0.155) 3.5px); }
+/* Dialogue cards are a span, so :checked never applies and the selected ring
+   stayed empty. The dot is the accent that stays readable on the light face. */
+.wz-card.on > span.wz-radio {
+  border-color: var(--acc-t);
+  background: radial-gradient(circle, var(--acc-t) 0 3px, transparent 3.5px);
+}
 .wz-radio:focus-visible { outline: 2px solid #F2C14E; outline-offset: 2px; }
 .wz-radio:disabled { cursor: default; }
 

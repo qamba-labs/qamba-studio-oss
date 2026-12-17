@@ -33,7 +33,7 @@ export default function DialogueModePicker({ value, onPick, disabled, note = tru
                onKeyDown={(e) => {
                  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); }
                }}>
-            <span className="wz-radio">{sel && <i />}</span>
+            <span className="wz-radio" />
             <span style={{ flex: 1, minWidth: 0 }}>
               <span className="wz-name">
                 <b style={{ fontSize: 13 }}>{d.label}</b>
