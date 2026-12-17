@@ -12,7 +12,9 @@
 import React, { useState } from "react";
 import { TIER_ORDER, TIER_META, type ModelTier } from "../../lib/localModels";
 import { TierIcon } from "../ui/TieredModelMenu";
-import { appleSiliconOffers, type WizardBlock, type WizardOffer } from "../../lib/wizardModels";
+import { appleSiliconOffers, parsePick, type WizardBlock, type WizardOffer } from "../../lib/wizardModels";
+import { pickerRows } from "../../lib/byokCatalog";
+import { useByok } from "../../hooks/useByok";
 
 /** Where a refusal's fix lives, as the button that goes there. Naming the
  *  DESTINATION rather than the problem — "download it" beside "not downloaded
@@ -68,7 +70,11 @@ export default function WizardModelPicker({
   blurbs?: Partial<Record<ModelTier, string>>;
 }) {
   const [gpuOnly, setGpuOnly] = useState(false);
-  const shown = appleSilicon && gpuOnly ? appleSiliconOffers(offers) : offers;
+  // The same untick as every other model menu. The card already chosen stays
+  // so the step can still name it.
+  const { config } = useByok();
+  const allowed = pickerRows(offers, config.hidden, parsePick(value).id);
+  const shown = appleSilicon && gpuOnly ? appleSiliconOffers(allowed) : allowed;
   const groups = TIER_ORDER
     .map((tier) => {
       const rows = shown.filter((o) => o.tier === tier);

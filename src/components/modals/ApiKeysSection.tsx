@@ -22,19 +22,17 @@ import {
   keyShapeWarning, visibleProviders, type ByokProvider,
 } from "../../lib/byokProviders";
 import {
-  byokOfferings, customId, endpointAlreadyOffered, endpointError,
+  customId, endpointAlreadyOffered, endpointError,
   type CustomModel,
 } from "../../lib/byokCatalog";
 import {
-  addCustomModel, removeCustomModel, removeKey, setHidden, setKey, verifyKey,
+  addCustomModel, removeKey, setKey, verifyKey,
 } from "../../lib/byok";
 import { setGrokCliEnabled, useByok, useGrokCliEnabled } from "../../hooks/useByok";
 import {
   grokCliProbed, grokCliRun, grokCliSnapshot, parseGrokResult, refreshGrokCli, subscribeGrokCli,
 } from "../../lib/grokCli";
-import { loadCatalog } from "../../lib/catalog";
 import { openExternal } from "../../lib/desktop";
-import type { ModelCatalogRow } from "../../lib/db/types";
 
 const INK = "var(--body-dim)";
 const MUTE = "var(--low)";
@@ -404,74 +402,11 @@ function AddFalModel({ onAdd, existing }: {
   );
 }
 
-function ModelList({ catalog }: { catalog: ModelCatalogRow[] }) {
-  const { keyed, config, loaded } = useByok();
-  // EXACTLY WHAT THE PICKERS WILL SHOW (`useByokRows` builds from the same two
-  // functions), because this list claims to be that. A second rule here is how
-  // it comes to list a model nothing offers — the control-that-changes-nothing
-  // this codebase keeps naming.
-  const offerings = useMemo(
-    () => byokOfferings(catalog, keyed, config), [catalog, keyed, config]);
-
-  if (!loaded) return null;
-  if (!keyed.size) return null;
-
-  return (
-    <div>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
-        <span style={{ fontSize: 13, fontWeight: 600 }}>In your pickers</span>
-        <span style={{ fontSize: 11.5, color: MUTE }}>
-          untick anything you do not want to see
-        </span>
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 8 }}>
-        {offerings.length === 0 && (
-          <p style={{ fontSize: 11, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
-            Nothing yet — this build has no adapter for that provider&rsquo;s models.
-            {keyed.has("fal") && " Add a fal endpoint below to start."}
-          </p>
-        )}
-        {offerings.map(({ row, hidden, custom }) => {
-          return (
-            <label key={row.id} className="ws-card"
-                   style={{ padding: "8px 11px", display: "flex", alignItems: "center",
-                            gap: 9, cursor: "pointer", opacity: hidden ? 0.5 : 1 }}>
-              <input type="checkbox" checked={!hidden}
-                     onChange={(e) => setHidden(row.id, !e.target.checked)} />
-              <span style={{ fontSize: 12, color: INK }}>{row.display_name}</span>
-              <Pill tone={MUTE}>{row.kind}</Pill>
-              {custom && <Pill tone={ACCENT}>yours</Pill>}
-              <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
-                {(row.capabilities as { endpoint?: string }).endpoint ?? row.provider}
-              </span>
-              {custom && (
-                <button className="ws-link" title="Remove this model" style={{ color: MUTE }}
-                        onClick={(e) => { e.preventDefault(); removeCustomModel(row.id); }}>
-                  <Trash2 size={11} />
-                </button>
-              )}
-            </label>
-          );
-        })}
-      </div>
-
-      {keyed.has("fal") && (
-        <AddFalModel onAdd={addCustomModel}
-                     existing={new Set(config.custom.map((c) => c.endpoint))} />
-      )}
-    </div>
-  );
-}
-
 /* ── the tab ────────────────────────────────────────────────────────────── */
 
 export default function ApiKeysSection() {
-  const { reload, keys, keyed, loaded } = useByok();
+  const { reload, keyed, loaded, config } = useByok();
   const providers = useMemo(() => visibleProviders(), []);
-  const [catalog, setCatalog] = useState<ModelCatalogRow[]>([]);
-  useEffect(() => { void loadCatalog().then(setCatalog).catch(() => setCatalog([])); }, []);
   const onChanged = useCallback(() => reload(), [reload]);
 
   return (
@@ -497,9 +432,14 @@ export default function ApiKeysSection() {
         ))}
       </div>
 
-      {loaded && keyed.size > 0 && <ModelList catalog={catalog} />}
+      {loaded && keyed.has("fal") && (
+        <AddFalModel onAdd={addCustomModel}
+                     existing={new Set(config.custom.map((c) => c.endpoint))} />
+      )}
 
       <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
+        Which of these models a menu lists is chosen under Preferences.
+        {" "}
         A key here also decides which backends the director and the one-shot interview
         offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
         Grok CLI is the switch on the Grok card. Turn it on to pick the CLI for the

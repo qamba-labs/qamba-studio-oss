@@ -292,6 +292,18 @@ export function setHidden(id: string, hidden: boolean) {
   saveConfig({ ...state.config, hidden: [...set] });
 }
 
+/** Show or hide a whole set in one write. A provider tick is every model that
+ *  key would add, and writing them one at a time republishes the menus once
+ *  per row. */
+export function setShown(ids: readonly string[], shown: boolean) {
+  const set = new Set(state.config.hidden);
+  for (const id of ids) {
+    if (shown) set.delete(id);
+    else set.add(id);
+  }
+  saveConfig({ ...state.config, hidden: [...set] });
+}
+
 export function addCustomModel(m: CustomModel) {
   const custom = state.config.custom.filter((c) => c.id !== m.id).concat(m);
   // Adding a model that was previously hidden must SHOW it: the gesture is

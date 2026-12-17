@@ -201,7 +201,8 @@ export interface CustomModel {
 }
 
 export interface ByokConfig {
-  /** ids hidden from every picker. Catalog ids and `byok:` ids alike. */
+  /** Catalog ids left out of every model menu. A menu still names the model
+   *  already chosen, so hiding one does not blank a project that uses it. */
   hidden: string[];
   custom: CustomModel[];
 }
@@ -424,6 +425,93 @@ export function byokOfferings(
     ? config.custom.map((c) => ({ row: customRow(c), hidden: hidden.has(c.id), custom: true }))
     : [];
   return [...rows, ...custom];
+}
+
+/** Kinds a model menu actually lists. An llm row is a director backend, not
+ *  one of these. */
+const PICKER_KINDS = new Set(["image", "video", "audio"]);
+const PICKER_KINDS_ORDER: Record<string, number> = { image: 0, video: 1, audio: 2 };
+
+export interface PickerChoice {
+  id: string;
+  name: string;
+  kind: string;
+  /** A fal endpoint the user added, rather than a catalog row. */
+  custom: boolean;
+}
+
+export interface PickerGroup {
+  /** `"machine"` or a provider id (`openai`, `xai`, …). */
+  id: string;
+  label: string;
+  /** A provider key. The machine group is the weights on this computer. */
+  apiKey: boolean;
+  rows: PickerChoice[];
+}
+
+/**
+ * Every model a menu can offer, grouped so a whole API key can be ticked at
+ * once.
+ *
+ * A provider that is not one of `providers` is "on this machine": the catalog
+ * still writes `provider: "local"` for a checkpoint this computer renders,
+ * which is the studio's old word for its own pod and is not an API key.
+ * Extras (the Grok CLI rows, a fal endpoint the user added) join the group
+ * their provider already has.
+ */
+export function pickerGroups(
+  catalog: readonly ModelCatalogRow[],
+  extras: readonly ModelCatalogRow[],
+  providers: readonly { id: string; label: string }[],
+): PickerGroup[] {
+  const known = new Set(providers.map((p) => p.id));
+  const seen = new Set<string>();
+  const by = new Map<string, ModelCatalogRow[]>();
+  for (const row of [...catalog, ...extras]) {
+    if (!PICKER_KINDS.has(row.kind) || seen.has(row.id)) continue;
+    seen.add(row.id);
+    const key = known.has(row.provider) ? row.provider : "machine";
+    const list = by.get(key);
+    if (list) list.push(row);
+    else by.set(key, [row]);
+  }
+  const choice = (row: ModelCatalogRow): PickerChoice => ({
+    id: row.id,
+    name: row.display_name,
+    kind: row.kind,
+    custom: !!(row.capabilities as { custom?: boolean } | undefined)?.custom,
+  });
+  const ordered = (rows: ModelCatalogRow[]) => [...rows].sort((a, b) =>
+    (PICKER_KINDS_ORDER[a.kind] ?? 9) - (PICKER_KINDS_ORDER[b.kind] ?? 9)
+    || (a.sort ?? 0) - (b.sort ?? 0)
+    || a.display_name.localeCompare(b.display_name));
+  const groups: PickerGroup[] = [];
+  const machine = by.get("machine");
+  if (machine?.length) {
+    groups.push({
+      id: "machine", label: "On this machine", apiKey: false,
+      rows: ordered(machine).map(choice),
+    });
+  }
+  for (const p of providers) {
+    const rows = by.get(p.id);
+    if (!rows?.length) continue;
+    groups.push({
+      id: p.id, label: p.label, apiKey: true,
+      rows: ordered(rows).map(choice),
+    });
+  }
+  return groups;
+}
+
+/** Drop ids the user unticked under Preferences, and keep the one a screen
+ *  has already chosen so its menu can still say the name. */
+export function pickerRows<T extends { id: string }>(
+  rows: readonly T[], hidden: readonly string[], keep?: string | null,
+): T[] {
+  if (!hidden.length) return [...rows];
+  const hide = new Set(hidden);
+  return rows.filter((r) => r.id === keep || !hide.has(r.id));
 }
 
 /** How to call a row — a catalog row via HOSTED_SPECS, a custom one from its

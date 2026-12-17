@@ -102,7 +102,7 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = 
   { id: "keys", label: "API keys", icon: <KeyRound size={12} />,
     note: "hosted models on your own keys" },
   { id: "preferences", label: "Preferences", icon: <Settings2 size={12} />,
-    note: "appearance on this machine" },
+    note: "appearance, and which models the menus list" },
 ];
 
 /** Module-level rather than a store: it is one enum, read and written by one
