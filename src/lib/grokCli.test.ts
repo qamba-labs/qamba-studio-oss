@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   EMPTY_GROK_CLI, grokChatPrompt, grokCliEnabled, grokCliMediaRows, grokCliSpec,
-  grokHandoffPrompt, grokImagePrompt, grokVideoPrompt, mediaPathsFromStream,
+  cliManualPrompt, grokHandoffPrompt, grokImagePrompt, grokVideoPrompt, mediaPathsFromStream,
   parseGrokModels, parseGrokResult, setGrokCliEnabled, withGrokCliRows,
 } from "./grokCli.ts";
 
@@ -112,6 +112,52 @@ test("a handoff prompt carries the shot so it can be pasted into Grok or Cursor"
   assert.match(text, /https:\/\/cdn\.example\/face\.png/);
   assert.match(text, /reference_to_video/);
   assert.match(text, /\/v1\/videos\/generations/);
+});
+
+test("a manual CLI prompt names the shot, the files, and the output path", () => {
+  const text = cliManualPrompt({
+    prompt: "push in on the lake",
+    change: "hold two beats at the gate",
+    seconds: 10.8,
+    width: 576,
+    height: 1024,
+    outputPath: "/Users/me/proj/media/manual/b1-take-3.mp4",
+    files: [
+      { slot: "image", role: "character", label: "cat", path: "/Users/me/proj/media/images/cat.png" },
+      { slot: "first_frame", role: "start frame", label: "gate", path: "/Users/me/proj/media/images/gate.jpg" },
+      { slot: "image", role: "environment", label: "road", path: null },
+    ],
+  });
+  assert.match(text, /Paste this whole note into grok/);
+  assert.match(text, /push in on the lake/);
+  assert.match(text, /hold two beats at the gate/);
+  assert.match(text, /Write the finished mp4 to this exact path, creating the folder if it is not there:\n\/Users\/me\/proj\/media\/manual\/b1-take-3\.mp4/);
+  assert.match(text, /1\. first frame — start frame — gate: \/Users\/me\/proj\/media\/images\/gate\.jpg/);
+  assert.match(text, /\/Users\/me\/proj\/media\/images\/cat\.png/);
+  assert.match(text, /no file on this machine/);
+  assert.match(text, /first_frame: \/Users\/me\/proj\/media\/images\/gate\.jpg/);
+  assert.match(text, /reference_to_video/);
+  assert.match(text, /9:16/);
+  assert.doesNotMatch(text, /127\.0\.0\.1/);
+  assert.doesNotMatch(text, /https?:\/\//);
+});
+
+test("a manual CLI prompt says when the output folder and the source take are missing", () => {
+  const text = cliManualPrompt({
+    prompt: "",
+    seconds: 6,
+    width: 1280,
+    height: 720,
+    outputPath: null,
+    files: [],
+    sourceVideo: { label: "take 2", path: null },
+  });
+  assert.match(text, /no local media folder/);
+  assert.match(text, /Animate the reference images/);
+  assert.match(text, /Source video: \(no file on this machine\)/);
+  assert.match(text, /Take: take 2/);
+  assert.match(text, /No reference images/);
+  assert.match(text, /16:9/);
 });
 
 test("image and video prompts name the one tool they may call", () => {

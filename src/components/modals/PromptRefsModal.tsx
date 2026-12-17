@@ -33,7 +33,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle, Check, ChevronDown, ChevronRight, FolderOpen, Image as ImageIcon,
-  Layers, Lock, MessageSquare, Plus, RefreshCw, Settings2, Sparkles, Trash2, Undo2, Wand2,
+  Layers, Lock, MessageSquare, Plus, RefreshCw, Settings2, Sparkles, Terminal, Trash2, Undo2, Wand2,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import AssetPickerModal, { type Pick as RefPick } from "./AssetPickerModal";
@@ -62,6 +62,9 @@ import type {
 } from "../../lib/db/types";
 import { asArray } from "../../lib/jsonb";
 import { blockRef } from "../../../director/refs.js";
+import { cliManualPrompt, grokCliSpec } from "../../lib/grokCli";
+import { localKeyOwner, localMediaPath } from "../../lib/localPlane";
+import CliPromptSheet from "../ui/CliPromptSheet";
 
 
 /** The roles the compiler understands. Wording matches what each one actually
@@ -106,6 +109,8 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
   /** Second sampler pass for this block (`params.refine`). */
   const [refine, setRefine] = useState(false);
   const [modelId, setModelId] = useState<string | null>(null);
+  /** The note shown for a CLI model, so a person can paste it into grok. */
+  const [cliPrompt, setCliPrompt] = useState<string | null>(null);
   const [resId, setResId] = useState<string | null>(null);
   const [refs, setRefs] = useState<RefSlot[] | null>(null);
   /** EDIT's references are its own, and they start EMPTY.
@@ -303,6 +308,10 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
     loadTimings().then((ts) => setEta(fmtEstimate(estimateRender(ts, q))))
       .catch(() => setEta(fmtEstimate(estimateRender([], q))));
   }, [block?.id, durMs, modelId, isLocal, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!grokCliSpec(modelId)) setCliPrompt(null);
+  }, [modelId]);
 
   // NO COST ESTIMATE — see GenComposer. The ETA below is the half of this
   // that answered a question.
@@ -748,7 +757,18 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
       icon={<Wand2 size={16} />}
       title="Prompt & references"
       context={`${blockRef(block.idx)} · ${(durMs / 1000).toFixed(1)}s · ${modelName} · ${mode === "edit" ? "r2v edit" : block.mode}`}
-      footer={<>
+      footer={
+        <div className="pr-foot">
+          {cliPrompt && (
+            <CliPromptSheet
+              text={cliPrompt}
+              onHide={() => setCliPrompt(null)}
+              onCopied={(ok) => setNote(ok
+                ? { text: "CLI prompt copied — paste it into grok." }
+                : { text: "Could not copy — the text is selected, so copy it from there.", bad: true })}
+            />
+          )}
+          <div className="pr-foot-row">
         <span className="sum">
           {footerSummary({ mode, anchorNo: anchor.index, refCount: shownRefs.length,
                            seedMode, seed, width: size.w, height: size.h })}
@@ -760,6 +780,55 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
           </span>
         )}
         <button className="ws-ghost" onClick={ws.closeModal}>Cancel</button>
+        {grokCliSpec(modelId) && (
+          <button
+            type="button"
+            className="ws-ghost"
+            onClick={() => {
+              const fileFor = (asset: Asset | undefined | null): string | null => {
+                const key = asset?.b2_key;
+                if (!key) return null;
+                // Only a key this machine's index holds is a file we can name.
+                // Anything else would be a path that was never written.
+                const owner = localKeyOwner(key);
+                return owner ? localMediaPath(owner, key) : null;
+              };
+              const description = typeof compiled?.description === "string" ? compiled.description : "";
+              const files = shownRefs.map((r) => {
+                const asset = r.asset_id !== "prev_last_frame" ? data.assets.get(r.asset_id) : undefined;
+                const purpose = roleOf(r);
+                return {
+                  slot: (purpose === "start_frame" ? "first_frame"
+                    : purpose === "end_frame" ? "last_frame" : "image") as "first_frame" | "last_frame" | "image",
+                  role: isChain(r) ? "previous block's last frame" : roleLabel(purpose),
+                  label: r.label || asset?.b2_key?.split("/").pop() || "",
+                  path: fileFor(asset),
+                };
+              });
+              const anchorAsset = mode === "edit" && anchor.take
+                ? data.assets.get(anchor.take.asset_id) : null;
+              setCliPrompt(cliManualPrompt({
+                prompt: mode === "edit"
+                  ? (brief.trim() || description || "Hold the take and change only what is named.")
+                  : (description || brief.trim() || "Animate the reference images."),
+                change: mode === "edit" ? "" : brief.trim(),
+                seconds: durMs / 1000,
+                width: size?.w, height: size?.h,
+                files,
+                outputPath: data.projectId
+                  ? localMediaPath(data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`)
+                  : null,
+                sourceVideo: mode === "edit" && anchor.take
+                  ? { label: `take ${anchor.index}`, path: fileFor(anchorAsset) }
+                  : null,
+              }));
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}
+            title="Show a prompt you can paste into the Grok CLI. It names the shot, where the images are, and where to write the video."
+          >
+            <Terminal size={14} /> CLI prompt
+          </button>
+        )}
         <button
           className="ws-ghost"
           onClick={() =>
@@ -778,7 +847,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
           {mode === "edit" ? <Layers size={15} /> : <RefreshCw size={15} />}
           {copy.primary(nextTake)}
         </button>
-      </>}
+          </div>
+        </div>
+      }
     >
       {/* ── mode tabs ──────────────────────────────────────────────────────
           Radio semantics, not a segmented control: each carries a second line,

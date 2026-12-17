@@ -276,6 +276,92 @@ export function grokVideoPrompt(opts: {
  * same `reference_to_video` call the CLI would make and the JSON body the
  * API would take. A missing url is said as missing rather than invented.
  */
+export interface CliManualFile {
+  /** Where the file sits in the `reference_to_video` call. */
+  slot: "first_frame" | "last_frame" | "image";
+  role: string;
+  label?: string | null;
+  /** Absolute path on this machine, or null when the file is not here. */
+  path: string | null;
+}
+
+/**
+ * A note a person pastes into the Grok CLI to make one clip by hand.
+ *
+ * The CLI's video tool takes absolute paths, reads those files itself, and
+ * writes the mp4 where it is told. A loopback url is not a path, so a missing
+ * file is named as missing rather than replaced with one.
+ */
+export function cliManualPrompt(opts: {
+  prompt: string;
+  change?: string | null;
+  seconds?: number | null;
+  width?: number | null;
+  height?: number | null;
+  files: CliManualFile[];
+  outputPath: string | null;
+  sourceVideo?: { label?: string | null; path: string | null } | null;
+}): string {
+  const seconds = grokDuration(opts.seconds);
+  const resolution = grokVideoResolution(opts.width, opts.height);
+  const aspect = grokVideoAspect(opts.width, opts.height) ?? "16:9";
+  const prompt = opts.prompt.trim() || "Animate the reference images.";
+  const change = opts.change?.trim() ?? "";
+  const ordered = [
+    ...opts.files.filter((f) => f.slot === "first_frame"),
+    ...opts.files.filter((f) => f.slot === "image"),
+    ...opts.files.filter((f) => f.slot === "last_frame"),
+  ];
+  const kind = (slot: CliManualFile["slot"]) =>
+    slot === "first_frame" ? "first frame" : slot === "last_frame" ? "last frame" : "image";
+  const named = (f: CliManualFile) => {
+    const who = [kind(f.slot), f.role, f.label?.trim()].filter(Boolean).join(" — ");
+    return `${who}: ${f.path || "(no file on this machine)"}`;
+  };
+  const spoken = change ? `${prompt}\n\nWhat should be different: ${change}` : prompt;
+  const tool = grokVideoPrompt({
+    prompt: spoken,
+    aspect,
+    resolution,
+    seconds,
+    firstFrame: ordered.find((f) => f.slot === "first_frame")?.path ?? null,
+    lastFrame: ordered.find((f) => f.slot === "last_frame")?.path ?? null,
+    images: ordered.filter((f) => f.slot === "image" && f.path).map((f) => f.path as string),
+  });
+  const lines = [
+    "Generate this video with the Grok CLI. Paste this whole note into grok.",
+    "Pass the absolute paths below to reference_to_video. They are files on this machine.",
+    "",
+    opts.outputPath
+      ? `Write the finished mp4 to this exact path, creating the folder if it is not there:\n${opts.outputPath}`
+      : "Write the finished mp4 to a file you can find. This project has no local media folder, so a path cannot be named.",
+    "",
+  ];
+  if (opts.sourceVideo) {
+    lines.push("Hold this take and change only what is named below.");
+    lines.push(`Source video: ${opts.sourceVideo.path || "(no file on this machine)"}`);
+    if (opts.sourceVideo.label?.trim()) lines.push(`Take: ${opts.sourceVideo.label.trim()}`);
+    lines.push("");
+  }
+  lines.push(
+    `Duration: ${seconds} seconds`,
+    `Resolution: ${resolution}`,
+    `Aspect ratio: ${aspect}`,
+    "",
+    "What to generate:",
+    prompt,
+  );
+  if (change) lines.push("", "What should be different this time:", change);
+  lines.push(
+    "",
+    "Where to find the images:",
+    ordered.length ? ordered.map((f, i) => `${i + 1}. ${named(f)}`).join("\n") : "No reference images.",
+    "",
+    tool,
+  );
+  return lines.join("\n");
+}
+
 export function grokHandoffPrompt(opts: {
   prompt: string;
   model?: string | null;
