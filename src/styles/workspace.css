@@ -7594,6 +7594,12 @@ html[data-theme="light"] .ws-scenenav button:disabled { color: #8b97ab; }
   border: 1px solid #2a3346; cursor: pointer;
 }
 .wz-radio:checked { border-color: var(--blue); background: radial-gradient(circle, var(--blue) 0 3px, rgba(90, 162, 255, 0.25) 3.5px); }
+/* Dialogue cards are a span, so :checked never applies and the selected ring
+   stayed empty. The dot is the text colour: near-black on the light face. */
+.wz-card.on > span.wz-radio {
+  border-color: var(--hi);
+  background: radial-gradient(circle, var(--hi) 0 3px, transparent 3.5px);
+}
 .wz-radio:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .wz-radio:disabled { cursor: default; }
 
