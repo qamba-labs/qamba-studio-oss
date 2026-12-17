@@ -451,14 +451,18 @@ export async function grokCliRun(opts: {
   timeoutSecs: number;
   downloads: { url: string; name: string }[];
 }): Promise<GrokRunResult> {
+  // The key is the Rust argument's name (`req: GrokRunIn`). A flat payload
+  // is rejected as "missing required key req" before grok is started.
   return await invokeStrict<GrokRunResult>("grok_cli_run", {
-    kind: opts.kind,
-    prompt: opts.prompt,
-    model: opts.model,
-    tools: opts.tools ?? "",
-    jsonSchema: opts.jsonSchema ?? "",
-    timeoutSecs: opts.timeoutSecs,
-    downloads: opts.downloads,
+    req: {
+      kind: opts.kind,
+      prompt: opts.prompt,
+      model: opts.model,
+      tools: opts.tools ?? "",
+      jsonSchema: opts.jsonSchema ?? "",
+      timeoutSecs: opts.timeoutSecs,
+      downloads: opts.downloads,
+    },
   });
 }
 
