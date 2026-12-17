@@ -216,9 +216,14 @@ test("a machine-wide shortfall is ONE fact, marked for the heading", () => {
   // the wall this rework exists to avoid — so the ladder's machine-wide rungs
   // are `tier`-marked and the picker says them once per section.
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false })
-    .filter((r) => r.tier === "local");
+    .filter((r) => r.tier === "local" && r.provider !== "grok-cli");
   assert.ok(rows.length > 1);
   assert.ok(rows.every((r) => r.blocked!.tier));
+  // The grok command does not run through that Python, so its card keeps
+  // its own sentence instead of borrowing the heading's.
+  const cli = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false });
+  assert.equal(blockOf(cli, "grok-cli-video")?.tier, undefined);
+  assert.match(blockOf(cli, "grok-cli-video")!.why, /turn on Grok CLI/);
   // …while a DOWNLOAD is the row's own and stays on it.
   const one = [{ key: "minimax-h3", ready: false, missing: ["a.safetensors"] }];
   const down = videoOffers(VIDEO_CHOICES, { ...DESKTOP, models: one });
@@ -417,9 +422,14 @@ test("Grok sits under Needs a key until an xAI key is stored", () => {
     assert.deepEqual(planes(keyed, id), ["byok"], id);
     assert.equal(blockOf(keyed, id, "byok"), null, id);
   }
-  // The CLI is a switch, not a key. Off, it is not a card at all.
-  assert.equal(planes(rows, "grok-cli-video").length, 0);
-  assert.equal(planes(keyed, "grok-cli-video").length, 0);
+  // The CLI is a switch, not a key. An xAI key does not unlock it, and with
+  // the switch off the card stays in the list so it can be found.
+  assert.deepEqual(planes(rows, "grok-cli-video"), ["local"]);
+  assert.match(blockOf(rows, "grok-cli-video")!.why, /turn on Grok CLI/);
+  assert.equal(blockOf(rows, "grok-cli-video")?.fix, "keys");
+  assert.equal(blockOf(rows, "grok-cli-video")?.fixLabel, "API keys");
+  assert.deepEqual(planes(keyed, "grok-cli-video"), ["local"]);
+  assert.match(blockOf(keyed, "grok-cli-video")!.why, /turn on Grok CLI/);
 });
 
 test("Grok CLI video is listed on this machine while the switch is on", () => {
@@ -430,6 +440,7 @@ test("Grok CLI video is listed on this machine while the switch is on", () => {
     ...DESKTOP, grokCli: true, grokCliWhy: "the grok command is not installed",
   });
   assert.equal(blockOf(down, "grok-cli-video")?.fix, "keys");
+  assert.equal(blockOf(down, "grok-cli-video")?.fixLabel, "API keys");
   assert.match(blockOf(down, "grok-cli-video")!.why, /not installed/);
   assert.equal(videoOffers(VIDEO_CHOICES, WEB).some((r) => r.id === "grok-cli-video"), false);
 });

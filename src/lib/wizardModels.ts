@@ -34,6 +34,8 @@ import type { RenderableModel } from "./desktopRows.ts";
 export interface WizardBlock {
   why: string;
   fix?: "engine" | "models" | "speech" | "keys";
+  /** Button text when the shared label names the wrong thing to do. */
+  fixLabel?: string;
   /**
    * This refusal belongs to the whole SECTION rather than to the row.
    *
@@ -205,7 +207,8 @@ export interface WizardFacts {
   providerKeys?: readonly string[];
   /**
    * Grok CLI is turned on under API keys. The video card is that command,
-   * not the xAI key, so it is absent until the switch is on.
+   * not the xAI key: on desktop it stays listed either way, and it can be
+   * picked only while the switch is on.
    */
   grokCli?: boolean;
   /** Why the command cannot run, once it has been checked. Null is usable. */
@@ -464,13 +467,18 @@ export function videoOffers(
         });
       continue;
     }
-    // The grok command. Off, it is not a card — a missing xAI key does not
-    // stand in for it. On, it renders on this machine, under the local heading.
+    // The grok command, on this machine. A missing xAI key does not stand in
+    // for it, and neither does hiding the card: the switch lives on another
+    // screen, so an absent row reads as a model this build does not have.
+    // Off, the card says to turn the switch on. On, it renders here.
     if (c.provider === "grok-cli") {
-      if (!f.desktop || !f.grokCli) continue;
-      out.push(f.grokCliWhy
+      if (!f.desktop) continue;
+      const why = !f.grokCli
+        ? "turn on Grok CLI under API keys"
+        : f.grokCliWhy;
+      out.push(why
         ? { ...c, tier: "local", pick: pickOf(c.id, "local"),
-            blocked: { why: f.grokCliWhy, fix: "keys" } }
+            blocked: { why, fix: "keys", fixLabel: "API keys" } }
         : offerFor(c, f, "local", () => null));
       continue;
     }
@@ -644,9 +652,9 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     name: "Grok Imagine Video 1.5 Lite", price: "$0.03/s at 720p",
     blurb: "The cheaper Grok video model. Text or one still, up to 15 seconds "
       + "a clip. No reference set." },
-  // The local `grok` command. Listed only while Grok CLI is turned on under
-  // API keys — see `videoOffers`. A clip still needs the S3 bucket that
-  // command reads from ~/.grok/config.toml.
+  // The local `grok` command. On the desktop it is always listed — see
+  // `videoOffers`. Pickable only while Grok CLI is turned on under API keys.
+  // A clip still needs the S3 bucket that command reads from ~/.grok/config.toml.
   { id: "grok-cli-video", provider: "grok-cli", home: "local",
     name: "Grok CLI · Video", price: "grok.com session",
     blurb: "The grok command on this machine, signed in with grok login. A clip "

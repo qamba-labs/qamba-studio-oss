@@ -144,7 +144,7 @@ export default function WizardModelPicker({
               {g.tierBlock.fix && (
                 <button className="wz-fix" type="button"
                         onClick={() => onFix(g.tierBlock!.fix!)}>
-                  {FIX_LABEL[g.tierBlock.fix]}
+                  {g.tierBlock.fixLabel ?? FIX_LABEL[g.tierBlock.fix]}
                 </button>
               )}
             </div>
@@ -194,7 +194,7 @@ function Row({ o, on, onPick, onFix, groupName }: {
             {fix && (
               <button className="wz-fix" type="button"
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFix(fix); }}>
-                {FIX_LABEL[fix]}
+                {note.fixLabel ?? FIX_LABEL[fix]}
               </button>
             )}
           </span>
