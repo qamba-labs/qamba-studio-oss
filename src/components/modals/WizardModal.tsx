@@ -12,12 +12,13 @@
 // you see picked up is literally what gets handed to the planner.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
-  FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Lock, Maximize2, Mic, MicOff,
-  Minimize2, Music, Paperclip, Pause, Play, Plus, RefreshCw, Send, Sparkles, Trash2, Upload, X,
+  AlertTriangle, ArrowUp, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
+  FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, LayoutGrid, Loader2, Lock, Maximize2,
+  MessageSquare, Mic, MicOff, Minimize2, Music, Paperclip, Pause, Pencil, Play, Plus, RefreshCw, Send,
+  Sparkles, Trash2, Upload, Users, X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
+import { useWorkspaceStore, type Modal } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { useIsAdmin } from "../../lib/auth";
 import { useVideoLoras } from "../../hooks/useVideoLoras";
@@ -31,7 +32,9 @@ import { LOCAL_ENGINES } from "../../lib/speechProviders";
 import { detectHardware, isDesktop } from "../../lib/desktop";
 import { byIds, useDragReorder } from "../../hooks/useDragReorder";
 import { supabase, mediaUrl } from "../../lib/supabase";
-import { assetUrl, registerAsset } from "../../lib/db/assets";
+import { assetUrl, loadGenerationSource, registerAsset } from "../../lib/db/assets";
+import DeleteSceneDialog from "./DeleteSceneDialog";
+import PanelRegenModal from "./PanelRegenModal";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { cancelJob, enqueueJob } from "../../lib/db/jobs";
 import { isLocalProject } from "../../lib/localPlane";
@@ -65,15 +68,16 @@ import {
   confirmDraftSession, deleteDraftEntry, deleteThread, detachRef,
   discardDraftSession, loadBible, loadBibleAssets,
   loadMessages, loadStoryboardFull, loadWizardSessions, reorderScenes, saveWizardState,
-  storyboardsForEpisode, type ThreadSummary,
+  storyboardsForEpisode, truncateThreadFrom, type ThreadSummary,
 } from "../../lib/db/director";
+import { turnFromRow } from "../../lib/directorRetry";
 import {
-  MEDIA, castWorldContext, pickResumeSession, sessionStatus,
+  MEDIA, castWorldContext, pickGuideSession, pickResumeSession, sessionStatus,
   sessionTitle, storyboardContext, wizardStateFrom, wizardStateTo,
 } from "../../../director/wizard_session.js";
-import { mainEpisode } from "../../lib/db/projects";
+import { createEpisode, loadEpisodes, mainEpisode } from "../../lib/db/projects";
 import { uploadMedia } from "../../lib/upload";
-import { beatImageId, panelDefaults, queueScenePanels, queueSceneStill } from "../../lib/panels";
+import { beatImageId, panelDefaults, queueBeatPanel, queueScenePanels, queueSceneStill } from "../../lib/panels";
 import ScenePanelGrid from "../shell/ScenePanelGrid";
 import type { ProjectSettings } from "../../lib/projectSettings";
 import { buildPersona } from "../../../director/personas.js";
@@ -97,6 +101,8 @@ import BibleEntryModal from "./BibleEntryModal";
 import NewEntryModal from "./NewEntryModal";
 import ReplanModal, { type ReplanChoice } from "./ReplanModal";
 import { replanBlocker, replanJob } from "../../lib/replan";
+import PlanDraftBoard from "../shell/PlanDraftBoard";
+import { GUIDE_STEPS, STEP_LABEL, guideHref, guideStatus, guideTabHref, stepAt, stepNumber, type GuideStep } from "../../lib/guide";
 import SceneEditorModal from "./SceneEditorModal";
 import { estimateBatch, loadTimings, type EtaEstimate } from "../../lib/eta";
 import RenderTimeCard from "../ui/RenderTimeCard";
@@ -107,11 +113,13 @@ import { activeVideoModel } from "../../../director/modelGuide.js";
 import { blockCap } from "../../lib/renderPreflight";
 import { useHardware } from "../../hooks/useHardware";
 import { ST } from "../shell/ContextPanel";
-import type { Asset, BibleEntry, ChatMessage, Episode, Job, JobLane, ModelCatalogRow, Project, Scene } from "../../lib/db/types";
+import type { Asset, Beat, BibleEntry, ChatMessage, Episode, Job, JobLane, ModelCatalogRow, Project, Scene } from "../../lib/db/types";
 import WizardRenderProgress from "./WizardRenderProgress";
+import { Ambient } from "../../routes/workspace/ChatChrome";
 import "../../styles/wizard-render.css";
 // .ps-adv (the Advanced disclosure on step 1) is the settings rail's own.
 import "../../styles/redesign.css";
+import "../../styles/qs-wizard.css";
 
 function formatFileSize(bytes?: number | null): string {
   if (!bytes) return "";
@@ -122,13 +130,13 @@ function formatFileSize(bytes?: number | null): string {
 
 function docBadge(name?: string | null, ct?: string | null): { label: string; color: string; bg: string } {
   const ext = (name?.split(".").pop() || "").toLowerCase();
-  if (ext === "pdf" || ct === "application/pdf") return { label: "PDF", color: "#ff8080", bg: "rgba(255,128,128,.14)" };
-  if (ext === "doc" || ext === "docx") return { label: "DOC", color: "#5aa2ff", bg: "rgba(90,162,255,.14)" };
-  if (ext === "md" || ext === "markdown") return { label: "MD", color: "#c97aff", bg: "rgba(201,122,255,.14)" };
-  if (ext === "txt" || ext === "text") return { label: "TXT", color: "#6fd08c", bg: "rgba(111,208,140,.14)" };
-  if (ext === "json") return { label: "JSON", color: "#ffb454", bg: "rgba(255,180,84,.14)" };
+  if (ext === "pdf" || ct === "application/pdf") return { label: "PDF", color: "#F08A7B", bg: "rgba(240, 138, 123, 0.14)" };
+  if (ext === "doc" || ext === "docx") return { label: "DOC", color: "#F2C14E", bg: "rgba(255, 255, 255, 0.087)" };
+  if (ext === "md" || ext === "markdown") return { label: "MD", color: "#D2D0C8", bg: "rgba(255, 255, 255, 0.084)" };
+  if (ext === "txt" || ext === "text") return { label: "TXT", color: "#7FD1A0", bg: "rgba(127, 209, 160, 0.14)" };
+  if (ext === "json") return { label: "JSON", color: "#F2C14E", bg: "rgba(242, 193, 78, 0.14)" };
   if (ext === "csv") return { label: "CSV", color: "#79e2f2", bg: "rgba(121,226,242,.14)" };
-  return { label: ext.toUpperCase() || "DOC", color: "#9aa4b6", bg: "rgba(154,164,182,.14)" };
+  return { label: ext.toUpperCase() || "DOC", color: "#B4B6BD", bg: "rgba(189, 191, 198, 0.14)" };
 }
 
 function isImageAttachment(a: { media?: string | null; b2_key?: string | null; label?: string | null }): boolean {
@@ -168,81 +176,86 @@ interface Brief {
   ready?: boolean;
 }
 
-function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number) => void; maxStep: number }) {
-  const items = ["Brief", "Cast & world", "Storyboard", "Models & render"];
+/** The five places a one-shot goes, in the order it goes there. "Finish" is a
+ *  state rather than a page: it lights once the episode is queued and the
+ *  render screen takes over step 4. */
+const STEP_NAMES = ["Brief", "Cast and world", "Storyboard", "Render", "Finish"] as const;
+
+/** What each bible slot is, in words, for the captions under a sheet. */
+const SHEET_ROLE: Record<string, string> = {
+  face: "Face", full_body: "Full body", side: "Side", outfit: "Outfit", turnaround: "All angles",
+  master: "Main view", alt_angle: "Another angle", detail: "Detail", atmosphere: "Atmosphere",
+  coverage: "Every angle", ref: "Reference",
+};
+
+/** A seed is sent once per opening of the wizard, keyed by the store's modal
+ *  object rather than by a ref: a ref is new on every mount, and a remount of
+ *  the same opening (a project switch, the lazy chunk landing) must not post
+ *  the first message twice. */
+const consumedSeeds = new WeakSet<object>();
+
+function WizStepBar({ step, setStep, maxStep, finished, canFinish, onFinish, className }: {
+  step: number; setStep: (n: number) => void; maxStep: number;
+  /** the episode is queued and the render screen is showing */
+  finished: boolean;
+  /** an episode has been queued this session, so "Finish" is somewhere to go */
+  canFinish: boolean;
+  onFinish: () => void;
+  className?: string;
+}) {
+  const current = finished ? 5 : step;
   return (
-    <nav aria-label="Wizard steps" className="wz-stepper" style={{ flex: 1, display: "flex", alignItems: "center", gap: 0, minWidth: 0 }}>
-      {items.map((label, i) => {
+    <ol className={"qs-wiz-steps" + (className ? ` ${className}` : "")} aria-label="Progress">
+      {STEP_NAMES.map((label, i) => {
         const n = i + 1;
-        const done = n < step;
-        const on = n === step;
-        const reachable = n <= maxStep;
+        const done = n < current;
+        const on = n === current;
+        const reachable = n === 5 ? canFinish : n <= maxStep;
         return (
           <React.Fragment key={label}>
-            {i > 0 && (
-              <span style={{ flex: 1, height: 1,
-                             background: done || on
-                               ? "linear-gradient(90deg, rgba(111,208,140,.4), rgba(90,162,255,.4))"
-                               : "rgba(255,255,255,.1)" }} />
-            )}
-            <button onClick={() => reachable && setStep(n)}
-                    className={"wz-stepbtn" + (on ? " on" : "")}
-                    aria-current={on ? "step" : undefined}
-                    aria-disabled={!reachable || undefined}
-                    aria-label={`Step ${n}: ${label}${done ? " (done)" : on ? " (current)" : reachable ? "" : " (not reached yet)"}`}
-                    style={{ display: "flex", alignItems: "center", gap: 7, height: 28, padding: "0 12px",
-                             borderRadius: 11, cursor: reachable ? "pointer" : "default",
-                             border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid transparent",
-                             background: on ? "rgba(90,162,255,.11)" : "none",
-                             color: done ? "#6fd08c" : on ? "#5aa2ff" : reachable ? "#9aa4b6" : "#7d869a",
-                             fontSize: 13, fontWeight: 600 }}>
-              <span style={{ width: 17, height: 17, borderRadius: "50%", display: "grid", placeItems: "center",
-                             ...(done ? { background: "rgba(111,208,140,.16)", border: "1px solid rgba(111,208,140,.45)" }
-                                      : { border: on ? "1px solid rgba(90,162,255,.6)" : "1px solid rgba(255,255,255,.15)" }) }}
-                    className="mono">
-                {done ? <Check size={10} /> : <span style={{ fontSize: 10.5, fontWeight: 700 }}>{n}</span>}
-              </span>
-              <span className="wz-steplabel">{label}</span>
-            </button>
+            {i > 0 && <li aria-hidden="true" className="qs-wiz-stepline" />}
+            <li>
+              <button type="button"
+                      className={"qs-wiz-step" + (on ? " on" : done ? " done" : "")}
+                      aria-current={on ? "step" : undefined}
+                      aria-disabled={!reachable || undefined}
+                      aria-label={`Step ${n}: ${label}${done ? " (done)" : on ? " (current)"
+                        : reachable ? "" : " (not reached yet)"}`}
+                      onClick={() => {
+                        if (!reachable || on) return;
+                        if (n === 5) onFinish(); else setStep(n);
+                      }}>
+                {done ? <Check size={14} aria-hidden className="qs-wiz-stepok" />
+                  : on ? <span className="qs-wiz-stepdot" aria-hidden /> : null}
+                {label}
+              </button>
+            </li>
           </React.Fragment>
         );
       })}
-    </nav>
+    </ol>
   );
 }
 
 const Bubble = ({ children }: { children: React.ReactNode }) => (
-  <div style={{ alignSelf: "flex-end", maxWidth: "78%", padding: "11px 14px",
-                borderRadius: "19px 14px 5px 14px", background: "rgba(90,162,255,.11)",
-                border: "1px solid rgba(90,162,255,.2)", fontSize: 14.5, lineHeight: 1.55,
-                wordBreak: "break-word" }}>
-    {children}
-  </div>
+  <div className="qs-wiz-you">{children}</div>
 );
 
 const Says = ({ children }: { children: React.ReactNode }) => (
-  <div style={{ display: "flex", gap: 10, maxWidth: "82%" }}>
-    <span style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 10, marginTop: 2,
-                   background: "rgba(90,162,255,.14)", border: "1px solid rgba(90,162,255,.35)",
-                   display: "grid", placeItems: "center", color: "#5aa2ff" }}>
-      <Film size={12} />
-    </span>
-    <div style={{ minWidth: 0, fontSize: 14.5, lineHeight: 1.65, color: "#dfe4ec" }}>{children}</div>
-  </div>
+  <div className="qs-wiz-says">{children}</div>
 );
 
 const ToolRow = ({ name, status }: { name: string; status: string }) => (
-  <div className="mono" style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 32,
-                                 fontSize: 11, color: status === "err" ? "#ff8080" : "#7d869a" }}>
-    {status === "run" ? <Loader2 size={11} className="ns-spin" />
-      : status === "err" ? <X size={11} /> : <Check size={11} style={{ color: "#6fd08c" }} />}
+  <div className={"qs-wiz-tool" + (status === "err" ? " err" : "")}>
+    {status === "run" ? <Loader2 size={12} className="ns-spin" />
+      : status === "err" ? <X size={12} /> : <Check size={12} className="qs-wiz-tool-ok" />}
     {TOOL_LABEL[name] ?? name}
   </div>
 );
 
 /** A persisted turn. Tool blocks show as receipts so "writing it down" is
  *  visible work rather than something the panel does by magic. */
-function Turn({ m }: { m: ChatMessage }) {
+function Turn({ m, onEdit }: { m: ChatMessage; onEdit?: () => void }) {
   const blocks = (Array.isArray(m.content) ? m.content : []) as
     { type?: string; text?: string; name?: string; result?: { error?: string };
       asset_id?: string; b2_key?: string; media?: string; label?: string }[];
@@ -250,60 +263,54 @@ function Turn({ m }: { m: ChatMessage }) {
     const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n");
     const refs = blocks.filter((b) => b.type === "asset_ref" || b.type === "block_ref");
     return (
-      <Bubble>
-        {text && <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
-        {!!refs.length && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: text ? 8 : 0 }}>
-            {refs.map((b, i) => {
-              if (b.type === "asset_ref") {
-                const isImg = isImageAttachment(b);
-                const url = b.b2_key ? mediaUrl(b.b2_key) : null;
-                const badge = docBadge(b.label, b.media);
-                if (isImg) {
+      <div className="qs-wiz-youwrap">
+        <Bubble>
+          {text && <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
+          {!!refs.length && (
+            <div className="qs-wiz-yourefs" style={{ marginTop: text ? 8 : 0 }}>
+              {refs.map((b, i) => {
+                if (b.type === "asset_ref") {
+                  const isImg = isImageAttachment(b);
+                  const url = b.b2_key ? mediaUrl(b.b2_key) : null;
+                  const badge = docBadge(b.label, b.media);
+                  if (isImg) {
+                    return (
+                      <div key={i} className="qs-wiz-youimg" title={b.label ?? undefined}>
+                        {url ? <img src={url} alt={b.label ?? ""} />
+                          : <ImageIcon size={18} aria-hidden />}
+                      </div>
+                    );
+                  }
                   return (
-                    <div key={i} style={{ position: "relative", width: 56, height: 56, borderRadius: 12,
-                                          overflow: "hidden", border: "1px solid rgba(255,255,255,.15)",
-                                          background: "#080a0f", flexShrink: 0 }}
-                         title={b.label ?? undefined}>
-                      {url ? (
-                        <img src={url} alt={b.label ?? ""} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                      ) : (
-                        <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#5aa2ff" }}>
-                          <ImageIcon size={20} />
-                        </div>
-                      )}
+                    <div key={i} className="qs-wiz-youdoc" title={b.label ?? undefined}>
+                      <span className="qs-wiz-doctag" style={{ color: badge.color, background: badge.bg }}>
+                        {badge.label}
+                      </span>
+                      <span className="qs-wiz-docname">{b.label ?? "Document"}</span>
                     </div>
                   );
                 }
-                return (
-                  <div key={i} style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "5px 10px",
-                                        borderRadius: 11, background: "rgba(13,17,25,.8)",
-                                        border: "1px solid rgba(255,255,255,.14)", fontSize: 12 }}
-                       title={b.label ?? undefined}>
-                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 5px", borderRadius: 4,
-                                   color: badge.color, background: badge.bg, fontFamily: "var(--font-mono)" }}>
-                      {badge.label}
-                    </span>
-                    <span style={{ color: "#dfe4ec", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {b.label ?? "Document"}
-                    </span>
-                  </div>
-                );
-              }
-              if (b.type === "block_ref") {
-                return (
-                  <div key={i} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 8px",
-                                        borderRadius: 8, background: "rgba(201,122,255,.12)",
-                                        border: "1px solid rgba(201,122,255,.3)", color: "#d2a6ff", fontSize: 11, fontFamily: "var(--font-mono)" }}>
-                    <Film size={11} /> {b.label ?? "block"}
-                  </div>
-                );
-              }
-              return null;
-            })}
+                if (b.type === "block_ref") {
+                  return (
+                    <div key={i} className="qs-wiz-youdoc">
+                      <Film size={12} aria-hidden /> <span className="qs-wiz-docname">{b.label ?? "Block"}</span>
+                    </div>
+                  );
+                }
+                return null;
+              })}
+            </div>
+          )}
+        </Bubble>
+        {onEdit && (
+          <div className="qs-wiz-msgacts">
+            <button type="button" className="qs-wiz-msgact" onClick={onEdit}
+                    aria-label="Edit message" title="Edit this message and rewind here">
+              <Pencil size={12} strokeWidth={1.6} aria-hidden /> Edit
+            </button>
           </div>
         )}
-      </Bubble>
+      </div>
     );
   }
   return (
@@ -318,7 +325,7 @@ function Turn({ m }: { m: ChatMessage }) {
         return null;
       })}
       {m.streaming && (
-        <div style={{ marginLeft: 32 }}><Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} /></div>
+        <div className="qs-wiz-tool"><Loader2 size={13} className="ns-spin" />Writing…</div>
       )}
     </>
   );
@@ -329,10 +336,7 @@ function LiveTurn({ live }: { live: { text: string; tools: { name: string; statu
     <>
       {live.text ? <Says><Markdown text={live.text} /></Says>
         : !live.tools.length && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 32, fontSize: 13,
-                        color: "#7d869a" }}>
-            <Loader2 size={13} className="ns-spin" />thinking…
-          </div>
+          <div className="qs-wiz-tool"><Loader2 size={13} className="ns-spin" />Thinking…</div>
         )}
       {live.tools.map((t, i) => <ToolRow key={i} name={t.name} status={t.status} />)}
     </>
@@ -343,9 +347,9 @@ function LiveTurn({ live }: { live: { text: string; tools: { name: string; statu
  *  and props keep the same hues here that step 1's "picked up so far" gives
  *  them, so a card means the same thing on both screens. */
 const ADD_KIND = {
-  character: { tone: "#5aa2ff", noun: "character", minHeight: 104 },
-  environment: { tone: "#6fd08c", noun: "location", minHeight: 96 },
-  prop: { tone: "#ffb454", noun: "prop", minHeight: 96 },
+  character: { tone: "#F2C14E", noun: "character", minHeight: 104 },
+  environment: { tone: "#7FD1A0", noun: "location", minHeight: 96 },
+  prop: { tone: "#F2C14E", noun: "prop", minHeight: 96 },
 } as const;
 
 type AddKind = keyof typeof ADD_KIND;
@@ -384,7 +388,7 @@ function SceneDesc({ text }: { text: string }) {
   }, [text]);
   return (
     <div ref={ref} className="ws-scenedesc" data-clipped={clipped || undefined}
-         style={{ fontSize: 13, lineHeight: 1.55, color: "#9aa4b6" }}>
+         style={{ fontSize: 13, lineHeight: 1.55, color: "var(--ink2)" }}>
       {text}
     </div>
   );
@@ -399,122 +403,28 @@ function SceneDesc({ text }: { text: string }) {
  *
  *  It cannot route through `ws.openModal`: the store holds ONE modal and the
  *  wizard is it, so opening the ordinary way would close the wizard. The
- *  caller nests `NewEntryModal` instead — see `addKind` below. */
-function AddEntryCard({ kind, onOpen }: { kind: AddKind; onOpen: () => void }) {
-  const copy = ADD_KIND[kind];
-  const tone = copy.tone;
+ *  caller nests `NewEntryModal` instead — see `addKind` below.
+ *
+ *  It sits at the end of its kind's run in the cast strip, the same 52px
+ *  square as the faces beside it, dashed because it is not one of them. */
+function AddTile({ kind, onOpen }: { kind: AddKind; onOpen: () => void }) {
+  const noun = ADD_KIND[kind].noun;
   return (
-    <button onClick={onOpen}
-            style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
-                     minHeight: copy.minHeight, borderRadius: 18, cursor: "pointer",
-                     border: `1px dashed ${tone}55`, background: `${tone}0a`, color: tone,
-                     fontSize: 13, fontWeight: 600 }}>
-      <Plus size={14} />Add {copy.noun}
+    <button type="button" className="qs-wiz-avatar add" onClick={onOpen}
+            title={`Add a ${noun}: write one, upload your own sheet, or have one drawn`}>
+      <span className="qs-wiz-avimg"><Plus size={16} aria-hidden /></span>
+      <span className="qs-wiz-avname">Add {noun}</span>
     </button>
   );
 }
 
-
-/** The wizard's right-hand column: the director, and the step's one action.
- *  Step 2 and step 3 used to spend it on a continuity list and a block-plan
- *  strip that repeated what the cards already said. */
-function ChatSidebar({
-  subtitle, messages, live, draft, setDraft, onSend, busy,
-  notice, err, hint, children, inputRef,
-}: {
-  subtitle: string;
-  messages: ChatMessage[] | null;
-  live: { text: string; tools: { name: string; status: string }[] } | null;
-  draft: string; setDraft: (v: string) => void;
-  onSend: () => void; busy: boolean;
-  notice: string | null; err: string | null;
-  /** the session lapsed — a notice, not an input: there is nothing to paste */
-  hint: string;
-  children?: React.ReactNode;
-  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
-}) {
-  const scroll = useRef<HTMLDivElement>(null);
-  const sideTaRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
-  }, [messages, live]);
-
-  useEffect(() => {
-    const el = inputRef?.current ?? sideTaRef.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(130, Math.max(36, el.scrollHeight))}px`;
-  }, [draft, inputRef]);
-
-  return (
-    <aside style={{ ...Aside, width: 372, padding: 0, gap: 0, overflow: "hidden" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px",
-                    borderBottom: "1px solid rgba(255,255,255,.07)" }}>
-        <span style={{ width: 22, height: 22, borderRadius: 10, display: "grid", placeItems: "center",
-                       background: "rgba(90,162,255,.14)", border: "1px solid rgba(90,162,255,.35)",
-                       color: "#5aa2ff", flexShrink: 0 }}>
-          <Film size={12} />
-        </span>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 600 }}>Director</div>
-          <div className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>{subtitle}</div>
-        </div>
-      </div>
-      <div ref={scroll} className="ns-scroll"
-           style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 14px",
-                    display: "flex", flexDirection: "column", gap: 11 }}>
-        {(messages ?? []).slice(-8).map((m) => <Turn key={m.id} m={m} />)}
-        {live && <LiveTurn live={live} />}
-        {!messages?.length && !live && (
-          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a" }}>{hint}</div>
-        )}
-      </div>
-      <div style={{ padding: "10px 14px 14px", borderTop: "1px solid rgba(255,255,255,.07)",
-                    display: "flex", flexDirection: "column", gap: 9 }}>
-        {notice && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#e8c268" }}>
-            <AlertTriangle size={11} style={{ flexShrink: 0 }} />
-            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
-                           whiteSpace: "nowrap" }}>{notice}</span>
-          </div>
-        )}
-        {err && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#ff8080" }}>
-            <AlertTriangle size={11} style={{ flexShrink: 0 }} />
-            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
-                           whiteSpace: "nowrap" }} title={err}>{err}</span>
-          </div>
-        )}
-        <div style={{ display: "flex", gap: 7, alignItems: "flex-end" }}>
-          <textarea className="ws-input ns-scroll" ref={(inputRef as React.RefObject<HTMLTextAreaElement>) || sideTaRef} value={draft} disabled={busy}
-                 placeholder={busy ? "working…" : "Ask for a change… (⇧↵ for new line)"}
-                 rows={1}
-                 style={{ flex: 1, minWidth: 0, minHeight: 36, maxHeight: 130, fontSize: 12.5, lineHeight: 1.5, resize: "none", padding: "8px 11px", borderRadius: 12 }}
-                 onChange={(e) => setDraft(e.target.value)}
-                 onKeyDown={(e) => {
-                   if (e.key === "Enter" && !e.shiftKey) {
-                     e.preventDefault();
-                     if (draft.trim() && !busy) onSend();
-                   }
-                 }} />
-          <button className="ws-send" style={{ width: 36, height: 36, borderRadius: 12, flexShrink: 0 }}
-                  disabled={!draft.trim() || busy} onClick={onSend} title="Send">
-            {busy ? <Loader2 size={14} className="ns-spin" /> : <Send size={14} />}
-          </button>
-        </div>
-        {children}
-      </div>
-    </aside>
-  );
-}
-
 /** One captured fact. Nothing renders when the model hasn't got it yet. */
-function Field({ label, value, tone }: { label: string; value?: string; tone?: string }) {
+function Field({ label, value }: { label: string; value?: string }) {
   if (!value?.trim()) return null;
   return (
-    <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 3 }}>{label}</div>
-      <div style={{ fontSize: 12.5, lineHeight: 1.5, color: tone ?? "#dfe4ec" }}>{value}</div>
+    <div className="qs-wiz-field">
+      <span className="qs-wiz-flabel">{label}</span>
+      <span className="qs-wiz-fval">{value}</span>
     </div>
   );
 }
@@ -593,7 +503,7 @@ function RoomNotes({ notes }: { notes: [string, string][] }) {
           const e = EXPERTS.find((x: { id: string }) => x.id === id) as { label?: string; tone?: string } | undefined;
           return (
             <div key={id} className="bp-note">
-              <dt><i style={{ background: e?.tone ?? "#9aa4b6" }} aria-hidden="true" />{e?.label ?? id}</dt>
+              <dt><i style={{ background: e?.tone ?? "var(--ink2)" }} aria-hidden="true" />{e?.label ?? id}</dt>
               <dd>{note}</dd>
             </div>
           );
@@ -623,17 +533,15 @@ function attachedPictures(messages: ChatMessage[] | null) {
   return map;
 }
 
-function NamedCards({ label, items, tone, onDrop, pictures }:
-  { label: string; items?: { name: string; [k: string]: unknown }[]; tone: string;
+function NamedCards({ label, items, onDrop, pictures }:
+  { label: string; items?: { name: string; [k: string]: unknown }[];
     onDrop: (name: string) => void;
     pictures?: Map<string, { url: string | null; label: string | null }> }) {
   if (!items?.length) return null;
   return (
-    <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 4 }}>
-        {label} · {items.length}
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+    <section className="qs-wiz-named">
+      <h3 className="qs-wiz-h3">{label}<span className="qs-wiz-h3sub num">{items.length}</span></h3>
+      <div className="qs-wiz-namedgrid">
         {items.map((it) => {
           const detail = ["role", "when", "look", "want", "why"]
             .map((k) => (typeof it[k] === "string" ? (it[k] as string).trim() : ""))
@@ -641,52 +549,31 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
           const refs = (Array.isArray(it.ref_asset_ids) ? it.ref_asset_ids as string[] : [])
             .map((id) => ({ id, ...(pictures?.get(id) ?? { url: null, label: null }) }));
           return (
-            <div key={it.name} className="bp-card" style={{ position: "relative", maxWidth: 260, padding: "6px 9px",
-                                        borderRadius: 12, background: `${tone}0d`,
-                                        border: `1px solid ${tone}38`,
-                                        display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <div key={it.name} className="bp-card qs-wiz-ncard">
               {!!refs.length && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 3, flexShrink: 0,
-                              marginTop: 1 }}>
+                <div className="qs-wiz-nrefs">
                   {refs.slice(0, 2).map((r) => (
-                    <div key={r.id}
+                    <div key={r.id} className="qs-wiz-nref"
                          title={`${r.label ?? "attached reference"} — the planner uses this as ` +
-                                `${it.name}'s reference sheet instead of drawing one`}
-                         style={{ width: 34, height: 34, borderRadius: 8, overflow: "hidden",
-                                  background: "#080a0f", border: `1px solid ${tone}55` }}>
-                      {r.url
-                        ? <img src={r.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                        : <div style={{ width: "100%", height: "100%", display: "grid",
-                                        placeItems: "center", color: tone }}>
-                            <ImageIcon size={13} />
-                          </div>}
+                                `${it.name}'s reference sheet instead of drawing one`}>
+                      {r.url ? <img src={r.url} alt="" /> : <ImageIcon size={14} aria-hidden />}
                     </div>
                   ))}
-                  {refs.length > 2 && (
-                    <span className="mono" style={{ fontSize: 10.5, textAlign: "center", color: tone, opacity: .7 }}>
-                      +{refs.length - 2}
-                    </span>
-                  )}
+                  {refs.length > 2 && <span className="qs-wiz-nmore num">+{refs.length - 2}</span>}
                 </div>
               )}
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontSize: 12.5, fontWeight: 600, color: tone }}>{it.name}</span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="qs-wiz-nhead">
+                  <span className="qs-wiz-nname">{it.name}</span>
                   <button type="button" className="bp-drop" aria-label={`Drop ${it.name}`}
                           title="Drop this — it won't reach the planner" onClick={() => onDrop(it.name)}>
-                    <X size={10} />
+                    <X size={12} />
                   </button>
                 </div>
-                {detail && (
-                  <div style={{ fontSize: 11.5, lineHeight: 1.45, color: "#9aa4b6", marginTop: 2,
-                                display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
-                                overflow: "hidden" }}>
-                    {detail}
-                  </div>
-                )}
+                {detail && <div className="qs-wiz-ndetail">{detail}</div>}
                 {!!refs.length && (
-                  <div className="mono" style={{ fontSize: 10.5, marginTop: 3, color: tone, opacity: .8 }}>
-                    YOUR SHEET{refs.length > 1 ? `S · ${refs.length}` : ""}
+                  <div className="qs-wiz-nyours">
+                    Your sheet{refs.length > 1 ? `s, ${refs.length}` : ""}
                   </div>
                 )}
               </div>
@@ -694,7 +581,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
           );
         })}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -786,11 +673,11 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
   return (
     <div className="wz-score">
       <div className="wz-score-head">
-        <Music size={12} style={{ color: "#5aa2ff", flexShrink: 0 }} />
-        <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#9aa4b6", flex: 1 }}>
+        <Music size={12} style={{ color: "var(--acc-t)", flexShrink: 0 }} />
+        <span className="ws-mlabel" style={{ fontSize: 11, color: "var(--ink2)", flex: 1 }}>
           {isMV ? "Original master track" : "Original score"}
         </span>
-        <button style={{ color: "#7d869a" }} title="Don't generate a track" aria-label="Remove the score"
+        <button style={{ color: "var(--ink3)" }} title="Don't generate a track" aria-label="Remove the score"
                 onClick={() => setScore(null)}><X size={11} /></button>
       </div>
 
@@ -849,7 +736,7 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
 
       {ace && (
         <div className="wz-score-row">
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", width: 54 }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", width: 54 }}>
             {score.bpm} BPM
           </span>
           <input type="range" min={50} max={180} step={1} value={score.bpm} aria-label="Tempo"
@@ -871,12 +758,18 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
   );
 }
 
-function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
-  { brief: Brief; open: boolean; setOpen: (b: boolean) => void;
+/** The brief as the model currently holds it — chat_threads.brief, live, in
+ *  the right-hand pane of step 1. Every entry is droppable: a weaker model
+ *  writes down a character twice under two names, and the user shouldn't have
+ *  to argue it out of that.
+ *
+ *  It used to be a drawer under the transcript with a collapse and a "full
+ *  size" toggle, because it shared a column with the conversation; the pane
+ *  beside the chat is its own now, so it is simply always open. */
+function BriefBody({ brief, onDrop, pictures }:
+  { brief: Brief;
     onDrop: (key: keyof Brief, name: string) => void;
     pictures?: Map<string, { url: string | null; label: string | null }> }) {
-  const [fullSize, setFullSize] = useState(false);
-  const r = briefReadiness(brief);
   const empty = briefIsEmpty(brief);
   const notes = Object.entries(brief.expert_notes ?? {});
   const shape = [
@@ -885,149 +778,61 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
     (brief.shape?.sections ?? []).join(" / "),
   ].filter(Boolean).join(" — ");
 
-  return (
-    <div
-      style={fullSize ? {
-        position: "absolute", inset: 0, zIndex: 25,
-        background: "rgba(10,13,20,.98)", backdropFilter: "blur(14px)",
-        display: "flex", flexDirection: "column",
-      } : {
-        flexShrink: 0, borderTop: "1px solid rgba(255,255,255,.07)",
-        background: "rgba(7,9,14,.35)",
-      }}
-    >
-      <div
-        onClick={() => {
-          if (fullSize) {
-            setFullSize(false);
-          } else {
-            setOpen(!open);
-          }
-        }}
-        style={{
-          display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "9px 28px",
-          cursor: "pointer", color: "inherit", background: "none", border: "none", userSelect: "none",
-          borderBottom: fullSize ? "1px solid rgba(255,255,255,.08)" : undefined,
-        }}
-      >
-        <span className="ws-mlabel" style={{ fontSize: 10.5, color: empty ? "#7d869a" : "#9aa4b6" }}>
-          Picked up so far
-        </span>
-        <span style={{ display: "flex", gap: 3 }}>
-          {r.checks.map((c: { key: string; ok: boolean }) => (
-            <span key={c.key} title={c.key}
-                  style={{ width: 14, height: 4, borderRadius: 2,
-                           background: c.ok ? "#6fd08c" : "rgba(255,255,255,.12)" }} />
-          ))}
-        </span>
-        {r.ready ? (
-          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#6fd08c" }}>
-            READY TO DRAFT
-          </span>
-        ) : !empty ? (
-          <span style={{ fontSize: 11.5, color: "#7d869a", overflow: "hidden", textOverflow: "ellipsis",
-                         whiteSpace: "nowrap" }}>
-            still need {r.missing.join(", ")}
-          </span>
-        ) : null}
-        <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          className={"ws-icobtn" + (fullSize ? " on" : "")}
-          title={fullSize ? "Exit full size" : "Full size"}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!open) setOpen(true);
-            setFullSize(!fullSize);
-          }}
-          style={{ width: 24, height: 24, borderRadius: 7, flexShrink: 0 }}
-        >
-          {fullSize ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-        </button>
-        <button
-          type="button"
-          className="ws-icobtn"
-          title={open || fullSize ? "Collapse" : "Expand"}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (fullSize) {
-              setFullSize(false);
-              setOpen(false);
-            } else {
-              setOpen(!open);
-            }
-          }}
-          style={{ width: 24, height: 24, borderRadius: 7, flexShrink: 0 }}
-        >
-          <ChevronDown
-            size={14}
-            style={{
-              color: "#7d869a",
-              flexShrink: 0,
-              transform: open || fullSize ? "none" : "rotate(-90deg)",
-              transition: "transform .15s",
-            }}
-          />
-        </button>
+  if (empty) {
+    return (
+      <div className="qs-wiz-briefempty">
+        <span className="qs-wiz-serif">Nothing yet</span>
+        <p>This fills in as you talk, and it is exactly what gets handed to the planner.
+          Say who it is about, where it happens and how it should feel.</p>
       </div>
-      {(open || fullSize) && (
-        <div
-          className="ns-scroll"
-          style={fullSize ? {
-            flex: 1, minHeight: 0, overflowY: "auto", padding: "18px 28px 28px",
-          } : {
-            maxHeight: 232, overflowY: "auto", padding: "2px 28px 14px",
-          }}
-        >
-          {empty ? (
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a", padding: fullSize ? "24px 0" : 0 }}>
-              Nothing yet — this fills in as we talk, and it's exactly what gets handed to the planner.
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: fullSize ? 18 : 13 }}>
-              <div style={{ display: "grid", gridTemplateColumns: fullSize ? "repeat(auto-fit, minmax(280px, 1fr))" : "1fr 1fr", gap: fullSize ? 15 : 13 }}>
-                <Field label="Logline" value={brief.logline} />
-                <Field label="The turn" value={brief.turn} />
-                <Field label="Premise" value={brief.premise} />
-                <Field label="Ending" value={brief.ending} />
-                <Field label="Tone" value={brief.tone} />
-                <Field label="Palette & light" value={brief.palette} />
-                <Field label="Shape" value={shape} />
-                <Field label="Audience" value={brief.audience} />
-              </div>
-              <NamedCards label="Cast" items={brief.cast} tone="#5aa2ff" pictures={pictures}
-                          onDrop={(n) => onDrop("cast", n)} />
-              <NamedCards label="World" items={brief.world} tone="#6fd08c" pictures={pictures}
-                          onDrop={(n) => onDrop("world", n)} />
-              <NamedCards label="Props" items={brief.props} tone="#ffb454" pictures={pictures}
-                          onDrop={(n) => onDrop("props", n)} />
-              {/* Folded the way the planner will read them (tidyBrief):
-                  rewordings merged, answered questions gone. */}
-              <div className="bp-listwrap">
-                {/* The rules and the gaps first — what the planner must obey and
-                    what it will otherwise decide alone — then the flavour. */}
-                <div className="bp-lists">
-                  <BriefList label="Constraints" kind="rules" groups={briefListGroups(brief, "constraints")}
-                             onDrop={(n) => onDrop("constraints", n)} />
-                  <BriefList label="Still open" kind="gaps" groups={briefListGroups(brief, "open_questions")}
-                             onDrop={(n) => onDrop("open_questions", n)} />
-                  <BriefList label="Motifs" kind="tags" groups={briefListGroups(brief, "motifs")}
-                             onDrop={(n) => onDrop("motifs", n)} />
-                  <BriefList label="References" kind="tags" groups={briefListGroups(brief, "references")}
-                             onDrop={(n) => onDrop("references", n)} />
-                </div>
-              </div>
-              <RoomNotes notes={notes as [string, string][]} />
-            </div>
-          )}
+    );
+  }
+  return (
+    <div className="qs-wiz-briefbody">
+      {(brief.title || brief.logline) && (
+        <div className="qs-wiz-btitle">
+          {brief.title && <h2 className="qs-wiz-serif">{brief.title}</h2>}
+          {brief.logline && <p>{brief.logline}</p>}
         </div>
       )}
+      <div className="qs-wiz-fields">
+        <Field label="The turn" value={brief.turn} />
+        <Field label="Premise" value={brief.premise} />
+        <Field label="Ending" value={brief.ending} />
+        <Field label="Tone" value={brief.tone} />
+        <Field label="Palette and light" value={brief.palette} />
+        <Field label="Shape" value={shape} />
+        <Field label="Audience" value={brief.audience} />
+      </div>
+      <NamedCards label="Cast" items={brief.cast} pictures={pictures}
+                  onDrop={(n) => onDrop("cast", n)} />
+      <NamedCards label="Places" items={brief.world} pictures={pictures}
+                  onDrop={(n) => onDrop("world", n)} />
+      <NamedCards label="Props" items={brief.props} pictures={pictures}
+                  onDrop={(n) => onDrop("props", n)} />
+      {/* Folded the way the planner will read them (tidyBrief):
+          rewordings merged, answered questions gone. */}
+      <div className="bp-listwrap">
+        {/* The rules and the gaps first — what the planner must obey and
+            what it will otherwise decide alone — then the flavour. */}
+        <div className="bp-lists">
+          <BriefList label="Constraints" kind="rules" groups={briefListGroups(brief, "constraints")}
+                     onDrop={(n) => onDrop("constraints", n)} />
+          <BriefList label="Still open" kind="gaps" groups={briefListGroups(brief, "open_questions")}
+                     onDrop={(n) => onDrop("open_questions", n)} />
+          <BriefList label="Motifs" kind="tags" groups={briefListGroups(brief, "motifs")}
+                     onDrop={(n) => onDrop("motifs", n)} />
+          <BriefList label="References" kind="tags" groups={briefListGroups(brief, "references")}
+                     onDrop={(n) => onDrop("references", n)} />
+        </div>
+      </div>
+      <RoomNotes notes={notes as [string, string][]} />
     </div>
   );
 }
 
 const Aside: React.CSSProperties = {
-  flex: "0 0 auto", width: 290, padding: "22px 20px", background: "rgba(7,9,14,.4)",
+  flex: "0 0 auto", width: 290, padding: "22px 20px", background: "rgba(19, 19, 21, 0.4)",
   borderLeft: "1px solid rgba(255,255,255,.07)", display: "flex", flexDirection: "column", gap: 16,
   maxHeight: "100%", minHeight: 0, overflowY: "auto", boxSizing: "border-box",
 };
@@ -1097,19 +902,57 @@ const pipelineModel = (id: string | undefined): string | undefined =>
 
 /** DEV fixture only: mounts the real render step over an already seeded local
  * storyboard. Production ignores this prop, and no fixture may enqueue work. */
-export type WizardRenderFixture = { initialStep: 4 };
+/** `queuedAt` opens step 4 as an episode already queued (the harness's mid-render fixture). */
+export type WizardRenderFixture = { initialStep: 4; queuedAt?: string };
 
-export default function WizardModal({ project, episode, renderFixture }: {
+export type WizardOpener = Extract<Modal, { kind: "wizard" }>;
+
+export default function WizardModal({
+  project, episode, renderFixture, frame = "modal", opener: openerProp, routeStep, onRouteStep, onExit,
+}: {
   project: Project; episode: Episode | null; renderFixture?: WizardRenderFixture;
+  /** "modal" is the old overlay. "page" is the workspace's GUIDE: no scrim, no
+   *  dialog semantics, the step tabs and a guide strip at the head of the step
+   *  work, and the ROUTE says which step is on screen. */
+  frame?: "modal" | "page";
+  /** the guide's opener (the store's `wizardOpener`); the modal reads `ws.modal` */
+  opener?: WizardOpener | null;
+  routeStep?: GuideStep | null;
+  onRouteStep?: (s: GuideStep) => void;
+  onExit?: () => void;
 }) {
   const ws = useWorkspaceStore();
   const nav = useNavigate();
+  const page = frame === "page";
+  /** What the projects page's composer chose before the wizard existed —
+   *  read ONCE, into the initial state below, so it seeds the pickers and is
+   *  then the user's to change like any other value. */
+  const [opener] = useState(() => (openerProp !== undefined ? openerProp
+    : ws.modal?.kind === "wizard" ? ws.modal : null));
+  /** The step the URL asked for when the guide opened — read by `hydrate`, so
+   *  a link to /guide/brief is not overruled by the draft's saved step. */
+  const requestedStep = useRef<GuideStep | null>(page ? (routeStep ?? null) : null);
+  /** The project's look; the composer's chip only where the row has none
+   *  (the row is the truth once it is set — it is what every later redraw
+   *  on the storyboard page reads). */
+  const projStyle = project.style || opener?.style || null;
+  /** The frame, the same way. */
+  const projAspect = project.aspect || opener?.aspect || null;
+  const openerMedium = opener?.medium && (MEDIA as { id: string }[]).some((m) => m.id === opener.medium)
+    ? opener.medium
+    // The song door is the music-video path: a song brought in is cut to.
+    : opener?.start === "song" && project.medium !== "music_video" ? "music_video" : null;
+  /** Plan into a NEW episode of a series: asked for outright, or implied by
+   *  the project home's "what happens next" (which is what sends a length). */
+  const wantsNewEpisode = project.medium === "series"
+    && !!(opener?.newEpisode ?? (opener?.lengthSec != null));
   const fixtureMode = import.meta.env.DEV && renderFixture?.initialStep === 4;
   const [step, setStep] = useState(fixtureMode ? 4 : 1);
   // Step 4 has two decisions with different stakes. Keep the render action out
   // of the model comparison phase, while retaining every choice when moving
   // back from review.
-  const [finalPhase, setFinalPhase] = useState<"models" | "review" | "progress">("models");
+  const [finalPhase, setFinalPhase] = useState<"models" | "review" | "progress">(
+    fixtureMode && renderFixture?.queuedAt ? "progress" : "models");
   const [briefReview, setBriefReview] = useState(false);
   // Opening the review moves focus into it, so a keyboard user lands on what
   // they asked to see rather than staying on a button that no longer leads.
@@ -1127,6 +970,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // is left first, the shell's rule.
   const frameRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    // The guide is a page: it neither takes focus on arrival nor traps Tab, and
+    // Escape is not a way out of a page.
+    if (page) return;
     const opener = document.activeElement as HTMLElement | null;
     const frame = frameRef.current;
     if (frame && !frame.contains(document.activeElement)) frame.focus({ preventScroll: true });
@@ -1205,13 +1051,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   }, [sideDraft, project.id, threadId]);
 
   const [experts, setExperts] = useState<string[]>(["writing", "directing", "vfx"]);
-  // openai-compat (GPT-6 Luna, see PIPELINE_MODEL) is the studio default for
-  // pipeline LLM work; the fallback chain still walks Claude and the pod when
-  // it is down.
-  // A row the menu LISTS: "openai-compat" was the studio's direct key, which
-  // the picker no longer offers, so the closed control named a model that
-  // was not in its own list.
-  const [backend, setBackend] = useState("studio-gpt-6-luna");
+  // A row the menu LISTS: this machine's own model when there is one. It was
+  // the studio's GPT-6 Luna, which this build does not offer.
+  const [backend, setBackend] = useState("auto");
   /** Where the plan will run — see the effect beside `imageModel`. */
   const [planWhere, setPlanWhere] = useState<{ why: string; pod: string[] } | null>(null);
   /** This project's rows are a file on this machine, so nothing it queues can
@@ -1241,11 +1083,15 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const [ranOn, setRanOn] = useState<string | null>(null);
   /** The session lapsed mid-turn — a notice, not a key prompt. */
   const pendingRef = useRef("");
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const preEditDraftRef = useRef<{ text: string; sideText: string; attachments: ChatAttachment[] } | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
   const [listening, setListening] = useState(false);
   const recRef = useRef<{ stop(): void } | null>(null);
-  const [medium, setMedium] = useState<string>(project.medium);
-  const [lengthS, setLengthS] = useState(project.medium === "music_video" ? 120 : DUR_DEFAULT_S);
+  const [medium, setMedium] = useState<string>(openerMedium ?? project.medium);
+  const [lengthS, setLengthS] = useState(() => (opener?.lengthSec && opener.lengthSec > 0
+    ? snapDuration(opener.lengthSec)
+    : (openerMedium ?? project.medium) === "music_video" ? 120 : DUR_DEFAULT_S));
   const [audio, setAudio] = useState<{ id: string; name: string } | null>(null);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   /** Generate the track instead of bringing one. Null = don't.
@@ -1276,7 +1122,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // away for a final master. PDD rather than Turbo, because PDD is the one
   // this build can render: Turbo needs a node pack the engine window does not
   // install.
-  const [videoModel, setVideoModel] = useState("h3-pdd-local");
+  const [videoModel, setVideoModel] = useState(
+    () => (opener?.model && VIDEO_CHOICES.some((c) => c.id === opener.model) ? opener.model : "h3-pdd-local"));
   /**
    * WHERE the picked model renders — the other half of a step-4 card.
    *
@@ -1286,7 +1133,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * and reaches exactly one place, `planLanesHere`, which is what decides the
    * lane the blocks are queued on.
    */
-  const [videoPlane, setVideoPlane] = useState<"local" | "cloud">("cloud");
+  const [videoPlane, setVideoPlane] = useState<"local" | "cloud">(
+    () => (opener?.place === "local" ? "local" : "cloud"));
   /** Where the dialogue is RECORDED — `dialogueProvider`'s other half, and up
    *  here beside its twin because the plan-where effect below reads both in
    *  its dependency list, which a `const` declared later cannot be in.
@@ -1598,7 +1446,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const [launching, setLaunching] = useState(false);
   const launchGateRef = useRef(createWizardLaunchGate());
   /** set when the episode is queued — the session is finished, not resumable */
-  const [queuedAt, setQueuedAt] = useState<string | null>(null);
+  const [queuedAt, setQueuedAt] = useState<string | null>(
+    (fixtureMode && renderFixture?.queuedAt) || null);
+  /** The episode has been queued — this screen did it (launchJobId) or a
+   *  reopened session says so (queuedAt). Step 4 is then the render itself. */
+  const rendering = !!launchJobId || !!queuedAt;
+  const finished = step === 4 && finalPhase === "progress" && rendering;
   const [eta, setEta] = useState<EtaEstimate | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState<number | null>(null);
@@ -1611,11 +1464,18 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const isMV = medium === "music_video";
 
   useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(160, Math.max(44, el.scrollHeight))}px`;
-  }, [draft]);
+    // One composer on screen at a time: the interview's on step 1, the side
+    // conversation's after it. Both grow with what is typed, up to a cap.
+    for (const el of [composerRef.current, sideInputRef.current]) {
+      if (!el) continue;
+      // Empty is one line: a wrapped placeholder is not content to make room for.
+      if (!el.value) { el.style.height = ""; continue; }
+      el.style.height = "0px";
+      // A script being pasted gets the room of a script (data-long).
+      const cap = el.dataset.long ? 360 : 160;
+      el.style.height = `${Math.min(cap, Math.max(34, el.scrollHeight))}px`;
+    }
+  }, [draft, sideDraft, step]);
 
   const { data: plan } = useLiveQuery(
     async () => {
@@ -1638,7 +1498,40 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // its next checkpoint. Say so rather than showing the department list ticking
   // along through a run that is on its way out.
   const planCanceling = plan?.status === "running" && plan.cancel_requested;
+  const planRunning = plan?.status === "queued" || plan?.status === "running";
   const planStopped = plan?.status === "error" || planCanceled;
+
+  // If a storyboard plan is actively queued or running for this project — e.g.
+  // the user closed One-shot before autosave flushed, or clicked off while
+  // planning — reattach straight to it when One-shot reopens so they never
+  // lose sight of an in-flight plan.
+  const { data: activePlanJob } = useLiveQuery(
+    async () => {
+      if (fixtureMode) return null;
+      const { data } = await supabase.from("jobs")
+        .select("id,status,payload,created_at")
+        .eq("project_id", project.id)
+        .eq("kind", "llm_task")
+        .in("status", ["queued", "running"])
+        .order("created_at", { ascending: false })
+        .limit(10);
+      return ((data ?? []) as Job[]).find((j) =>
+        (j.payload as { task?: string } | null)?.task === "plan_storyboard"
+      ) ?? null;
+    },
+    ["jobs"], [project.id, fixtureMode], 1200,
+  );
+  useEffect(() => {
+    if (!activePlanJob) return;
+    if (planJobId === activePlanJob.id) {
+      if (step < 2) setStep(2);
+      return;
+    }
+    if (!planJobId || (!planRunning && !planDone)) {
+      setPlanJobId(activePlanJob.id);
+      setStep((s) => Math.max(s, 2));
+    }
+  }, [activePlanJob, planJobId, planRunning, planDone, step]);
 
   // ---- re-planning ------------------------------------------------------
   // A SECOND plan job, tracked apart from `planJobId` on purpose. `planDone`
@@ -1674,7 +1567,18 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const { data: resolvedEp } = useLiveQuery(
     () => (episode ? Promise.resolve(episode) : mainEpisode(project.id)),
     ["episodes"], [episode?.id, project.id]);
-  const ep = episode ?? resolvedEp;
+  /** An episode this session created (a series planned from its home page)
+   *  or the one the plan job names (a resumed draft of such a session). Both
+   *  outrank the route's, or the steps after the plan would read the episode
+   *  the plan did NOT write into. */
+  const [newEp, setNewEp] = useState<Episode | null>(null);
+  const { data: planEpRow } = useLiveQuery(async () => {
+    const id = plan?.episode_id;
+    if (!id || id === (episode ?? resolvedEp)?.id) return null;
+    const { data } = await supabase.from("episodes").select("*").eq("id", id).maybeSingle();
+    return (data as Episode | null) ?? null;
+  }, ["episodes"], [plan?.episode_id, episode?.id, resolvedEp?.id]);
+  const ep = newEp ?? planEpRow ?? episode ?? resolvedEp;
 
   // Set from the previous pass of the same query — enough to keep the poll on
   // while sheets render, and off the moment they land.
@@ -1688,6 +1592,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const [entryModal, setEntryModal] = useState<string | null>(null);
   /** Same story for a scene on step 3 — see `entryModal`. */
   const [sceneModal, setSceneModal] = useState<string | null>(null);
+  /** Step 3's per-scene delete and per-panel redraw, the storyboard page's
+   *  twins (DeleteSceneDialog, PanelRegenModal). */
+  const [delScene, setDelScene] = useState<Scene | null>(null);
+  const [regen, setRegen] = useState<{
+    asset: Asset; prompt: string; refs: Asset[]; label: string | null; beatId: string;
+  } | null>(null);
+  const [drawingBeat, setDrawingBeat] = useState<string | null>(null);
   /** Scenes whose shot list is open on step 3. A set rather than one id: the
    *  reason to open them is to compare, and the storyboard chat edits a beat at
    *  a time — collapsing the scene you are not looking at would hide the change
@@ -1719,6 +1630,41 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // and that modal is this wizard — so opening it the ordinary way would close
   // the wizard and lose the draft. See the render at the bottom of this file.
   const [addKind, setAddKind] = useState<AddKind | null>(null);
+  /** The cast-and-world entry shown in full under the strip. Null is "the
+   *  first character", resolved at render so a fresh plan opens on someone. */
+  const [selEntry, setSelEntry] = useState<string | null>(null);
+  /** Steps 2-4 fold the interview behind one button, the Chat board's own
+   *  "show the earlier conversation" — the step's own exchange is what is
+   *  being worked on, and the brief is in the pane on step 1. */
+  const [showAll, setShowAll] = useState(false);
+  /** Phone only: which half of the two-column layout is on screen. A step
+   *  change shows that step's work; the conversation is one tap away. */
+  const [phonePane, setPhonePane] = useState<"chat" | "step">(
+    () => (opener?.start === "song" ? "step" : "chat"));
+  /** The door the user came through, when nothing was typed on the way in:
+   *  a script to paste, a song to bring, or a conversation to start. */
+  const scriptDoor = opener?.start === "script" && !opener.seed?.trim();
+  const songRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const go = () => {
+      if (opener?.start === "song") {
+        songRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+        songRef.current?.querySelector<HTMLElement>("label, button")?.focus({ preventScroll: true });
+      } else if (opener?.start === "script" || opener?.start === "talk") {
+        composerRef.current?.focus();
+      }
+    };
+    const id = requestAnimationFrame(go);
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    // The opening pane is the door's (a song opens on the brief's music);
+    // after that a step change shows that step's work.
+    if (firstStep.current) { firstStep.current = false; return; }
+    setPhonePane(step === 1 ? "chat" : "step");
+  }, [step]);
 
   const { data: world, reload: reloadWorld } = useLiveQuery(
     async () => {
@@ -1826,7 +1772,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
     setBrief((t.brief ?? {}) as Brief);
     setPlanJobId(s.planJobId);
     setReplanJobId(s.replanJobId);
-    setStep(s.step);
+    // On the guide, a step named in the URL wins over the saved one when the
+    // draft can reach it: the Brief always, the rest once a plan exists.
+    const asked = requestedStep.current ? stepNumber(requestedStep.current) : null;
+    requestedStep.current = null;
+    setStep(asked && (asked === 1 || s.planJobId) ? asked : s.step);
     if (s.medium) setMedium(s.medium);
     setSent(true);
     if (s.tier) setTier(s.tier === 1 ? 1 : 2);
@@ -1849,7 +1799,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
     setSheetQuality((s.imageQuality as Quality | null) ?? null);
     setAudio(s.audio);
     setScore(s.score ?? null);
+    // A queued session reopens on its render, never on a second Queue button.
+    setQueuedAt(s.queuedAt ?? null);
+    if (s.queuedAt) setFinalPhase("progress");
     setMusicSourceChoice(null);
+    setEditingMsgId(null); preEditDraftRef.current = null;
     setChatErr(null); setNotice(null); setLive(null);
   };
 
@@ -1894,6 +1848,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     clearWizardSideDraft(project.id, null);
     setThreadId(null); setBrief({}); setPlanJobId(null); setReplanJobId(null); setStep(1);
     setSent(false); setDraft(""); setSideDraft(""); setAttachments([]); setChatErr(null); setNotice(null); setRanOn(null);
+    setEditingMsgId(null); preEditDraftRef.current = null;
     setAudio(null); setScore(null); setMusicSourceChoice(null); setMedium(project.medium);
   };
 
@@ -2000,29 +1955,93 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // has started typing by the time it lands, restoring the old draft over the
   // top of them is worse than not restoring at all.
   const resumed = useRef(false);
-  const restoring = !sessions && !threadId && !resumed.current;
+  // The same fact as STATE, for the URL sync below. `resumed` flips inside the
+  // resume effect, i.e. in the same effect flush as the sync, before the
+  // hydrated step has rendered. Read there, the sync saw "restored, still on
+  // step 1", rewrote /guide/render to /guide/brief, and on the next render
+  // took that URL change as a request for the Brief: the reopened session
+  // landed on step 1 and saved it. State set beside `hydrate` arrives in the
+  // same render as the restored step.
+  const [routeReady, setRouteReady] = useState(false);
+  // A wizard opened WITH a sentence (the projects page's composer, for a brand
+  // new project) starts that interview rather than resuming an older draft:
+  // the sentence is what the user just asked for.
+  const seedModal = opener?.seed?.trim() ? opener : null;
+  const pendingSeed = seedModal && !consumedSeeds.has(seedModal) ? seedModal.seed!.trim() : null;
+  const restoring = !sessions && !threadId && !resumed.current && !pendingSeed;
   useEffect(() => {
     if (fixtureMode) { resumed.current = true; return; }
-    if (resumed.current || !sessions) return;
+    if (resumed.current || (!sessions && !pendingSeed)) return;
     resumed.current = true;
+    setRouteReady(true);
+    if (pendingSeed && seedModal) {
+      // Once per opening, whatever re-renders or remounts follow.
+      consumedSeeds.add(seedModal);
+      if (threadId || sent) return;
+      const ids = seedModal.seedAssets ?? [];
+      void (async () => {
+        // The files the user attached on the way in ride the first message,
+        // exactly as if they had been dropped on the composer.
+        let seedAttach: ChatAttachment[] = [];
+        if (ids.length) {
+          const { data } = await supabase.from("assets").select("*").in("id", ids);
+          const rows = (data ?? []) as Asset[];
+          // A song brought in through the song door IS the music video's
+          // master track — the same thing "Bring the song" sets.
+          const song = seedModal.start === "song" ? rows.find((a) => a.kind === "audio") : undefined;
+          if (song) {
+            setAudio({ id: song.id, name: (song.meta as { original_name?: string } | null)?.original_name
+              ?? song.b2_key.split("/").pop() ?? "song" });
+          }
+          seedAttach = rows.map((a) => ({
+            kind: "asset" as const,
+            id: a.id,
+            b2_key: a.b2_key,
+            media: (a.kind === "image" ? "image" : "file") as never,
+            label: (a.meta as { original_name?: string } | null)?.original_name
+              ?? a.b2_key.split("/").pop() ?? a.id,
+            ...(a.width ? { width: a.width } : {}),
+            ...(a.height ? { height: a.height } : {}),
+            ...(a.bytes ? { bytes: a.bytes } : {} as never),
+          }));
+        }
+        await sendTurn(undefined, false, pendingSeed, seedAttach);
+      })();
+      return;
+    }
     if (threadId || sent || draft.trim()) return;   // they got here first
-    const t = pickResumeSession(sessions);
+    // On the guide, a URL naming a step past the Brief reopens the session that
+    // can show it, a queued one included (see pickGuideSession).
+    const t = page
+      ? pickGuideSession(sessions ?? [], requestedStep.current, episode?.id ?? null)
+      : pickResumeSession(sessions ?? []);
     if (t) hydrate(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessions, fixtureMode]);
+  }, [sessions, fixtureMode, pendingSeed]);
+
+  const flushWizardState = (overrides: { step?: number; planJobId?: string | null } = {}) => {
+    if (!threadId) return;
+    void saveWizardState(threadId, wizardStateTo({
+      step: overrides.step ?? step,
+      planJobId: overrides.planJobId !== undefined ? overrides.planJobId : planJobId,
+      replanJobId, medium, tier, lengthS, experts, backend, res, post,
+      auto: [...auto],
+      refine, videoModel, videoPlane, imageModel, imageQuality: sheetQuality, audio, score, queuedAt,
+      dialogueProvider, voicePlane, dialogueMode,
+    })).catch(() => { /* a lost autosave is not worth interrupting the draft */ });
+  };
+
+  const closeWizard = () => {
+    flushWizardState();
+    if (page) onExit?.();
+    else ws.closeModal();
+  };
 
   // Write the session back whenever it moves. Nothing to save before the first
   // turn creates the thread — and nothing worth saving either.
   useEffect(() => {
     if (!threadId) return;
-    const id = setTimeout(() => {
-      void saveWizardState(threadId, wizardStateTo({
-        step, planJobId, replanJobId, medium, tier, lengthS, experts, backend, res, post,
-        auto: [...auto],
-        refine, videoModel, videoPlane, imageModel, imageQuality: sheetQuality, audio, score, queuedAt,
-        dialogueProvider, voicePlane, dialogueMode,
-      })).catch(() => { /* a lost autosave is not worth interrupting the draft */ });
-    }, 400);
+    const id = setTimeout(() => { flushWizardState(); }, 400);
     return () => clearTimeout(id);
   }, [threadId, step, planJobId, replanJobId, medium, tier, lengthS, experts, backend,
       res, post, auto, refine, videoModel, videoPlane, imageModel, sheetQuality, audio, score, queuedAt,
@@ -2069,28 +2088,75 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // second after every turn — exactly when people reach for it.
   const hasSaid = sent || !!messages?.some((m) => m.role === "user");
 
+  const editFromRow = (m: ChatMessage) => {
+    const t = turnFromRow(m.content);
+    if (!editingMsgId) preEditDraftRef.current = { text: draft, sideText: sideDraft, attachments };
+    setEditingMsgId(m.id);
+    if (step === 1) {
+      setDraft(t.text);
+      setWizardDraft(project.id, threadId, t.text);
+      setAttachments(t.attachments as ChatAttachment[]);
+      requestAnimationFrame(() => composerRef.current?.focus());
+    } else {
+      setSideDraft(t.text);
+      setWizardSideDraft(project.id, threadId, t.text);
+      requestAnimationFrame(() => sideInputRef.current?.focus());
+    }
+    setChatErr(null);
+  };
+
+  const cancelEdit = () => {
+    const prev = preEditDraftRef.current;
+    setEditingMsgId(null);
+    preEditDraftRef.current = null;
+    if (prev) {
+      setDraft(prev.text);
+      setWizardDraft(project.id, threadId, prev.text);
+      setSideDraft(prev.sideText);
+      setWizardSideDraft(project.id, threadId, prev.sideText);
+      setAttachments(prev.attachments);
+    }
+  };
+
   /** `retry` re-runs the turn already posted (after a provider failure);
    *  `studioKey` re-runs the one held back while we asked for a key. */
-  const sendTurn = async (studioKey?: string, retry = false) => {
+  const sendTurn = async (studioKey?: string, retry = false, seedText?: string,
+                          seedAttach?: ChatAttachment[], seedBackend?: string, seedLengthS?: number) => {
     const held = studioKey || retry;
-    const text = held ? pendingRef.current : draft.trim();
+    // A seed is the sentence the user typed on the projects page before the
+    // wizard existed: it is sent as their first message, and it is not the
+    // composer's text, so the composer is left alone.
+    const text = seedText?.trim() || (held ? pendingRef.current : draft.trim());
     if ((!text && !attachments.length) || (live && !held)) return;
     const sendingText = text || (attachments.length === 1
       ? `I've attached ${attachments[0].label || "a file"} for this project.`
       : `I've attached ${attachments.length} files for this project.`);
     pendingRef.current = sendingText;
-    if (!held) {
+    if (!held && !seedText) {
       setDraft("");
       clearWizardDraft(project.id, threadId);
     }
-    const curAttachments = attachments;
-    if (!held) setAttachments([]);
+    const curAttachments = seedText ? (seedAttach ?? []) : attachments;
+    if (!held && !seedText) setAttachments([]);
     setSent(true);
     setChatErr(null); setNotice(null); setLive({ text: "", tools: [] });
+    if (!held && !seedText && editingMsgId && threadId) {
+      const editId = editingMsgId;
+      setEditingMsgId(null);
+      preEditDraftRef.current = null;
+      try {
+        await truncateThreadFrom(threadId, editId);
+        reloadRef.current();
+      } catch (e) {
+        setLive(null);
+        setChatErr(describeDirectorError(String((e as Error).message || e)));
+        return;
+      }
+    }
     const req = {
       project_id: project.id, episode_id: episode?.id, thread_id: threadId, text: sendingText,
-      backend,
-      experts, length_s: lengthS,
+      backend: seedBackend ?? backend,
+      experts, length_s: seedLengthS ?? lengthS,
       // A retry answers the message already in the thread rather than posting
       // it again — nobody said it twice.
       resume: retry && !!threadId,
@@ -2153,6 +2219,19 @@ export default function WizardModal({ project, episode, renderFixture }: {
       clearWizardSideDraft(project.id, threadId);
     }
     setChatErr(null); setLive({ text: "", tools: [] });
+    if (!studioKey && editingMsgId && threadId) {
+      const editId = editingMsgId;
+      setEditingMsgId(null);
+      preEditDraftRef.current = null;
+      try {
+        await truncateThreadFrom(threadId, editId);
+        reloadRef.current();
+      } catch (e) {
+        setLive(null);
+        setChatErr(describeDirectorError(String((e as Error).message || e)));
+        return;
+      }
+    }
     const req = {
       project_id: project.id, episode_id: episode?.id, thread_id: threadId, text,
       backend,
@@ -2243,10 +2322,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
     if (!Ctor) { setChatErr("Voice input needs Chrome or Edge"); return; }
     const rec = new Ctor();
     rec.lang = "en-US"; rec.continuous = true; rec.interimResults = false;
+    // Into whichever composer is on screen: the interview on step 1, the
+    // side conversation after it. Decided when dictation starts.
+    const into = step === 1 ? setDraft : setSideDraft;
     rec.onresult = (ev) => {
       let t = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) t += ev.results[i][0].transcript;
-      setDraft((d) => (d ? `${d} ` : "") + t.trim());
+      into((d) => (d ? `${d} ` : "") + t.trim());
     };
     rec.onend = () => setListening(false);
     recRef.current = rec; rec.start(); setListening(true);
@@ -2309,8 +2391,24 @@ export default function WizardModal({ project, episode, renderFixture }: {
     try {
     const planAudio = audio && (!score || musicSourceChoice === "uploaded") ? audio : null;
     const planScore = score && (!audio || musicSourceChoice === "generated") ? score : null;
-    const target = ep ?? (await mainEpisode(project.id));
+    let target = ep ?? (await mainEpisode(project.id));
     if (!target) return;
+    // A series planned from its home page goes into a NEW episode, made the way
+    // the top bar's "New episode" makes one — unless the episode in hand has no
+    // storyboard yet, in which case it IS the new one and a second would be an
+    // empty episode nobody asked for.
+    if (wantsNewEpisode && !newEp && !planEpRow) {
+      const used = (await storyboardsForEpisode(target.id)).length > 0;
+      if (used) {
+        const n = (await loadEpisodes(project.id)).length + 1;
+        target = await createEpisode(project.id, `EP${String(n).padStart(2, "0")}`, `Episode ${n}`);
+        setNewEp(target);
+        // The guide follows the session to its new episode; the modal sat
+        // over that episode's storyboard.
+        nav(page ? guideHref(project.id, target.id)
+          : `/project/${project.id}/ep/${target.id}/storyboard`);
+      }
+    }
     // Hand over the structured brief, not a transcript: the planner reads
     // logline + notes, and briefToPlan is what keeps every fact the interview
     // established (cast looks, palette, expert calls) from evaporating here.
@@ -2424,7 +2522,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
         // catalog id the picker holds.
         image_model: modelKeyOf(imageModel),
         persona: buildPersona({
-          medium, genre: project.genre, style: project.style,
+          medium, genre: project.genre, style: projStyle,
           extra: `Experts in the room: ${experts.map(
             (id) => EXPERTS.find((e: { id: string }) => e.id === id)?.label ?? id).join(", ")}.`,
         }),
@@ -2432,6 +2530,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
     });
     setPlanJobId(j.id);
     setStep(2);
+    // Flush immediately so clicking off One-shot right after starting a plan
+    // never drops `plan_job_id` during the 400 ms autosave debounce.
+    flushWizardState({ step: 2, planJobId: j.id });
     } finally { planningRef.current = false; }
   };
 
@@ -2442,6 +2543,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // edit these scenes in place. Nothing is thrown away and nothing is queued.
   const replanInChat = (note: string) => {
     setReplanOpen(false);
+    setPhonePane("chat");
     setSideDraft("Rewrite these scenes yourself (edit them directly, don't queue "
                  + `a new plan) in this direction: ${note.trim()}`);
     requestAnimationFrame(() => sideInputRef.current?.focus());
@@ -2483,7 +2585,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
         ...(planModel ? { llmModel: planModel } : {}),
         dims: { width: RES_DIMS[res].w, height: RES_DIMS[res].h },
         persona: buildPersona({
-          medium, genre: project.genre, style: project.style,
+          medium, genre: project.genre, style: projStyle,
           extra: `Experts in the room: ${experts.map(
             (id) => EXPERTS.find((e: { id: string }) => e.id === id)?.label ?? id).join(", ")}.`,
         }),
@@ -2501,7 +2603,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   };
 
   const queueEpisode = async () => {
-    if (fixtureMode || !world || !ep || launchJobId || !launchGateRef.current.start()) return;
+    if (fixtureMode || !world || !ep || launchJobId || queuedAt || !launchGateRef.current.start()) return;
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -2593,7 +2695,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const enqueueStillJob = (scene: Scene) =>
     queueSceneStill(scene, {
       projectId: project.id, episodeId: ep?.id ?? null, bible: world!.bible,
-      ...panelDefaults(project.settings as ProjectSettings | null, project.style),
+      ...panelDefaults(project.settings as ProjectSettings | null, projStyle),
       // …but the wizard's own pick outranks the project default, for the same
       // reason `panelDefaults` prefers `projects.style` over the style guide: a
       // still has to match the sheets it is anchored on, and in this session
@@ -2639,7 +2741,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const enqueuePanelJobs = (scene: Scene) =>
     queueScenePanels(scene, world!.beats.get(scene.id) ?? [], {
       projectId: project.id, episodeId: ep?.id ?? null, bible: world!.bible,
-      ...panelDefaults(project.settings as ProjectSettings | null, project.style),
+      ...panelDefaults(project.settings as ProjectSettings | null, projStyle),
       // The wizard's own pick outranks the project default, exactly as it does
       // for a still: a panel is anchored on the sheets this session drew.
       imageModel,
@@ -2655,6 +2757,34 @@ export default function WizardModal({ project, episode, renderFixture }: {
       reloadWorld();
     } finally {
       setQueuingSceneId(null);
+    }
+  };
+
+  /** One shot's panel. A drawn panel opens the redraw editor (its prompt and
+   *  references, the way the storyboard page redraws one); a shot with no
+   *  panel, or a picture you chose, gets a fresh panel through the same
+   *  generator the scene batch uses. */
+  const redrawPanel = async (scene: Scene, beat: Beat) => {
+    if (!world) return;
+    const pic = beatImageId(beat);
+    if (pic.id && pic.kind === "panel") {
+      const src = await loadGenerationSource(pic.id);
+      if (src?.prompt) {
+        setRegen({ asset: src.asset, prompt: src.prompt, refs: src.refs, label: src.label ?? null, beatId: beat.id });
+        return;
+      }
+    }
+    setDrawingBeat(beat.id);
+    try {
+      await queueBeatPanel(scene, beat, {
+        projectId: project.id, episodeId: ep?.id ?? null, bible: world.bible,
+        ...panelDefaults(project.settings as ProjectSettings | null, projStyle),
+        imageModel,
+      }, world.beats.get(scene.id) ?? []);
+      setNotice(`Panel queued for shot ${beat.idx + 1} of ${scene.slug ?? "the scene"}`);
+      reloadWorld();
+    } finally {
+      setDrawingBeat(null);
     }
   };
 
@@ -2802,7 +2932,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
           // fallback for a build whose worker predates `prompt_spec`.
           prompt_spec: {
             kind: "character", role,
-            name: c.name, identity: c.identity_line ?? c.summary, style: project.style,
+            name: c.name, identity: c.identity_line ?? c.summary, style: projStyle,
             ...(worldBible ? { world: worldBible } : {}),
           },
           prompt: `character reference, ${role === "face" ? "face portrait" : "full body"}: ${c.identity_line ?? c.name}`,
@@ -2837,7 +2967,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
       payload: {
         prompt_spec: {
           kind: "environment", role: "master", name: e.name,
-          identity: e.identity_line ?? e.summary, style: project.style,
+          identity: e.identity_line ?? e.summary, style: projStyle,
           ...(worldBible ? { world: worldBible } : {}),
         },
         prompt: `environment reference: ${e.identity_line ?? e.summary ?? e.name}`,
@@ -2905,7 +3035,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
         // anchors exist to prevent.
         prompt_spec: {
           kind: "prop", role: "ref", name: p.name,
-          identity: p.identity_line ?? p.summary, style: project.style,
+          identity: p.identity_line ?? p.summary, style: projStyle,
           ...(worldBible ? { world: worldBible } : {}),
           ...(reads ? { reads } : {}), ...(depicts ? { depicts } : {}),
           ...(where ? { sited: true } : {}),
@@ -3252,6 +3382,31 @@ export default function WizardModal({ project, episode, renderFixture }: {
     }
   };
 
+  // THE ROUTE AND THE STEP, on the guide. The step the wizard is on decides
+  // the URL (a plan landing moves it to Cast, "Continue" moves it on, a draft
+  // restores to where it was), except when the URL itself changes — the back
+  // button, or a step tab — and the step it names can be opened, which then
+  // moves the wizard. Nothing is written until the draft has been looked for,
+  // or the URL would be rewritten to step 1 before the draft restores.
+  const prevRoute = useRef<GuideStep | null | undefined>(undefined);
+  useEffect(() => {
+    if (!page || (!routeReady && !fixtureMode)) return;
+    const changed = prevRoute.current !== undefined && prevRoute.current !== (routeStep ?? null);
+    prevRoute.current = routeStep ?? null;
+    const cur = stepAt(step);
+    if (changed && routeStep && routeStep !== cur && stepNumber(routeStep) <= maxStep) {
+      const n = stepNumber(routeStep);
+      // Render, once the episode is queued, IS the render: the blocks, their
+      // progress and their controls (it used to drop to the settings review).
+      if (n === 4 && rendering) setFinalPhase("progress");
+      setEditingMsgId(null); preEditDraftRef.current = null;
+      setStep(n);
+      return;
+    }
+    if (routeStep !== cur) onRouteStep?.(cur);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, routeStep, step, maxStep, sessions, routeReady]);
+
   /**
    * A LOCAL PROJECT USED TO BE REFUSED AT THE DOOR, and it no longer is.
    *
@@ -3269,25 +3424,29 @@ export default function WizardModal({ project, episode, renderFixture }: {
    */
   if (localProject && canPlanHere === false) {
     return (
-      <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)", padding: 34 }}
-           onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
-        <div className="ns-rise ws-card" style={{ maxWidth: 460, margin: "auto", padding: 22,
-                                                  background: "rgba(13,17,25,.96)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 15, fontWeight: 600 }}>
-            <HardDrive size={15} /> This project is on this computer
-          </div>
-          <p style={{ fontSize: 13, lineHeight: 1.6, color: "#c8cfdb", margin: "12px 0 16px" }}>
+      <div className={page ? "qs-wiz-pagewrap qs-wiz-refuse qs-wiz-refusepage" : "ws-scrim qs-wiz-scrim qs-wiz-refuse"}
+           onClick={page ? undefined : (e) => e.target === e.currentTarget && ws.closeModal()}>
+        <div className="qs-wiz-refusecard"
+             {...(page ? {} : { role: "dialog", "aria-modal": true })}
+             aria-labelledby="qs-wiz-refuse-title">
+          <h2 id="qs-wiz-refuse-title" className="qs-wiz-dtitle">
+            This project is on this computer
+          </h2>
+          <p>
             One-shot can plan an episode here — the writer, the cinematographer, the character
             sheets — but local planning runs as Python, and this build has not installed one yet.
             Where a project is stored is separate from where its generations run.
-            <br /><br />
+          </p>
+          <p>
             Planning needs the interpreter and nothing else — no ComfyUI, no PyTorch. The
             engine window has it as <b>Utilities only</b>, which adds ffmpeg for cutting and
             audio while it is there. Take that if you render in your own ComfyUI, or the full
             install if you want ours too.
           </p>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button className="ws-ghost" onClick={ws.closeModal}>Close</button>
+          <div className="qs-wiz-refuseacts">
+            <button className="ws-ghost" onClick={page ? () => onExit?.() : ws.closeModal}>
+              {page ? "Back to the storyboard" : "Close"}
+            </button>
             {/* One click to the thing that fixes it. A dialog that names a
                 window without opening it is a dialog that has to be read
                 twice. */}
@@ -3301,244 +3460,337 @@ export default function WizardModal({ project, episode, renderFixture }: {
     );
   }
 
-  return (
-    <div className="ws-scrim wz-modal-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)" }}
-         onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
-      <div className="ns-rise wz-modal-frame" ref={frameRef} role="dialog" aria-modal="true"
-           aria-label="One-shot episode wizard" tabIndex={-1}
-           style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
-                                        flexDirection: "column", borderRadius: 26, overflow: "hidden",
-                                        background: "rgba(13,17,25,.94)", border: "1px solid rgba(255,255,255,.1)",
-                                        boxShadow: "0 40px 110px -30px rgba(0,0,0,.95)" }}>
-        <div className="wz-head" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16, padding: "15px 20px",
-                      borderBottom: "1px solid rgba(255,255,255,.07)" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
-            <Sparkles size={15} style={{ color: "#c97aff" }} aria-hidden /><span className="wz-headname">One-shot</span>
-          </span>
-          <Stepper step={step} setStep={setStep} maxStep={maxStep} />
-          <Dropdown width={330} align="right" maxHeight={420}
-            trigger={({ toggle }) => (
-              <button className="ws-icobtn" onClick={toggle}
-                      aria-label={sessions?.length ? `Saved drafts (${sessions.length})` : "Saved drafts"}
-                      title={sessions?.length ? `${sessions.length} saved draft${sessions.length > 1 ? "s" : ""}`
-                                              : "Saved drafts"}
-                      style={{ position: "relative" }}>
-                <Clock size={15} />
-                {!!sessions?.length && (
-                  <span className="mono" style={{ position: "absolute", top: -3, right: -3, minWidth: 13,
-                                                  height: 13, padding: "0 3px", borderRadius: 7,
-                                                  background: "rgba(90,162,255,.9)", color: "#07090e",
-                                                  fontSize: 10, fontWeight: 700, lineHeight: "13px" }}>
-                    {sessions.length}
+  // ---- the frame -----------------------------------------------------------
+  // CHAT MODE'S GUIDED PATH. The wizard used to be a floating 1180px card with
+  // a stepper across its head and the director squeezed into a 372px rail on
+  // two of its four steps. It is laid out as the Chat board now: the director
+  // on the left under the step bar, the step's own work on the right — so the
+  // conversation is the same place on every step, and the thing being decided
+  // is never a side panel to it.
+  const goStep = (n: number) => {
+    // Back to Render after the episode is queued shows the render itself;
+    // the queue button stays off (launchJobId / queuedAt) so it cannot go twice.
+    if (n === 4 && rendering) setFinalPhase("progress");
+    setEditingMsgId(null); preEditDraftRef.current = null;
+    setStep(n);
+  };
+  const stepBar = (cls?: string) => (
+    <WizStepBar step={step} setStep={goStep} maxStep={maxStep} finished={finished}
+                canFinish={rendering}
+                onFinish={() => { setStep(4); setFinalPhase("progress"); }}
+                className={cls} />
+  );
+  const onStep1 = step === 1;
+  const chatValue = onStep1 ? draft : sideDraft;
+  const setChatValue = onStep1 ? setDraft : setSideDraft;
+  const chatOpen = onStep1 || wizardReady;
+  const canSend = onStep1
+    ? (!!draft.trim() || !!attachments.length) && !live
+    : !!sideDraft.trim() && !live && chatOpen;
+  const send = () => {
+    if (!canSend) return;
+    if (onStep1) void sendTurn();
+    else if (step === 2) void askAboutCast();
+    else void askAboutStoryboard();
+  };
+  const chatPlaceholder = live ? "The director is thinking…"
+    : onStep1 ? (scriptDoor && !hasSaid ? "Paste the script here" : "Describe the episode")
+    : !chatOpen ? "You can talk again once the plan lands"
+    : step === 2 ? "Ask for a change to the cast or the world"
+    : step === 3 ? "Ask for a change, or name a scene"
+    : "Ask about the render";
+  /** The script door, until the script has been sent: a script is prose with
+   *  line breaks, so Enter is a new line there and Cmd/Ctrl+Enter sends. */
+  const scriptMode = onStep1 && scriptDoor && !hasSaid;
+  const chatHint = scriptMode
+    ? "Paste the whole script; Cmd+Enter (Ctrl+Enter) sends it. The director drafts the cast and storyboard from it."
+    : onStep1
+    ? "Shift+Enter for a new line. Drop pictures or documents here to attach them."
+    : step === 2 ? "The director knows the brief and can add cast, places, outfits and sheets."
+    : "The director reads the scenes and can change them.";
+  const emptyHint = step === 2
+    ? 'Ask for what is missing: "give Leon a costume change for the docks", "add the reactor corridor", "who else should be in this?"'
+    : step === 3
+      ? 'Change it by asking: "scene 3 is too long, cut it to 20 seconds", "give the mentor the last line", "make scene 1 a slow push-in".'
+      : 'Ask about the render: "which model keeps faces steadiest?", "how long will this take on this computer?"';
+  const KEEP_RECENT = 6;
+  const allMsgs = messages ?? [];
+  const collapsed = !onStep1 && !showAll && allMsgs.length > KEEP_RECENT;
+  const shownMsgs = collapsed ? allMsgs.slice(-KEEP_RECENT) : allMsgs;
+  const stepName = finished ? "Finish" : STEP_NAMES[step - 1];
+  const castCount = world?.bible.filter((b) => b.kind === "character").length ?? 0;
+  const placeCount = world?.bible.filter((b) => b.kind === "environment").length ?? 0;
+  const propCount = world?.bible.filter((b) => b.kind === "prop").length ?? 0;
+  const shotCount = world ? [...world.beats.values()].reduce((n, bs) => n + bs.filter((b) => !b.meta?.breath).length, 0) : 0;
+  // The saved-drafts menu: in the modal's header, and on the guide's tab row.
+  const draftsMenu = (
+    <Dropdown width={340} align="right" maxHeight={420}
+      trigger={({ toggle, open }) => (
+        <button className={"qs-wiz-chip" + (open ? " on" : "")} onClick={toggle}
+                aria-label={sessions?.length ? `Saved drafts (${sessions.length})` : "Saved drafts"}
+                title="Drafts save themselves. Pick one up where you left it, or start a new brief.">
+          <Clock size={15} aria-hidden />
+          <span className="qs-wiz-chiplabel">Drafts</span>
+          {!!sessions?.length && <span className="qs-wiz-count num">{sessions.length}</span>}
+        </button>
+      )}>
+      {(close) => (
+        <>
+          <button className="ws-menu-row" onClick={() => { close(); startFresh(); }}>
+            <Plus size={14} style={{ flex: "none" }} />
+            <span style={{ flex: 1 }}>New brief</span>
+          </button>
+          {/* "no drafts" and "couldn't load your drafts" look identical
+              from here, and one of them means don't start over. */}
+          {sessionsErr ? (
+            <div className="qs-wiz-menunote bad">
+              Couldn't load your drafts ({sessionsErr.message}). They are safe; this is
+              just the list.
+            </div>
+          ) : !sessions ? (
+            <div className="qs-wiz-menunote">
+              <Loader2 size={13} className="ns-spin" />Loading…
+            </div>
+          ) : !sessions.length ? (
+            <div className="qs-wiz-menunote">
+              Drafts save themselves from your first message. Close the wizard whenever;
+              they will be here.
+            </div>
+          ) : null}
+          {(sessions ?? []).map((t) => {
+            const st = sessionStatus(t);
+            const on = t.id === threadId;
+            return (
+              <div key={t.id} className={"ws-menu-row qs-wiz-draftrow" + (on ? " on" : "")}>
+                <button onClick={() => { close(); hydrate(t); }} className="qs-wiz-draftpick">
+                  <span className="qs-wiz-drafttitle">{sessionTitle(t)}</span>
+                  <span className="qs-wiz-draftmeta num">
+                    <span style={{ color: st.tone }}>{st.label}</span>
+                    <span>{ago(t.updated_at)}</span>
+                    {t.turns > 0 && <span>{t.turns} turns</span>}
                   </span>
-                )}
-              </button>
-            )}>
-            {(close) => (
-              <>
-                <button className="ws-menu-row" onClick={() => { close(); startFresh(); }}>
-                  <Plus size={13} style={{ color: "#5aa2ff", flex: "none" }} />
-                  <span style={{ flex: 1, fontSize: 12.5 }}>New brief</span>
                 </button>
-                {/* "no drafts" and "couldn't load your drafts" look identical
-                    from here, and one of them means don't start over. */}
-                {sessionsErr ? (
-                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#ff8080" }}>
-                    Couldn't load your drafts ({sessionsErr.message}) — they're safe, this is
-                    just the list.
-                  </div>
-                ) : !sessions ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 12px",
-                                fontSize: 12, color: "#7d869a" }}>
-                    <Loader2 size={12} className="ns-spin" />loading…
-                  </div>
-                ) : !sessions.length ? (
-                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
-                    Drafts save themselves from your first message — close the wizard whenever,
-                    they'll be here.
-                  </div>
-                ) : null}
-                {(sessions ?? []).map((t) => {
-                  const st = sessionStatus(t);
-                  const on = t.id === threadId;
-                  return (
-                    <div key={t.id} className="ws-menu-row"
-                         style={{ alignItems: "flex-start", gap: 9,
-                                  ...(on ? { background: "rgba(90,162,255,.09)" } : {}) }}>
-                      <button onClick={() => { close(); hydrate(t); }}
-                              style={{ flex: 1, minWidth: 0, textAlign: "left", cursor: "pointer",
-                                       color: "inherit", background: "none", border: "none", padding: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.45,
-                                       color: on ? "#eaeef6" : "#c8cfdb" }}>
-                          {sessionTitle(t)}
-                        </span>
-                        <span className="mono" style={{ display: "flex", gap: 7, marginTop: 3,
-                                                        fontSize: 10.5, color: "#7d869a" }}>
-                          <span style={{ color: st.tone }}>{st.label}</span>
-                          <span>·</span><span>{ago(t.updated_at)}</span>
-                          {t.turns > 0 && <><span>·</span><span>{t.turns} turns</span></>}
-                        </span>
-                      </button>
-                      <button title="Delete this draft — including any cast and locations it invented"
-                              aria-label={`Delete the draft “${sessionTitle(t)}”`}
-                              style={{ flex: "none", color: "#7d869a", cursor: "pointer", marginTop: 2 }}
-                              onClick={async () => {
-                                clearWizardDraft(project.id, t.id);
-                                clearWizardSideDraft(project.id, t.id);
-                                // The bible entries this session invented go with
-                                // it. Scoped to its stamp, so a returning
-                                // character it merely cast is untouched, and an
-                                // already-queued episode's canon is unstamped and
-                                // therefore safe.
-                                await discardDraftSession(project.id, t.id).catch(() => {});
-                                await deleteThread(t.id).catch(() => {});
-                                if (t.id === threadId) startFresh();
-                                reloadSessions();
-                                reloadWorld();
-                              }}>
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
+                <button className="qs-wiz-draftdel"
+                        title="Delete this draft — including any cast and locations it invented"
+                        aria-label={`Delete the draft “${sessionTitle(t)}”`}
+                        onClick={async () => {
+                          clearWizardDraft(project.id, t.id);
+                          clearWizardSideDraft(project.id, t.id);
+                          // The bible entries this session invented go with
+                          // it. Scoped to its stamp, so a returning
+                          // character it merely cast is untouched, and an
+                          // already-queued episode's canon is unstamped and
+                          // therefore safe.
+                          await discardDraftSession(project.id, t.id).catch(() => {});
+                          await deleteThread(t.id).catch(() => {});
+                          if (t.id === threadId) startFresh();
+                          reloadSessions();
+                          reloadWorld();
+                        }}>
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </>
+      )}
+    </Dropdown>
+  );
+
+  // THE GUIDE'S HEAD: the episode's steps as tabs, then Watch and Library,
+  // which leave the guide for Chat mode's own pages. A step you cannot open yet
+  // (nothing planned) is shown and disabled, never hidden, so the path ahead
+  // is visible from the first message.
+  const guideHead = page ? (
+    <header className="qs-guide-head">
+      <nav className="qs-guide-tabs" aria-label="Episode steps">
+        {GUIDE_STEPS.map((g, i) => {
+          const n = i + 1;
+          const on = step === n;
+          const done = n < step || (n === 4 && finished);
+          return (
+            <button key={g} type="button" className={on ? "on" : done ? "done" : ""}
+                    aria-current={on ? "step" : undefined}
+                    disabled={n > maxStep && !on}
+                    title={n > maxStep ? "Opens once the storyboard is planned" : undefined}
+                    onClick={() => goStep(n)}>
+              <span className="qs-guide-n num" aria-hidden>{done ? <Check size={12} strokeWidth={2.4} /> : n}</span>
+              {STEP_LABEL[g]}
+            </button>
+          );
+        })}
+        <span className="qs-guide-sep" aria-hidden />
+        <button type="button" disabled={!ep}
+                onClick={() => { flushWizardState(); nav(guideTabHref(project.id, ep?.id, "watch")); }}>
+          Watch the cut
+        </button>
+        <button type="button"
+                onClick={() => { flushWizardState(); nav(guideTabHref(project.id, ep?.id, "library")); }}>
+          Library
+        </button>
+      </nav>
+      <span className="qs-wiz-grow" />
+      {draftsMenu}
+    </header>
+  ) : null;
+
+  // THE GUIDE STRIP: whose move it is on this step, in one line, above the
+  // step's own head (which keeps the step's buttons). Off the same facts the
+  // steps already decide on, so the strip cannot disagree with the step.
+  const guideStrip = page ? (() => {
+    const st = guideStatus({
+      step: stepAt(step),
+      // `wizardReady`, not the job alone: it is what opens steps 2-4, so the
+      // strip says "planned" exactly when the steps behave as planned.
+      plan: planStopped ? "stopped" : wizardReady ? "done" : plan ? "running" : "none",
+      replanning: replanRunning,
+      briefReady: readiness.ready,
+      queued: !!launchJobId || !!queuedAt,
+    });
+    return (
+      <div className={"qs-guide-strip " + st.tone} role="status">
+        <span className="qs-guide-dot" aria-hidden />
+        <span className="qs-guide-label">{st.label}</span>
+        <span className="qs-guide-hint">{st.hint}</span>
+      </div>
+    );
+  })() : null;
+
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  const dims = RES_DIMS[res];
+
+  return (
+    <div className={page ? "qs-wiz-pagewrap" : "ws-scrim qs-wiz-scrim"}
+         onClick={page ? undefined
+           : (e) => e.target === e.currentTarget && !planRunning && closeWizard()}>
+      <div className={"qs-wiz" + (page ? " qs-wiz-page" : "")} ref={frameRef}
+           {...(page
+             ? { "aria-label": "Episode guide" }
+             : { role: "dialog", "aria-modal": true, "aria-label": "One-shot episode wizard", tabIndex: -1 })}
+           data-pane={phonePane}>
+        {/* The same blurred cover the shell draws behind Chat mode, so the
+            guided path reads as part of it rather than a separate tool. On the
+            guide the shell already draws it. */}
+        {!page && <Ambient projectId={project.id} coverId={project.cover_asset_id ?? null} />}
+        {page ? guideHead : (
+        <header className="qs-wiz-head">
+          <div className="qs-wiz-crumbs">
+            <span className="qs-wiz-mark"><Sparkles size={16} aria-hidden />One-shot</span>
+            <span className="qs-wiz-slash" aria-hidden>/</span>
+            <span className="qs-wiz-proj" title={project.title}>{project.title}</span>
+            {ep && (
+              <>
+                <span className="qs-wiz-slash" aria-hidden>/</span>
+                <span className="qs-wiz-ep">{ep.title || ep.code || "Episode"}</span>
               </>
             )}
-          </Dropdown>
-          <button className="ws-icobtn" onClick={ws.closeModal}
-                  aria-label="Close the wizard" title="Close (Esc) — the draft is saved">
-            <X size={15} aria-hidden />
+          </div>
+          {draftsMenu}
+          <button className="qs-wiz-close" onClick={closeWizard}
+                  aria-label="Close the wizard"
+                  title={planRunning
+                    ? "Close (Esc). Storyboard planning keeps running — reopen One-shot anytime."
+                    : "Close (Esc). The draft is saved."}>
+            <X size={16} aria-hidden />
           </button>
-        </div>
+        </header>
+        )}
 
-        {/* ─── step 1: brief ─── */}
-        {step === 1 && (
-          <div className="wz-step1" style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            <div className="wz-step1-main"
-              style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" }}
-              onDragEnter={(e) => {
+        {/* Phone: one column at a time, the step strip on top and a switch
+            between the conversation and the step's own work at the bottom.
+            The guide's tab row already is that strip. */}
+        {!page && (
+          <div className="qs-wiz-phonestep">
+            {stepBar("phone")}
+          </div>
+        )}
+
+        <div className="qs-wiz-body">
+          {/* ─── the conversation ─── */}
+          <section className="qs-wiz-left" aria-label="Conversation with the director"
+            {...(onStep1 ? {
+              onDragEnter: (e: React.DragEvent) => {
                 e.preventDefault();
                 dragCounter.current++;
                 setDragOver(true);
-              }}
-              onDragOver={(e) => {
+              },
+              onDragOver: (e: React.DragEvent) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
                 if (!dragOver) setDragOver(true);
-              }}
-              onDragLeave={(e) => {
+              },
+              onDragLeave: (e: React.DragEvent) => {
                 e.preventDefault();
                 dragCounter.current--;
                 if (dragCounter.current <= 0) {
                   dragCounter.current = 0;
                   setDragOver(false);
                 }
-              }}
-              onDrop={(e) => void onDrop(e)}
-            >
-              {dragOver && (
-                <div
-                  style={{
-                    position: "absolute", inset: 12, borderRadius: 20,
-                    display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-                    gap: 12, color: "#8fc2ff",
-                    background: "rgba(8,12,20,.90)", border: "2px dashed rgba(90,162,255,.75)",
-                    zIndex: 50, backdropFilter: "blur(8px)", pointerEvents: "none",
-                    boxShadow: "0 0 50px rgba(90,162,255,.15)",
-                  }}
-                >
-                  <div style={{
-                    width: 56, height: 56, borderRadius: "50%",
-                    background: "rgba(90,162,255,.15)", border: "1px solid rgba(90,162,255,.4)",
-                    display: "grid", placeItems: "center", color: "#5aa2ff",
-                  }}>
-                    <Upload size={26} />
-                  </div>
-                  <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 16, fontWeight: 600, color: "#eaeef6", marginBottom: 4 }}>
-                      Drop files or images to attach to your brief
-                    </div>
-                    <div style={{ fontSize: 12.5, color: "#8b93a7" }}>
-                      PDF, TXT, MD, DOCX, CSV, JSON, and images
-                    </div>
-                  </div>
-                </div>
-              )}
-              <div ref={scrollRef} className="ns-scroll"
-                   style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px 28px",
-                            display: "flex", flexDirection: "column", gap: 14 }}>
-                <div style={{ maxWidth: 560, fontSize: 21, fontWeight: 600, letterSpacing: "-.015em", lineHeight: 1.45 }}>
-                  {openingLine({ ...project, medium })}
-                </div>
-                {restoring && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
-                    <Loader2 size={13} className="ns-spin" />looking for your last draft…
-                  </div>
-                )}
-                {(messages ?? []).map((m) => <Turn key={m.id} m={m} />)}
-                {live && <LiveTurn live={live} />}
+              },
+              onDrop: (e: React.DragEvent) => void onDrop(e),
+            } : {})}>
+            {!page && stepBar()}
+            {dragOver && onStep1 && (
+              <div className="qs-wiz-drop" aria-hidden>
+                <span className="qs-wiz-dropic"><Upload size={22} /></span>
+                <span className="qs-wiz-droptitle">Drop files or pictures to attach them to the brief</span>
+                <span className="qs-wiz-dropsub">PDF, TXT, MD, DOCX, CSV, JSON and images</span>
               </div>
-              <BriefPanel brief={brief} open={panelOpen} setOpen={setPanelOpen}
-                          pictures={briefPictures}
-                          onDrop={(k, n) => void dropFromBrief(k, n)} />
-              {/* NO REVIEW STEP. The button below plans directly and says what it
-                  costs. This strip appears only when something has to be
-                  settled first: which of two music sources the plan uses, or
-                  why planning could not start. */}
-              {briefReview && (
-                <section className="wz-brief-review" aria-labelledby="wz-brief-title"
-                         tabIndex={-1} ref={briefReviewRef}>
-                  <h3 id="wz-brief-title">Before planning</h3>
-                  {audio && score && <fieldset className="wz-scope">
-                    <legend>Music source for this plan</legend>
-                    <p>You have both an uploaded track and a generated score draft. Choose one for this plan; both drafts stay here if you edit the brief.</p>
-                    <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "uploaded"}
-                      onChange={() => setMusicSourceChoice("uploaded")} /> Use uploaded track</label>
-                    <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "generated"}
-                      onChange={() => setMusicSourceChoice("generated")} /> Generate score</label>
-                  </fieldset>}
-                  {briefError && <p className="wz-review-error" role="alert">{briefError}</p>}
-                  <div className="wz-review-actions">
-                    <button type="button" className="ws-ghost" onClick={() => { setBriefReview(false); setBriefError(null); }}>
-                      Close
-                    </button>
-                  </div>
-                </section>
+            )}
+            <div ref={scrollRef} className="qs-wiz-msgs">
+              {(onStep1 || showAll || !collapsed) && (
+                <p className="qs-wiz-open">{openingLine({ ...project, medium })}</p>
               )}
-              <div className="wz-composer" style={{ flexShrink: 0, padding: "12px 28px 18px", borderTop: "1px solid rgba(255,255,255,.07)" }}>
-                {notice && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8,
-                                padding: "5px 9px", borderRadius: 10, fontSize: 12,
-                                border: "1px solid rgba(232,194,104,.3)", background: "rgba(232,194,104,.08)",
-                                color: "#e8c268" }}>
-                    <AlertTriangle size={12} style={{ flexShrink: 0 }} />
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
-                                   whiteSpace: "nowrap" }}>{notice}</span>
-                    <button onClick={() => setNotice(null)} style={{ color: "inherit", opacity: .6,
-                                                                     cursor: "pointer" }}>
-                      <X size={11} />
-                    </button>
-                  </div>
-                )}
-                {chatErr && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8,
-                                padding: "5px 9px", borderRadius: 10, fontSize: 12,
-                                border: "1px solid rgba(255,90,90,.3)", background: "rgba(255,90,90,.07)",
-                                color: "#ff8080" }}>
-                    <AlertTriangle size={12} style={{ flexShrink: 0 }} />
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
-                                   whiteSpace: "nowrap" }} title={chatErr}>{chatErr}</span>
+              {collapsed && (
+                <button type="button" className="qs-wiz-earlier" onClick={() => setShowAll(true)}>
+                  Show the earlier conversation ({allMsgs.length - KEEP_RECENT} more)
+                </button>
+              )}
+              {restoring && (
+                <div className="qs-wiz-tool"><Loader2 size={13} className="ns-spin" />Looking for your last draft…</div>
+              )}
+              {shownMsgs.map((m) => (
+                <Turn key={m.id} m={m}
+                      onEdit={m.role === "user" && !live && chatOpen ? () => editFromRow(m) : undefined} />
+              ))}
+              {live && <LiveTurn live={live} />}
+              {!onStep1 && !allMsgs.length && !live && (
+                <p className="qs-wiz-emptyhint">{emptyHint}</p>
+              )}
+              {/* Steps 2-4 used to end their director rail with the step's
+                  one action; it lives in the step pane's header now, so the
+                  rail is only ever the conversation. */}
+            </div>
+
+            <div className="qs-wiz-compose">
+              {notice && (
+                <div className="qs-wiz-note warn">
+                  <AlertTriangle size={14} aria-hidden />
+                  <span className="qs-wiz-notetext" title={notice}>{notice}</span>
+                  <button onClick={() => setNotice(null)} aria-label="Dismiss"><X size={13} /></button>
+                </div>
+              )}
+              {chatErr && (
+                <div className="qs-wiz-note bad">
+                  <AlertTriangle size={14} aria-hidden />
+                  <span className="qs-wiz-notetext" title={chatErr}>{chatErr}</span>
+                  {onStep1 ? (
                     <button onClick={() => void sendTurn(undefined, true)} disabled={!!live}
-                            style={{ color: "inherit", fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>
-                      retry
-                    </button>
-                    <button onClick={() => setChatErr(null)} style={{ color: "inherit", opacity: .6,
-                                                                      cursor: "pointer" }}>
-                      <X size={11} />
-                    </button>
-                  </div>
-                )}
-                {(!!attachments.length || uploading != null) && (
-                  <div className="ws-wizard-attach-shelf ns-scroll">
+                            className="qs-wiz-noteact">Retry</button>
+                  ) : null}
+                  <button onClick={() => setChatErr(null)} aria-label="Dismiss"><X size={13} /></button>
+                </div>
+              )}
+              {editingMsgId && (
+                <div className="qs-wiz-note" role="status">
+                  <Pencil size={13} aria-hidden />
+                  <span className="qs-wiz-notetext">Editing message — sending will rewind the chat to here.</span>
+                  <button type="button" onClick={cancelEdit} className="qs-wiz-noteact">Cancel</button>
+                </div>
+              )}
+              <div className="qs-wiz-glass">
+                {onStep1 && (!!attachments.length || uploading != null) && (
+                  <div className="ws-wizard-attach-shelf ns-scroll qs-wiz-shelf">
                     {attachments.map((a) => {
                       const isImg = isImageAttachment(a);
                       const url = a.b2_key ? mediaUrl(a.b2_key) : a.url || null;
@@ -3546,20 +3798,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       if (isImg) {
                         return (
                           <div key={a.id} className="ws-wizard-attach-img" title={a.label ?? undefined}>
-                            {url ? (
-                              <img src={url} alt={a.label ?? ""} loading="lazy" />
-                            ) : (
-                              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#5aa2ff" }}>
-                                <ImageIcon size={18} />
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              className="ws-wizard-attach-remove"
-                              title="Remove attachment"
-                              onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
-                            >
-                              <X size={10} />
+                            {url ? <img src={url} alt={a.label ?? ""} loading="lazy" />
+                              : <div className="qs-wiz-noimg"><ImageIcon size={18} /></div>}
+                            <button type="button" className="ws-wizard-attach-remove" title="Remove attachment"
+                                    aria-label={`Remove ${a.label ?? "attachment"}`}
+                                    onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}>
+                              <X size={11} />
                             </button>
                           </div>
                         );
@@ -3573,448 +3817,482 @@ export default function WizardModal({ project, episode, renderFixture }: {
                             <span className="ws-wizard-doc-name">{a.label ?? "Document"}</span>
                             {a.bytes ? <span className="ws-wizard-doc-size">{formatFileSize(a.bytes)}</span> : null}
                           </div>
-                          <button
-                            type="button"
-                            className="ws-wizard-attach-remove"
-                            title="Remove attachment"
-                            onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
-                          >
+                          <button type="button" className="ws-wizard-attach-remove" title="Remove attachment"
+                                  aria-label={`Remove ${a.label ?? "attachment"}`}
+                                  onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}>
                             <X size={11} />
                           </button>
                         </div>
                       );
                     })}
                     {uploading != null && (
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 12, background: "rgba(90,162,255,.1)", border: "1px solid rgba(90,162,255,.3)", fontSize: 11.5, color: "#8fc2ff" }}>
-                        <Loader2 size={12} className="ns-spin" />
-                        <span className="mono">{Math.round(uploading * 100)}%</span>
+                      <div className="qs-wiz-upl"><Loader2 size={13} className="ns-spin" />
+                        <span className="num">{Math.round(uploading * 100)}%</span>
                       </div>
                     )}
                   </div>
                 )}
-
-                <div className="wz-composer-row" style={{ display: "flex", gap: 9, alignItems: "flex-end" }}>
-                  <div style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", alignItems: "center" }}>
-                    <textarea
-                      ref={composerRef}
-                      aria-label="Message the director"
-                      className="ws-input ns-scroll"
-                      value={draft}
-                      disabled={!!live}
-                      rows={1}
-                      placeholder={live ? "the director is thinking…" : "Keep talking, or just say the whole idea… (⇧↵ for new line)"}
-                      style={{ width: "100%", minHeight: 44, maxHeight: 160, fontSize: 14, lineHeight: 1.5, padding: "10px 42px 10px 14px", resize: "none", borderRadius: 16 }}
-                      onChange={(e) => setDraft(e.target.value)}
-                      onPaste={(e) => {
-                        const files = Array.from(e.clipboardData?.files || []);
-                        if (files.length) {
-                          e.preventDefault();
-                          void onUploadFiles(files);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void sendTurn();
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      aria-label="Attach images or documents"
-                      title="Attach images or documents (PDF, TXT, MD, DOCX, CSV, JSON)"
-                      disabled={!!live || uploading != null}
-                      style={{ position: "absolute", right: 8, bottom: 7, width: 30, height: 30, borderRadius: 10, display: "grid", placeItems: "center", cursor: "pointer", background: "none", border: "none", color: "#8b93a7", transition: "color .15s" }}
-                      onMouseEnter={(e) => (e.currentTarget.style.color = "#5aa2ff")}
-                      onMouseLeave={(e) => (e.currentTarget.style.color = "#8b93a7")}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Paperclip size={16} />
+                <div className="qs-wiz-crow">
+                  {onStep1 && (
+                    <button type="button" className="qs-wiz-add"
+                            aria-label="Attach pictures or documents"
+                            title="Attach pictures or documents (PDF, TXT, MD, DOCX, CSV, JSON)"
+                            disabled={!!live || uploading != null}
+                            onClick={() => fileInputRef.current?.click()}>
+                      <Plus size={16} />
                     </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="ws-send"
-                    style={{ width: 44, height: 44, borderRadius: 16, flexShrink: 0 }}
-                    disabled={(!draft.trim() && !attachments.length) || !!live}
-                    onClick={() => void sendTurn()}
-                    aria-label="Send message"
-                    title="Send message (Enter)"
-                  >
-                    {live ? <Loader2 size={16} className="ns-spin" /> : <Send size={16} />}
-                  </button>
-
-                  {/* Voice option hidden for now
-                  <button title={listening ? "Stop dictation" : "Dictate into the composer"}
-                          style={{ display: "flex", alignItems: "center", gap: 8, height: 44, padding: "0 15px",
-                                   borderRadius: 16, cursor: "pointer", fontSize: 13.5, fontWeight: 600, flexShrink: 0,
-                                   border: `1px solid rgba(255,90,90,${listening ? ".7" : ".4"})`,
-                                   background: `rgba(255,90,90,${listening ? ".2" : ".1"})`, color: "#ff8080" }}
+                  )}
+                  <textarea
+                    ref={onStep1 ? composerRef : sideInputRef}
+                    aria-label="Message the director"
+                    className="qs-wiz-ta"
+                    value={chatValue}
+                    disabled={!!live || !chatOpen}
+                    rows={1}
+                    placeholder={chatPlaceholder}
+                    onChange={(e) => setChatValue(e.target.value)}
+                    onPaste={(e) => {
+                      if (!onStep1) return;
+                      const files = Array.from(e.clipboardData?.files || []);
+                      if (files.length) {
+                        e.preventDefault();
+                        void onUploadFiles(files);
+                      }
+                    }}
+                    data-long={scriptMode ? "1" : undefined}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.shiftKey) return;
+                      if (scriptMode && !(e.metaKey || e.ctrlKey)) return;
+                      e.preventDefault();
+                      send();
+                    }}
+                  />
+                  <button type="button" className={"qs-wiz-mic" + (listening ? " on" : "")}
+                          aria-label={listening ? "Stop dictating" : "Dictate"}
+                          aria-pressed={listening}
+                          title={listening ? "Stop dictating" : "Dictate into the message"}
+                          disabled={!chatOpen || (!!live && !listening)}
                           onClick={toggleMic}>
-                    {listening ? <MicOff size={15} /> : <Mic size={15} />}
-                    {listening ? "Listening…" : "Voice"}
+                    {listening ? <MicOff size={16} /> : <Mic size={16} />}
                   </button>
-                  */}
-                  {/* The one primary on this step. Readiness is said in words
-                      (the line under the composer) and a check, not by
-                      repainting the button green. */}
-                  <button className="ws-primary wz-reviewbtn"
-                          style={{ height: 44, padding: "0 17px", fontSize: 13.5, flexShrink: 0 }}
-                          title={readiness.ready ? "Plan the storyboard from this brief"
-                                                 : `Still thin on: ${readiness.missing.join(", ")}. The planner will fill these gaps.`}
-                          disabled={!!planJobId || (!hasSaid && !project.logline && !attachments.length)}
-                          onClick={planFromBrief}>
-                    {readiness.ready && <Check size={14} aria-hidden />}
-                    Plan storyboard
+                  {/* WHO RUNS THE CONVERSATION, beside the conversation. It
+                      decides every answer on this side — and whether a turn
+                      costs your own key or nothing — so it sits in the composer, where the Chat
+                      board keeps its model pill. */}
+                  <Dropdown width={360} align="right"
+                    trigger={({ toggle, open }) => (
+                      <button type="button" className={"qs-wiz-pill" + (open ? " on" : "")}
+                              onClick={toggle}
+                              aria-label={`Director model: ${backendLabel(backend)}`}
+                              title="Which model the director runs on">
+                        <span className="qs-wiz-pilltext">
+                          {ranOn && ranOn !== backend ? `${backendLabel(ranOn)} (fell back)`
+                            : backendLabel(backend)}
+                        </span>
+                        <ChevronDown size={14} aria-hidden />
+                      </button>
+                    )}>
+                    {/* THE DOCK'S OWN MENU, not a second copy of it. This list
+                        was flat — every backend in one column — and because it
+                        was its own code it never grew the tiers and never grew
+                        the blocked states. */}
+                    {(close) => (
+                      <BackendMenu value={backend} onPick={setBackend} close={close} />
+                    )}
+                  </Dropdown>
+                  <button type="button" className="qs-wiz-send"
+                          disabled={!canSend}
+                          onClick={send}
+                          aria-label="Send message" title="Send (Enter)">
+                    {live ? <Loader2 size={16} className="ns-spin" /> : <ArrowUp size={17} />}
                   </button>
                 </div>
-                <div className="wz-composer-hint" style={{ marginTop: 7, display: "flex", alignItems: "center", gap: 12,
-                              fontSize: 11.5, color: "#7d869a" }}>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    {readiness.ready
-                      ? "Enough to plan — keep refining if you like, the button won't move."
-                      : `You can draft any time; the more we settle, the less it invents${
-                          readiness.missing.length ? ` (still missing ${readiness.missing.join(", ")})` : ""}.`}
-                  </span>
-                  {/* Named where it is spent. Every face, location, prop and
-                      still of this episode is drawn by this one model and each
-                      is then the anchor for everything after it, so a model
-                      chosen once in project settings and never shown again is
-                      the most consequential invisible default in the wizard. */}
-                  <span style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
-                    <span>Sheets on</span>
-                    <span style={{ width: 168 }}>
+              </div>
+              <div className="qs-wiz-chint">{chatHint}</div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.pdf,.txt,.md,.markdown,.doc,.docx,.json,.csv,.rtf,.yaml,.yml,text/*,application/pdf"
+                hidden
+                onChange={(e) => void onUploadFiles(e.target.files)}
+              />
+            </div>
+          </section>
+
+          {/* ─── the step's own work ─── */}
+          <section className="qs-wiz-right" aria-label={stepName}>
+          {guideStrip}
+
+          {/* ─── step 1: brief ─── */}
+          {step === 1 && (
+            <>
+              <div className="qs-wiz-rhead">
+                <h2 className="qs-wiz-rtitle">Picked up so far</h2>
+                <span className="qs-wiz-ready" aria-hidden>
+                  {readiness.checks.map((c: { key: string; ok: boolean }) => (
+                    <i key={c.key} title={c.key} className={c.ok ? "ok" : undefined} />
+                  ))}
+                </span>
+                <span className="qs-wiz-rsub">
+                  {readiness.ready ? "Enough to plan"
+                    : briefIsEmpty(brief) ? "Nothing yet"
+                    : `Still need ${readiness.missing.join(", ")}`}
+                </span>
+                <span className="qs-wiz-grow" />
+                {/* The one primary on this step. Readiness is said in words
+                    (the line beside the title) and a check, not by repainting
+                    the button green. */}
+                <button className="ws-primary qs-wiz-go"
+                        title={planJobId ? "This brief is already planned. Go on to Cast and world."
+                          : readiness.ready ? "Plan the storyboard from this brief"
+                          : `Still thin on: ${readiness.missing.join(", ")}. The planner will fill these gaps.`}
+                        disabled={!!planJobId || (!hasSaid && !project.logline && !attachments.length)}
+                        onClick={planFromBrief}>
+                  {readiness.ready && <Check size={15} aria-hidden />}
+                  {/* "Plan storyboard", not "Plan the episode": the director's
+                      opening line and its interview prompt both name the button
+                      by this label (director/brief.js), so the two move together. */}
+                  Plan storyboard
+                </button>
+              </div>
+              <div className="qs-wiz-rbody">
+                {/* NO REVIEW STEP. The button above plans directly and says what
+                    it costs. This strip appears only when something has to be
+                    settled first: which of two music sources the plan uses, or
+                    why planning could not start. */}
+                {briefReview && (
+                  <section className="wz-brief-review qs-wiz-callout" aria-labelledby="wz-brief-title"
+                           tabIndex={-1} ref={briefReviewRef}>
+                    <h3 id="wz-brief-title">Before planning</h3>
+                    {audio && score && <fieldset className="wz-scope">
+                      <legend>Music source for this plan</legend>
+                      <p>You have both an uploaded track and a generated score draft. Choose one for this plan; both drafts stay here if you edit the brief.</p>
+                      <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "uploaded"}
+                        onChange={() => setMusicSourceChoice("uploaded")} /> Use uploaded track</label>
+                      <label><input type="radio" name="wizard-music-source" checked={musicSourceChoice === "generated"}
+                        onChange={() => setMusicSourceChoice("generated")} /> Generate score</label>
+                    </fieldset>}
+                    {briefError && <p className="wz-review-error" role="alert">{briefError}</p>}
+                    <div className="wz-review-actions">
+                      <button type="button" className="ws-ghost" onClick={() => { setBriefReview(false); setBriefError(null); }}>
+                        Close
+                      </button>
+                    </div>
+                  </section>
+                )}
+                <div className="qs-wiz-briefwrap">
+                  <div className="qs-wiz-briefmain">
+                    <BriefBody brief={brief} pictures={briefPictures}
+                               onDrop={(k, n) => void dropFromBrief(k, n)} />
+                    {!readiness.ready && !briefIsEmpty(brief) && (
+                      <p className="qs-wiz-quiet">
+                        You can plan any time; the more you settle, the less the planner invents.
+                      </p>
+                    )}
+                  </div>
+                  <aside className="qs-wiz-set" aria-label="How it is planned">
+                    <h3 className="qs-wiz-h3">How it is planned</h3>
+                    <div className="qs-wiz-grp">
+                      <span className="qs-wiz-flabel">Making a</span>
+                      {/* The medium decides how the director thinks — a music video
+                          asks about the track and cuts to sections, a series honours
+                          the show bible — so it is a choice here, not a label. The
+                          project row is only the default. */}
+                      <div className="ws-seg">
+                        {(MEDIA as { id: string; label: string }[]).map((m) => (
+                          <button key={m.id} className={medium === m.id ? "on" : ""}
+                                  disabled={!!planJobId}
+                                  title={planJobId ? "The storyboard is already planned for this one"
+                                                   : `Direct this as a ${m.label.toLowerCase()}`}
+                                  onClick={() => {
+                                    setMedium(m.id);
+                                    // Only nudge the length when it is still a default:
+                                    // a chosen 90s must survive switching medium.
+                                    setLengthS((s) => (s === 64 || s === 120
+                                      ? (m.id === "music_video" ? 120 : 64) : s));
+                                  }}>
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                      {medium !== project.medium && (
+                        <span className="qs-wiz-warn">
+                          This project is a {project.medium.replace("_", " ")}. Just this one is
+                          a {MEDIA.find((m: { id: string }) => m.id === medium)?.label.toLowerCase()}.
+                        </span>
+                      )}
+                      {!!(projStyle || project.genre?.length) && (
+                        <div className="qs-wiz-tags">
+                          {[projStyle, ...(project.genre ?? [])].filter(Boolean).map((g) => (
+                            <span key={g}>{g}</span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="qs-wiz-grp">
+                      <div className="qs-wiz-grphead">
+                        <span className="qs-wiz-flabel">Length</span>
+                      </div>
+                      <div className="qs-wiz-range">
+                        <input type="range" min={DUR_MIN_S} max={DUR_MAX_S} step={DUR_STEP_S} value={lengthS}
+                               aria-label="Target length"
+                               title={`Target length, ${lengthS} seconds`}
+                               onChange={(e) => setLengthS(+e.target.value)} />
+                        <span className="mono num">{durLabel(Math.min(lengthS, DUR_MAX_S))}</span>
+                      </div>
+                    </div>
+                    {/* Named where it is spent. Every face, location, prop and
+                        still of this episode is drawn by this one model and each
+                        is then the anchor for everything after it, so a model
+                        chosen once in project settings and never shown again is
+                        the most consequential invisible default in the wizard. */}
+                    <div className="qs-wiz-grp">
+                      <span className="qs-wiz-flabel">Sheets and panels drawn with</span>
                       <ImageModelPicker compact width={330}
                                         models={sheetModels}
                                         value={imageModel}
                                         onPick={(id) => setImageModel(id)}
                                         quality={imageQuality ?? (imageQTiers.length ? "medium" : null)}
                                         onQuality={setSheetQuality} />
-                    </span>
-                  </span>
+                    </div>
+                    <div className={"qs-wiz-grp" + (opener?.start === "song" ? " qs-wiz-door" : "")} ref={songRef}>
+                      <span className="qs-wiz-flabel">{isMV ? "The song" : "Music"}</span>
+                      {/* The soundtrack. Bring one, or have the studio write one —
+                          and the second is not MV-only: a film or a series episode
+                          gets a score bed the same way, which is why this sits
+                          outside the isMV gate that the upload keeps. */}
+                      {score ? (
+                        <ScoreCard score={score} setScore={setScore} isMV={isMV}
+                                   models={catalogRows ?? []} projectId={project.id} backend={backend}
+                                   lengthS={brief.shape?.length_s ?? lengthS} hostedOk={false}
+                                   seed={[brief.logline, brief.premise, brief.tone].filter(Boolean).join(" ")} />
+                      ) : isMV && audio ? null : (
+                        <button className="qs-wiz-dashed"
+                                title="Generate an original track while the episode plans"
+                                onClick={() => setScore({
+                                  prompt: "", lyrics: "", instrumental: !isMV,
+                                  model: isMV ? "minimax-music3" : "acestep-1.5", bpm: 100,
+                                })}>
+                          <Music size={14} /> {isMV ? "Or have one written" : "Add an original score"}
+                        </button>
+                      )}
+                      {isMV && !score && (
+                        audio ? (
+                          <div className="qs-wiz-filechip">
+                            <Music size={14} aria-hidden />
+                            <span className="qs-wiz-filename">{audio.name}</span>
+                            <button aria-label="Remove the track" onClick={() => setAudio(null)}><X size={13} /></button>
+                          </div>
+                        ) : (
+                          <label className="qs-wiz-dashed" tabIndex={0}
+                                 onKeyDown={(ev) => {
+                                   if (ev.key === "Enter" || ev.key === " ") {
+                                     ev.preventDefault();
+                                     (ev.currentTarget.querySelector("input") as HTMLInputElement | null)?.click();
+                                   }
+                                 }}>
+                            <Upload size={14} />
+                            {uploadPct != null ? `Uploading ${Math.round(uploadPct * 100)}%…` : "Bring the song"}
+                            <input type="file" accept="audio/*" hidden onChange={async (e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              setUploadPct(0);
+                              try {
+                                const key = `audio/${project.id}/${Date.now()}_${f.name.replace(/[^\w.-]+/g, "_")}`;
+                                await uploadMedia(f, key, setUploadPct);
+                                const a = await registerAsset({
+                                  b2_key: key, kind: "audio", project_id: project.id,
+                                  content_type: f.type || "audio/mpeg", bytes: f.size, tags: ["master-track"],
+                                  ...(await probedUploadMeta(f)),   // don't wait on the pod
+                                });
+                                await enqueueJob({ kind: "asset_ingest", lane: "cpu", priority: 60, payload: { asset_id: a.id } });
+                                setAudio({ id: a.id, name: f.name });
+                              } finally { setUploadPct(null); }
+                            }} />
+                          </label>
+                        )
+                      )}
+                    </div>
+                    {/* ADVANCED: what the plan draws on its own, and which
+                        specialists sit in. Every default here is the
+                        conservative one (nothing is drawn until asked), so the
+                        basics above are all a first brief needs — COSTU-50. */}
+                    <details className="qs-wiz-adv">
+                      <summary>
+                        <ChevronRight size={14} className="qs-wiz-advchev" aria-hidden />
+                        <span>Advanced</span>
+                        <span className="qs-wiz-advsum">
+                          {experts.length} expert{experts.length === 1 ? "" : "s"}
+                        </span>
+                      </summary>
+                      <div className="qs-wiz-advbody">
+                        {/* Above the experts, because it is about what the plan SPENDS
+                            rather than how it writes — and because it is the one control
+                            on this screen that cannot be reached again once the plan has
+                            run. */}
+                        <PlanAutoCard on={auto} tier={tier} disabled={!!planJobId}
+                                      onToggle={(k) => setAuto((cur) => toggleAuto(cur, k))} />
+                        <div className="qs-wiz-grp">
+                          <span className="qs-wiz-flabel">Experts on this brief</span>
+                          <div className="qs-wiz-checks">
+                            {(EXPERTS as { id: string; label: string; tone: string }[]).map((e) => {
+                              const on = experts.includes(e.id);
+                              const note = brief.expert_notes?.[e.id];
+                              return (
+                                <button key={e.id} type="button" title={note || undefined}
+                                        role="checkbox" aria-checked={on}
+                                        className={"qs-wiz-check" + (on ? " on" : "")}
+                                        onClick={() => setExperts((x) => on ? x.filter((y) => y !== e.id) : [...x, e.id])}>
+                                  <span className="qs-wiz-box" aria-hidden>{on && <Check size={12} />}</span>
+                                  <span className="qs-wiz-checklabel">{e.label}</span>
+                                  {note && <span className="qs-wiz-said" title={note}>Has notes</span>}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  </aside>
                 </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept="image/*,.pdf,.txt,.md,.markdown,.doc,.docx,.json,.csv,.rtf,.yaml,.yml,text/*,application/pdf"
-                  hidden
-                  onChange={(e) => void onUploadFiles(e.target.files)}
-                />
               </div>
-            </div>
-            <aside className="ns-scroll wz-step1-aside" aria-label="Brief settings" style={{ ...Aside, width: 288 }}>
-              {/* WHO RUNS THE INTERVIEW, first. It decides every answer in the
-                  chat to the left — and whether a turn costs the studio's
-                  subscription, your own key or nothing — so it sat badly
-                  behind "Advanced", where it was the one setting in there
-                  that changes the conversation already on screen. */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Director model</span>
-                <Dropdown width={360} align="left"
-                  trigger={({ toggle }) => (
-                    // Full width like every other control in this column —
-                    // the chat header's 210px cap cut the name mid-word here.
-                    <button className="ws-threadbtn" onClick={toggle}
-                            style={{ maxWidth: "none", width: "100%", height: 34, padding: "0 11px" }}
-                            title="Which model runs the interview">
-                      <span className="t">
-                        {ranOn && ranOn !== backend ? `${backendLabel(ranOn)} (fell back)`
-                          : backendLabel(backend)}
-                      </span>
-                      <ChevronDown size={12} style={{ flex: "none", color: "#7d869a" }} />
-                    </button>
-                  )}>
-                  {/* THE DOCK'S OWN MENU, not a second copy of it. This list
-                      was flat — every backend in one column, "your Anthropic
-                      key" beside the studio's subscription — and because it
-                      was its own code it never grew the tiers, never grew the
-                      blocked states, and went on offering rows that answer 403
-                      long after the dock stopped. */}
-                  {(close) => (
-                    <BackendMenu value={backend} onPick={setBackend} close={close} />
-                  )}
-                </Dropdown>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Making a</span>
-                {/* The medium decides how the director thinks — a music video
-                    asks about the track and cuts to sections, a series honours
-                    the show bible — so it is a choice here, not a label. The
-                    project row is only the default. */}
-                <div className="ws-seg">
-                  {(MEDIA as { id: string; label: string }[]).map((m) => (
-                    <button key={m.id} className={medium === m.id ? "on" : ""}
-                            style={{ fontSize: 12.5 }}
-                            disabled={!!planJobId}
-                            title={planJobId ? "the storyboard is already planned for this one"
-                                             : `Direct this as a ${m.label.toLowerCase()}`}
-                            onClick={() => {
-                              setMedium(m.id);
-                              // Only nudge the length when it is still a default:
-                              // a chosen 90s must survive switching medium.
-                              setLengthS((s) => (s === 64 || s === 120
-                                ? (m.id === "music_video" ? 120 : 64) : s));
-                            }}>
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-                {medium !== project.medium && (
-                  <span style={{ fontSize: 11.5, lineHeight: 1.45, color: "#e8c268" }}>
-                    This project is a {project.medium.replace("_", " ")} — just this one is
-                    a {MEDIA.find((m: { id: string }) => m.id === medium)?.label.toLowerCase()}.
-                  </span>
-                )}
-                {!!(project.style || project.genre?.length) && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                    {[project.style, ...(project.genre ?? [])].filter(Boolean).map((g) => (
-                      <span key={g} style={{ padding: "4px 9px", borderRadius: 10, background: "rgba(90,162,255,.1)",
-                                             border: "1px solid rgba(90,162,255,.28)", fontSize: 12.5, color: "#8fc2ff" }}>
-                        {g}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Duration</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                  <input type="range" min={DUR_MIN_S} max={DUR_MAX_S} step={DUR_STEP_S} value={lengthS}
-                         title={`Target length — ${lengthS}s`}
-                         onChange={(e) => setLengthS(+e.target.value)} style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: 12, color: "#9aa4b6", width: 44, textAlign: "right" }}>
-                    {durLabel(Math.min(lengthS, DUR_MAX_S))}
-                  </span>
-                </div>
-                {/* The soundtrack. Bring one, or have the studio write one —
-                    and the second is not MV-only: a film or a series episode
-                    gets a score bed the same way, which is why this sits
-                    outside the isMV gate that the upload keeps. */}
-                {score ? (
-                  <ScoreCard score={score} setScore={setScore} isMV={isMV}
-                             models={catalogRows ?? []} projectId={project.id} backend={backend}
-                             lengthS={brief.shape?.length_s ?? lengthS} hostedOk={false}
-                             seed={[brief.logline, brief.premise, brief.tone].filter(Boolean).join(" ")} />
-                ) : isMV && audio ? null : (
-                  <button className="ws-dashbtn" style={{ height: 36, fontSize: 12 }}
-                          title="Generate an original track while the episode plans"
-                          onClick={() => setScore({
-                            prompt: "", lyrics: "", instrumental: !isMV,
-                            model: isMV ? "minimax-music3" : "acestep-1.5", bpm: 100,
-                          })}>
-                    <Music size={13} /> {isMV ? "…or write me one" : "Add an original score"}
+            </>
+          )}
+
+          {/* ─── step 2: cast and world ─── */}
+          {step === 2 && !wizardReady && (
+            <>
+              <div className="qs-wiz-rhead">
+                <h2 className="qs-wiz-rtitle">{planStopped ? (planCanceled ? "Planning canceled" : "Planning failed") : "Planning the episode"}</h2>
+                <span className="qs-wiz-grow" />
+                {/* Stopping the run was only ever possible from the queue
+                    popover — a surface the wizard covers. The button is
+                    here so the cancel and the screen that reports it are
+                    the same screen. */}
+                {plan && !planCanceling && (plan.status === "queued" || plan.status === "running") && (
+                  <button className="ws-ghost" disabled={canceling === true}
+                          onClick={async () => {
+                            setCanceling(true);
+                            try { await cancelJob(plan.id); setCanceling(false); }
+                            catch (e) { setCanceling(String((e as Error).message || e)); }
+                          }}>
+                    {canceling === true ? "Canceling…" : "Cancel planning"}
                   </button>
                 )}
-                {isMV && !score && (
-                  audio ? (
-                    <div className="ws-pill" style={{ justifyContent: "space-between" }}>
-                      <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}><Music size={11} /> {audio.name}</span>
-                      <button style={{ color: "#7d869a" }} onClick={() => setAudio(null)}><X size={11} /></button>
+              </div>
+              <div className={"qs-wiz-rbody" + (planStopped || !plan ? " qs-wiz-center" : " qs-wiz-planscroll")}>
+                {planStopped ? (
+                  <div className="qs-wiz-planbox">
+                    <div className={"qs-wiz-planmsg" + (planCanceled ? "" : " bad")}>
+                      {planCanceled
+                        ? <Ban size={16} aria-hidden />
+                        : <AlertTriangle size={16} aria-hidden />}
+                      {planCanceled
+                        ? "Planning canceled. This run stopped before the storyboard was finished."
+                        : `Planning failed: ${describeDirectorError(plan?.error_msg ?? "unknown error")}`}
                     </div>
-                  ) : (
-                    <label className="ws-dashbtn" style={{ height: 36, fontSize: 12, cursor: "pointer" }}>
-                      <Upload size={13} />
-                      {uploadPct != null ? `Uploading ${Math.round(uploadPct * 100)}%…` : "Drop the master track"}
-                      <input type="file" accept="audio/*" hidden onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        setUploadPct(0);
-                        try {
-                          const key = `audio/${project.id}/${Date.now()}_${f.name.replace(/[^\w.-]+/g, "_")}`;
-                          await uploadMedia(f, key, setUploadPct);
-                          const a = await registerAsset({
-                            b2_key: key, kind: "audio", project_id: project.id,
-                            content_type: f.type || "audio/mpeg", bytes: f.size, tags: ["master-track"],
-                            ...(await probedUploadMeta(f)),   // don't wait on the pod
-                          });
-                          await enqueueJob({ kind: "asset_ingest", lane: "cpu", priority: 60, payload: { asset_id: a.id } });
-                          setAudio({ id: a.id, name: f.name });
-                        } finally { setUploadPct(null); }
-                      }} />
-                    </label>
-                  )
+                    <div className="qs-wiz-acts">
+                      {/* The brief is intact, so the cheap move is to run the
+                          planner again rather than retype anything. A cancel
+                          queues a FRESH job — the row is terminal, and the
+                          worker only ever claims `queued`. */}
+                      <button className="ws-primary" onClick={() => void launchPlan()}>
+                        {planCanceled ? "Plan again" : "Try again"}
+                      </button>
+                      <button className="ws-ghost" onClick={() => { setPlanJobId(null); setStep(1); }}>
+                        Back to the brief
+                      </button>
+                    </div>
+                  </div>
+                ) : plan ? (
+                  // THE BOARD WHILE IT IS WRITTEN. The worker publishes the plan
+                  // at every phase (`payload.draft`), so the scenes, beats and
+                  // first lines are readable from the moment the writers' room
+                  // is done, and fill in while the other departments work. An
+                  // older worker publishes no draft; the board then shows the
+                  // departments alone, which is what this screen always was.
+                  <>
+                    <PlanDraftBoard job={plan}
+                      note={planCanceling ? "Canceling. Waiting for the worker to stop this run."
+                        : plan.status === "running" ? (plan.progress_note ?? null) : null} />
+                    {typeof canceling === "string" && (
+                      <div className="qs-wiz-warn bad">Could not cancel: {canceling}</div>
+                    )}
+                  </>
+                ) : (
+                  <div className="qs-wiz-planbox">
+                    <span className="qs-wiz-serif qs-wiz-planhead">The studio is writing it</span>
+                    <div className="qs-wiz-quiet">Waiting for this computer&rsquo;s worker to pick it up.</div>
+                  </div>
                 )}
               </div>
-              {/* ADVANCED: what the plan draws on its own, and which
-                  specialists sit in. Every default
-                  here is the conservative one (nothing is drawn until asked),
-                  so the basics above are all a first brief needs — COSTU-50. */}
-              <details className="ps-adv wz-adv">
-                <summary>
-                  <span className="ws-mlabel">Advanced</span>
-                  <span className="ps-sumtext">Auto-draw, experts</span>
-                  <span className="ps-count">{experts.length} expert{experts.length === 1 ? "" : "s"}</span>
-                </summary>
-                <div className="ps-adv-body" style={{ gap: 16 }}>
-                  {/* Above the experts, because it is about what the plan SPENDS
-                      rather than how it writes — and because it is the one control
-                      on this screen that cannot be reached again once the plan has
-                      run. */}
-                  <PlanAutoCard on={auto} tier={tier} disabled={!!planJobId}
-                                onToggle={(k) => setAuto((cur) => toggleAuto(cur, k))} />
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Experts on this brief</span>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      {(EXPERTS as { id: string; label: string; tone: string }[]).map((e) => {
-                        const on = experts.includes(e.id);
-                        const note = brief.expert_notes?.[e.id];
-                        return (
-                          <label key={e.id} title={note || undefined}
-                                 onClick={() => setExperts((x) => on ? x.filter((y) => y !== e.id) : [...x, e.id])}
-                                 style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 12,
-                                          cursor: "pointer",
-                                          border: on ? `1px solid ${e.tone}4d` : "1px solid rgba(255,255,255,.07)",
-                                          background: on ? `${e.tone}12` : "rgba(255,255,255,.03)" }}>
-                            <span style={{ width: 14, height: 14, borderRadius: 4, display: "grid", placeItems: "center",
-                                           ...(on ? { border: `1px solid ${e.tone}`, background: `${e.tone}4d`, color: e.tone }
-                                                  : { border: "1px solid #222a39" }) }}>
-                              {on && <Check size={10} />}
-                            </span>
-                            <span style={{ fontSize: 13, flex: 1, color: on ? "#eaeef6" : "#9aa4b6" }}>{e.label}</span>
-                            {note && <Check size={11} style={{ color: e.tone, flexShrink: 0 }} />}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </details>
-            </aside>
-          </div>
-        )}
-
-        {/* ─── step 2: cast & world ─── */}
-        {step === 2 && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            {!planDone ? (
-              <div style={{ flex: 1, display: "grid", placeItems: "center" }}>
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-                  {planStopped ? (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: 520,
-                                    color: planCanceled ? "#9aa4b6" : "#ff8080", fontSize: 14, lineHeight: 1.5 }}>
-                        {planCanceled
-                          ? <Ban size={15} style={{ flexShrink: 0 }} />
-                          : <AlertTriangle size={15} style={{ flexShrink: 0 }} />}
-                        {planCanceled
-                          ? "Planning canceled — this run stopped before the storyboard was finished."
-                          : `Planning failed — ${describeDirectorError(plan?.error_msg ?? "unknown error")}`}
-                      </div>
-                      <div className="dir-row" style={{ display: "flex", gap: 9 }}>
-                        {/* The brief is intact, so the cheap move is to run the
-                            planner again rather than retype anything. A cancel
-                            queues a FRESH job — the row is terminal, and the
-                            worker only ever claims `queued`. */}
-                        <button className="ws-primary" style={{ height: 34, padding: "0 15px" }}
-                                onClick={() => void launchPlan()}>
-                          {planCanceled ? "Plan again" : "Try again"}
-                        </button>
-                        <button className="ws-ghost" onClick={() => { setPlanJobId(null); setStep(1); }}>
-                          Back to brief
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <Loader2 size={22} className="ns-spin" style={{ color: "#5aa2ff" }} />
-                      {/* The studio, staffed: each pipeline stage owns one
-                          artifact, and the note's prefix says whose desk the
-                          plan is on right now. */}
-                      {plan?.status === "running" && !planCanceling && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 300 }}>
-                          {(() => {
-                            const note = plan.progress_note ?? "";
-                            const depts = [
-                              ["Writer", "Writer"],
-                              ["Story editor", "Story editor"],
-                              ["Cinematographer", "Cinematographer"],
-                              ["Continuity", "Continuity"],
-                              ["Production", "Production"],
-                            ] as const;
-                            const active = depts.findIndex(([p]) => note.startsWith(p));
-                            return depts.map(([prefix, label], i) => {
-                              const state = active < 0 ? (i === 0 ? "on" : "wait")
-                                : i < active ? "done" : i === active ? "on" : "wait";
-                              return (
-                                <div key={prefix} style={{ display: "flex", alignItems: "center", gap: 8,
-                                  fontSize: 12.5,
-                                  color: state === "on" ? "#dfe5f1" : state === "done" ? "#6fd08c" : "#7d869a" }}>
-                                  {state === "done" ? <Check size={12} />
-                                    : state === "on" ? <Loader2 size={12} className="ns-spin" />
-                                    : <span style={{ width: 12, textAlign: "center" }}>·</span>}
-                                  <span style={{ minWidth: 118 }}>{label}</span>
-                                  {state === "on" && (
-                                    <span className="mono" style={{ fontSize: 11, color: "#9aa4b6" }}>
-                                      {note.includes(":") ? note.slice(note.indexOf(":") + 1).trim() : "working…"}
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            });
-                          })()}
-                        </div>
-                      )}
-                      <div style={{ fontSize: 13, color: "#9aa4b6" }}>
-                        {planCanceling
-                          ? "canceling — waiting for the worker to stop this run"
-                          : plan?.status === "running"
-                            ? (plan.progress_note && !/^(Writer|Story editor|Cinematographer|Continuity|Production)/.test(plan.progress_note)
-                                ? plan.progress_note : null)
-                            : "waiting for the worker — the studio cloud must be up"}
-                      </div>
-                      {!planCanceling && plan?.progress != null && plan.progress > 0 && (
-                        <div style={{ width: 260, height: 4, borderRadius: 2, background: "rgba(255,255,255,.08)" }}>
-                          <div style={{ width: `${Math.round(plan.progress * 100)}%`, height: "100%",
-                                        borderRadius: 2, background: "#5aa2ff" }} />
-                        </div>
-                      )}
-                      {/* Stopping the run was only ever possible from the queue
-                          popover — a surface the wizard covers. The button is
-                          here so the cancel and the screen that reports it are
-                          the same screen. */}
-                      {plan && !planCanceling && (plan.status === "queued" || plan.status === "running") && (
-                        <button className="ws-ghost" disabled={canceling === true}
-                                onClick={async () => {
-                                  setCanceling(true);
-                                  try { await cancelJob(plan.id); setCanceling(false); }
-                                  catch (e) { setCanceling(String((e as Error).message || e)); }
-                                }}>
-                          {canceling === true ? "canceling…" : "Cancel planning"}
-                        </button>
-                      )}
-                      {typeof canceling === "string" && (
-                        <div style={{ fontSize: 12.5, color: "#ff8080", maxWidth: 420, textAlign: "center" }}>
-                          Could not cancel — {canceling}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : (
+            </>
+          )}
+          {step === 2 && wizardReady && (() => {
+            const bible = world?.bible ?? [];
+            const chars = bible.filter((b) => b.kind === "character");
+            const places = bible.filter((b) => b.kind === "environment");
+            const props = bible.filter((b) => b.kind === "prop");
+            const sel = bible.find((b) => b.id === selEntry) ?? chars[0] ?? places[0] ?? props[0] ?? null;
+            const refsOfE = (id: string) => (world?.links ?? []).filter((l) => l.entry_id === id);
+            /** The picture that stands for an entry: the one the USER supplied
+             *  if there is one (it is what the render will use, and "did it use
+             *  my sheet?" is the whole question), else the face or the main
+             *  view, else whatever sheet is first. */
+            const coverOf = (e: BibleEntry) => {
+              const refs = refsOfE(e.id);
+              const own = userSupplied(refs, world?.assets);
+              const pick = own ?? refs.find((l) => l.role === "face" || l.role === "master") ?? refs[0];
+              return { refs, own, asset: pick ? world?.assets.get(pick.asset_id) ?? null : null };
+            };
+            const avatar = (e: BibleEntry) => {
+              const { refs, own, asset } = coverOf(e);
+              const inflight = sheetInFlight(e.id);
+              return (
+                <button key={e.id} type="button"
+                        className={"qs-wiz-avatar" + (sel?.id === e.id ? " on" : "") + (!refs.length ? " empty" : "")}
+                        aria-current={sel?.id === e.id || undefined}
+                        title={`${e.name}${own ? ", your sheet" : ""}${inflight ? ", drawing" : !refs.length ? ", no sheet yet" : ""}`}
+                        onClick={() => setSelEntry(e.id)}>
+                  <span className="qs-wiz-avimg">
+                    {asset ? <img src={assetUrl(asset) ?? undefined} alt="" />
+                      : <span className="qs-wiz-avinit">{e.name.slice(0, 1)}</span>}
+                    {!!inflight && <span className="qs-wiz-avdot" aria-hidden />}
+                  </span>
+                  <span className="qs-wiz-avname">{e.name}</span>
+                </button>
+              );
+            };
+            return (
               <>
-                <div className="ns-scroll" style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: "22px 24px",
-                                                    display: "flex", flexDirection: "column", gap: 20 }}>
-                  <div style={{ display: "flex", alignItems: "flex-end", gap: 14 }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 19, fontWeight: 600, letterSpacing: "-.02em" }}>Who's in it, where, and with what</div>
-                      <div style={{ fontSize: 13, lineHeight: 1.6, color: "#9aa4b6", marginTop: 6, maxWidth: 520 }}>
-                        Pulled from the bible where they exist, drafted where they don't. Every identity line
-                        here is what gets repeated verbatim into every shot — fix them now, not after {blockCount} blocks render.
-                      </div>
-                    </div>
-                  </div>
+                <div className="qs-wiz-rhead">
+                  <h2 className="qs-wiz-rtitle">Cast and world</h2>
+                  <span className="qs-wiz-rsub num">
+                    {chars.length} {chars.length === 1 ? "character" : "characters"}, {places.length} {places.length === 1 ? "place" : "places"}, {props.length} {props.length === 1 ? "prop" : "props"}
+                  </span>
+                  <span className="qs-wiz-grow" />
+                  {!!world?.sheetJobs.length && (
+                    <span className="qs-wiz-rsub qs-wiz-live num">
+                      <span className="qs-wiz-dot" aria-hidden />
+                      {world.sheetJobs.length} sheet{world.sheetJobs.length > 1 ? "s" : ""} drawing
+                    </span>
+                  )}
+                  <button className="ws-primary" onClick={() => setStep(3)}>
+                    Review the storyboard<ChevronRight size={15} />
+                  </button>
+                </div>
+                <div className="qs-wiz-rbody">
+                  <p className="qs-wiz-lede">
+                    Pulled from the bible where they exist, drafted where they don't. Each
+                    description is sent word for word with every shot, so fix it now, not
+                    after {blockCount} blocks render.
+                  </p>
                   {!world && (
                     // The plan is done but its storyboard hasn't come back yet.
                     // Saying so beats rendering an empty cast, which reads as
                     // "the planner produced nobody".
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
-                      <Loader2 size={13} className="ns-spin" />loading the cast the planner drafted…
-                    </div>
+                    <div className="qs-wiz-tool"><Loader2 size={13} className="ns-spin" />Loading the cast the planner drafted…</div>
                   )}
                   {/* The sheets bar — see the component for why it is at the
                       top and why it carries the model picker. Guarded on
@@ -4044,10 +4322,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       onCancel={() => setRedrawAsk(false)}
                       onConfirm={() => void redrawAllRefs()} />
                   )}
-                  {/* Directly under the sheets bar and above the cast grid: the
-                      two are the same chore about the same people, and a voice
-                      is the other half of what a block is handed about a
-                      character. It renders nothing when nobody speaks. */}
+                  {/* Directly under the sheets bar: the two are the same chore
+                      about the same people, and a voice is the other half of
+                      what a block is handed about a character. It renders
+                      nothing when nobody speaks. */}
                   {world && (
                     <CastWorldVoiceBar
                       pending={pendingVoices} drawing={drawingVoices} done={doneVoices}
@@ -4065,392 +4343,227 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       onGenerate={() => void generateMissingVoices()}
                       onOpen={setEntryModal} />
                   )}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="ws-mlabel">Cast · {world?.bible.filter((b) => b.kind === "character").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-                    </div>
-                    {/* `stretch`, not `start`: with `start` every card sizes to
-                        its own identity line and the row comes out staggered.
-                        The cards below push their button row to the bottom with
-                        `marginTop: auto`, so stretching lines those up too. */}
-                    <div style={{ display: "grid", gap: 12, alignItems: "stretch",
-                                  gridTemplateColumns: "repeat(auto-fill, minmax(248px, 1fr))" }}>
-                      {(world?.bible.filter((b) => b.kind === "character") ?? []).map((c) => {
-                        const refs = (world?.links ?? []).filter((l) => l.entry_id === c.id);
-                        const own = userSupplied(refs, world?.assets);
-                        // Show the picture the USER supplied, not whichever
-                        // slot-0 row came back first — it is the one they are
-                        // looking for, and it is the one the render will use.
-                        const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
-                        const inflight = sheetInFlight(c.id);
-                        const ready = refs.length >= 2 && !inflight;
-                        const vAsset = c.voice_ref_asset_id ? world?.assets.get(c.voice_ref_asset_id) : null;
-                        const vUrl = vAsset ? assetUrl(vAsset) : null;
-                        const vInflight = voiceInFlight(c.id) || voiceQueuingId === c.id;
-                        const isPlayingVoice = playingVoiceId === c.id;
-                        return (
-                          <div key={c.id} className="ws-card"
-                               style={{ display: "flex", gap: 13,
-                                        borderColor: ready ? "rgba(111,208,140,.28)" : inflight ? "rgba(232,194,104,.3)" : "rgba(201,122,255,.3)",
-                                        background: ready ? "rgba(111,208,140,.05)" : inflight ? "rgba(232,194,104,.05)" : "rgba(201,122,255,.04)" }}>
-                            <div style={{ width: 74, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                              <button title={`Open ${c.name} — every reference, and the fields that drive them`}
-                                      onClick={() => setEntryModal(c.id)}
-                                      style={{ position: "relative", aspectRatio: "1", borderRadius: 15,
-                                               overflow: "hidden",
-                                               background: "#0b0e14", padding: 0, width: "100%",
-                                               cursor: "pointer",
-                                               border: own ? "1px solid rgba(90,162,255,.5)" : "1px solid rgba(255,255,255,.08)" }}>
-                                {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
-                                {own && (
-                                  <span className="mono"
-                                        style={{ position: "absolute", left: 4, top: 4, padding: "2px 5px",
-                                                 borderRadius: 7, background: "rgba(90,162,255,.9)",
-                                                 fontSize: 10, fontWeight: 700, color: "#07090e" }}>
-                                    YOURS
-                                  </span>
-                                )}
-                              </button>
-                              <span className="mono" style={{ fontSize: 10.5, fontWeight: 500, textAlign: "center",
-                                                              color: ready ? "#6fd08c" : inflight ? "#e8c268" : "#c97aff" }}>
-                                {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
-                              </span>
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                              <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
-                                <span style={{ fontSize: 14.5, fontWeight: 600, letterSpacing: "-.01em" }}>{c.name}</span>
-                                <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
-                                  {c.status === "confirmed" ? `bible v${c.version}` : "new"}
-                                </span>
-                              </div>
-                              <textarea rows={3} className="ws-noborder" defaultValue={c.identity_line ?? ""}
-                                        onBlur={(e) => e.target.value !== (c.identity_line ?? "") &&
-                                          supabase.from("bible_entries").update({ identity_line: e.target.value })
-                                            .eq("id", c.id).then(() => reloadWorld())} />
-                              {/* The card is a summary you click INTO — "more
-                                  refs" spent a render from a surface that
-                                  cannot show you what it drew, and the entry
-                                  modal has the same action next to every
-                                  existing sheet, the slots and the fields the
-                                  render reads. What stays here is the pair that
-                                  is about this card: redraw the set, drop the
-                                  draft. */}
-                              <div style={{ display: "flex", gap: 7, marginTop: "auto", flexWrap: "wrap", alignItems: "center" }}>
-                                {vUrl ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className={`ws-microbtn${isPlayingVoice ? " accent" : ""}`}
-                                      style={{ height: 28, padding: "0 8px", gap: 5, opacity: vInflight ? 0.6 : 1 }}
-                                      disabled={vInflight}
-                                      title={vInflight ? "Voice is regenerating..." : isPlayingVoice ? `Pause voice clip for ${c.name}` : `Play voice clip for ${c.name}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleVoicePreview(c.id, vUrl);
-                                      }}
-                                    >
-                                      {isPlayingVoice ? <Pause size={11} /> : <Play size={11} />}
-                                      <span>Voice</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="ws-microbtn sq"
-                                      title={vInflight ? "Voice is regenerating..." : `Regenerate voice reference for ${c.name}`}
-                                      disabled={vInflight}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void regenVoiceRef(c);
-                                      }}
-                                    >
-                                      {vInflight ? <Loader2 size={11} className="ns-spin" /> : <RefreshCw size={11} />}
-                                    </button>
-                                  </>
-                                ) : vInflight ? (
-                                  <span
-                                    className="ws-microbtn ghost"
-                                    style={{ height: 28, padding: "0 8px", gap: 5, color: "#e8c268", borderColor: "rgba(232,194,104,.3)", cursor: "default" }}
-                                    title="Voice reference is generating..."
-                                  >
-                                    <Loader2 size={11} className="ns-spin" />
-                                    <span>Voice</span>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="ws-microbtn"
-                                    style={{ height: 28, padding: "0 8px", gap: 5 }}
-                                    title={`Record voice reference for ${c.name}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void regenVoiceRef(c);
-                                    }}
-                                  >
-                                    <RefreshCw size={11} />
-                                    <span>Voice</span>
-                                  </button>
-                                )}
-                                {refs.length > 0 && (
-                                  <button className="ws-microbtn sq" title="Clear these refs and generate a new variation"
-                                          disabled={!!inflight}
-                                          onClick={() => void regenRefs(c)}>
-                                    <RefreshCw size={11} />
-                                  </button>
-                                )}
-                                {c.status !== "confirmed" && (
-                                  <button className="ws-microbtn" title="Drop this draft"
-                                          style={{ height: 28, padding: "0 9px", fontSize: 11.5, color: "#7d869a" }}
-                                          onClick={async () => {
-                                            await deleteDraftEntry(c.id).catch((e: Error) => setChatErr(e.message));
-                                            reloadWorld();
-                                          }}>
-                                    <Trash2 size={11} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <AddEntryCard kind="character" onOpen={() => setAddKind("character")} />
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="ws-mlabel">World · {world?.bible.filter((b) => b.kind === "environment").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-                    </div>
-                    <div style={{ display: "grid", gap: 12, alignItems: "stretch",
-                                  gridTemplateColumns: "repeat(auto-fill, minmax(158px, 1fr))" }}>
-                      {(world?.bible.filter((b) => b.kind === "environment") ?? []).map((e) => {
-                        const refs = (world?.links ?? []).filter((l) => l.entry_id === e.id);
-                        const own = userSupplied(refs, world?.assets);
-                        const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
-                        const isNew = !refs.length;
-                        return (
-                          <div key={e.id} style={{ display: "flex", flexDirection: "column", gap: 8,
-                                                   height: "100%" }}>
-                            <button title={`Open ${e.name} — every plate, and the fields that drive them`}
-                                    onClick={() => setEntryModal(e.id)}
-                                    style={{ position: "relative", aspectRatio: "16/10", borderRadius: 16,
-                                             overflow: "hidden", background: "#0b0e14", padding: 0, width: "100%",
-                                             cursor: "pointer",
-                                             border: own ? "1px solid rgba(90,162,255,.5)"
-                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid rgba(255,255,255,.08)" }}>
-                              {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
-                              {(own || isNew) && (
-                                <span className="mono" style={{ position: "absolute", left: 8, top: 8, padding: "3px 8px",
-                                                                borderRadius: 10,
-                                                                background: own ? "rgba(90,162,255,.9)" : "rgba(201,122,255,.85)",
-                                                                fontSize: 10.5, fontWeight: 700, color: "#07090e" }}>
-                                  {own ? "YOURS" : "NEW"}
-                                </span>
-                              )}
-                            </button>
-                            <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600,
-                                               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  {e.name}
-                                </span>
-                                {e.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
-                                          onClick={async () => {
-                                            await deleteDraftEntry(e.id).catch((err: Error) => setChatErr(err.message));
-                                            reloadWorld();
-                                          }}>
-                                    <Trash2 size={11} />
-                                  </button>
-                                )}
-                              </div>
-                              {/* The line renders, so it has to be editable here — sending
-                                  someone to another page to fix six words is how wrong
-                                  identity lines end up in every block. */}
-                              <textarea rows={2} className="ws-noborder" defaultValue={e.identity_line ?? e.summary ?? ""}
-                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "#9aa4b6", marginTop: 2, width: "100%" }}
-                                        placeholder="What it looks like — materials, light, weather"
-                                        onBlur={(ev) => ev.target.value !== (e.identity_line ?? "") &&
-                                          supabase.from("bible_entries").update({ identity_line: ev.target.value })
-                                            .eq("id", e.id).then(() => reloadWorld())} />
-                              <div style={{ display: "flex", gap: 6, marginTop: "auto", paddingTop: 4 }}>
-                                {refs.length > 0 && (
-                                  <button className="ws-microbtn sq"
-                                          style={{ height: 26, width: 26 }}
-                                          title="Clear this ref and generate a new variation"
-                                          disabled={!!sheetInFlight(e.id)}
-                                          onClick={() => void regenRefs(e)}>
-                                    <RefreshCw size={11} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <AddEntryCard kind="environment"
-                                    onOpen={() => setAddKind("environment")} />
-                    </div>
-                  </div>
-                  {/* Props draft here exactly like cast and locations do, and
-                      until now this step showed none of them — so the one place
-                      built for reviewing what the planner invented hid a third
-                      of it. They are worth the room: a prop sheet stages into
-                      blocks as a `look` ref, and an unanchored prop is what
-                      turned a polaroid into a blank white rectangle mid-shot.
-                      Duplicates land here too ("Cloudy Glass Marbles" beside
-                      "Contained Black Hole Marble"), and dropping one is a
-                      click that was previously only available on the Bible
-                      page — after the draft had been committed. */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="ws-mlabel">Props · {world?.bible.filter((b) => b.kind === "prop").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-                    </div>
-                    <div style={{ display: "grid", gap: 12, alignItems: "stretch",
-                                  gridTemplateColumns: "repeat(auto-fill, minmax(142px, 1fr))" }}>
-                      {(world?.bible.filter((b) => b.kind === "prop") ?? []).map((p) => {
-                        const refs = (world?.links ?? []).filter((l) => l.entry_id === p.id);
-                        const own = userSupplied(refs, world?.assets);
-                        const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
-                        const isNew = !refs.length;
-                        // The exact printed text is the one field that renders
-                        // ON the sheet, so it is captioned ON the sheet —
-                        // reading "Remember this love, Rei." across the picture
-                        // is how you catch the model typesetting its own words.
-                        // Overlaid rather than stacked under the name because
-                        // only some props have one, and a row that appears on
-                        // one card in eight is what makes a grid staggered.
-                        // Editing it stays in the entry modal, like every other
-                        // doc field.
-                        const reads = typeof (p.doc as Record<string, unknown>)?.reads === "string"
-                          ? ((p.doc as Record<string, string>).reads).trim() : "";
-                        return (
-                          <div key={p.id} style={{ display: "flex", flexDirection: "column", gap: 8,
-                                                   height: "100%" }}>
-                            <button title={`Open ${p.name} — its sheet, and the text and anchors that drive it`}
-                                    onClick={() => setEntryModal(p.id)}
-                                    style={{ position: "relative", aspectRatio: "1", borderRadius: 16,
-                                             overflow: "hidden", background: "#0b0e14", padding: 0, width: "100%",
-                                             cursor: "pointer",
-                                             border: own ? "1px solid rgba(90,162,255,.5)"
-                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid rgba(255,255,255,.08)" }}>
-                              {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
-                              {(own || isNew) && (
-                                <span className="mono" style={{ position: "absolute", left: 7, top: 7, padding: "3px 7px",
-                                                                borderRadius: 10,
-                                                                background: own ? "rgba(90,162,255,.9)" : "rgba(201,122,255,.85)",
-                                                                fontSize: 10.5, fontWeight: 700, color: "#07090e" }}>
-                                  {own ? "YOURS" : "NEW"}
-                                </span>
-                              )}
-                              {!!reads && (
-                                <span className="mono" title={reads}
-                                      style={{ position: "absolute", left: 0, right: 0, bottom: 0,
-                                               padding: "5px 7px", textAlign: "left", fontSize: 10.5,
-                                               lineHeight: 1.35, color: "#ffcf8a",
-                                               background: "linear-gradient(transparent, rgba(6,8,12,.9) 55%)",
-                                               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                  “{reads}”
-                                </span>
-                              )}
-                            </button>
-                            <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600,
-                                               overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                                      title={p.name}>
-                                  {p.name}
-                                </span>
-                                {p.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
-                                          onClick={async () => {
-                                            await deleteDraftEntry(p.id).catch((err: Error) => setChatErr(err.message));
-                                            reloadWorld();
-                                          }}>
-                                    <Trash2 size={11} />
-                                  </button>
-                                )}
-                              </div>
-                              <textarea rows={2} className="ws-noborder" defaultValue={p.identity_line ?? p.summary ?? ""}
-                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "#9aa4b6", marginTop: 2, width: "100%" }}
-                                        placeholder="What it is — material, size, wear"
-                                        onBlur={(ev) => ev.target.value !== (p.identity_line ?? p.summary ?? "") &&
-                                          supabase.from("bible_entries").update({ identity_line: ev.target.value })
-                                            .eq("id", p.id).then(() => reloadWorld())} />
-                              <div style={{ display: "flex", gap: 6, marginTop: "auto", paddingTop: 4 }}>
-                                {refs.length > 0 && (
-                                  <button className="ws-microbtn sq"
-                                          style={{ height: 26, width: 26 }}
-                                          title="Clear this ref and generate a new variation"
-                                          disabled={!!sheetInFlight(p.id)}
-                                          onClick={() => void regenRefs(p)}>
-                                    <RefreshCw size={11} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <AddEntryCard kind="prop" onOpen={() => setAddKind("prop")} />
-                    </div>
-                  </div>
-                </div>
-                <ChatSidebar
-                  subtitle="knows the brief · can add cast, locations, refs"
-                  messages={messages} live={live}
-                  draft={sideDraft} setDraft={setSideDraft}
-                  onSend={() => void askAboutCast()} busy={!!live}
-                  notice={notice} err={chatErr}
-                  hint={'Ask for what\'s missing — "give Leon a costume change for the docks", ' +
-                        '"add the reactor corridor", "who else should be in this?"'}>
-                  <button className="ws-primary" style={{ height: 38, justifyContent: "center" }}
-                          onClick={() => setStep(3)}>
-                    Review the storyboard<ChevronRight size={14} />
-                  </button>
-                  {!!world?.sheetJobs.length && (
-                    <div className="mono" style={{ fontSize: 10.5, color: "#e8c268", textAlign: "center" }}>
-                      {world!.sheetJobs.length} sheet{world!.sheetJobs.length > 1 ? "s" : ""} generating
+
+                  {/* EVERY ENTRY ON ONE STRIP, ONE ENTRY AT A TIME BELOW IT —
+                      the Cast and world board's own shape. The cards this
+                      replaced showed every identity line at once in three
+                      grids; the strip still shows everyone (and which ones are
+                      drawing or have no sheet yet), and the one picked gets
+                      the room its sheets and its voice need. */}
+                  {world && (
+                    <div className="qs-wiz-strip" role="list" aria-label="Cast, places and props">
+                      {chars.map(avatar)}
+                      <AddTile kind="character" onOpen={() => setAddKind("character")} />
+                      <span className="qs-wiz-stripsep" aria-hidden />
+                      {places.map(avatar)}
+                      <AddTile kind="environment" onOpen={() => setAddKind("environment")} />
+                      <span className="qs-wiz-stripsep" aria-hidden />
+                      {props.map(avatar)}
+                      <AddTile kind="prop" onOpen={() => setAddKind("prop")} />
                     </div>
                   )}
-                </ChatSidebar>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* ─── step 3: storyboard review ─── */}
-        {/* A session restored onto step 3 arrives before the storyboard query
-            does — and an empty modal reads as a lost draft. */}
-        {step === 3 && !world && (
-          <div style={{ flex: 1, display: "grid", placeItems: "center" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 14, color: "#9aa4b6" }}>
-              <Loader2 size={16} className="ns-spin" style={{ color: "#5aa2ff" }} />
-              {planDone ? "loading the storyboard…" : "the storyboard isn't planned yet"}
-            </div>
-          </div>
-        )}
-        {step === 3 && world && (
-          <div style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            <div className="ns-scroll" style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: "20px 24px 24px" }}>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 16 }}>
-                <div>
-                  <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>Here's the episode. Change anything.</div>
-                  <div style={{ fontSize: 13.5, color: "#9aa4b6", marginTop: 5 }}>
-                    {world.scenes.length} scenes · ~{blockCount} blocks · {totalS.toFixed(1)}s ·
-                    drag a scene by its grip to re-order; every field is editable in the
-                    scene editor, and edits re-plan the blocks.
-                  </div>
+                  {world && sel && (() => {
+                    const e = sel;
+                    const { refs, own, asset } = coverOf(e);
+                    const inflight = sheetInFlight(e.id);
+                    const ready = (e.kind === "character" ? refs.length >= 2 : refs.length >= 1) && !inflight;
+                    const isChar = e.kind === "character";
+                    const vAsset = e.voice_ref_asset_id ? world.assets.get(e.voice_ref_asset_id) : null;
+                    const vUrl = vAsset ? assetUrl(vAsset) : null;
+                    const vInflight = voiceInFlight(e.id) || voiceQueuingId === e.id;
+                    const isPlayingVoice = playingVoiceId === e.id;
+                    // The exact printed text is the one field that renders ON the
+                    // sheet, so it is shown beside it — reading "Remember this
+                    // love, Rei." is how you catch the model typesetting its own
+                    // words. Editing it stays in the entry modal.
+                    const reads = typeof (e.doc as Record<string, unknown>)?.reads === "string"
+                      ? ((e.doc as Record<string, string>).reads).trim() : "";
+                    const lineLabel = isChar ? "How they look, sent with every shot they are in"
+                      : e.kind === "environment" ? "What it looks like, sent with every shot set here"
+                      : "What it is, sent with every shot it appears in";
+                    const placeholder = isChar ? "Hair, eyes, build, the exact clothes"
+                      : e.kind === "environment" ? "What it looks like: materials, light, weather"
+                      : "What it is: material, size, wear";
+                    return (
+                      <div className="qs-wiz-entry" key={e.id}>
+                        <div className="qs-wiz-ehead">
+                          <button type="button" className={"qs-wiz-ecover" + (e.kind === "environment" ? " wide" : "")}
+                                  title={`Open ${e.name}: every sheet, and the fields that drive them`}
+                                  onClick={() => setEntryModal(e.id)}>
+                            {asset ? <img src={assetUrl(asset) ?? undefined} alt={`${e.name}, reference sheet`} />
+                              : <span className="qs-wiz-avinit big">{e.name.slice(0, 1)}</span>}
+                            {own && <span className="qs-wiz-badge acc">Yours</span>}
+                            {!own && !refs.length && <span className="qs-wiz-badge">New</span>}
+                          </button>
+                          <div className="qs-wiz-einfo">
+                            <div className="qs-wiz-ename">
+                              <h2 className="qs-wiz-serif">{e.name}</h2>
+                              <span className="qs-wiz-rsub">
+                                {e.status === "confirmed" ? `In the bible, version ${e.version}` : "New draft"}
+                                {", "}
+                                <span className={ready ? "qs-wiz-okt" : inflight ? "qs-wiz-acct" : undefined}>
+                                  {ready ? `ready, ${refs.length} ${refs.length === 1 ? "sheet" : "sheets"}`
+                                    : inflight ? "drawing sheets" : "needs sheets"}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="qs-wiz-grp">
+                              <span className="qs-wiz-flabel">{lineLabel}</span>
+                              {/* The line renders, so it has to be editable here —
+                                  sending someone to another page to fix six words
+                                  is how wrong identity lines end up in every block. */}
+                              <textarea rows={3} className="qs-wiz-line" key={`line-${e.id}`}
+                                        defaultValue={e.identity_line ?? e.summary ?? ""}
+                                        placeholder={placeholder}
+                                        aria-label={lineLabel}
+                                        onBlur={(ev) => ev.target.value !== (e.identity_line ?? e.summary ?? "") &&
+                                          supabase.from("bible_entries").update({ identity_line: ev.target.value })
+                                            .eq("id", e.id).then(() => reloadWorld())} />
+                            </div>
+                            {!!reads && (
+                              <div className="qs-wiz-reads" title={reads}>
+                                <span className="qs-wiz-flabel">Printed on it</span>
+                                <span>“{reads}”</span>
+                              </div>
+                            )}
+                            {isChar && (
+                              <div className="qs-wiz-voice">
+                                {vUrl ? (
+                                  <button type="button" className="qs-wiz-play"
+                                          aria-label={isPlayingVoice ? `Pause ${e.name}'s voice` : `Play ${e.name}'s voice`}
+                                          disabled={vInflight}
+                                          title={vInflight ? "The voice is being recorded again" : undefined}
+                                          onClick={() => toggleVoicePreview(e.id, vUrl)}>
+                                    {isPlayingVoice ? <Pause size={14} /> : <Play size={14} />}
+                                  </button>
+                                ) : (
+                                  <span className="qs-wiz-play off" aria-hidden>
+                                    {vInflight ? <Loader2 size={14} className="ns-spin" /> : <Mic size={14} />}
+                                  </span>
+                                )}
+                                <span className="qs-wiz-vtext">
+                                  <span>Voice</span>
+                                  <span className="qs-wiz-togglesub">
+                                    {vInflight ? "Recording…" : vUrl ? `On ${voicePick?.name ?? dialogueProvider}` : "No voice clip yet"}
+                                  </span>
+                                </span>
+                                <span className="qs-wiz-grow" />
+                                <button type="button" className="ws-ghost qs-wiz-small"
+                                        disabled={vInflight}
+                                        title={vUrl ? `Record ${e.name}'s voice again` : `Record a voice clip for ${e.name}`}
+                                        onClick={() => void regenVoiceRef(e)}>
+                                  {vInflight ? <Loader2 size={13} className="ns-spin" /> : <RefreshCw size={13} />}
+                                  {vUrl ? "Record again" : "Record"}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <section className="qs-wiz-sheets">
+                          <h3 className="qs-wiz-h3">
+                            Reference sheets
+                            <span className="qs-wiz-h3sub">
+                              {isChar ? "The director keeps them on model with these" : "Every shot set here is drawn against these"}
+                            </span>
+                          </h3>
+                          <div className="qs-wiz-sheetrow">
+                            {refs.map((l, i) => {
+                              const a = world.assets.get(l.asset_id);
+                              if (!a) return null;
+                              const ar = a.width && a.height ? a.width / a.height : 1;
+                              const w = Math.round(Math.max(132, Math.min(240, 132 * ar)));
+                              return (
+                                <figure key={`${l.asset_id}-${i}`} className="qs-wiz-sheet" style={{ width: w }}>
+                                  <button type="button"
+                                          title="Open this sheet"
+                                          onClick={() => {
+                                            const all = refs.map((r) => world.assets.get(r.asset_id))
+                                              .filter((x): x is Asset => !!x);
+                                            setViewing({ assets: all, i: Math.max(0, all.indexOf(a)) });
+                                          }}>
+                                    <img src={assetUrl(a) ?? undefined} alt="" style={{ width: w }} />
+                                  </button>
+                                  <figcaption>{SHEET_ROLE[l.role] ?? "Sheet"}{world.assets.get(l.asset_id)?.origin === "uploaded" ? ", yours" : ""}</figcaption>
+                                </figure>
+                              );
+                            })}
+                            <button type="button" className="qs-wiz-addsheet"
+                                    title={`Open ${e.name} to upload a sheet or have one drawn`}
+                                    onClick={() => setEntryModal(e.id)}>
+                              <Plus size={16} aria-hidden />Add a sheet
+                            </button>
+                          </div>
+                          <div className="qs-wiz-acts">
+                            {refs.length > 0 && (
+                              <button type="button" className="ws-ghost qs-wiz-small"
+                                      title="Clear these sheets and draw a new variation"
+                                      disabled={!!inflight}
+                                      onClick={() => void regenRefs(e)}>
+                                {inflight ? <Loader2 size={13} className="ns-spin" /> : <RefreshCw size={13} />}
+                                Redraw the sheets
+                              </button>
+                            )}
+                            <button type="button" className="ws-ghost qs-wiz-small"
+                                    onClick={() => setEntryModal(e.id)}>
+                              Open the full entry
+                            </button>
+                            {e.status !== "confirmed" && (
+                              <button type="button" className="ws-ghost qs-wiz-small"
+                                      title="Drop this draft — it won't be planned or drawn"
+                                      onClick={async () => {
+                                        await deleteDraftEntry(e.id).catch((err: Error) => setChatErr(err.message));
+                                        setSelEntry(null);
+                                        reloadWorld();
+                                      }}>
+                                <Trash2 size={13} />Drop this draft
+                              </button>
+                            )}
+                          </div>
+                        </section>
+                      </div>
+                    );
+                  })()}
+                  {world && !bible.length && (
+                    <div className="qs-wiz-briefempty">
+                      <span className="qs-wiz-serif">No one yet</span>
+                      <p>The plan drafted no cast or places. Add them with the tiles above, or ask the director.</p>
+                    </div>
+                  )}
                 </div>
-                <span style={{ flex: 1 }} />
+              </>
+            );
+          })()}
+
+          {/* ─── step 3: storyboard review ─── */}
+          {/* A session restored onto step 3 arrives before the storyboard query
+              does — and an empty pane reads as a lost draft. */}
+          {step === 3 && !world && (
+            <>
+              <div className="qs-wiz-rhead"><h2 className="qs-wiz-rtitle">Storyboard</h2></div>
+              <div className="qs-wiz-rbody qs-wiz-center">
+                <div className="qs-wiz-tool">
+                  <Loader2 size={15} className="ns-spin" />
+                  {planDone ? "Loading the storyboard…" : "The storyboard isn't planned yet"}
+                </div>
+              </div>
+            </>
+          )}
+          {step === 3 && world && (
+            <>
+              <div className="qs-wiz-rhead">
+                <h2 className="qs-wiz-rtitle">Storyboard</h2>
+                <span className="qs-wiz-rsub num">
+                  {world.scenes.length} {world.scenes.length === 1 ? "scene" : "scenes"}, {shotCount} shots, {clock(totalS)}, about {blockCount} blocks
+                </span>
+                <span className="qs-wiz-grow" />
                 {/* The storyboard is the PANELS — one per shot — so the bulk
                     action draws them, not the single key still it used to
                     queue. A scene that already has panels is skipped rather
                     than rolled again: drawing redraws a whole scene, and this
                     button is "fill in what is blank", not "do it all over".
-                    Re-drawing one scene is its own button in the column. */}
+                    Re-drawing one scene is its own button on the scene. */}
                 {scenesNeedingPanels.length > 0 && (
-                  <button className="ws-pillbtn" style={{ height: 28 }} disabled={panelsQueuing}
+                  <button className="ws-ghost" disabled={panelsQueuing}
                           title={`Draw one panel per shot for ${scenesNeedingPanels.length} `
                             + `scene${scenesNeedingPanels.length === 1 ? "" : "s"} with none yet, `
                             + "anchored on each scene's cast and location sheets"}
@@ -4458,684 +4571,598 @@ export default function WizardModal({ project, episode, renderFixture }: {
                             setPanelsQueuing(true);
                             try { await queueAllPanels(); } finally { setPanelsQueuing(false); }
                           })()}>
-                    {panelsQueuing ? <Loader2 size={12} className="ns-spin" /> : <ImagePlus size={12} />}
-                    Generate storyboard panels
+                    {panelsQueuing ? <Loader2 size={14} className="ns-spin" /> : <ImagePlus size={14} />}
+                    Draw the panels
                   </button>
                 )}
                 {/* Both meanings of "re-plan", behind one button. The popup
                     takes the note once and then asks which route it should
                     take: the director editing these scenes in the chat (free,
                     instant, keeps the panels) or the full planning studio
-                    writing version N+1 on the pod. Steering straight into
-                    either one is what made this button wrong in both
-                    directions — first it queued a plan that discarded the
-                    scenes on screen, then it could only ever edit them. */}
-                <button className="ws-pillbtn" style={{ height: 28 }} disabled={replanRunning}
+                    writing version N+1 on the pod. */}
+                <button className="ws-ghost" disabled={replanRunning}
                         title={replanRunning
-                          ? "a new version is already being written"
-                          : "Rewrite the storyboard — edit these scenes, or plan a new version"}
+                          ? "A new version is already being written"
+                          : "Rewrite the storyboard: edit these scenes, or plan a new version"}
                         onClick={() => { setReplanErr(null); setReplanOpen(true); }}>
-                  <RefreshCw size={12} />Re-plan
+                  <RefreshCw size={14} />Re-plan
+                </button>
+                <button className="ws-primary" onClick={() => setStep(4)}>
+                  Approve and pick models<ChevronRight size={15} />
                 </button>
               </div>
-              {/* A re-plan takes minutes on the pod, and the list underneath is
-                  deliberately still the version being replaced — so without
-                  this the button just goes quiet and the page looks unchanged.
-                  `progress_note` is the department the plan is with. */}
-              {replan && (replanRunning || replan.status === "error" || replan.status === "canceled") && (
-                <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 10,
-                              padding: "7px 11px", borderRadius: 12, fontSize: 12,
-                              border: `1px solid ${replan.status === "error" ? "rgba(255,90,90,.3)" : "rgba(90,162,255,.3)"}`,
-                              background: replan.status === "error" ? "rgba(255,90,90,.07)" : "rgba(90,162,255,.07)",
-                              color: replan.status === "error" ? "#ff8080" : "#9dc4ff" }}>
-                  {replanRunning
-                    ? <Loader2 size={12} className="ns-spin" style={{ flexShrink: 0 }} />
-                    : <AlertTriangle size={12} style={{ flexShrink: 0 }} />}
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
-                                 textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {replan.status === "error"
-                      ? `The new version failed — ${describeDirectorError(replan.error_msg ?? "unknown error")}`
-                      : replan.status === "canceled"
-                        ? "The new version was canceled — this storyboard is unchanged."
-                        : replan.cancel_requested
-                          ? "stopping…"
-                          : replan.progress_note
-                            || (replan.status === "queued"
-                                ? "waiting for the worker — the studio cloud must be up"
-                                : "writing a new version…")}
-                  </span>
-                  {replanRunning
-                    ? (
-                      <button className="ws-ghost" style={{ height: 24 }}
-                              disabled={!!replan.cancel_requested}
-                              onClick={() => void cancelJob(replan.id)}>
-                        Cancel
-                      </button>
-                    ) : (
-                      <button onClick={() => setReplanJobId(null)}
-                              style={{ color: "inherit", opacity: .6, cursor: "pointer" }}>
-                        <X size={11} />
-                      </button>
-                    )}
-                </div>
-              )}
-              {drag.error && (
-                <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 10,
-                              padding: "5px 9px", borderRadius: 10, fontSize: 12,
-                              border: "1px solid rgba(255,90,90,.3)", background: "rgba(255,90,90,.07)",
-                              color: "#ff8080" }}>
-                  <AlertTriangle size={12} style={{ flexShrink: 0 }} />
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
-                                 whiteSpace: "nowrap" }} title={drag.error}>
-                    couldn't re-order: {drag.error}
-                  </span>
-                  <button onClick={drag.clearError} style={{ color: "inherit", opacity: .6, cursor: "pointer" }}>
-                    <X size={11} />
-                  </button>
-                </div>
-              )}
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }} {...drag.listProps}>
-                {byIds(world.scenes, drag.ids).map((s, i) => {
-                  const still = s.still_asset_id ? world.assets.get(s.still_asset_id) : null;
-                  const beats = world.beats.get(s.id) ?? [];
-                  // The scene's storyboard, in shot order. A breath beat is a
-                  // wordless hold the panel queue deliberately skips (it stages
-                  // the place alone), so it is not a tile that will never fill.
-                  const shots = beats.filter((b) => !b.meta?.breath);
-                  const drawn = shots.filter((b) => beatImageId(b).id).length;
-                  const firstDlg = beats.flatMap((b) => b.dialogue ?? [])[0];
-                  const speaker = firstDlg ? world.bible.find((b) => b.id === firstDlg.speaker_id) : null;
-                  const stillJob = stillInFlight(s.id);
-                  const panelJob = shots.some((b) => panelsPending.has(b.id));
-                  const shotsOpen = openShots.has(s.id);
-                  const nameOf = (d: { speaker_id: string; speaker?: string }) =>
-                    world.bible.find((b) => b.id === d.speaker_id)?.name ?? d.speaker ?? "?";
-                  // One drop line per gap: the row below a gap owns it, and the
-                  // last row owns the one under the list. Marking both sides of
-                  // a gap draws two lines 10px apart.
-                  const last = i === drag.ids.length - 1;
-                  return (
-                    // CLICKING THE SCENE OPENS THE SCENE — anywhere on the
-                    // row, not only on the picture. The row IS the scene, and
-                    // the editor is the one surface that holds every field of
-                    // it; two small targets (the thumbnail and the slug) in a
-                    // row this wide read as the rest of it being inert. The
-                    // guard is what keeps that from swallowing the controls
-                    // that live inside: every one of them is a <button> and
-                    // handles its own click, so anything landing inside one is
-                    // left alone rather than opening a modal over it.
-                    <div key={s.id} {...drag.rowProps(s.id)}
-                         role="button" tabIndex={0}
-                         title="Open the scene editor"
-                         onClick={(e) => {
-                           if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
-                           setSceneModal(s.id);
-                         }}
-                         onKeyDown={(e) => {
-                           if (e.target !== e.currentTarget) return;
-                           if (e.key === "Enter" || e.key === " ") {
-                             e.preventDefault();
-                             setSceneModal(s.id);
-                           }
-                         }}
-                         className={"ws-dragrow"
-                           + (drag.dragId === s.id ? " dragging" : "")
-                           + (drag.dragId && drag.gap === i ? " dropbefore" : "")
-                           + (drag.dragId && last && drag.gap === drag.ids.length ? " dropafter" : "")}
-                         style={{ display: "flex", gap: 12, padding: 11, borderRadius: 16,
-                                  textAlign: "left", color: "inherit", cursor: "pointer",
-                                  border: "1px solid rgba(255,255,255,.08)", background: "rgba(255,255,255,.025)" }}>
-                      <button className="ws-grip" {...drag.handleProps(s.id)}
-                              title="Drag to re-order — or focus and press ↑ / ↓">
-                        <GripVertical size={13} />
-                      </button>
-                      {/* THE SCENE'S STORYBOARD — one panel per shot, in
-                          reading order, the same column the storyboard page
-                          draws and through the same generator (lib/panels.ts).
-                          It used to be a single "key still": one arbitrary
-                          frame standing in for the whole scene, which says
-                          nothing about coverage. A storyboard IS the panels.
-                          `.sb-panelgrid` / `.sb-panel` are shared with that
-                          page rather than restyled — the tiles have to read
-                          identically in both, and the classes carry the
-                          absolutely-positioned image that keeps a grid of
-                          frames from depending on when each one loads. The
-                          wrapper is inline-styled rather than `.sb-stillcol`,
-                          which flips to a ROW under 900px for the storyboard
-                          card's own layout. */}
-                      <div style={{ width: 176, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                        {/* No `onOpen`: an inert tile lets the click reach the
-                            ROW, which opens the scene editor — the page's own
-                            grid opens a lightbox instead, which is why the
-                            handler is the caller's. `sceneNo` is the position
-                            on screen rather than the stored idx: for the round
-                            trip after a drag they disagree, and the number the
-                            user just moved has to be the one that moved. */}
-                        <ScenePanelGrid beats={shots} sceneNo={i + 1}
-                                        assetOf={(id) => (id ? world.assets.get(id) : null)}
-                                        busy={(b) => panelsPending.get(b.id) ?? (queuingSceneId === s.id ? { status: "queued" } : null)} />
-                        <div style={{ display: "flex", gap: 6 }}>
+              <div className="qs-wiz-rbody">
+                <p className="qs-wiz-lede">
+                  Here's the episode. Change anything: drag a scene by its grip to re-order it,
+                  open a scene to edit every field, or ask the director. Edits re-plan the blocks.
+                </p>
+                {/* A re-plan takes minutes on the pod, and the list underneath is
+                    deliberately still the version being replaced — so without
+                    this the button just goes quiet and the page looks unchanged.
+                    `progress_note` is the department the plan is with. */}
+                {replan && (replanRunning || replan.status === "error" || replan.status === "canceled") && (
+                  <div className={"qs-wiz-note" + (replan.status === "error" ? " bad" : "")}>
+                    {replanRunning
+                      ? <Loader2 size={14} className="ns-spin" />
+                      : <AlertTriangle size={14} />}
+                    <span className="qs-wiz-notetext">
+                      {replan.status === "error"
+                        ? `The new version failed: ${describeDirectorError(replan.error_msg ?? "unknown error")}`
+                        : replan.status === "canceled"
+                          ? "The new version was canceled. This storyboard is unchanged."
+                          : replan.cancel_requested
+                            ? "Stopping…"
+                            : replan.progress_note
+                              || (replan.status === "queued"
+                                  ? "Waiting for this computer's worker to pick it up."
+                                  : "Writing a new version…")}
+                    </span>
+                    {replanRunning
+                      ? (
+                        <button className="qs-wiz-noteact"
+                                disabled={!!replan.cancel_requested}
+                                onClick={() => void cancelJob(replan.id)}>
+                          Cancel
+                        </button>
+                      ) : (
+                        <button onClick={() => setReplanJobId(null)} aria-label="Dismiss"><X size={13} /></button>
+                      )}
+                  </div>
+                )}
+                {drag.error && (
+                  <div className="qs-wiz-note bad">
+                    <AlertTriangle size={14} />
+                    <span className="qs-wiz-notetext" title={drag.error}>
+                      Couldn't re-order: {drag.error}
+                    </span>
+                    <button onClick={drag.clearError} aria-label="Dismiss"><X size={13} /></button>
+                  </div>
+                )}
+                <div className="qs-wiz-scenes" {...drag.listProps}>
+                  {byIds(world.scenes, drag.ids).map((s, i) => {
+                    const still = s.still_asset_id ? world.assets.get(s.still_asset_id) : null;
+                    const beats = world.beats.get(s.id) ?? [];
+                    // The scene's storyboard, in shot order. A breath beat is a
+                    // wordless hold the panel queue deliberately skips (it stages
+                    // the place alone), so it is not a tile that will never fill.
+                    const shots = beats.filter((b) => !b.meta?.breath);
+                    const drawn = shots.filter((b) => beatImageId(b).id).length;
+                    const stillJob = stillInFlight(s.id);
+                    const panelJob = shots.some((b) => panelsPending.has(b.id));
+                    const shotsOpen = openShots.has(s.id);
+                    const where = world.bible.find((b) => b.id === s.environment_id)?.name;
+                    const firstDlg = beats.flatMap((b) => b.dialogue ?? [])[0];
+                    const speaker = firstDlg ? world.bible.find((b) => b.id === firstDlg.speaker_id) : null;
+                    const nameOf = (d: { speaker_id: string; speaker?: string }) =>
+                      world.bible.find((b) => b.id === d.speaker_id)?.name ?? d.speaker ?? "?";
+                    // One drop line per gap: the row below a gap owns it, and the
+                    // last row owns the one under the list.
+                    const last = i === drag.ids.length - 1;
+                    return (
+                      <section key={s.id} {...drag.rowProps(s.id)}
+                               className={"qs-wiz-scene ws-dragrow"
+                                 + (drag.dragId === s.id ? " dragging" : "")
+                                 + (drag.dragId && drag.gap === i ? " dropbefore" : "")
+                                 + (drag.dragId && last && drag.gap === drag.ids.length ? " dropafter" : "")}>
+                        <div className="qs-wiz-scenehead">
+                          <button className="ws-grip qs-wiz-grip" {...drag.handleProps(s.id)}
+                                  title="Drag to re-order, or focus and press ↑ / ↓">
+                            <GripVertical size={14} />
+                          </button>
+                          <h2 className="qs-wiz-serif">
+                            <button type="button" title="Open the scene editor" onClick={() => setSceneModal(s.id)}>
+                              {s.slug ?? `Scene ${i + 1}`}
+                            </button>
+                          </h2>
+                          <span className="qs-wiz-rsub num">
+                            Scene {i + 1}{where ? ` in the ${where}` : ""}, {shots.length} {shots.length === 1 ? "shot" : "shots"}, {clock(s.duration_ms / 1000)}
+                          </span>
+                          <span className="qs-wiz-grow" />
+                          <span className="qs-wiz-rsub num">
+                            {panelJob || queuingSceneId === s.id
+                              ? <><span className="qs-wiz-dot" aria-hidden />Drawing panels</>
+                              : shots.length ? `${drawn} of ${shots.length} drawn` : "No shots yet"}
+                          </span>
+                          <button type="button" className="qs-wiz-scenedel"
+                                  onClick={() => setDelScene(s)}
+                                  aria-label={`Delete ${s.slug ?? `scene ${i + 1}`}`}
+                                  title="Delete the scene">
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                        {/* THE SCENE'S STORYBOARD — one panel per shot, in
+                            reading order, through the same generator the
+                            storyboard page uses (lib/panels.ts). A figure opens
+                            the scene editor, the one surface that holds every
+                            field of the shot. */}
+                        <div className="qs-wiz-shots">
+                          {shots.map((b, bi) => {
+                            const pic = beatImageId(b);
+                            const a = pic.id ? world.assets.get(pic.id) : null;
+                            const busy = panelsPending.get(b.id) ?? (queuingSceneId === s.id ? { status: "queued" } : null);
+                            return (
+                              <figure key={b.id} className="qs-wiz-shot">
+                                <button type="button" className="qs-wiz-shotimg"
+                                        title="Open the scene editor to change this shot"
+                                        onClick={() => setSceneModal(s.id)}>
+                                  {a ? <img src={assetUrl(a) ?? undefined} alt="" loading="lazy" />
+                                    : <span className="qs-wiz-shotnone">{busy ? "" : "Not drawn yet"}</span>}
+                                  {busy && (
+                                    <span className="qs-wiz-shotbusy">
+                                      {busy.status === "running" ? <Loader2 size={12} className="ns-spin" /> : <span className="qs-wiz-dot" aria-hidden />}
+                                      {busy.status === "running" ? "Drawing" : "Queued"}
+                                    </span>
+                                  )}
+                                  {pic.kind === "still" && <span className="qs-wiz-shottag">Your picture</span>}
+                                </button>
+                                {/* A sibling of the picture's button, not inside it:
+                                    a button may not hold another. */}
+                                <button type="button" className="qs-wiz-shotredraw"
+                                        disabled={!!busy || drawingBeat === b.id}
+                                        onClick={() => void redrawPanel(s, b)}
+                                        aria-label={`${pic.kind === "panel" ? "Redraw" : "Draw"} the panel for shot ${bi + 1}`}
+                                        title={pic.kind === "panel" ? "Redraw the panel" : "Draw the panel"}>
+                                  {drawingBeat === b.id ? <Loader2 size={14} className="ns-spin" /> : <RefreshCw size={14} />}
+                                </button>
+                                <figcaption>
+                                  <span className="num">{bi + 1}</span>
+                                  <span className="qs-wiz-clamp2">{b.action}</span>
+                                </figcaption>
+                              </figure>
+                            );
+                          })}
+                          {!shots.length && (
+                            <button type="button" className="qs-wiz-addshot" onClick={() => setSceneModal(s.id)}>
+                              <Plus size={15} aria-hidden />Add a shot
+                            </button>
+                          )}
+                        </div>
+                        <div className="qs-wiz-acts">
                           {/* One click, and the cast and location sheets go in
                               as references — that is what makes the panels match
                               the people the blocks will render. */}
-                          <button className="ws-microbtn accent"
-                                  style={{ height: 26, fontSize: 10.5, flex: 1, justifyContent: "center" }}
+                          <button className="ws-ghost qs-wiz-small"
                                   disabled={panelJob || queuingSceneId === s.id || !shots.length}
                                   title={shots.length
                                     ? "One panel per shot, anchored on this scene's cast and location sheets"
                                     : "This scene has no shots to draw yet"}
                                   onClick={() => void generatePanels(s)}>
                             {panelJob || queuingSceneId === s.id
-                              ? <Loader2 size={10} className="ns-spin" />
-                              : <>{drawn ? "Re-draw" : "Draw panels"}
-                                </>}
+                              ? <Loader2 size={13} className="ns-spin" />
+                              : <ImagePlus size={13} />}
+                            {drawn ? "Redraw panels" : "Draw panels"}
                           </button>
                           {/* The key still is display-only material (the scene
                               card's thumbnail, the collapsed storyboard row), so
-                              it keeps its generator and loses the width — the
-                              panels are what this column is for now. */}
-                          <button className="ws-microbtn sq" style={{ height: 26, width: 26 }}
+                              it keeps its generator but not the room the panels
+                              need. */}
+                          <button className="ws-ghost qs-wiz-small"
                                   disabled={!!stillJob}
                                   title={still
-                                    ? "Draw a new key still — the one frame that stands for this scene on a card"
-                                    : "Draw the key still — the one frame that stands for this scene on a card"}
+                                    ? "Draw a new key still, the one frame that stands for this scene on a card"
+                                    : "Draw the key still, the one frame that stands for this scene on a card"}
                                   onClick={() => void generateStill(s)}>
-                            {stillJob ? <Loader2 size={10} className="ns-spin" /> : <ImagePlus size={11} />}
+                            {stillJob ? <Loader2 size={13} className="ns-spin" /> : <ImageIcon size={13} />}
+                            {still ? "New key still" : "Key still"}
                           </button>
-                        </div>
-                        {/* No "· key still kept" tail here, unlike the page's
-                            200px column: at 176px it wraps the 9px note onto a
-                            second line, and the still's own button already says
-                            what it is. */}
-                        {shots.length > 0 && (
-                          <div className="sb-stillnote">{drawn} of {shots.length} shots drawn</div>
-                        )}
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <button style={{ fontSize: 14.5, fontWeight: 600, cursor: "pointer", color: "inherit",
-                                           padding: 0, textAlign: "left" }}
-                                  title="Open the scene editor"
-                                  onClick={() => setSceneModal(s.id)}>
-                            {s.slug ?? `Scene ${i + 1}`}
+                          <button className="ws-ghost qs-wiz-small" onClick={() => setSceneModal(s.id)}>
+                            Edit the scene
                           </button>
-                          <span style={{ flex: 1 }} />
-                          {/* The metric was already the shot count, so it is the
-                              disclosure — a separate "show beats" control would
-                              be a second thing on the row saying the same
-                              number. */}
-                          <button className="mono" disabled={!beats.length}
+                          <span className="qs-wiz-grow" />
+                          {/* The shot count is the disclosure — a separate "show
+                              beats" control would be a second thing on the row
+                              saying the same number. */}
+                          <button className={"qs-wiz-disclose" + (shotsOpen ? " open" : "")}
+                                  disabled={!beats.length}
+                                  aria-expanded={shotsOpen}
                                   title={beats.length
                                     ? shotsOpen ? "Hide the shots" : "Show every shot and its dialogue"
                                     : "No shots planned for this scene"}
-                                  onClick={() => toggleShots(s.id)}
-                                  style={{ display: "flex", alignItems: "center", gap: 5, padding: 0,
-                                           fontSize: 11.5, color: shotsOpen ? "#c8cfdb" : "#7d869a",
-                                           cursor: beats.length ? "pointer" : "default" }}>
-                            {(s.duration_ms / 1000).toFixed(1)}s · {beats.length} beats
-                            {!!beats.length && (
-                              <ChevronDown size={12} style={{ transition: "transform .15s ease",
-                                                              transform: shotsOpen ? "rotate(180deg)" : "none" }} />
-                            )}
+                                  onClick={() => toggleShots(s.id)}>
+                            {shotsOpen ? "Hide the shots" : `Read the ${beats.length} ${beats.length === 1 ? "shot" : "shots"}`}
+                            <ChevronDown size={14} />
                           </button>
                         </div>
-                        {/* The prose and the quote take the height the panel
-                            column leaves, rather than clamping at two lines
-                            beside three rows of storyboard. See `.ws-scenefill`
-                            for why the pair is wrapped and why the wrapper is
-                            what grows. */}
-                        <div className={"ws-scenefill" + (shotsOpen ? " open" : "")}>
+                        {!shotsOpen && (s.scene_prompt || beats[0]?.action) && (
                           <SceneDesc text={s.scene_prompt ?? beats[0]?.action ?? ""} />
-                          {/* Collapsed, one line of dialogue says the scene has
-                              some. Open, the same line is the first row below —
-                              so it goes, rather than being printed twice. */}
-                          {firstDlg && !shotsOpen && (
-                            <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexShrink: 0 }}>
-                              <span className="mono" style={{ fontSize: 11, fontWeight: 600, color: "#ffb454", flexShrink: 0 }}>
-                                {(speaker?.name ?? firstDlg.speaker ?? "?").toUpperCase()}
-                              </span>
-                              <span style={{ fontSize: 13, lineHeight: 1.5, color: "#dfe4ec", fontStyle: "italic",
-                                             overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                "{firstDlg.line}"
-                              </span>
-                            </div>
-                          )}
-                        </div>
+                        )}
+                        {/* Collapsed, one line of dialogue says the scene has
+                            some. Open, the same line is a row of the list —
+                            so it goes, rather than being printed twice. */}
+                        {firstDlg && !shotsOpen && (
+                          <div className="qs-wiz-line1">
+                            <span className="qs-wiz-speaker">{speaker?.name ?? firstDlg.speaker ?? "?"}</span>
+                            <span className="qs-wiz-said2 qs-wiz-ell">“{firstDlg.line}”</span>
+                          </div>
+                        )}
                         {shotsOpen && (
                           // The shot list is a READ, and every row opens the
-                          // scene editor rather than editing in place: a beat
-                          // carries an action, a camera line and its dialogue,
-                          // and three inline editors per shot on a review screen
-                          // is the panel this step already replaced once. The
-                          // two ways to change one are the editor and the chat
+                          // scene editor rather than editing in place. The two
+                          // ways to change one are the editor and the chat
                           // beside it — which knows these ids (storyboardContext
                           // sends beat_id) and writes to a published table, so
                           // an edit lands in this list without a reload.
-                          <div style={{ marginTop: 2, borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                          <ol className="qs-wiz-beats">
                             {beats.map((b, bi) => (
-                              <div key={b.id}
-                                   style={{ display: "grid", gridTemplateColumns: "34px minmax(0, 1fr)",
-                                            gap: 10, padding: "8px 0",
-                                            borderTop: bi ? "1px solid rgba(255,255,255,.05)" : undefined }}>
-                                <div className="mono" style={{ display: "flex", flexDirection: "column", gap: 3,
-                                                               fontSize: 10.5, color: "#7d869a", paddingTop: 1 }}>
-                                  <span style={{ color: "#9aa4b6", fontWeight: 600 }}>{bi + 1}</span>
-                                  <span>{(b.duration_ms / 1000).toFixed(1)}s</span>
-                                </div>
-                                <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
-                                  {b.camera && (
-                                    <div className="mono" style={{ fontSize: 10.5, letterSpacing: ".04em",
-                                                                   color: "#7d869a", overflow: "hidden",
-                                                                   textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                                         title={b.camera}>
-                                      {b.camera}
-                                    </div>
-                                  )}
-                                  <button onClick={() => setSceneModal(s.id)}
-                                          title="Open the scene editor to change this shot"
-                                          style={{ fontSize: 12.5, lineHeight: 1.5, color: "#aeb6c6",
-                                                   textAlign: "left", padding: 0, cursor: "pointer" }}>
+                              <li key={b.id}>
+                                <span className="qs-wiz-beatno num">
+                                  <b>{bi + 1}</b>
+                                  <span className="mono">{(b.duration_ms / 1000).toFixed(1)}s</span>
+                                </span>
+                                <div className="qs-wiz-beatbody">
+                                  {b.camera && <span className="qs-wiz-beatcam" title={b.camera}>{b.camera}</span>}
+                                  <button type="button" onClick={() => setSceneModal(s.id)}
+                                          title="Open the scene editor to change this shot">
                                     {b.action}
                                   </button>
                                   {(b.dialogue ?? []).map((d, di) => (
-                                    <div key={di} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                                      <span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: "#ffb454",
-                                                                      flexShrink: 0 }}>
-                                        {nameOf(d).toUpperCase()}
-                                      </span>
-                                      <span style={{ minWidth: 0, fontSize: 12.5, lineHeight: 1.5,
-                                                     color: "#dfe4ec", fontStyle: "italic" }}>
-                                        "{d.line}"
-                                        {d.delivery && (
-                                          <span className="mono" style={{ fontStyle: "normal", color: "#7d869a",
-                                                                          fontSize: 10.5 }}> · {d.delivery}</span>
-                                        )}
+                                    <div key={di} className="qs-wiz-line1">
+                                      <span className="qs-wiz-speaker">{nameOf(d)}</span>
+                                      <span className="qs-wiz-said2">
+                                        “{d.line}”
+                                        {d.delivery && <span className="qs-wiz-delivery">, {d.delivery}</span>}
                                       </span>
                                     </div>
                                   ))}
                                   {b.sfx && (
-                                    // Dim grey, the colour the storyboard page
-                                    // gives sfx: it is ambient detail, and a
-                                    // tinted line on a review screen reads as a
-                                    // status about the shot.
-                                    <div className="mono" style={{ fontSize: 10.5, color: "#7d869a",
-                                                                   overflow: "hidden", textOverflow: "ellipsis",
-                                                                   whiteSpace: "nowrap" }} title={b.sfx}>
-                                      sfx · {b.sfx}
-                                    </div>
+                                    <span className="qs-wiz-sfx" title={b.sfx}>Sound: {b.sfx}</span>
                                   )}
                                 </div>
-                              </div>
+                              </li>
                             ))}
-                          </div>
+                          </ol>
                         )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <ChatSidebar
-              subtitle="reads the scenes · can change them"
-              messages={messages} live={live}
-              draft={sideDraft} setDraft={setSideDraft}
-              onSend={() => void askAboutStoryboard()} busy={!!live}
-              notice={notice} err={chatErr}
-              inputRef={sideInputRef}
-              hint={'Change it by asking — "S3 is too long, cut it to 20s", ' +
-                    '"give the mentor the last line", "make S1 a slow push-in".'}>
-              <button className="ws-primary" style={{ height: 38, justifyContent: "center" }}
-                      onClick={() => setStep(4)}>
-                Approve &amp; pick models<ChevronRight size={14} />
-              </button>
-              <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", textAlign: "center" }}>
-                {world.scenes.length} scenes · {blockCount} blocks · {totalS.toFixed(1)}s
-              </div>
-            </ChatSidebar>
-          </div>
-        )}
-
-        {/* ─── step 4: models & render ─── */}
-        {step === 4 && (
-          finalPhase === "progress" && launchJobId && ep && world ? (
-            <WizardRenderProgress projectId={project.id} episodeId={ep.id}
-              storyboardId={world.storyboard.id} launchJobId={launchJobId}
-              onClose={ws.closeModal} />
-          ) :
-          <div className="wz-final" style={{ flex: 1, minHeight: 0, display: "flex" }}>
-            <div className="ns-scroll wz-final-main" style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                <div>
-                  <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>
-                    {finalPhase === "models" ? "Choose compatible models" : "Review the render"}
-                  </div>
-                  <div style={{ marginTop: 4, fontSize: 12, color: "#8a93a6" }}>
-                    {finalPhase === "models"
-                      ? "Compare where each model runs before submitting the episode."
-                      : "Confirm the scope and settings before the job enters the queue."}
-                  </div>
+                      </section>
+                    );
+                  })}
                 </div>
-                <div className="wz-phase" aria-label="Render preparation">
+              </div>
+            </>
+          )}
+
+          {/* ─── step 4: models and render ─── */}
+          {step === 4 && finished && ep && world && (
+            <>
+              <div className="qs-wiz-rhead">
+                <h2 className="qs-wiz-rtitle">Rendering the episode</h2>
+                <span className="qs-wiz-rsub num">{blockCount} blocks, {clock(totalS)}</span>
+                <span className="qs-wiz-grow" />
+                <button type="button" className="ws-ghost" onClick={() => setFinalPhase("review")}
+                        title="The models, resolution and settings this episode was queued with">
+                  What was queued
+                </button>
+              </div>
+              <div className="qs-wiz-rbody">
+                <WizardRenderProgress projectId={project.id} episodeId={ep.id}
+                  storyboardId={world.storyboard.id} launchJobId={launchJobId} />
+              </div>
+            </>
+          )}
+          {step === 4 && !finished && (
+            <>
+              <div className="qs-wiz-rhead">
+                <h2 className="qs-wiz-rtitle">How this episode renders</h2>
+                <span className="qs-wiz-rsub num">
+                  {blockCount} blocks, {clock(totalS)}, rendered on this computer
+                </span>
+                <span className="qs-wiz-grow" />
+                <div className="ws-seg wz-phase" role="group" aria-label="Render preparation">
                   <button type="button" aria-pressed={finalPhase === "models"}
                           className={finalPhase === "models" ? "on" : ""}
-                          onClick={() => setFinalPhase("models")}>1. Models</button>
+                          onClick={() => setFinalPhase("models")}>Models</button>
                   {/* Review is reached only with a video model that can
                       render: an invalid pick cannot proceed (COSTU-49). */}
                   <button type="button" aria-pressed={finalPhase === "review"}
                           className={finalPhase === "review" ? "on" : ""}
                           disabled={!!queueBlocked && finalPhase !== "review"}
-                          title={queueBlocked ? `Pick a video model that can render first — ${queueBlocked.why}` : undefined}
-                          onClick={() => setFinalPhase("review")}>2. Review</button>
+                          title={queueBlocked ? `Pick a video model that can render first: ${queueBlocked.why}` : undefined}
+                          onClick={() => setFinalPhase("review")}>Review</button>
+                  {rendering && (
+                    <button type="button" onClick={() => setFinalPhase("progress")}>Progress</button>
+                  )}
                 </div>
+                {finalPhase === "models" ? (
+                  <button type="button" className="ws-primary" disabled={!!queueBlocked}
+                          title={queueBlocked ? `The video model you picked cannot render: ${queueBlocked.why}` : undefined}
+                          onClick={() => setFinalPhase("review")}>
+                    Review the render<ChevronRight size={15} aria-hidden />
+                  </button>
+                ) : (
+                  // The one primary on the step, in the app's primary style.
+                  // Disabled (not faded) when it cannot run, and the reason is
+                  // said at the top of the pane in words.
+                  <button className="ws-primary"
+                          disabled={fixtureMode || launching || !world || !!queueBlocked || rendering}
+                          onClick={() => void queueEpisode()}
+                          title={queueBlocked?.why ?? (rendering ? "This episode is already queued" : undefined)}>
+                    {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
+                    {launching ? "Queueing…" : rendering ? "Queued" : "Queue the episode"}
+                  </button>
+                )}
               </div>
-              {/* WHERE THE PLAN WILL RUN, said before it is queued rather than
-                  discovered as a stalled queue. `planHere` is what decides,
-                  and `podStillNeeded` is honest per KIND: sheets and panels
-                  render here when the model is one this machine holds, voice
-                  references when there is a speech key of your own, and a
-                  LOCAL project routes both because the pod cannot see its
-                  rows at all. What is left over is named. */}
-              {planWhere && (
-                <div className="ws-card" style={{ marginTop: 12, fontSize: 11.5,
-                                                  color: "#c7cddb", lineHeight: 1.6 }}>
-                  <b>Planning runs on this machine</b> — {planWhere.why}. Nothing of the
-                  studio&rsquo;s, and it works offline.
-                  {planWhere.pod.length > 0 ? (
-                    <> The studio cloud is still needed for{" "}
-                    {planWhere.pod.join(", ")}; those jobs wait until it is online.</>
-                  ) : (
-                    <> Everything it queues runs here too, including the blocks.</>
-                  )}
-                </div>
-              )}
-              {/* THE BLOCKS ARE THEIR OWN ANSWER, and it is about the WEIGHTS.
-                  A machine can plan an episode perfectly and still not have
-                  the 57GB the render needs — or have them and be on a model
-                  this build's desktop map does not carry (H3's turbo twin
-                  needs a node pack the installer does not add). Said here so
-                  the fix is "download it" rather than twenty blocks failing a
-                  minute apart. */}
-              {!renderHere && !queueBlocked && whyNotHere?.why && (
-                <div className="ws-card" style={{ marginTop: 8, fontSize: 11.5,
-                                                  color: "#ffb454", lineHeight: 1.6 }}>
-                  <b>The blocks will render in the studio cloud</b> — {whyNotHere.why}.
-                  {droppedLoras > 0 && (
-                    <>
-                      {" "}That cloud does not have {droppedLoras} adapter
-                      {droppedLoras === 1 ? "" : "s"} you downloaded to this machine,
-                      so {droppedLoras === 1 ? "it is" : "they are"} left out of this
-                      episode rather than failing every block.
-                    </>
-                  )}
-                </div>
-              )}
-              {finalPhase === "models" && <div className="wz-model-grid">
-                <WizardModelPicker
-                  label="Video model" offers={videoRows} value={videoValue}
-                  onPick={(p) => {
-                    const { id, tier } = parsePick(p);
-                    setVideoModel(id);
-                    setVideoPlane(tier === "local" ? "local" : "cloud");
-                  }}
-                  cloudOpen={cloudOpen}
-                  onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
-                <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                  {/* No "Stills & refs" picker here, deliberately: `imageModel`
-                      is a step-1 decision (the real ImageModelPicker lives on
-                      the brief step) sent once as the plan job's own
-                      `image_model`. Every sheet, turnaround, plate, prop ref
-                      and panel this session ever draws is already rendered
-                      or in flight by the time step 4 is reachable, so a
-                      picker here has nothing left to control. This card used
-                      to sit here as a static, non-interactive label that
-                      always read "Krea 2" regardless of what was actually
-                      picked — dead AND wrong. */}
-                {/* Dialogue voice. The engine every character is CAST on at
-                    plan time, so the recorded lines the shots are floored to
-                    come from it. Two rows rather than a hidden default: they
-                    sound different, one is free and non-commercial, and a
-                    plan cast on the wrong one is a re-plan.
-
-                    TIERED for the same reason the video list is: Breeze runs
-                    on the pod AND on this machine, and its own row used to
-                    carry the phrase "local or cloud" — true, and no answer to
-                    the question being asked. */}
-                <div style={{ marginTop: 6 }}>
-                  <WizardModelPicker
-                    label="Dialogue voice" offers={voiceRows} value={voiceValue}
-                    onPick={(p) => {
-                      const { id, tier } = parsePick(p);
-                      setDialogueProvider(id as WizardVoiceId);
-                      setVoicePlane(tier);
-                    }}
-                    cloudOpen={cloudOpen} blurbs={VOICE_BLURBS}
-                    onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
-                </div>
-                {/* How that recording reaches the picture. Hidden on a music
-                    video: its blocks lock to the song, and the dialogue spine
-                    this chooses a path for is never built there. */}
-                {!isMV && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>
-                      Dialogue
+              <div className="qs-wiz-rbody">
+                {/* WHERE THE PLAN WILL RUN, said before it is queued rather than
+                    discovered as a stalled queue. `planHere` is what decides,
+                    and `podStillNeeded` is honest per KIND. What is left over
+                    is named. */}
+                {planWhere && (
+                  <div className="qs-wiz-note plain">
+                    <HardDrive size={14} aria-hidden />
+                    <span className="qs-wiz-notetext wrap">
+                      <b>Planning runs on this computer</b>: {planWhere.why}.
+                      {planWhere.pod.length > 0 ? (
+                        <> This computer cannot run {planWhere.pod.join(", ")} yet; those
+                        jobs fail with the reason until what they need is installed.</>
+                      ) : (
+                        <> Everything it queues runs here too, including the blocks.</>
+                      )}
                     </span>
-                    <DialogueModePicker value={dialogueMode} onPick={setDialogueMode} />
-                    {/* THE BED'S VOICE STRIPPING IS NOT IN THE LOCAL ENGINE, and
-                        the render says so on the take rather than failing — so
-                        the card says it before the click, where it can change
-                        the choice. */}
-                    {renderHere && dialogueMode === "locked_fx" && (
-                      <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "#ffb454" }}>
-                        This episode renders on this machine, which has no voice-stripping
-                        step for the effects bed yet — the recorded lines will play over
-                        room tone, as with "Recorded voices only".
-                      </span>
-                    )}
                   </div>
                 )}
-                {/* Refinement. Only where the chosen video model declares a
-                    recipe — `resolve()` raises otherwise, so an ungated switch
-                    would fail every block of the episode. It is deliberately not
-                    a model row of its own: refinement composes with checkpoint,
-                    style and step-distillation alike, so twinning each H3 entry
-                    would double a picker that already has six of them. */}
-                {refineOk && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Refinement</span>
-                    <div style={{ padding: "10px 11px", borderRadius: 14,
-                                  border: refine ? "1px solid rgba(255,180,84,.32)" : "1px solid rgba(255,255,255,.08)",
-                                  background: refine ? "rgba(255,180,84,.06)" : "rgba(255,255,255,.025)",
-                                  display: "flex", flexDirection: "column", gap: 7 }}>
-                      <div className="ws-toggrow">
-                        <span style={{ color: refine ? "#ffb454" : "#7d869a", display: "grid", placeItems: "center" }}>
-                          <Sparkles size={13} />
+                {/* THE BLOCKS ARE THEIR OWN ANSWER, and it is about the WEIGHTS.
+                    A machine can plan an episode perfectly and still not have
+                    the 57GB the render needs. Said here so the fix is "download
+                    it" rather than twenty blocks failing a minute apart. */}
+                {!renderHere && !queueBlocked && whyNotHere?.why && (
+                  <div className="qs-wiz-note warn">
+                    <AlertTriangle size={14} aria-hidden />
+                    <span className="qs-wiz-notetext wrap">
+                      <b>The blocks cannot render yet</b>: {whyNotHere.why}.
+                    </span>
+                  </div>
+                )}
+                {finalPhase === "models" && (
+                  <>
+                    <div className="qs-wiz-render">
+                      <div className="qs-wiz-rcol">
+                        <WizardModelPicker
+                          label="Video model" offers={videoRows} value={videoValue}
+                          onPick={(p) => {
+                            const { id, tier } = parsePick(p);
+                            setVideoModel(id);
+                            setVideoPlane(tier === "local" ? "local" : "cloud");
+                          }}
+                          cloudOpen={cloudOpen}
+                          onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
+                      </div>
+                      <div className="qs-wiz-rcol">
+                        {/* No "Stills & refs" picker here, deliberately: `imageModel`
+                            is a step-1 decision sent once as the plan job's own
+                            `image_model`. Every sheet, turnaround, plate, prop ref
+                            and panel this session ever draws is already rendered
+                            or in flight by the time this step is reachable, so a
+                            picker here would have nothing left to control. */}
+                        {/* Dialogue voice. The engine every character is CAST on at
+                            plan time, so the recorded lines the shots are floored to
+                            come from it. TIERED for the same reason the video list
+                            is: Breeze runs on the pod AND on this computer. */}
+                        <WizardModelPicker
+                          label="Dialogue voice" offers={voiceRows} value={voiceValue}
+                          onPick={(p) => {
+                            const { id, tier } = parsePick(p);
+                            setDialogueProvider(id as WizardVoiceId);
+                            setVoicePlane(tier);
+                          }}
+                          cloudOpen={cloudOpen} blurbs={VOICE_BLURBS}
+                          onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
+                        {/* How that recording reaches the picture. Hidden on a music
+                            video: its blocks lock to the song, and the dialogue spine
+                            this chooses a path for is never built there. */}
+                        {!isMV && (
+                          <div className="qs-wiz-grp">
+                            <span className="qs-wiz-flabel">Dialogue</span>
+                            <DialogueModePicker value={dialogueMode} onPick={setDialogueMode} />
+                            {/* THE BED'S VOICE STRIPPING IS NOT IN THE LOCAL ENGINE, and
+                                the render says so on the take rather than failing — so
+                                the card says it before the click, where it can change
+                                the choice. */}
+                            {renderHere && dialogueMode === "locked_fx" && (
+                              <span className="qs-wiz-warn">
+                                This episode renders on this computer, which has no voice-stripping
+                                step for the effects bed yet. The recorded lines will play over
+                                room tone, as with "Recorded voices only".
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <section className="qs-wiz-opts" aria-label="Render settings">
+                      <div className="qs-wiz-grp">
+                        <div className="qs-wiz-grphead">
+                          <span className="qs-wiz-flabel">Resolution</span>
+                          <span className="qs-wiz-togglesub num">Final size {dims.w} by {dims.h}</span>
+                        </div>
+                        <div className="ws-seg" role="group" aria-label="Resolution">
+                          {(["480p", "704p", "720p", "1080p"] as const).map((r) => (
+                            <button key={r} className={"num" + (res === r ? " on" : "")} aria-pressed={res === r}
+                                    onClick={() => setRes(r)}>
+                              {r}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="qs-wiz-togglesub">{RES_HINT[res]}</span>
+                      </div>
+                      {/* Refinement. Only where the chosen video model declares a
+                          recipe — `resolve()` raises otherwise, so an ungated switch
+                          would fail every block of the episode. */}
+                      {refineOk && (
+                        <label className="qs-wiz-toggle">
+                          <span className="qs-wiz-toggletext">
+                            <span>Second pass on every block</span>
+                            <span className="qs-wiz-togglesub">
+                              {refine
+                                ? "Each block renders as usual, then its picture is upscaled 1.25x and "
+                                  + "sampled again for 4 steps at low denoise. The soundtrack is carried "
+                                  + "across untouched. Adds GPU time to every block."
+                                : "One sampler pass per block, at the chosen resolution."}
+                            </span>
+                          </span>
+                          <button className={"ws-switch-t" + (refine ? " on" : "")}
+                                  role="switch" aria-checked={refine} aria-label="Refine every block"
+                                  title={refine ? "Two passes. Click for one." : "One pass. Click to refine."}
+                                  onClick={() => setRefine((x) => !x)}>
+                            <i />
+                          </button>
+                        </label>
+                      )}
+                      {/* Segment storyboards. One numbered board per block, staged
+                          into the render as ONE reference in place of two loose
+                          panels. */}
+                      <label className="qs-wiz-toggle">
+                        <span className="qs-wiz-toggletext">
+                          <span>One storyboard per block</span>
+                          <span className="qs-wiz-togglesub">
+                            {boards
+                              ? "Each block's panels are laid into one numbered board and every shot is "
+                                + "bound to its panel, so the render sees all of the block's shots in one "
+                                + "grade. A board whose panels disagree is refused and the block keeps "
+                                + "its panels."
+                              : "Each block stages up to two of its panels as loose references."}
+                          </span>
                         </span>
-                        <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
-                                       color: refine ? "#eaeef6" : "#9aa4b6" }}>
-                          Second pass on every block
-                        </span>
-                        <button className={"ws-switch-t" + (refine ? " on" : "")}
-                                role="switch" aria-checked={refine} aria-label="Refine every block"
-                                title={refine ? "Two passes — click for one" : "One pass — click to refine"}
-                                onClick={() => setRefine((x) => !x)}>
+                        <button className={"ws-switch-t" + (boards ? " on" : "")}
+                                role="switch" aria-checked={boards} aria-label="Segment storyboards"
+                                title={boards ? "Boards on. Click to stage loose panels." : "Loose panels. Click to compose boards."}
+                                onClick={() => setBoards((x) => !x)}>
                           <i />
                         </button>
+                      </label>
+                    </section>
+                    {queueBlocked && (
+                      <div className="qs-wiz-note warn" role="status">
+                        <AlertTriangle size={14} aria-hidden />
+                        <span className="qs-wiz-notetext wrap">
+                          The video model you picked cannot render here: {queueBlocked.why}. Pick
+                          another, or fix it with the button on its row.
+                        </span>
                       </div>
-                      <span style={{ fontSize: 12, lineHeight: 1.5, color: "#9aa4b6" }}>
-                        {refine
-                          ? "Each block renders as usual, then its picture is upscaled 1.25x and "
-                            + "sampled again for 4 steps at low denoise. The soundtrack is carried "
-                            + "across untouched. Adds GPU time to every block."
-                          : "One sampler pass per block, at the chosen resolution."}
-                      </span>
-                    </div>
-                  </div>
+                    )}
+                  </>
                 )}
-                </div>
-              </div>}
-              {finalPhase === "review" && (
-                <section className="wz-review" aria-labelledby="wz-review-title">
-                  <div className="wz-review-head">
-                    <span className="ws-mlabel" id="wz-review-title">Render summary</span>
-                    <button type="button" className="ws-ghost" onClick={() => setFinalPhase("models")}>
-                      Edit models
-                    </button>
-                  </div>
-                  <dl>
-                    <div><dt>Duration</dt><dd>{totalS.toFixed(1)} seconds</dd></div>
-                    <div><dt>Scenes</dt><dd>{world?.scenes.length ?? 0} scenes · {blockCount} blocks</dd></div>
-                    <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel} · {renderHere ? "this machine" : "studio cloud"}</dd></div>
-                    <div><dt>Resolution</dt><dd>{res}</dd></div>
-                  </dl>
-                  <fieldset className="wz-scope">
-                    <legend>Submission scope</legend>
-                    <label><input type="radio" name="render-scope" checked readOnly /> Whole project</label>
-                    <label>
-                      <input type="radio" name="render-scope" disabled /> Selected scenes
-                    </label>
-                    <p>Selected scenes cannot be queued from this wizard yet. Use Whole project to submit the approved storyboard.</p>
-                    <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
-                  </fieldset>
-                </section>
-              )}
-            </div>
-            <aside className="ns-scroll wz-final-rail" style={{ ...Aside, gap: 14 }}>
-              {/* Resolution, Production QA and segment storyboards live in the rail:
-                  they are settings about the whole render, where the column beside
-                  them is the two model choices. */}
-              {finalPhase === "models" && (
-                <div className="wz-final-settings" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Resolution</span>
-                  <div className="ws-seg">
-                    {(["480p", "704p", "720p", "1080p"] as const).map((r) => (
-                      <button key={r} className={"mono" + (res === r ? " on" : "")} style={{ fontSize: 12.5 }}
-                              onClick={() => setRes(r)}>
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
-                    {RES_HINT[res]}
-                  </span>
-                {/* Segment storyboards. One numbered board per block, staged into
-                    the render as ONE reference in place of two loose panels. */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Segment storyboards</span>
-                  <div style={{ padding: "10px 11px", borderRadius: 14,
-                                border: boards ? "1px solid rgba(111,208,140,.32)" : "1px solid rgba(255,255,255,.08)",
-                                background: boards ? "rgba(111,208,140,.06)" : "rgba(255,255,255,.025)",
-                                display: "flex", flexDirection: "column", gap: 7 }}>
-                    <div className="ws-toggrow">
-                      <span style={{ color: boards ? "#6fd08c" : "#7d869a", display: "grid", placeItems: "center" }}>
-                        <Sparkles size={13} />
-                      </span>
-                      <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
-                                     color: boards ? "#eaeef6" : "#9aa4b6" }}>
-                        One board per block
-                      </span>
-                      <button className={"ws-switch-t" + (boards ? " on" : "")}
-                              role="switch" aria-checked={boards} aria-label="Segment storyboards"
-                              title={boards ? "Boards on — click to stage loose panels" : "Loose panels — click to compose boards"}
-                              onClick={() => setBoards((x) => !x)}>
-                        <i />
-                      </button>
+                {finalPhase === "review" && (
+                  <>
+                    {/* A PICK THAT CANNOT BE QUEUED REFUSES HERE, not twenty
+                        blocks later. The sentence is the picker's own, so the
+                        refusal and the row that caused it read the same. */}
+                    {queueBlocked && (
+                      <div className="qs-wiz-note warn" role="status">
+                        <AlertTriangle size={14} aria-hidden />
+                        <span className="qs-wiz-notetext wrap">{queueBlocked.why}. Pick another under Models.</span>
+                      </div>
+                    )}
+                    {launchError && (
+                      <div className="qs-wiz-note bad" role="alert">
+                        <AlertTriangle size={14} aria-hidden />
+                        <span className="qs-wiz-notetext wrap">{launchError}</span>
+                      </div>
+                    )}
+                    {!queueBlocked && voiceBlocked && (
+                      <div className="qs-wiz-note plain">
+                        <span className="qs-wiz-notetext wrap">
+                          Lines will be timed by estimate rather than recorded: {voiceBlocked.why}.
+                        </span>
+                      </div>
+                    )}
+                    {fixtureMode && <div className="qs-wiz-note plain">Fixture preview: queueing is disabled.</div>}
+                    <div className="qs-wiz-render">
+                      <section className="qs-wiz-rcol wz-review" aria-labelledby="wz-review-title">
+                        <div className="wz-review-head">
+                          <h3 className="qs-wiz-h3" id="wz-review-title">Render summary</h3>
+                          <button type="button" className="ws-ghost qs-wiz-small" onClick={() => setFinalPhase("models")}>
+                            Change the models
+                          </button>
+                        </div>
+                        <dl>
+                          <div><dt>Length</dt><dd className="num">{clock(totalS)} ({totalS.toFixed(1)} seconds)</dd></div>
+                          <div><dt>Scenes</dt><dd className="num">{world?.scenes.length ?? 0} scenes, {blockCount} blocks</dd></div>
+                          <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel}</dd></div>
+                          <div><dt>Resolution</dt><dd className="num">{res}, {dims.w} by {dims.h}</dd></div>
+                          {projAspect && <div><dt>Project frame</dt><dd className="num">{projAspect}</dd></div>}
+                        </dl>
+                        <fieldset className="wz-scope">
+                          <legend>What gets queued</legend>
+                          <label><input type="radio" name="render-scope" checked readOnly /> The whole episode</label>
+                          <label>
+                            <input type="radio" name="render-scope" disabled /> Selected scenes
+                          </label>
+                          <p>Selected scenes cannot be queued from the one-shot yet. The whole episode queues the approved storyboard as one project.</p>
+                          <p>Finished blocks stay in the storyboard and the library if a later job fails or is canceled.</p>
+                        </fieldset>
+                      </section>
+                      <div className="qs-wiz-rcol">
+                        {/* RENDER TIME, learned from history: per block, per model,
+                            and it says how sure it is. */}
+                        <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
+                                        where="on this computer" />
+                        <div className="qs-wiz-grp">
+                          <span className="qs-wiz-flabel">How much should it decide?</span>
+                          {([[1, "Full auto", "Render everything, and tell me when it is done."],
+                             [2, "Stop after the first pass", "One take per block, then I pick."]] as const).map(([t, name, blurb]) => {
+                            const on = tier === t;
+                            return (
+                              <button key={t} type="button" role="radio" aria-checked={on}
+                                      className={"qs-wiz-choice" + (on ? " on" : "")}
+                                      onClick={() => setTier(t)}>
+                                <span className="qs-wiz-radio" aria-hidden />
+                                <span className="qs-wiz-toggletext">
+                                  <span>{name}</span>
+                                  <span className="qs-wiz-togglesub">{blurb}</span>
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
-                    <span style={{ fontSize: 12, lineHeight: 1.5, color: "#9aa4b6" }}>
-                      {boards
-                        ? "Each block's panels are laid into one numbered board and every shot is "
-                          + "bound to its panel, so the render sees all of the block's shots in one "
-                          + "grade. A board whose panels disagree is refused and the block keeps "
-                          + "its panels."
-                        : "Each block stages up to two of its panels as loose references."}
-                    </span>
-                  </div>
-                </div>
-                </div>
-              )}
-              {finalPhase === "models" && (
-                <div className="wz-review-rail">
-                  <span className="ws-mlabel">Next</span>
-                  <p>Review the selected models, planned duration and job scope before queueing.</p>
-                  {queueBlocked && (
-                    <p className="wz-review-warning" role="status">
-                      The video model you picked cannot render here — {queueBlocked.why}. Pick
-                      another, or fix it with the button on its card.
-                    </p>
-                  )}
-                  <button type="button" className="ws-primary" disabled={!!queueBlocked}
-                          onClick={() => setFinalPhase("review")}>
-                    Review render <ChevronRight size={14} aria-hidden />
-                  </button>
-                </div>
-              )}
-              {finalPhase === "review" && <>
-              {/* RENDER TIME, back now that there is history to learn it from:
-                  hidden while every number here was a constant (no master pass
-                  had ever recorded a size). Per block, per model, and it says
-                  how sure it is. */}
-              <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
-                              where={renderHere ? "on this machine" : "in the studio cloud"} />
-              <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>How much should it decide?</span>
-                {([[1, "Full auto", "render everything, tell me when it's done."],
-                   [2, "Stop at first pass", "one take per block, then I pick."]] as const).map(([t, name, blurb]) => {
-                  const on = tier === t;
-                  return (
-                    <label key={t} onClick={() => setTier(t)}
-                           style={{ display: "flex", gap: 9, alignItems: "flex-start", padding: "9px 10px", borderRadius: 14,
-                                    cursor: "pointer",
-                                    border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid rgba(255,255,255,.08)",
-                                    background: on ? "rgba(90,162,255,.07)" : "rgba(255,255,255,.025)" }}>
-                      <span style={{ width: 14, height: 14, borderRadius: "50%", marginTop: 2, flexShrink: 0,
-                                     display: "grid", placeItems: "center",
-                                     border: on ? "1px solid #5aa2ff" : "1px solid #2a3346",
-                                     background: on ? "rgba(90,162,255,.25)" : "none" }}>
-                        {on && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5aa2ff" }} />}
-                      </span>
-                      <span style={{ fontSize: 12.5, lineHeight: 1.5, color: "#9aa4b6" }}>
-                        <b style={{ color: on ? "#eaeef6" : "#c8cfdb", fontWeight: 600 }}>{name}</b> — {blurb}
-                      </span>
-                    </label>
-                  );
-                })}
+                  </>
+                )}
               </div>
-              <span style={{ flex: 1 }} />
-              {/* A PICK THAT CANNOT BE QUEUED REFUSES HERE, not twenty blocks
-                  later. Every one of these is an episode that would be planned
-                  in full and then fail a block a minute: a member's job is
-                  turned away by `_check_owner_allowed`, a local project's rows
-                  are invisible to the pod, and weights that are not down die
-                  inside `resolve()`. The sentence is the picker's own, so the
-                  refusal and the row that caused it read the same. */}
-              {queueBlocked && (
-                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#ffb454" }}>
-                  {queueBlocked.why} — pick another above.
-                </div>
-              )}
-              {launchError && <p role="alert" className="wz-review-error">{launchError}</p>}
-              {!queueBlocked && voiceBlocked && (
-                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#8a93a6" }}>
-                  Lines will be timed by estimate rather than recorded —{" "}
-                  {voiceBlocked.why}.
-                </div>
-              )}
-              {fixtureMode && <p className="wz-review-warning">Fixture preview: queueing is disabled.</p>}
-              {/* The one primary on the step, in the app's primary style —
-                  it was amber, the colour everything else here uses for a
-                  warning. Disabled (not faded) when it cannot run, and the
-                  reason is said above it in words. */}
-              <button className="ws-primary"
-                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId}
-                      onClick={() => void queueEpisode()}
-                      title={queueBlocked?.why}
-                      style={{ justifyContent: "center", gap: 8, height: 42, fontSize: 14.5 }}>
-                {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
-                {launching ? "Queueing…" : "Queue the episode"}
-              </button>
-              </>}
-            </aside>
-          </div>
-        )}
+            </>
+          )}
+          {step === 4 && finished && !(ep && world) && (
+            <div className="qs-wiz-rbody qs-wiz-center">
+              <div className="qs-wiz-tool"><Loader2 size={15} className="ns-spin" />Loading the render…</div>
+            </div>
+          )}
+          </section>
+        </div>
+
+        {/* Phone: the switch between the conversation and this step's work. */}
+        <nav className="qs-wiz-phonenav" aria-label="Show">
+          <button type="button" className={phonePane === "chat" ? "on" : ""}
+                  aria-pressed={phonePane === "chat"} onClick={() => setPhonePane("chat")}>
+            <MessageSquare size={18} aria-hidden />Chat
+          </button>
+          <button type="button" className={phonePane === "step" ? "on" : ""}
+                  aria-pressed={phonePane === "step"} onClick={() => setPhonePane("step")}>
+            {step === 1 ? <FileText size={18} aria-hidden />
+              : step === 2 ? <Users size={18} aria-hidden />
+              : step === 3 ? <LayoutGrid size={18} aria-hidden />
+              : <Clapperboard size={18} aria-hidden />}
+            {step === 1 ? "Brief" : step === 2 ? "Cast" : step === 3 ? "Storyboard" : finished ? "Finish" : "Render"}
+          </button>
+        </nav>
       </div>
       {replanOpen && (
         <ReplanModal
@@ -5178,12 +5205,31 @@ export default function WizardModal({ project, episode, renderFixture }: {
           // wizard and is a different conversation. This step has a composer
           // of its own and its thread carries the brief, so the prompt lands
           // where it can be read and answered in context.
-          onAskDirector={(d) => { setStep(2); setSideDraft(d); }}
+          onAskDirector={(d) => { setStep(2); setSideDraft(d); setPhonePane("chat"); }}
         />
       )}
       {entryModal && (
         <BibleEntryModal entryId={entryModal}
                          onClose={() => { setEntryModal(null); void reloadWorld(); }} />
+      )}
+      {delScene && (
+        <DeleteSceneDialog
+          scene={delScene}
+          shots={(world?.beats.get(delScene.id) ?? []).length}
+          blocks={(world?.blocks ?? []).filter((b) => (b.scene_ids ?? []).includes(delScene.id)).length}
+          onCancel={() => setDelScene(null)}
+          onDeleted={() => {
+            const n = (world?.beats.get(delScene.id) ?? []).length;
+            setNotice(`Deleted ${delScene.slug ?? "the scene"}${n ? ` and its ${n} shot${n === 1 ? "" : "s"}` : ""}`);
+            setDelScene(null);
+            void reloadWorld();
+          }} />
+      )}
+      {regen && (
+        <PanelRegenModal
+          asset={regen.asset} prompt={regen.prompt} refs={regen.refs}
+          beatId={regen.beatId} projectId={project.id} label={regen.label}
+          onClose={() => { setRegen(null); void reloadWorld(); }} />
       )}
       {sceneModal && (
         <SceneEditorModal sceneId={sceneModal}

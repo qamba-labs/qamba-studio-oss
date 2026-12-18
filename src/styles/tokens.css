@@ -1,7 +1,9 @@
-/* The two faces --font-ui / --font-mono name. This lives with the tokens that
-   reference it, which is what kept the app off a system font when the v1
-   stylesheet that imported the same URL was retired. */
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+/* The three faces the redesign names. Geist carries the interface, Newsreader
+   carries story content (scene names, titles — anything the director or the
+   writer wrote), Geist Mono carries timecodes and counts. This lives with the
+   tokens that reference it, which is what kept the app off a system font when
+   the v1 stylesheet was retired. */
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap');
 
 /* THE GLOBAL BOX MODEL, and it lives here because this is the one stylesheet
    every entry point imports (`main.tsx`).
@@ -19,29 +21,56 @@
 *, *::before, *::after { box-sizing: border-box; }
 * { -webkit-tap-highlight-color: transparent; }
 
-/* Qamba Studio design tokens — the single palette source for every surface. */
-:root {
-  --bg: #07090e;
-  --surface: #11151e;
-  --elev: #141a26;
-  --hi: #eaeef6;
-  --mid: #9aa4b6;
-  /* Tertiary text: 5.0:1 on --surface, 4.8:1 on --elev. It was #5e6678
-     (3.2:1), which failed AA for every caption, timecode and hint that used
-     it — the most-used text colour in the app after --hi. */
-  --low: #7d869a;
-  --line: rgba(255, 255, 255, 0.07);
-  --line2: #222a39;
-  --blue: #5aa2ff;
-  --blue-dim: rgba(90, 162, 255, 0.13);
-  --amber: #ffb454;
-  --amber-dim: rgba(255, 180, 84, 0.12);
-  --red: #ff8080;
-  --red-dim: rgba(255, 90, 90, 0.14);
-  --purple: #c97aff;
+/* Qamba Studio design tokens — the single palette source.
 
-  --font-ui: "Space Grotesk", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+   THE REDESIGN (2026-12): graphite surfaces, warm-white ink, ONE accent
+   (marigold), white primary buttons. The variable NAMES are the ones every
+   stylesheet already uses, so `--blue` is kept as a name and now holds the
+   accent — renaming it would touch several thousand declarations to change
+   nothing on screen. New code uses the `--acc`/`--ink`/`--raise` names below. */
+:root {
+  --bg: #131416;
+  --surface: #1A1B1E;
+  --elev: #1F2024;
+  --hi: #F3F2EE;
+  --mid: #BDBFC6;
+  /* Tertiary text: 6.6:1 on --surface. */
+  --low: #9A9EA7;
+  --line: rgba(255, 255, 255, 0.09);
+  --line2: #34353A;
+  --blue: #F2C14E;
+  --blue-dim: rgba(255, 255, 255, 0.08);
+  --amber: #F2C14E;
+  --amber-dim: rgba(242, 193, 78, 0.13);
+  --red: #F08A7B;
+  --red-dim: rgba(240, 138, 123, 0.14);
+  --purple: #D2D0C8;
+
+  /* The redesign's own names. */
+  --acc: #F2C14E;                      /* selection, progress, "needs you" */
+  --acc-t: #F2C14E;                    /* contrast-safe text/bar accent */
+  --acc-ink: #1A1405;                  /* text on a filled accent */
+  --acc-dim: rgba(242, 193, 78, 0.14);
+  --ink: #F3F2EE;
+  --ink2: #BDBFC6;
+  --ink3: #9A9EA7;
+  --raise: rgba(255, 255, 255, 0.07);  /* a control resting on a panel */
+  --raise2: rgba(255, 255, 255, 0.13); /* the same, hovered or selected */
+  --seg: rgba(255, 255, 255, 0.16);    /* the chosen segment of a switch */
+  --btn: #F3F2EE;                      /* primary button */
+  --on-btn: #141517;
+  --ok: #7FD1A0;
+  --bad: #F08A7B;
+  --panel: rgba(26, 27, 30, 0.7);
+  --tint: rgba(19, 20, 22, 0.52);
+  --glass: rgba(30, 31, 35, 0.6);
+  --glass2: rgba(26, 27, 30, 0.86);
+  --gline: rgba(255, 255, 255, 0.14);
+  --gsh: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 20px 50px rgba(0, 0, 0, 0.38);
+
+  --font-ui: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
 
   /* Glass surfaces (backdrop-filter blur radii used across the app) */
   --glass-bar: 8px;
@@ -58,23 +87,22 @@
   color-scheme: dark;
 }
 
-/* Workspace-shell additions (design handoff, wave 2) */
+/* Workspace-shell additions */
 :root {
-  --body-dim: #c8cfdb;
-  --text-soft: #dfe4ec;
+  --body-dim: #CFCFCB;
+  --text-soft: #E4E3DE;
   /* Readable as text as well as a dot: status chips print the word in it. */
-  --st-planned: #7d869a;
-  --st-queued: #8b93a7;
-  --st-generating: #e8c268;
-  --st-generated: #6fd08c;
-  --st-failed: #e46e6e;
-  --st-stale: #c98fe8;
+  --st-planned: #9A9EA7;
+  --st-queued: #A9ACB4;
+  --st-generating: #F2C14E;
+  --st-generated: #7FD1A0;
+  --st-failed: #F08A7B;
+  --st-stale: #BDBFC6;
 }
 
-/* UI redesign (hive/ui-redesign/design-contract.md): motion, spacing and
-   radius tokens. Motion: strong ease-out for enter/exit, short durations,
-   transform/opacity only. Spacing: the gap BETWEEN groups is always well over
-   the gap inside one, which is what lets a dense panel read as calm. */
+/* Motion, spacing and radius. Motion: strong ease-out for enter/exit, short
+   durations, transform/opacity only. Spacing: the gap BETWEEN groups is always
+   well over the gap inside one, which is what lets a dense panel read as calm. */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -82,22 +110,16 @@
   --dur-med: 200ms;
   --gap-item: 6px;
   --gap-group: 16px;
-  --radius-ctl: 7px;
-  --radius-card: 10px;
-  --focus-ring: 2px solid var(--blue);
+  --radius-ctl: 9px;
+  --radius-card: 14px;
+  --focus-ring: 2px solid var(--acc);
 }
 
-/* UI craft pass (2026-09-27). One type scale, one space scale, the control
-   boundary and the accent's "ink" colour — so a surface is built from these
-   rather than from the 22 font sizes and dozens of literal greys the app had
-   accumulated. Existing rules are migrated onto them surface by surface.
-
-   Type: a ~1.125 step for a dense working tool; body (13–14px) to page title
-   (28px) is the ≥2× range hierarchy needs. Nothing renders below 10.5px —
-   8–9.5px captions were unreadable at laptop distance. */
+/* One type scale, one space scale. Nothing renders below 11px, and 11px is
+   for mono timecodes and counts only — a label a person reads is 12px. */
 :root {
-  --fs-label: 10.5px;   /* tracked caps section labels only */
-  --fs-2xs: 11px;       /* meta rows, timecodes, counts */
+  --fs-label: 12px;     /* section labels, sentence case */
+  --fs-2xs: 11px;       /* timecodes, counts */
   --fs-xs: 12px;        /* secondary text inside panels */
   --fs-sm: 13px;        /* panel body, controls */
   --fs-md: 14px;        /* reading text */
@@ -107,30 +129,73 @@
   --lh-tight: 1.15;
   --lh-snug: 1.35;
   --lh-body: 1.55;
-  --tracking-caps: 0.12em;
+  --tracking-caps: 0;
 
   /* Space: 4px base. Group gap always ≥ 2× item gap. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s12: 48px;
 
   /* Radii, concentric: child ≤ parent − padding. */
-  --r-xs: 6px; --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px;
+  --r-xs: 7px; --r-sm: 9px; --r-md: 12px; --r-lg: 16px; --r-xl: 22px;
 
   /* Surfaces, tonal (dark themes signal elevation by lightness, not shadow). */
-  --surface-2: #1a2030;           /* a card inside a panel */
-  --hover: rgba(255, 255, 255, 0.045);
-  --press: rgba(255, 255, 255, 0.08);
+  --surface-2: #25262B;           /* a card inside a panel */
+  --hover: rgba(255, 255, 255, 0.05);
+  --press: rgba(255, 255, 255, 0.09);
 
   /* The edge of a control whose border is its only outline (inputs, selects):
-     3.4:1 on --surface, 3.3:1 on --elev, 3.0:1 on --surface-2 (WCAG 1.4.11).
-     Hairlines (--line) stay for decoration and dividers. */
-  --line-ctl: #626b80;
+     3.9:1 on --surface (WCAG 1.4.11). Hairlines (--line) stay for dividers. */
+  --line-ctl: #787C86;
 
-  /* Text on the filled accent (7.2:1; 8.6:1 on hover). */
-  --on-blue: #051224;
-  --blue-hover: #74b3ff;
+  /* Text on the filled accent (9.9:1). */
+  --on-blue: #1A1405;
+  --blue-hover: #F6CF6E;
 
   --dur-press: 140ms;
 }
+:root[data-theme="light"] {
+  --bg: #F1F0EC;
+  --surface: #FFFFFF;
+  --elev: #F7F6F3;
+  --hi: #17181A;
+  --mid: #474A52;
+  --low: #575B63;
+  --body-dim: #2E3036;
+  --text-soft: #1F2024;
+  --panel: rgba(255, 255, 255, 0.74);
+  --raise: rgba(20, 21, 23, 0.055);
+  --raise2: rgba(20, 21, 23, 0.1);
+  --seg: #FFFFFF;
+  --line: rgba(20, 21, 23, 0.1);
+  --line2: rgba(20, 21, 23, 0.18);
+  --ctl: #80848C;
+  --line-ctl: #80848C;
+  --ink: #17181A;
+  --ink2: #474A52;
+  --ink3: #575B63;
+  --btn: #17181A;
+  --on-btn: #FFFFFF;
+  --ok: #1F7A4D;
+  --bad: #B93A2B;
+  --acc-t: #9A6A08;
+  --red: #B93A2B;
+  --red-dim: rgba(185, 58, 43, 0.12);
+  --st-planned: var(--ink3);
+  --st-queued: var(--ink2);
+  --st-generating: var(--acc-t);
+  --st-generated: var(--ok);
+  --st-failed: var(--bad);
+  --st-stale: var(--ink2);
+  --tint: rgba(246, 245, 242, 0.58);
+  --glass: rgba(255, 255, 255, 0.68);
+  --glass2: rgba(255, 255, 255, 0.9);
+  --gline: rgba(255, 255, 255, 0.85);
+  --gsh: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(20, 21, 23, 0.08), 0 20px 50px rgba(20, 21, 23, 0.14);
+  --surface-2: #EAE8E2;
+  --hover: rgba(20, 21, 23, 0.05);
+  --press: rgba(20, 21, 23, 0.09);
+  color-scheme: light;
+}
+html, body { background: var(--bg); color: var(--ink); }
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-fast: 0ms; --dur-med: 80ms; }
 }
@@ -141,12 +206,12 @@
    bare dark window until the whole Workspace chunk parsed. */
 .boot-load {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-  gap: 10px; background: #07090e; color: #7d869a;
-  font: 500 13px/1 "Space Grotesk", system-ui, sans-serif;
+  gap: 10px; background: var(--bg, #131416); color: var(--ink3, #9A9EA7);
+  font: 500 13px/1 "Geist", system-ui, sans-serif;
 }
 .boot-load i {
   width: 18px; height: 18px; border-radius: 50%;
-  border: 2px solid rgba(90, 162, 255, 0.25); border-top-color: #5aa2ff;
+  border: 2px solid rgba(242, 193, 78, 0.25); border-top-color: #F2C14E;
   animation: boot-spin 0.9s linear infinite;
 }
 @keyframes boot-spin { to { transform: rotate(360deg); } }
@@ -161,31 +226,31 @@
 .crash {
   position: fixed; inset: 0; z-index: 9999; display: flex;
   align-items: center; justify-content: center; padding: 24px;
-  background: #07090e; color: #eaeef6;
-  font: 400 13px/1.5 "Space Grotesk", system-ui, sans-serif;
+  background: #131416; color: #F3F2EE;
+  font: 400 13px/1.5 "Geist", system-ui, sans-serif;
 }
 .crash-card {
   max-width: 520px; width: 100%;
-  border: 1px solid #222a39; border-radius: 12px;
-  background: #11151e; padding: 22px 24px;
+  border: 1px solid #34353A; border-radius: 12px;
+  background: #1A1B1E; padding: 22px 24px;
 }
-.crash-card h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: #eaeef6; }
+.crash-card h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: #F3F2EE; }
 .crash-msg {
   margin: 0 0 18px; padding: 10px 12px;
-  border-radius: 8px; border: 1px solid rgba(255, 90, 90, 0.24);
-  background: rgba(255, 90, 90, 0.09); color: #ff8080;
-  font: 400 12px/1.5 "JetBrains Mono", ui-monospace, monospace;
+  border-radius: 8px; border: 1px solid rgba(240, 138, 123, 0.24);
+  background: rgba(240, 138, 123, 0.09); color: #F08A7B;
+  font: 400 12px/1.5 "Geist Mono", ui-monospace, monospace;
   /* A minified stack or a long provider body must not blow the card open. */
   max-height: 180px; overflow: auto; overflow-wrap: anywhere;
 }
 .crash-acts { display: flex; gap: 8px; }
 .crash-acts button {
   border-radius: 7px; padding: 7px 14px; cursor: pointer;
-  font: 500 12px/1 "Space Grotesk", system-ui, sans-serif;
+  font: 500 12px/1 "Geist", system-ui, sans-serif;
 }
-.crash-go { border: 1px solid #5aa2ff; background: rgba(90, 162, 255, 0.13); color: #eaeef6; }
-.crash-go:hover { background: rgba(90, 162, 255, 0.22); }
-.crash-alt { border: 1px solid #222a39; background: transparent; color: #9aa4b6; }
-.crash-alt:hover { color: #eaeef6; border-color: #7d869a; }
-.crash-id { margin: 14px 0 0; font-size: 11px; color: #7d869a; }
-.crash-id code { font-family: "JetBrains Mono", ui-monospace, monospace; color: #9aa4b6; }
+.crash-go { border: 1px solid #F3F2EE; background: #F3F2EE; color: #141517; }
+.crash-go:hover { background: #FFFFFF; }
+.crash-alt { border: 1px solid #34353A; background: transparent; color: #BDBFC6; }
+.crash-alt:hover { color: #F3F2EE; border-color: #9A9EA7; }
+.crash-id { margin: 14px 0 0; font-size: 11px; color: #9A9EA7; }
+.crash-id code { font-family: "Geist Mono", ui-monospace, monospace; color: #BDBFC6; }

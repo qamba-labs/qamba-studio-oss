@@ -50,6 +50,6 @@ export const KIND_LABEL: Record<string, string> = {
   music: "Music", ambience: "Ambience", sfx: "SFX", silence: "Silence",
 };
 export const STATUS_TONE: Record<string, string> = {
-  planned: "#8a93a6", native: "#6fa8d0", queued: "#e8c268", rendered: "#6fd08c",
-  placed: "#4fc3a1", failed: "#ff8080", unavailable: "#7d869a", silent: "#7d869a",
+  planned: "#9A9EA7", native: "#7CC4FF", queued: "#F2C14E", rendered: "#7FD1A0",
+  placed: "#4fc3a1", failed: "#F08A7B", unavailable: "#9A9EA7", silent: "#9A9EA7",
 };

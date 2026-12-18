@@ -10,9 +10,16 @@
 // pure and tested against machines this repo cannot produce on demand. What is
 // here is the layout, and `/ui/wizmodels` is where it is looked at.
 import React from "react";
+import { Check } from "lucide-react";
 import { TIER_ORDER, TIER_META, type ModelTier } from "../../lib/localModels";
 import { TierIcon } from "../ui/TieredModelMenu";
+import BrandIcon from "../ui/BrandIcon";
+import { brandForModel } from "../../lib/brands";
 import type { WizardBlock, WizardOffer } from "../../lib/wizardModels";
+// The model rows of the Chat board's "How this episode renders" popover. The
+// `wz-*` names stay because /ui/wizmodels' checks read them; the look is
+// `.qs-wmp`'s (two classes deep, so it wins over workspace.css's old cards).
+import "../../styles/qs-wizard.css";
 
 /** Where a refusal's fix lives, as the button that goes there. Naming the
  *  DESTINATION rather than the problem — "download it" beside "not downloaded
@@ -73,12 +80,11 @@ export default function WizardModelPicker({
     .filter((g) => g.rows.length);
 
   return (
-    <div data-picker={label} role="radiogroup" aria-label={label}
-         style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>{label}</span>
+    <div data-picker={label} role="radiogroup" aria-label={label} className="qs-wmp">
+      <span className="qs-wmp-label">{label}</span>
       {groups.map((g) => (
         <React.Fragment key={g.tier}>
-          <div className="wz-tier">
+          <div className="wz-tier qs-wmp-tier">
             <TierIcon tier={g.tier} />
             <b>{TIER_META[g.tier].label}</b>
             <span style={{ flex: 1 }} />
@@ -96,14 +102,13 @@ export default function WizardModelPicker({
                 : TIER_META[g.tier].cost}
             </em>
           </div>
-          <div className="wz-tierblurb">{blurbs?.[g.tier] ?? TIER_META[g.tier].blurb}</div>
+          <div className="wz-tierblurb qs-wmp-blurb">{blurbs?.[g.tier] ?? TIER_META[g.tier].blurb}</div>
           {/* Only where the chip could not carry it. "Coming soon" is three
               words and is already up there; "the pod cannot see a project that
               lives on this disk" is not, and it is the most important sentence
               on the screen for the person it applies to. */}
           {g.tierBlock && !g.tierBlock.chip && g.tierBlock.why && (
-            <div className={"wz-why" + (g.tierBlock.fix ? " fixable" : "")}
-                 style={{ margin: "0 2px 2px" }}>
+            <div className={"wz-why qs-wmp-why" + (g.tierBlock.fix ? " fixable" : "")}>
               <span style={{ flex: 1, minWidth: 0 }}>{g.tierBlock.why}</span>
               {g.tierBlock.fix && (
                 <button className="wz-fix" type="button"
@@ -131,9 +136,10 @@ function Row({ o, on, onPick, onFix, groupName }: {
 }) {
   const note = o.blocked;
   const fix = note?.fix;
+  const brand = brandForModel({ family: o.key ?? o.id, provider: o.provider });
   const select = () => { if (!o.blocked) onPick(); };
   return (
-    <div className={"wz-card" + (on ? " on" : "") + (o.blocked ? " off" : "")}
+    <div className={"wz-card qs-wmp-row" + (on ? " on" : "") + (o.blocked ? " off" : "")}
            data-model={o.id} data-tier={o.tier} data-pick={o.pick}
            data-blocked={o.blocked ? "1" : undefined}
            // A BLOCKED CARD IS INERT, and its fix is the button rather than
@@ -142,9 +148,17 @@ function Row({ o, on, onPick, onFix, groupName }: {
            // radio in it reads as "select me", and navigating away from a
            // modal the user was choosing in is not what that gesture means.
            onClick={select}>
-      <input className="wz-radio" type="radio" name={`wizard-model-${groupName}`}
+      <input className="wz-radio qs-wmp-radio" type="radio" name={`wizard-model-${groupName}`}
              aria-label={o.price ? `${o.name}, ${o.price}` : o.name} checked={on} disabled={!!o.blocked}
              onChange={select} onClick={(e) => e.stopPropagation()} />
+      {/* The MAKER's logo, as the model menus draw it. The tier (where it
+          runs) is already the group's heading, so a cloud on every card said
+          the same thing nine times and named no model. A choice id is a
+          catalog id or a voice provider id, and its model_map key leads with
+          the family, so the brand table reads either. */}
+      <span className="qs-wmp-ic" aria-hidden>{brand
+        ? <BrandIcon brand={brand} size={18} />
+        : <TierIcon tier={o.tier} />}</span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="wz-name">
           <b>{o.name}</b>
@@ -152,7 +166,7 @@ function Row({ o, on, onPick, onFix, groupName }: {
         </span>
         <span className="wz-blurb">{o.blurb}</span>
         {note && note.why && !note.tier && (
-          <span className={"wz-why" + (fix ? " fixable" : "")}>
+          <span className={"wz-why qs-wmp-why" + (fix ? " fixable" : "")}>
             <span style={{ flex: 1, minWidth: 0 }}>{note.why}</span>
             {fix && (
               <button className="wz-fix" type="button"
@@ -163,6 +177,7 @@ function Row({ o, on, onPick, onFix, groupName }: {
           </span>
         )}
       </span>
+      {on && <Check size={16} className="qs-wmp-check" aria-hidden />}
     </div>
   );
 }

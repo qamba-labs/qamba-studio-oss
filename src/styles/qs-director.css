@@ -1,0 +1,602 @@
+/* The director chat — Chat mode's left column and Edit mode's drawer
+   (design: Chat / ChatDictate / ChatSettings / PhoneChat / PhonePicker).
+
+   EVERY SELECTOR IS AT LEAST TWO CLASSES DEEP, scoped under `.qs-dock` (the
+   dock's root) or `.qs-rp` (the render popover, which portals to <body> as a
+   phone sheet), so these rules win over workspace.css's single-class ones in
+   any stylesheet load order. The root still carries `.ws-dock` for the shell's
+   phone layout (workspace-responsive.css); the frame rules below are three
+   classes deep because one of the old `.ws-dock` rules is two. */
+
+/* ── the frame ──────────────────────────────────────────────────────────── */
+.ws-dock.qs-dock {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  position: relative; color: var(--ink);
+  font-family: var(--font-ui); font-size: 14px; line-height: 1.45;
+  border-left: 0; box-shadow: none;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+.ws-dock.qs-dock.qs-dock-col {
+  flex: 1 1 520px; width: auto; max-width: 580px;
+  background: var(--tint); border-right: 1px solid var(--line);
+}
+.ws-dock.qs-dock.qs-dock-drawer {
+  flex: 0 0 380px; width: 380px; max-width: 100%;
+  background: var(--panel); border-left: 1px solid var(--line);
+}
+/* Handed a draft from inside a modal, the dock clears the modal scrim. */
+.ws-dock.qs-dock.lifted { z-index: 96; box-shadow: -18px 0 60px rgba(0, 0, 0, 0.55); }
+.qs-dock :is(button, textarea, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--acc); outline-offset: 2px;
+}
+/* The popover takes focus itself when it opens (so Escape and Tab work from
+   inside it); it is a surface, not a control, and wears no ring. */
+.qs-dock .qs-rp.pop:focus-visible, .qs-rp.sheet:focus-visible { outline: none; }
+
+/* ── step bar (column) and header (drawer) ──────────────────────────────── */
+.qs-dock .qs-dk-steps {
+  height: 48px; flex: none; display: flex; align-items: center; gap: 6px;
+  padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); font-size: 12.5px;
+}
+.qs-dock .qs-dk-steplist {
+  list-style: none; margin: 0; padding: 0; height: 100%;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.qs-dock .qs-dk-steplist::-webkit-scrollbar { display: none; }
+.qs-dock .qs-dk-step { flex: none; white-space: nowrap; }
+.qs-dock .qs-dk-step > :is(button, span) {
+  display: flex; align-items: center; gap: 4px; height: 30px; padding: 0;
+  border-radius: 6px; color: var(--ink2); font-size: 12.5px;
+  transition: color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .qs-dk-step > button:hover { color: var(--ink); }
+.qs-dock .qs-dk-step > button:active { transform: scale(0.97); }
+.qs-dock .qs-dk-step.now > :is(button, span) { color: var(--ink); font-weight: 500; gap: 5px; }
+.qs-dock .qs-dk-step.next > :is(button, span) { color: var(--ink3); }
+.qs-dock .qs-dk-step.next > button:hover { color: var(--ink2); }
+.qs-dock .qs-dk-step .ck { color: var(--ok); flex: none; }
+.qs-dock .qs-dk-step .qs-dk-dot,
+.qs-dock .qs-dk-stepphone .qs-dk-dot,
+.qs-dock .qs-dk-listening .qs-dk-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--acc); flex: none;
+}
+.qs-dock .qs-dk-stepline { flex: 1 1 6px; min-width: 4px; height: 1px; background: var(--line2); }
+.qs-dock .qs-dk-stepphone { display: none; }
+.qs-dock .qs-dk-stepextra { display: flex; align-items: center; gap: 0; flex: none; }
+.qs-dock .qs-dk-stepextra .qs-dk-ico { width: 28px; height: 28px; }
+
+.qs-dock .qs-dk-head {
+  height: 52px; flex: none; display: flex; align-items: center; gap: 2px;
+  padding: 0 10px 0 18px; border-bottom: 1px solid var(--line);
+}
+.qs-dock .qs-dk-head .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.qs-dock .qs-dk-head .qs-dk-ht { font-size: 15px; font-weight: 600; line-height: 1.25; }
+.qs-dock .qs-dk-head .qs-dk-hs {
+  font-size: 12px; color: var(--ink3); line-height: 1.3;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qs-dock .qs-dk-ico {
+  width: 30px; height: 30px; border-radius: 8px; flex: none;
+  display: grid; place-items: center; color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-ico:not(:disabled):hover { background: var(--raise); color: var(--ink); }
+.qs-dock .qs-dk-ico.active { color: var(--acc); }
+.qs-dock .qs-dk-ico:disabled { opacity: 0.4; cursor: default; }
+
+.qs-dock .qs-dk-planbar {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: 9px 14px; border-bottom: 1px solid var(--line);
+  background: var(--amber-dim); color: var(--ink); font-size: 12.5px; text-align: left;
+  transition: background-color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-planbar:hover { background: rgba(245, 166, 35, 0.18); }
+.qs-dock .qs-dk-planbar > svg { color: var(--acc); flex: none; }
+.qs-dock .qs-dk-planbar .tx { flex: 1; min-width: 0; font-weight: 500; }
+.qs-dock .qs-dk-planbar .cta {
+  flex: none; font-weight: 600; color: var(--acc);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+
+/* ── the conversation ───────────────────────────────────────────────────── */
+.qs-dock .qs-dk-thread {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none;
+  padding: 20px 24px; display: flex; flex-direction: column; gap: 20px;
+}
+.qs-dock .qs-dk-thread::-webkit-scrollbar { display: none; }
+.qs-dock .qs-dk-more {
+  align-self: center; flex: none; height: 28px; padding: 0 12px; border-radius: 14px;
+  background: var(--raise); font-size: 12px; color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-more:hover { background: var(--raise2); color: var(--ink); }
+
+.qs-dock .qs-dk-msg { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: none; }
+.qs-dock .qs-dk-msg.u { flex-direction: row; justify-content: flex-end; align-items: center; gap: 6px; }
+.qs-dock .qs-dk-ubub {
+  max-width: 400px; min-width: 0; padding: 10px 14px; border-radius: 16px 16px 4px 16px;
+  background: var(--raise); color: var(--ink); font-size: 14px; line-height: 1.45;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.qs-dock .qs-dk-ubub .tx { white-space: pre-wrap; word-break: break-word; }
+.qs-dock .qs-dk-uatt { display: flex; flex-wrap: wrap; gap: 6px; }
+.qs-dock .qs-dk-blockchip {
+  height: 28px; padding: 0 10px; border-radius: 8px; background: var(--raise2);
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink);
+}
+.qs-dock .qs-dk-blockchip:hover { background: var(--seg); }
+
+.qs-dock .qs-dk-prose {
+  margin: 0; max-width: 480px; min-width: 0; font-size: 14px; line-height: 1.45;
+  color: var(--ink); word-break: break-word;
+}
+.qs-dock .qs-dk-prose.dim { color: var(--ink3); }
+.qs-dock .qs-dk-prose .md-p { margin: 0 0 10px; line-height: 1.45; }
+.qs-dock .qs-dk-prose .md > :last-child { margin-bottom: 0; }
+.qs-dock .qs-dk-prose :is(b, strong) { font-weight: 600; }
+.qs-dock .qs-dk-prose .md-list li { line-height: 1.45; }
+.qs-dock .qs-dk-spin { color: var(--ink3); flex: none; }
+
+/* What the tools did, as one quiet line. */
+.qs-dock .qs-dk-tools {
+  display: flex; align-items: flex-start; gap: 8px; max-width: 480px;
+  font-size: 13px; line-height: 1.4; color: var(--ink3);
+}
+.qs-dock .qs-dk-tools > svg { flex: none; margin-top: 1px; }
+.qs-dock .qs-dk-tools .ok { color: var(--ok); }
+.qs-dock .qs-dk-tools.bad { color: var(--bad); }
+.qs-dock .qs-dk-tools.run { color: var(--ink2); }
+
+/* Thumbnails a reply found, and the ones a message carried. */
+.qs-dock .qs-dk-thumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qs-dock .qs-dk-thumbs .more { font-size: 12px; color: var(--ink3); }
+.qs-dock .qs-dk-thumb {
+  flex: none; padding: 0; overflow: hidden; border-radius: 8px;
+  display: grid; place-items: center; background: var(--raise); color: var(--ink3);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.qs-dock .qs-dk-thumb:not(:disabled):hover { border-color: var(--line2); }
+.qs-dock .qs-dk-thumb:disabled { cursor: default; }
+
+/* Buttons the replies carry (design: choices, Re-render, Pause). */
+.qs-dock .qs-dk-btn {
+  height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line2);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px; color: var(--ink); background: transparent; white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .qs-dk-btn:not(:disabled):hover { background: var(--raise); }
+.qs-dock .qs-dk-btn:not(:disabled):active { transform: scale(0.97); }
+.qs-dock .qs-dk-btn:disabled { opacity: 0.5; cursor: default; }
+.qs-dock .qs-dk-btn.primary { background: var(--btn); color: var(--on-btn); border-color: transparent; font-weight: 500; }
+.qs-dock .qs-dk-btn.primary:not(:disabled):hover { background: var(--btn); filter: brightness(1.06); }
+.qs-dock .qs-dk-btn.sm { height: 30px; padding: 0 10px; border-radius: 8px; flex: none; }
+.qs-dock .qs-dk-btn.xs { height: 28px; padding: 0 10px; border-radius: 8px; flex: none; }
+.qs-dock .qs-dk-btn.sq { width: 30px; height: 30px; padding: 0; border-radius: 8px; flex: none; }
+
+.qs-dock .qs-dk-choice { display: flex; flex-direction: column; gap: 10px; }
+.qs-dock .qs-dk-choice .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.qs-dock .qs-dk-choice .qs-dk-btn:has(.d) {
+  height: auto; min-height: 34px; padding: 7px 14px; max-width: 100%;
+  flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; white-space: normal;
+}
+.qs-dock .qs-dk-choice .qs-dk-btn .d { font-size: 12px; line-height: 1.35; color: var(--ink3); font-weight: 400; }
+.qs-dock .qs-dk-choice .qs-dk-btn.primary .d { color: var(--on-btn); opacity: 0.68; }
+
+/* A card: work in progress, a question that costs credits. */
+.qs-dock .qs-dk-card {
+  display: flex; flex-direction: column; gap: 10px; max-width: 480px;
+  padding: 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line);
+}
+.qs-dock .qs-dk-job .hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.qs-dock .qs-dk-job .hd .qs-dk-jt {
+  flex: 1; min-width: 0; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qs-dock .qs-dk-bar { height: 4px; border-radius: 2px; background: var(--raise2); overflow: hidden; }
+.qs-dock .qs-dk-bar i {
+  display: block; height: 4px; border-radius: 2px; background: var(--acc);
+  transform-origin: left center; transition: transform 300ms var(--ease-out);
+}
+.qs-dock .qs-dk-job.done .qs-dk-bar i { background: var(--ok); }
+.qs-dock .qs-dk-job.error .qs-dk-bar i { background: var(--bad); }
+.qs-dock .qs-dk-job .qs-dk-jmeta {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink2);
+}
+.qs-dock .qs-dk-job .qs-dk-jmeta .ok { color: var(--ok); }
+.qs-dock .qs-dk-job .qs-dk-jmeta .bad { color: var(--bad); }
+.qs-dock .qs-dk-job .note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink3); }
+.qs-dock .qs-dk-job .note.bad { color: var(--bad); }
+
+/* A block a reply pointed at (design: the action/result card). */
+.qs-dock .qs-dk-result {
+  display: flex; align-items: center; gap: 12px; max-width: 460px;
+  padding: 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+}
+.qs-dock .qs-dk-result .th {
+  width: clamp(64px, 24%, 112px); aspect-ratio: 16 / 9; flex: none; padding: 0;
+  border-radius: 6px; overflow: hidden; display: grid; place-items: center;
+  background: var(--raise); color: var(--ink3);
+}
+.qs-dock .qs-dk-result .th :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; }
+.qs-dock .qs-dk-result .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.qs-dock .qs-dk-result .a { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-dock .qs-dk-result .b {
+  font-size: 13px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Per-message actions: Edit / Revert / Retry under a question, Copy / Undo
+   under a reply. Quiet until the message is pointed at, on a pointer that
+   can hover; always there on touch. */
+.qs-dock .qs-dk-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.qs-dock .qs-dk-msg.u > .qs-dk-acts { order: -1; }
+/* A hover-capable pointer: the bubble keeps the design's full 400px, so the
+   buttons float under it instead of taking a gutter beside it. */
+@media (hover: hover) and (pointer: fine) {
+  .qs-dock .qs-dk-msg.u { position: relative; }
+  .qs-dock .qs-dk-msg.u > .qs-dk-acts { position: absolute; right: 0; bottom: -25px; z-index: 1; order: 0; }
+}
+.qs-dock .qs-dk-act {
+  height: 28px; padding: 0 8px; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--ink3);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-act:hover { background: var(--raise); color: var(--ink); }
+.qs-dock .qs-dk-act.ok { color: var(--ok); }
+.qs-dock .qs-dk-act.danger:hover { color: var(--bad); background: rgba(240, 138, 123, 0.1); }
+@media (hover: hover) and (pointer: fine) {
+  .qs-dock .qs-dk-msg.a { position: relative; }
+  .qs-dock .qs-dk-msg.a > .qs-dk-acts { position: absolute; left: -8px; bottom: -25px; z-index: 1; }
+  .qs-dock .qs-dk-msg > .qs-dk-acts { opacity: 0; transition: opacity var(--dur-fast) ease; }
+  .qs-dock .qs-dk-msg:hover > .qs-dk-acts,
+  .qs-dock .qs-dk-msg:focus-within > .qs-dk-acts,
+  .qs-dock .qs-dk-msg > .qs-dk-acts:has(.ok) { opacity: 1; }
+  /* An unanswered question's Retry is not decoration: it stays. */
+  .qs-dock .qs-dk-msg > .qs-dk-acts:has([aria-label^="Retry"]) { opacity: 1; }
+}
+
+.qs-dock .qs-dk-notice {
+  display: flex; align-items: flex-start; gap: 8px; max-width: 480px;
+  padding: 10px 12px; border-radius: 12px; background: var(--raise);
+  font-size: 13px; line-height: 1.45; color: var(--ink2);
+}
+.qs-dock .qs-dk-notice > svg { flex: none; margin-top: 2px; }
+.qs-dock .qs-dk-notice > span { flex: 1; min-width: 0; }
+.qs-dock .qs-dk-notice.warn > svg { color: var(--acc); }
+.qs-dock .qs-dk-notice.bad > svg { color: var(--bad); }
+.qs-dock .qs-dk-notice .ok { color: var(--ok); }
+.qs-dock .qs-dk-notice .x { flex: none; display: flex; color: var(--ink3); margin: -1px -2px 0 0; }
+.qs-dock .qs-dk-notice .x:hover { color: var(--ink); }
+
+/* Paid work a reply proposed, and a credit approval asked in the chat — the
+   classes are the shared ones (the UI suite finds them by name). */
+.qs-dock .ws-proposal {
+  max-width: 480px; gap: 10px; padding: 14px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line);
+}
+.qs-dock .ws-proposal .hd { gap: 8px; font: 500 14px/1.3 var(--font-ui); color: var(--ink); }
+.qs-dock .ws-proposal .hd > svg { color: var(--acc); flex: none; }
+.qs-dock .ws-proposal .hd .n { margin-left: auto; font: 400 13px/1.3 var(--font-ui); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.qs-dock .ws-proposal .items { gap: 4px; }
+.qs-dock .ws-proposal .items li { font: 400 13px/1.4 var(--font-ui); color: var(--ink2); }
+.qs-dock .ws-proposal .items li.more { color: var(--ink3); }
+.qs-dock .ws-proposal .ft { gap: 8px 10px; }
+.qs-dock .ws-proposal .ws-proposal-go {
+  height: 34px; padding: 0 14px; border-radius: 9px; border: 0;
+  background: var(--btn); color: var(--on-btn); font: 500 13px/1 var(--font-ui);
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .ws-proposal .ws-proposal-go:hover:not(:disabled) { background: var(--btn); filter: brightness(1.06); }
+.qs-dock .ws-proposal .ws-proposal-go:active:not(:disabled) { transform: scale(0.97); }
+.qs-dock .ws-proposal .ws-approval-no {
+  height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line2);
+  font: 400 13px/1 var(--font-ui); color: var(--ink); background: transparent;
+}
+.qs-dock .ws-proposal .ws-approval-no:hover { background: var(--raise); border-color: var(--line2); }
+.qs-dock .ws-proposal .why { font: 400 13px/1.45 var(--font-ui); color: var(--ink3); }
+.qs-dock .ws-proposal .why.bad { color: var(--bad); }
+.qs-dock .ws-proposal .ws-receipt {
+  padding: 0; border: 0; background: none; font: 400 13px/1.4 var(--font-ui); color: var(--ok);
+}
+.qs-dock .ws-proposal.done { background: var(--panel); border-color: var(--line); }
+.qs-dock .ws-proposal.done .hd > svg { color: var(--ok); }
+.qs-dock .ws-approval .what .lbl { font: 400 13px/1.4 var(--font-ui); color: var(--ink2); }
+.qs-dock .ws-approval .what .amt { font: 600 20px/1.2 var(--font-ui); color: var(--ink); }
+.qs-dock .ws-approval .what .amt small { font: 400 13px/1 var(--font-ui); color: var(--ink3); }
+.qs-dock .ws-approval .hd .n { font-size: 13px; }
+.qs-dock .ws-approval .ask { font: 400 12px/1.4 var(--font-ui); color: var(--ink3); }
+.qs-dock .ws-approval .ask select {
+  height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line2);
+  background: var(--raise); color: var(--ink); font: 400 12px/1 var(--font-ui);
+}
+
+/* ── the composer ───────────────────────────────────────────────────────── */
+.qs-dock .qs-dk-compose { flex: none; position: relative; padding: 8px 20px 16px; }
+.qs-dock .qs-dk-listening {
+  margin: 0 4px 8px; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--ink2);
+}
+.qs-dock .qs-dk-glass {
+  position: relative; display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 10px 10px 12px; border-radius: 18px;
+  background: var(--glass); border: 1px solid var(--gline); box-shadow: var(--gsh);
+  -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .qs-dock .qs-dk-glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
+}
+/* Something arrived from elsewhere in the app, or a drag is over it: the
+   edge says so — an opacity fade on a ring, nothing that moves. */
+.qs-dock .qs-dk-glass::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+  border: 1px solid var(--acc); opacity: 0; transition: opacity 700ms var(--ease-out);
+}
+.qs-dock .qs-dk-glass.arrived::after,
+.qs-dock .qs-dk-glass.over::after { opacity: 1; transition-duration: 120ms; }
+
+.qs-dock .qs-dk-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.qs-dock .qs-dk-chip {
+  flex: none; max-width: 240px; display: flex; align-items: center; gap: 8px;
+  padding: 3px 8px 3px 3px; border-radius: 8px; background: var(--raise); font-size: 12px; color: var(--ink);
+}
+.qs-dock .qs-dk-chip > img,
+.qs-dock .qs-dk-chip > .ic {
+  width: 32px; height: 22px; border-radius: 5px; object-fit: cover; flex: none;
+}
+.qs-dock .qs-dk-chip > .ic { display: grid; place-items: center; background: var(--raise2); color: var(--ink2); }
+.qs-dock .qs-dk-chip .lb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-dock .qs-dk-chip .x { display: flex; flex: none; color: var(--ink3); }
+.qs-dock .qs-dk-chip .x:hover { color: var(--ink); }
+.qs-dock .qs-dk-chip.up { padding: 3px 8px; height: 28px; color: var(--ink2); }
+
+.qs-dock .qs-dk-live { margin: 0 2px; font-size: 15px; line-height: 1.45; word-break: break-word; }
+.qs-dock .qs-dk-live .tail { color: var(--ink3); }
+
+.qs-dock .qs-dk-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.qs-dock .qs-dk-row > div:has(> .qs-dk-plus) { flex: none; display: flex; }
+.qs-dock .qs-dk-row .sp { flex: 1; min-width: 0; }
+.qs-dock .qs-dk-plus {
+  width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line2);
+  display: grid; place-items: center; color: var(--ink);
+  transition: background-color var(--dur-fast) ease;
+}
+.qs-dock .qs-dk-plus:not(:disabled):hover { background: var(--raise); }
+.qs-dock .qs-dk-plus:disabled { opacity: 0.4; cursor: default; }
+.qs-dock .qs-dk-input {
+  width: 100%; flex: none; min-width: 0; min-height: 34px; max-height: 184px; padding: 2px 4px; margin: 0;
+  resize: none; overflow-y: auto; border: 0; outline: none; background: transparent;
+  color: var(--ink); font: 400 15px/1.45 var(--font-ui);
+}
+.qs-dock .qs-dk-input::placeholder { color: var(--ink3); }
+.qs-dock .qs-dk-input:focus-visible { outline: none; }
+.qs-dock .qs-dk-input:disabled { opacity: 0.5; }
+.qs-dock .qs-dk-mic {
+  width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .qs-dk-mic:not(:disabled):hover { background: var(--raise); color: var(--ink); }
+.qs-dock .qs-dk-mic.on { background: var(--acc); color: var(--acc-ink); }
+.qs-dock .qs-dk-mic.on:hover { background: var(--acc); color: var(--acc-ink); filter: brightness(1.05); }
+.qs-dock .qs-dk-mic:disabled { opacity: 0.4; cursor: default; }
+.qs-dock .qs-dk-pill {
+  height: 32px; padding: 0 8px 0 10px; border-radius: 9px; border: 1px solid var(--line2);
+  display: flex; align-items: center; gap: 6px; flex: none; max-width: 168px;
+  font-size: 13px; color: var(--ink);
+  transition: background-color var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .qs-dk-pill .qs-dk-pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-dock .qs-dk-pill > svg:last-child { color: var(--ink2); flex: none; }
+.qs-dock .qs-dk-pill:hover,
+.qs-dock .qs-dk-pill.open { background: var(--raise); }
+.qs-dock .qs-dk-send {
+  width: 34px; height: 34px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: var(--btn); color: var(--on-btn);
+  transition: opacity var(--dur-fast) ease, transform var(--dur-press) var(--ease-out);
+}
+.qs-dock .qs-dk-send:disabled { opacity: 0.35; cursor: default; }
+.qs-dock :is(.qs-dk-plus, .qs-dk-mic, .qs-dk-pill, .qs-dk-send, .qs-dk-ico, .qs-dk-act, .qs-dk-more):not(:disabled):active {
+  transform: scale(0.97);
+}
+.qs-dock .qs-dk-meter { height: 34px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); flex: none; }
+.qs-dock .qs-dk-meter .qs-dk-mt { font-family: var(--font-mono); font-size: 12px; }
+.qs-dock .qs-dk-meter .bars { display: flex; align-items: center; gap: 2px; height: 18px; }
+.qs-dock .qs-dk-meter .bars i {
+  width: 3px; height: 16px; border-radius: 2px; background: var(--acc);
+  transform: scaleY(0.4); transform-origin: center;
+}
+.qs-dock .qs-dk-meter .bars.idle i { animation: qs-dk-lvl 900ms ease-in-out infinite alternate; }
+.qs-dock .qs-dk-meter .bars.idle i:nth-child(3n) { animation-delay: -300ms; }
+.qs-dock .qs-dk-meter .bars.idle i:nth-child(3n + 1) { animation-delay: -600ms; }
+@keyframes qs-dk-lvl { from { transform: scaleY(0.3); } to { transform: scaleY(0.85); } }
+.qs-dock .qs-dk-drop {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: rgba(19, 20, 22, 0.88); font-size: 13px; color: var(--ink);
+}
+
+/* ── "How this episode renders" ─────────────────────────────────────────── */
+/* `:where()` on purpose: the phone sheet portals to <body>, outside the
+   workspace's own button reset, and a reset with any specificity here would
+   beat the single-class `.ws-menu-row` the model menus are drawn with. */
+:where(.qs-dock, .qs-rp) :where(button) {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0;
+  cursor: pointer; text-align: inherit;
+}
+.qs-dock .qs-rp.pop {
+  position: absolute; left: 20px; right: 20px; bottom: 100%; z-index: 30;
+  max-height: min(660px, calc(100vh - 150px));
+  transform-origin: calc(100% - 120px) 100%;
+  animation: qs-rp-in 200ms var(--ease-out);
+}
+.qs-rp.pop, .qs-rp.sheet {
+  display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  background: var(--glass2); border: 1px solid var(--gline); box-shadow: var(--gsh);
+  -webkit-backdrop-filter: blur(36px) saturate(1.7); backdrop-filter: blur(36px) saturate(1.7);
+  color: var(--ink); font-family: var(--font-ui); font-size: 14px; line-height: 1.45;
+  border-radius: 20px; outline: none; min-height: 0;
+}
+@keyframes qs-rp-in { from { opacity: 0; transform: translateY(6px) scale(0.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-transparency: reduce) {
+  .qs-rp.pop, .qs-rp.sheet { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
+}
+.qs-rp .qs-rp-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 22px; }
+.qs-rp .qs-rp-title { margin: 0; flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+.qs-rp .qs-rp-cost { font-size: 13px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qs-rp .qs-rp-back {
+  width: 30px; height: 30px; margin: -4px 0 -4px -6px; border-radius: 8px; flex: none;
+  display: grid; place-items: center; color: var(--ink2);
+}
+.qs-rp .qs-rp-back:hover { background: var(--raise); color: var(--ink); }
+.qs-rp .qs-rp-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  margin: 0 -6px; padding: 0 6px;
+}
+.qs-rp .qs-rp-seg {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 3px;
+  border-radius: 12px; background: var(--raise); flex: none;
+}
+.qs-rp .qs-rp-seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.qs-rp .qs-rp-seg > button {
+  height: 56px; min-width: 0; padding: 0 8px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qs-rp .qs-rp-seg > button:hover { color: var(--ink); }
+.qs-rp .qs-rp-seg > button.on { background: var(--seg); color: var(--ink); }
+.qs-rp .qs-rp-seg > button > svg { flex: none; }
+.qs-rp .qs-rp-seg .tx { min-width: 0; text-align: left; }
+.qs-rp .qs-rp-seg .a { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-rp .qs-rp-seg .b { display: block; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-rp .qs-rp-note { margin: -4px 2px 0; font-size: 12px; color: var(--ink3); }
+.qs-rp .qs-rp-sec { display: flex; flex-direction: column; gap: 2px; }
+.qs-rp .qs-rp-cap { font-size: 12px; color: var(--ink3); padding: 0 2px 4px; }
+.qs-rp .qs-rp-list { display: flex; flex-direction: column; gap: 2px; }
+/* The tier tabs above already say WHERE; a group header inside the list would
+   say it twice (design: the list is bare rows under "Video model"). */
+.qs-rp .qs-rp-sec .qs-rp-list .qs-ptier { display: none; }
+.qs-rp.qs-sheet .qs-rp-list .ws-menu-row.qs-prow { padding: 7px 10px; border-radius: 10px; gap: 10px; min-height: 44px; }
+.qs-rp.qs-sheet .qs-rp-list .ws-menu-row.qs-prow:hover:not(:disabled),
+.qs-rp.qs-sheet .qs-rp-list .ws-menu-row.qs-prow.on { background: var(--raise); }
+.qs-rp.qs-sheet .qs-rp-list .qs-prow.on .qs-pnote { color: var(--ink2); }
+.qs-rp .qs-rp-list .tm-glyph {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--raise2);
+  display: grid; place-items: center; flex: none;
+}
+.qs-rp .qs-rp-empty { padding: 10px; font-size: 13px; color: var(--ink3); }
+
+.qs-rp .qs-rp-boxes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: none; }
+.qs-rp .qs-rp-boxes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.qs-rp .qs-rp-box {
+  min-width: 0; padding: 8px 8px 8px 10px; border-radius: 10px; border: 1px solid var(--line2);
+  display: flex; flex-direction: column; align-items: stretch; text-align: left;
+  transition: background-color var(--dur-fast) ease;
+}
+.qs-rp .qs-rp-box.wide { grid-column: 1 / -1; }
+.qs-rp .qs-rp-box:hover { background: var(--raise); }
+.qs-rp .qs-rp-box .lbl { display: block; font-size: 12px; color: var(--ink3); margin-bottom: 4px; }
+.qs-rp .qs-rp-box .v { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.qs-rp .qs-rp-box .v > svg { color: var(--ink2); flex: none; }
+.qs-rp .qs-rp-box .ic { width: 20px; height: 20px; flex: none; display: grid; place-items: center; color: var(--ink2); }
+.qs-rp .qs-rp-box .qs-rp-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.qs-rp .qs-rp-loras { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.qs-rp .qs-rp-loras .lbl { font-size: 12px; color: var(--ink3); margin-right: 4px; }
+.qs-rp .qs-rp-lora {
+  height: 28px; padding: 0 6px 0 10px; border-radius: 8px; background: var(--raise);
+  display: flex; align-items: center; gap: 8px; font-size: 13px; max-width: 100%;
+}
+.qs-rp .qs-rp-lora .s { color: var(--ink2); font-variant-numeric: tabular-nums; }
+.qs-rp .qs-rp-lora > button { display: flex; color: var(--ink3); }
+.qs-rp .qs-rp-lora > button:hover { color: var(--ink); }
+.qs-rp .qs-rp-add {
+  height: 28px; padding: 0 10px 0 8px; border-radius: 8px; border: 1px dashed var(--line-ctl);
+  display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink2);
+}
+.qs-rp .qs-rp-add:hover { color: var(--ink); background: var(--raise); }
+
+.qs-rp .qs-rp-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; flex: none;
+  padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px;
+}
+.qs-rp .qs-rp-foot .sz { flex: 1; min-width: 0; color: var(--ink2); }
+.qs-rp .qs-rp-link { color: var(--ink2); text-decoration: underline; text-underline-offset: 3px; }
+.qs-rp .qs-rp-link:hover { color: var(--ink); }
+.qs-rp .qs-rp-subbody { display: flex; flex-direction: column; gap: 8px; }
+
+/* Phone: a bottom sheet (PhonePicker) with one row per choice. */
+.qs-rp-scrim {
+  position: fixed; inset: 0; z-index: 300; display: flex; align-items: flex-end;
+  background: rgba(0, 0, 0, 0.45); animation: qs-rp-fade 200ms var(--ease-out);
+}
+@keyframes qs-rp-fade { from { opacity: 0; } }
+.qs-rp-scrim .qs-rp.sheet {
+  width: 100%; max-height: 88vh; border-radius: 22px 22px 0 0; border-bottom: 0;
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+  animation: qs-rp-up 260ms var(--ease-out);
+}
+@keyframes qs-rp-up { from { transform: translateY(100%); } to { transform: none; } }
+.qs-rp-scrim .qs-rp-grab {
+  align-self: center; width: 36px; height: 5px; border-radius: 3px; background: var(--line2); flex: none;
+  margin-bottom: 4px;
+}
+.qs-rp-scrim .qs-rp-title { font-size: 17px; }
+.qs-rp-scrim .qs-rp-seg > button { height: 48px; }
+.qs-rp-scrim .qs-rp-rows { display: flex; flex-direction: column; }
+.qs-rp-scrim .qs-rp-row {
+  display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 4px;
+  border-bottom: 1px solid var(--line); text-align: left;
+}
+.qs-rp-scrim .qs-rp-row:last-child { border-bottom: 0; }
+.qs-rp-scrim .qs-rp-row .lbl { width: 72px; flex: none; font-size: 14px; color: var(--ink2); }
+.qs-rp-scrim .qs-rp-row .tile {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--raise2); flex: none;
+  display: grid; place-items: center; color: var(--ink2);
+}
+.qs-rp-scrim .qs-rp-row .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.qs-rp-scrim .qs-rp-row .a { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-rp-scrim .qs-rp-row .b { font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-rp-scrim .qs-rp-row .cv { color: var(--ink3); flex: none; }
+.qs-rp-scrim .qs-rp-done {
+  height: 48px; flex: none; border-radius: 12px; background: var(--btn); color: var(--on-btn);
+  display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 500;
+}
+.qs-rp-scrim .qs-rp-done:active { transform: scale(0.98); }
+.qs-rp-scrim .qs-rp.qs-sheet .qs-rp-list .ws-menu-row.qs-prow { min-height: 52px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .qs-dock .qs-rp.pop, .qs-rp-scrim, .qs-rp-scrim .qs-rp.sheet { animation: none !important; }
+  .qs-dock .qs-dk-meter .bars.idle i { animation: none !important; }
+  .qs-dock .qs-dk-glass::after { transition: none !important; }
+}
+
+/* ── phone (PhoneChat) ──────────────────────────────────────────────────── */
+@media (max-width: 720px) {
+  .ws-dock.qs-dock.qs-dock-col { flex: 1 1 100%; max-width: none; border-right: 0; }
+  .ws-dock.qs-dock.qs-dock-drawer { flex: 1 1 100%; width: 100%; }
+  .qs-dock .qs-dk-steps { height: 40px; padding: 0 6px 0 14px; }
+  .qs-dock .qs-dk-steplist { display: none; }
+  .qs-dock .qs-dk-stepphone {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 13px;
+  }
+  .qs-dock .qs-dk-stepphone .qs-dk-spt { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qs-dock .qs-dk-stepphone .qs-dk-spn { color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .qs-dock .qs-dk-thread { padding: 14px; gap: 14px; }
+  .qs-dock .qs-dk-ubub { max-width: 86%; padding: 10px 12px; border-radius: 14px 14px 4px 14px; background: var(--raise2); }
+  .qs-dock .qs-dk-compose { padding: 8px 10px; background: var(--tint); }
+  .qs-dock .qs-dk-glass { padding: 8px 8px 6px 10px; border-radius: 16px; gap: 4px; }
+  .qs-dock .qs-dk-row { gap: 4px; align-items: center; }
+  .qs-dock .qs-dk-plus { width: 36px; height: 36px; border: 0; border-radius: 10px; margin: 0; }
+  .qs-dock .qs-dk-mic, .qs-dock .qs-dk-send { width: 36px; height: 36px; }
+  .qs-dock .qs-dk-pill { height: 36px; margin: 0; padding: 0 6px 0 8px; max-width: 56px; }
+  .qs-dock .qs-dk-pill .qs-dk-pn { display: none; }
+  .qs-dock .qs-dk-input { font-size: 16px; min-height: 28px; padding: 2px 4px; }
+  .qs-dock .qs-dk-chips { padding: 2px 2px 0; }
+  /* The shell's 44px touch floor is for the whole dock; a chip's remove
+     button and the step bar's icons are sized by their row instead. */
+  .ws .ws-dock.qs-dock .qs-dk-chip .x { min-width: 28px; min-height: 28px; justify-content: center; align-items: center; }
+  .ws .ws-dock.qs-dock :is(.qs-dk-act, .qs-dk-more, .qs-dk-blockchip) { min-height: 36px; min-width: 0; }
+}

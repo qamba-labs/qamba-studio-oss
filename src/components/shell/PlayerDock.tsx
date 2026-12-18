@@ -72,7 +72,7 @@ export default function PlayerDock({ onTimeline, timelineHref }: {
         el.style.top = `${r.top}px`;
         el.style.width = `${r.width}px`;
         el.style.height = `${r.height}px`;
-        el.style.borderRadius = "22px";
+        el.style.borderRadius = "6px";   // Edit mode's viewer: the picture is a 6px image
         return;
       }
       const w = SIZES[ws.pipSize] ?? SIZES[0];

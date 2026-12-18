@@ -69,7 +69,7 @@ test("markers are in the undo snapshot at both ends of a step", () => {
 test("the realtime channel binds markers only after a read proved the table exists", () => {
   // An unpublished table on the shared channel kills realtime for the whole
   // app, and a frontend can ship before its migration.
-  const ws = read("../routes/Workspace.tsx");
+  const ws = read("../routes/workspace/useEpisodeCut.ts");
   assert.match(ws, /\.\.\.\(markersLive \? \["timeline_markers"\] : \[\]\)/);
   assert.match(read("./db/markers.ts"), /if \(error\) return null;/,
     "a failed markers read must be 'no table', not an error that takes the timeline load down");

@@ -57,7 +57,7 @@ function EpisodeMenu({
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 12.5 }}>{epName(e)}</span>
                 {e.title && (
-                  <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
+                  <span style={{ display: "block", fontSize: 11, color: "var(--ink3)",
                                  overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {e.title}
                   </span>
@@ -89,7 +89,7 @@ export default function LoreWhenPicker({
 
   if (!episodes.length) {
     return (
-      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+      <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
         no episodes yet — lore applies to everything
       </span>
     );
@@ -101,12 +101,12 @@ export default function LoreWhenPicker({
         <button className={"ws-pill" + (evergreen ? " on" : "")} disabled={disabled}
                 title="A rule that does not change — always in the planner's context"
                 style={evergreen
-                  ? { borderColor: "rgba(111,208,140,.5)", background: "rgba(111,208,140,.12)", color: "#6fd08c" }
+                  ? { borderColor: "color-mix(in srgb, var(--ok) 50%, transparent)", background: "color-mix(in srgb, var(--ok) 12%, transparent)", color: "var(--ok)" }
                   : undefined}
                 onClick={() => onChange(EVERGREEN)}>
           Always true
         </button>
-        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>or from</span>
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>or from</span>
         <EpisodeMenu episodes={episodes} value={value.from} allowNone noneLabel="the start"
                      onPick={(id) => onChange(
                        // One click sets both: an ordinary fact is established
@@ -122,26 +122,26 @@ export default function LoreWhenPicker({
       {open && !evergreen && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingLeft: 2 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", minWidth: 92 }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", minWidth: 92 }}>
               revealed in
             </span>
             <EpisodeMenu episodes={episodes} value={value.revealed} allowNone
                          noneLabel="never stated"
                          onPick={(id) => onChange({ ...value, revealed: id })} />
             {retcon && (
-              <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)" }}>
                 retcon — true earlier than it is known
               </span>
             )}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", minWidth: 92 }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", minWidth: 92 }}>
               stops being true
             </span>
             <EpisodeMenu episodes={episodes} value={value.until} allowNone noneLabel="never"
                          onPick={(id) => onChange({ ...value, until: id })} />
           </div>
-          <div style={{ fontSize: 11, lineHeight: 1.6, color: "#7d869a" }}>
+          <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--ink3)" }}>
             {retcon
               ? "Before it is revealed, the world behaves as though this holds — events and "
                 + "consequences follow it — but no character may state, explain or discover it."
@@ -152,7 +152,7 @@ export default function LoreWhenPicker({
         </div>
       )}
 
-      <span className="mono" style={{ fontSize: 10.5, color: evergreen ? "#6fd08c" : "#8fc2ff" }}>
+      <span className="mono" style={{ fontSize: 11, color: evergreen ? "var(--ok)" : "var(--ink)" }}>
         {whenLabel(value, episodes)}
       </span>
     </div>

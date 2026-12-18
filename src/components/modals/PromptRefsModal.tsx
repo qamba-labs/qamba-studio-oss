@@ -62,6 +62,17 @@ import type {
 } from "../../lib/db/types";
 import { asArray } from "../../lib/jsonb";
 import { blockRef } from "../../../director/refs.js";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
+
+/** A take or picture tile is sized to the RENDER (CLAUDE.md: "size the
+ *  picture, not the box"), so its own aspect rides in as `--ar` and the CSS
+ *  sets `aspect-ratio: var(--ar)`. Unknown dimensions fall back to 16:9. */
+const arStyle = (a?: Asset | null): React.CSSProperties | undefined =>
+  (a?.width && a?.height
+    ? ({ "--ar": `${a.width} / ${a.height}` } as React.CSSProperties) : undefined);
+/** Sentence case for copy that lives lowercase in the shared retake module. */
+const cap1 = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
 
 /** The roles the compiler understands. Wording matches what each one actually
@@ -101,7 +112,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [brief, setBrief] = useState("");
   const [seed, setSeed] = useState<number | null>(null);
-  const [seedMode, setSeedMode] = useState<SeedMode>("roll");
+  /** null until somebody picks: the seed then FOLLOWS the intent, including
+   *  the intent the modal opens on (Edit whenever a take can be held). */
+  const [seedPick, setSeedMode] = useState<SeedMode | null>(null);
   const [strength, setStrength] = useState(0.68);
   /** Second sampler pass for this block (`params.refine`). */
   const [refine, setRefine] = useState(false);
@@ -330,6 +343,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
   const mode: RetakeMode = coerced ? "regenerate"
     : modeSet ?? defaultMode(data.takes, caps, modelName, modes);
   const copy = COPY[mode];
+  const seedMode: SeedMode = seedPick ?? defaultSeedMode(mode);
   const anchor = resolveAnchor(data.takes, anchorTakeId, block.active_take_id);
   const pickMode = (m: RetakeMode) => {
     setModeSet(m);
@@ -655,48 +669,35 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
     const asset = held && held.asset_id !== "prev_last_frame"
       ? data.assets.get(held.asset_id) : null;
     const filled = !!asset || chained;
-    const tone = role === "start_frame" ? "#6fd08c" : "#c97aff";
     return (
-      <div key={role} style={{ width: 224, display: "flex", flexDirection: "column", gap: 7 }}>
-        <div style={{ position: "relative", aspectRatio: "16/9", borderRadius: 16, overflow: "hidden",
-                      background: "#0b0e14",
-                      border: chained ? "1px solid rgba(90,162,255,.4)"
-                        : filled ? `1px solid ${tone}66` : "1px dashed rgba(255,255,255,.13)" }}>
+      <div key={role} className="qsh-frame">
+        <div className={"pic" + (chained ? " chained" : filled ? " filled" : " empty")}>
           {asset
-            ? <img src={assetUrl(asset) ?? undefined} alt=""
-                   style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            : <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center",
-                             gap: 6, alignContent: "center", justifyItems: "center",
-                             color: chained ? "#8fc2ff" : "#3d4658" }}>
+            ? <img src={assetUrl(asset) ?? undefined} alt="" />
+            : <span className="hold">
                 <ImageIcon size={20} />
-                <span className="mono" style={{ fontSize: 10.5 }}>
-                  {chained ? "block " + (data.chainParent?.idx ?? "?") + "'s final frame" : "not set"}
+                <span>
+                  {chained ? "Block " + (data.chainParent?.idx ?? "?") + "'s final frame" : "Not set"}
                 </span>
               </span>}
-          <span className="mono" style={{ position: "absolute", left: 7, top: 7, padding: "3px 7px",
-                                          borderRadius: 8, fontSize: 10.5, fontWeight: 700, color: "#07090e",
-                                          background: chained ? "rgba(90,162,255,.9)" : `${tone}e6` }}>
-            {chained ? "CHAIN" : role === "start_frame" ? "FIRST" : "LAST"}
+          <span className={"qsh-tag" + (chained ? " acc" : "")}>
+            {chained ? "Chain" : role === "start_frame" ? "First" : "Last"}
           </span>
           {held && (
-            <button className="ws-microbtn sq danger" title="Clear this frame"
-                    onClick={() => clearFrame(role)}
-                    style={{ position: "absolute", right: 6, top: 6 }}>
-              <Trash2 size={11} />
+            <button className="qs-ico sm clr" title="Clear this frame" aria-label={`Clear the ${title.toLowerCase()}`}
+                    onClick={() => clearFrame(role)}>
+              <Trash2 size={13} />
             </button>
           )}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-          <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600,
-                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {title}
-          </span>
-          <button className="ws-microbtn" style={{ padding: "0 10px" }}
+        <div className="pr-row" style={{ gap: 7 }}>
+          <span className="ttl">{title}</span>
+          <button className="qs-btn sm"
                   onClick={() => setPicker({ kind: "frame", role, title })}>
-            {filled ? "change" : "choose"}
+            {filled ? "Change" : "Choose"}
           </button>
         </div>
-        <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" }}>
+        <span className="pr-meta">
           {chained ? "Continues the previous block. Choose an image to override it." : hint}
         </span>
       </div>
@@ -723,7 +724,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
       || (a.content_type && a.content_type.startsWith("video/")));
     if (!a) {
       return <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%",
-                            color: "#7d869a", fontSize: 11 }}>Take {idx + 1}</span>;
+                            color: "var(--ink3)", fontSize: 12 }}>Take {idx + 1}</span>;
     }
     return isVid
       ? <video src={assetUrl(a) ?? undefined} muted preload="metadata" playsInline
@@ -749,19 +750,18 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
       title="Prompt & references"
       context={`${blockRef(block.idx)} · ${(durMs / 1000).toFixed(1)}s · ${modelName} · ${mode === "edit" ? "r2v edit" : block.mode}`}
       footer={<>
-        <span className="sum">
+        <span className="sum qsh-sum num">
           {footerSummary({ mode, anchorNo: anchor.index, refCount: shownRefs.length,
                            seedMode, seed, width: size.w, height: size.h })}
         </span>
         {note && (
-          <span className="mono" style={{ fontSize: 12, color: note.bad ? "#ff8080" : "#6fd08c",
-                                          maxWidth: 340, textAlign: "right", lineHeight: 1.4 }}>
+          <span className={"qsh-receipt" + (note.bad ? " bad" : "")} role="status">
             {note.text}
           </span>
         )}
-        <button className="ws-ghost" onClick={ws.closeModal}>Cancel</button>
+        <button className="qs-btn" onClick={ws.closeModal}>Cancel</button>
         <button
-          className="ws-ghost"
+          className="qs-btn"
           onClick={() =>
             ws.openModal({
               kind: "pickTake",
@@ -769,20 +769,20 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               fromScene: ws.modal && "fromScene" in ws.modal ? ws.modal.fromScene : undefined,
             })
           }
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-          title="Pick an existing take or asset from library instead of running AI render"
+          title="Pick an existing take or a picture from the library instead of rendering"
         >
-          <FolderOpen size={14} /> From Library
+          <FolderOpen size={14} /> From the library
         </button>
-        <button className="ws-primary glow" disabled={busy} onClick={queue}>
+        <button className="qs-btn primary" disabled={busy} onClick={queue}>
           {mode === "edit" ? <Layers size={15} /> : <RefreshCw size={15} />}
           {copy.primary(nextTake)}
         </button>
       </>}
     >
       {/* ── mode tabs ──────────────────────────────────────────────────────
-          Radio semantics, not a segmented control: each carries a second line,
-          and that line is live state (which take is held). */}
+          Radio semantics on the design's two-line segmented well (the Export
+          dialog's size picker): the second line is live state (which take is
+          held), not a caption. */}
       <div className="pr-tabs" role="radiogroup" aria-label="What this render does">
         {(["regenerate", "edit"] as const).map((m) => {
           const on = mode === m;
@@ -794,11 +794,8 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                       ? "A new roll from the same references — the seed rerolls."
                       : "Hold one take and change only what you name. The seed stays put.")}
                     onClick={() => pickMode(m)}>
-              <i>{m === "regenerate" ? <RefreshCw size={15} /> : <Layers size={15} />}</i>
-              <span>
-                <b>{COPY[m].tab}</b>
-                <em>{why && m === "edit" ? "nothing to hold yet" : COPY[m].tabSub(anchor.index, on)}</em>
-              </span>
+              <b>{m === "regenerate" ? <RefreshCw size={14} /> : <Layers size={14} />}{COPY[m].tab}</b>
+              <em>{why && m === "edit" ? "Nothing to hold yet" : cap1(COPY[m].tabSub(anchor.index, on))}</em>
             </button>
           );
         })}
@@ -818,7 +815,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               because it is take-state, matching the ACTIVE badge. */}
           {mode === "edit" && anchor.take && (
             <div className="pr-anchor">
-              <span className="thumb"
+              <span className="thumb" style={arStyle(data.assets.get(anchor.take.asset_id))}
                     onPointerEnter={(e) => anchor.take && openHover(
                       { assetId: anchor.take.asset_id, label: `Take ${anchor.index}` },
                       e.currentTarget)}
@@ -827,29 +824,29 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               </span>
               <span className="txt">
                 <b>Editing take {anchor.index}</b>
-                <em>anchor · identity, framing, timing and audio are held</em>
+                <em>Identity, framing, timing and sound are held</em>
               </span>
               <Dropdown width={260} align="right"
                 trigger={({ toggle }) => (
-                  <button className="ws-microbtn" onClick={toggle}
-                          title="Hold a different take">change take</button>
+                  <button className="qs-btn sm" onClick={toggle}
+                          title="Hold a different take">Change take</button>
                 )}>
                 {(close) => (
                   <>
-                    <div className="ws-menu-label">anchor this edit on</div>
+                    <div className="ws-menu-label">Anchor this edit on</div>
                     {data.takes.map((t, i) => (
                       <button key={t.id} className={"ws-menu-row" + (t.id === anchor.take?.id ? " on" : "")}
                               disabled={t.state === "rejected" || !t.asset_id}
                               style={t.state === "rejected" ? { opacity: 0.45, cursor: "default" } : undefined}
                               onClick={() => { close(); setAnchorTakeId(t.id); }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
-                          <span style={{ display: "block", fontSize: 12.5 }}>Take {i + 1}</span>
-                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                            {t.id === block.active_take_id ? "active" : t.state ?? "pending"}
+                          <span style={{ display: "block", fontSize: 13 }}>Take {i + 1}</span>
+                          <span style={{ display: "block", fontSize: 12, color: "var(--ink3)" }}>
+                            {cap1(t.id === block.active_take_id ? "active" : t.state ?? "pending")}
                             {t.kind ? ` · ${t.kind}` : ""}
                           </span>
                         </span>
-                        {t.id === anchor.take?.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                        {t.id === anchor.take?.id && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                       </button>
                     ))}
                   </>
@@ -862,7 +859,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               <AlertTriangle size={14} />
               <span>
                 The take this edit was anchored on is gone or was rejected — it now holds
-                take {anchor.index}. Pick another with <b>change take</b> if that's wrong.
+                take {anchor.index}. Pick another with <b>Change take</b> if that's wrong.
               </span>
             </div>
           )}
@@ -890,28 +887,28 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   different. `undo` restores the words that were typed. */}
               {mode === "edit" && preEnhance && preEnhance.mode === mode
                 && preEnhance.text !== brief && !enhancing && (
-                <button type="button" className="ws-ghost pr-mini"
+                <button type="button" className="qs-btn sm"
                         title="Put the brief back the way you wrote it"
                         onClick={() => {
                           setBrief(preEnhance.text);
                           setPreEnhance(null); setNote(null);
                         }}>
-                  <Undo2 size={12} /> undo
+                  <Undo2 size={13} /> Undo
                 </button>
               )}
               {mode === "edit" && (
-                <button type="button" className="ws-ghost pr-mini"
+                <button type="button" className="qs-btn sm"
                         disabled={!brief.trim() || enhancing}
                         title={"Tighten this into the one clause the edit carries — the change "
                              + "and the pictures it means, and nothing about the shot that "
                              + "stays. The studio writes the model's format around it."}
                         onClick={enhance}>
-                  <Wand2 size={12} /> {enhancing ? "sharpening…" : "sharpen"}
+                  <Wand2 size={13} /> {enhancing ? "Sharpening…" : "Sharpen"}
                 </button>
               )}
               <span className="pr-aibadge"
                     title="The prompt is composed on queue from this brief plus the reference set. You never write the model's format by hand.">
-                <Sparkles size={11} />director writes the prompt
+                <Sparkles size={12} />Director writes the prompt
               </span>
             </div>
             <textarea rows={4} className={"pr-ta ns-scroll" + (mode === "edit" ? " live" : "")}
@@ -931,8 +928,8 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 regenerate's brief edits the storyboard, which is not something
                 to discover afterwards. */}
             {brief.trim() && (
-              <span className="pr-meta" style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
-                <Sparkles size={11} style={{ flex: "none", marginTop: 2, color: "#c97aff" }} />
+              <span className="pr-meta pr-hint">
+                <Sparkles size={12} />
                 <span>
                   {mode === "regenerate"
                     ? "The director rewrites this block's shots — action, camera, who's in "
@@ -952,13 +949,13 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 decorative. A hint, never a blocker — the phrasing may be fine
                 and the check is deliberately eager. */}
             {mode === "edit" && readsAsRemoval(brief) && (
-              <span className="pr-meta" style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
-                <AlertTriangle size={11} style={{ flex: "none", marginTop: 2, color: "#ffb84d" }} />
+              <span className="pr-meta pr-hint warn">
+                <AlertTriangle size={12} />
                 <span>
                   This asks for something to be taken away. The model adds what it is
                   told and cannot remove, so a bare "remove the …" usually comes back
                   with the thing still there. Say what is in its place instead — the
-                  bare floor, her empty hands — or press <b>sharpen</b>, which rewrites
+                  bare floor, her empty hands — or press <b>Sharpen</b>, which rewrites
                   it that way.
                 </span>
               </span>
@@ -970,11 +967,11 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             <>
               <button className={"pr-disc" + (showDialogue ? " open" : "")}
                       onClick={() => setShowDialogue((v) => !v)}>
-                <ChevronRight size={12} />
-                <MessageSquare size={13} style={{ flex: "none", color: "#c97aff" }} />
+                <ChevronRight size={14} />
+                <MessageSquare size={14} />
                 Dialogue in this block
                 <span className="pr-grow" />
-                <span className="pr-meta" style={{ fontSize: 10.5 }}>
+                <span className="pr-meta">
                   {dialogueRows.length} line{dialogueRows.length === 1 ? "" : "s"} · voices cast in the bible
                 </span>
               </button>
@@ -1004,77 +1001,60 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   `automatically on the next retake and the shots re-time to the recording. ` +
                   `Ask me what should change.`);
                 return (
-                  <div className="ws-card" style={{ padding: 14 }}>
-                    <div className="pr-row" style={{ marginBottom: 4 }}>
+                  <div className="ws-card">
+                    <div className="pr-row">
                       <span className="pr-meta">
                         {slots.length
-                          ? exchange ? "one recorded conversation, placed verbatim"
-                            : timbreOnly ? "voice-timbre refs only (no exact clips staged)"
-                            : "recorded lines, placed verbatim"
-                          : "clips stage on the next render"}
+                          ? exchange ? "One recorded conversation, placed as recorded"
+                            : timbreOnly ? "Voice references only, no exact clips staged"
+                            : "Recorded lines, placed as recorded"
+                          : "Clips are staged on the next render"}
                       </span>
                       <span className="pr-grow" />
-                      <button className="ws-microbtn" style={{ padding: "0 10px" }}
-                              title="Opens the director with these lines — edits land on the beats"
+                      <button className="qs-btn sm"
+                              title="Opens the director with these lines — edits land on the shots"
                               onClick={askDialogue}>
-                        <Sparkles size={11} />change the lines
+                        <Sparkles size={13} />Change the lines
                       </button>
                     </div>
                     {exchange && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "7px 0 2px" }}>
-                        <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "none" }}>
-                          conversation clip
+                      <div className="pr-row">
+                        <span className="pr-meta" style={{ flex: "none", color: "var(--ink)" }}>
+                          Conversation clip
                         </span>
                         {xchgAsset
                           ? <audio controls preload="none" src={assetUrl(xchgAsset) ?? undefined}
                                    style={{ height: 30, flex: 1, minWidth: 0 }} />
-                          : <span className="pr-meta">not on this device yet</span>}
+                          : <span className="pr-meta">Not on this device yet</span>}
                       </div>
                     )}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 8 }}>
+                    <div className="qsh-lines">
                       {dialogueRows.map((r) => {
                         const s = lineSlot.get(r.n);
                         const clip = !exchange && s?.asset_id ? data.assets.get(s.asset_id) : null;
                         const vname = voiceOf(r.speaker);
                         return (
-                          <div key={r.n} style={{ display: "flex", alignItems: "center", gap: 9,
-                                                  padding: "7px 10px", borderRadius: 12,
-                                                  background: "rgba(7,9,14,.45)",
-                                                  border: "1px solid rgba(255,255,255,.06)" }}>
-                            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: "none" }}>
-                              S{r.shot}
-                            </span>
-                            <span style={{ flex: "none", fontSize: 12, fontWeight: 600, maxWidth: 110,
-                                           overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {r.speaker}
-                            </span>
-                            {vname && (
-                              <span className="mono" style={{ flex: "none", fontSize: 10.5, padding: "2px 6px",
-                                                              borderRadius: 7, background: "rgba(201,122,255,.12)",
-                                                              color: "#c97aff" }}>
-                                {vname}
-                              </span>
-                            )}
-                            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "#c8cfdb",
-                                           overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                                  title={r.line + (r.delivery ? ` — ${r.delivery}` : "")}>
+                          <div key={r.n} className="qsh-line">
+                            <span className="shot">Shot {r.shot}</span>
+                            <span className="who">{r.speaker}</span>
+                            {vname && <span className="voice">{vname}</span>}
+                            <span className="said" title={r.line + (r.delivery ? ` — ${r.delivery}` : "")}>
                               “{r.line}”
                             </span>
                             {s?.at_ms != null && (
-                              <span className="mono" style={{ flex: "none", fontSize: 10.5, color: "#6fd08c" }}
+                              <span className="at mono"
                                     title="Measured placement: where this line begins inside its shot">
-                                @{(s.at_ms / 1000).toFixed(1)}s
+                                {(s.at_ms / 1000).toFixed(1)}s
                               </span>
                             )}
                             {clip && (
-                              <audio controls preload="none" src={assetUrl(clip) ?? undefined}
-                                     style={{ height: 26, width: 150, flex: "none" }} />
+                              <audio controls preload="none" src={assetUrl(clip) ?? undefined} />
                             )}
                           </div>
                         );
                       })}
                     </div>
-                    <div style={{ fontSize: 11, lineHeight: 1.55, color: "#7d869a", marginTop: 9 }}>
+                    <div className="pr-meta">
                       Line edits and voice recasts re-synthesize automatically on the next take
                       (clips are content-addressed). Shot lengths follow the recorded audio; a
                       cut-off line's shot is auto-extended inside the block by QA. Character
@@ -1087,7 +1067,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
           )}
 
           {/* ── references ─────────────────────────────────────────────── */}
-          <div className="ws-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="ws-card">
             <div className="pr-row" style={{ flexWrap: "wrap" }}>
               <span className="pr-st">
                 {showGrid ? copy.refsLabel
@@ -1095,12 +1075,12 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   : block.mode === "i2v" ? "Opening frame" : "Inputs"}
               </span>
               {showGrid && (
-                <span className="pr-meta" style={{ color: overRefs ? "#ff8080" : undefined }}>
-                  {shownRefs.length}/{maxRefs}
+                <span className="pr-meta num" style={{ color: overRefs ? "var(--bad)" : undefined }}>
+                  {shownRefs.length} of {maxRefs}
                 </span>
               )}
               <span className="pr-grow" />
-              <span className="pr-meta">changing these rewrites the prompt</span>
+              <span className="pr-meta">Changing these rewrites the prompt</span>
             </div>
 
             {/* The reference section IS the input form, so it has to look like
@@ -1123,69 +1103,72 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                       <div className={"sq" + (chained ? " chain" : isNew ? " new"
                         : role === "start_frame" ? " start" : "")}>
                         {a ? <img src={assetUrl(a) ?? undefined} alt="" />
-                           : <span style={{ position: "absolute", inset: 0, display: "grid",
-                                            placeItems: "center", color: "#3d4658" }}>
-                               <ImageIcon size={18} /></span>}
-                        {chained && <span className="pr-chainbadge">CHAIN</span>}
-                        {!chained && isNew && <span className="pr-newbadge">NEW</span>}
+                           : <span className="qsh-empty"><ImageIcon size={18} /></span>}
+                        {chained && <span className="pr-chainbadge">Chain</span>}
+                        {!chained && isNew && <span className="pr-newbadge">New</span>}
                         {!chained && (
-                          <button className="ws-microbtn sq danger del" title="Remove this reference"
+                          <button className="del" title="Remove this reference"
+                                  aria-label={`Remove reference ${i + 1}`}
                                   onClick={() => writeRefs(shownRefs.filter((_, j) => j !== i))}>
-                            <Trash2 size={11} />
+                            <Trash2 size={13} />
                           </button>
                         )}
                       </div>
                       {chained ? (
-                        <span className="pr-role chain" style={{ cursor: "default", justifyContent: "center" }}
+                        <span className="pr-name"
                               title="The previous block's final frame — what keeps the scene continuous.">
-                          <span>{i + 1} · previous frame</span>
+                          Previous frame
                         </span>
                       ) : (
                         <Dropdown width={250}
                           trigger={({ toggle }) => (
                             <button className={"pr-role" + (isNew ? " new" : "")} onClick={toggle}
-                                    title={r.label ?? undefined}>
-                              <span>{i + 1} · {roleLabel(role)}</span>
-                              <ChevronDown size={10} style={{ flex: "none" }} />
+                                    aria-label={`Picture ${i + 1}${r.label ? `, ${r.label}` : ""}: used as ${roleLabel(role)}`}
+                                    title="What this picture is used as">
+                              <span>{cap1(roleLabel(role))}</span>
+                              <ChevronDown size={12} style={{ flex: "none" }} />
                             </button>
                           )}>
                           {(close) => (
                             <>
-                              <div className="ws-menu-label">{r.label ?? "reference"} — used as</div>
+                              <div className="ws-menu-label">{r.label ?? "Reference"}, used as</div>
                               {ROLES.map((opt) => (
                                 <button key={opt.id} className={"ws-menu-row" + (opt.id === role ? " on" : "")}
                                         onClick={() => { close(); setRole(i, opt.id); }}>
                                   <span style={{ flex: 1, minWidth: 0 }}>
-                                    <span style={{ display: "block", fontSize: 12.5 }}>{opt.label}</span>
-                                    <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
+                                    <span style={{ display: "block", fontSize: 13 }}>{cap1(opt.label)}</span>
+                                    <span style={{ display: "block", fontSize: 12, color: "var(--ink3)",
                                                    lineHeight: 1.45, whiteSpace: "normal" }}>{opt.hint}</span>
                                   </span>
-                                  {opt.id === role && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                                  {opt.id === role && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                                 </button>
                               ))}
                             </>
                           )}
                         </Dropdown>
                       )}
+                      <span className="pr-cap num" title={r.label ?? undefined}>
+                        Picture {i + 1}{r.label && !chained ? ` · ${r.label}` : ""}
+                      </span>
                     </div>
                   );
                 })}
 
                 {shownRefs.length < maxRefs && (
-                  <button className="ws-dashbtn pr-add" onClick={() => setPicker({ kind: "refs" })}>
+                  <button className="pr-add" onClick={() => setPicker({ kind: "refs" })}>
                     <Plus size={16} />
-                    <span>add reference</span>
+                    <span>Add a reference</span>
                   </button>
                 )}
               </div>
             ) : block.mode === "t2v" ? (
-              <div className="ws-empty" style={{ lineHeight: 1.6 }}>
-                t2v builds the shot from the prompt alone — there is nothing to attach.
+              <div className="pr-meta">
+                Text to video builds the shot from the prompt alone — there is nothing to attach.
                 {refs.length > 0 && ` The ${refs.length} reference${refs.length === 1 ? "" : "s"} on this block `
                   + `stay stored for when you switch back to r2v.`}
               </div>
             ) : (
-              <div style={{ display: "flex", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
+              <div className="qsh-frames">
                 {frameSlot("start_frame", "Opening frame",
                   "The segment opens on this exact image.")}
                 {block.mode === "flf" && frameSlot("end_frame", "Closing frame",
@@ -1195,28 +1178,20 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                     && roleOf(r) !== "start_frame" && roleOf(r) !== "end_frame");
                   if (!spare.length) return null;
                   return (
-                    <div style={{ flex: 1, minWidth: 170, alignSelf: "stretch", display: "flex",
-                                  flexDirection: "column", gap: 7, padding: "11px 13px", borderRadius: 16,
-                                  border: "1px dashed rgba(255,255,255,.1)" }}>
-                      <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".1em",
-                                                      textTransform: "uppercase", color: "#7d869a" }}>
-                        not used in {block.mode}
-                      </span>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <div className="qsh-spare">
+                      <span className="pr-st">Not used in {block.mode}</span>
+                      <div className="row2">
                         {spare.slice(0, 8).map((r) => {
                           const a = data.assets.get(r.asset_id);
                           return (
-                            <span key={r.asset_id} title={`${r.label ?? "reference"} · ${roleLabel(roleOf(r))}`}
-                                  style={{ width: 34, height: 34, borderRadius: 9, overflow: "hidden",
-                                           background: "#0b0e14", border: "1px solid rgba(255,255,255,.08)",
-                                           opacity: 0.5 }}>
-                              {a && <img src={assetUrl(a) ?? undefined} alt=""
-                                         style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+                            <span key={r.asset_id} className="tile"
+                                  title={`${r.label ?? "reference"} · ${roleLabel(roleOf(r))}`}>
+                              {a && <img src={assetUrl(a) ?? undefined} alt="" />}
                             </span>
                           );
                         })}
                       </div>
-                      <span style={{ fontSize: 11, lineHeight: 1.5, color: "#7d869a" }}>
+                      <span className="pr-meta">
                         {spare.length} reference{spare.length === 1 ? "" : "s"} kept on the block —
                         r2v uses them, {block.mode} doesn't.
                       </span>
@@ -1283,7 +1258,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   on and the render will fail. Render block {data.chainParent?.idx} first, or start
                   this one fresh.
                 </span>
-                <button className="ws-microbtn" style={{ flex: "none" }}
+                <button className="qs-btn sm" style={{ flex: "none" }}
                         onClick={async () => {
                           const { error } = await supabase.from("generation_blocks")
                             .update({ chain_from_block_id: null }).eq("id", blockId);
@@ -1306,7 +1281,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               </div>
             )}
             {showGrid && !shownRefs.length && (
-              <div className="ws-empty" style={{ lineHeight: 1.6 }}>
+              <div className="pr-meta">
                 {mode === "edit"
                   ? "Nothing added — the anchor take carries the identity, the place and the "
                     + "framing already. Add a reference only for something the edit brings IN: "
@@ -1330,11 +1305,11 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
           {compiled && (
             <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               <div className="pr-row">
-                <span className="pr-st" style={{ fontSize: 13 }}>Compiled prompt · last render</span>
+                <span className="pr-st">What the last render was sent</span>
                 <span className="pr-grow" />
-                <span className="pr-meta" style={{ fontSize: 10.5 }}>
-                  fmt v{(compiled.fmt_version as number) ?? "?"}
-                  {typeof compiled.tokens === "number" ? ` · ~${compiled.tokens} tokens` : ""} · read-only
+                <span className="pr-meta num">
+                  Format {(compiled.fmt_version as number) ?? "?"}
+                  {typeof compiled.tokens === "number" ? ` · about ${compiled.tokens} tokens` : ""} · read only
                 </span>
               </div>
               <div className="pr-draft">
@@ -1353,7 +1328,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               {Array.isArray(compiled.contract) && compiled.contract.length > 0 && (
                 <div className="pr-draft">
                   <div>
-                    <h6>contract check · {compiled.contract.length} finding
+                    <h6>Contract check · {compiled.contract.length} finding
                       {compiled.contract.length === 1 ? "" : "s"} · report only</h6>
                     {(compiled.contract as string[]).map((f, i) => <p key={i}>{f}</p>)}
                   </div>
@@ -1370,9 +1345,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             <span className="pr-st">Render</span>
             <Dropdown width={296}
               trigger={({ toggle }) => (
-                <button className="pr-sel" onClick={toggle}>
+                <button className="pr-sel" onClick={toggle} aria-label={`Model: ${modelName}`}>
                   <span>{modelName}</span>
-                  <ChevronDown size={13} style={{ flex: "none" }} />
+                  <ChevronDown size={14} />
                 </button>
               )}>
               {(close) => (
@@ -1390,26 +1365,27 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             <div style={{ display: "flex", gap: 9 }}>
               <Dropdown width={296}
                 trigger={({ toggle }) => (
-                  <button className="pr-sel" onClick={toggle} style={{ flex: 1 }}>
+                  <button className="pr-sel" onClick={toggle} style={{ flex: 1 }}
+                          aria-label={`Resolution: ${size.label}`}>
                     <span>{size.label}</span>
-                    <ChevronDown size={13} style={{ flex: "none" }} />
+                    <ChevronDown size={14} />
                   </button>
                 )}>
                 {(close) => (
                   <>
                     <div className="ws-menu-label">
-                      resolution{model?.sizes?.length ? ` · ${model.display_name}` : ""}
+                      Resolution{model?.sizes?.length ? ` · ${model.display_name}` : ""}
                     </div>
                     {resList.map((s) => (
                       <button key={s.id} className={"ws-menu-row" + (size.id === s.id ? " on" : "")}
                               onClick={() => { close(); setResId(s.id); }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
-                          <span style={{ display: "block", fontSize: 12.5 }}>{s.label}</span>
-                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                            {megapixels(s)} MP{s.maxFrames ? ` · max ${s.maxFrames}f` : ""}
+                          <span style={{ display: "block", fontSize: 13 }}>{s.label}</span>
+                          <span className="num" style={{ display: "block", fontSize: 12, color: "var(--ink3)" }}>
+                            {megapixels(s)} MP{s.maxFrames ? ` · up to ${s.maxFrames} frames` : ""}
                           </span>
                         </span>
-                        {size.id === s.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                        {size.id === s.id && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                       </button>
                     ))}
                   </>
@@ -1424,95 +1400,97 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                           title={seedMode === "roll"
                             ? "A fresh seed is written on queue — a genuinely different roll."
                             : "The block's seed is held, so changes stay comparable."}>
-                    {seedMode === "roll" ? <RefreshCw size={12} /> : <Lock size={12} />}
-                    {seedMode === "roll" ? "new seed" : `seed ${seed ?? "—"}`}
+                    {seedMode === "roll" ? <RefreshCw size={14} /> : <Lock size={14} />}
+                    {seedMode === "roll" ? "New seed" : `Seed ${seed ?? "—"}`}
                   </button>
                 )}>
                 {(close) => (
                   <>
-                    <div className="ws-menu-label">seed</div>
+                    <div className="ws-menu-label">Seed</div>
                     <button className={"ws-menu-row" + (seedMode === "roll" ? " on" : "")}
                             onClick={() => { close(); setSeedMode("roll"); setSeed(rollSeed()); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5 }}>Roll a new one</span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 13 }}>Roll a new one</span>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--ink3)", lineHeight: 1.45 }}>
                           A genuinely different take. Written on queue.
                         </span>
                       </span>
-                      {seedMode === "roll" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "roll" && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                     </button>
                     <button className={"ws-menu-row" + (seedMode === "hold" ? " on" : "")}
                             onClick={() => { close(); setSeedMode("hold"); setSeed(block.seed ?? 42); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5 }}>
+                        <span style={{ display: "block", fontSize: 13 }}>
                           Hold the block's ({block.seed ?? 42})
                         </span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--ink3)", lineHeight: 1.45 }}>
                           Same roll — only your changes move.
                         </span>
                       </span>
-                      {seedMode === "hold" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "hold" && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                     </button>
-                    <div className="ws-menu-label">or type one</div>
+                    <div className="ws-menu-label">Or type one</div>
                     <div style={{ padding: "0 8px 8px" }}>
-                      <input className="ws-input mono" type="number" value={seed ?? ""}
+                      <input className="ws-input num" type="number" value={seed ?? ""} aria-label="Seed"
                              onChange={(e) => {
                                const v = e.target.value === "" ? null : Math.abs(Math.trunc(+e.target.value));
                                setSeed(v);
                                setSeedMode("hold");
                              }}
-                             style={{ height: 32, padding: "0 10px", fontSize: 12.5 }} />
+                             style={{ height: 32, padding: "0 10px", fontSize: 13 }} />
                     </div>
                   </>
                 )}
               </Dropdown>
             </div>
 
-            <div className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
-              {size.w}×{size.h}
-              {model?.dim_step ? ` · snapped to the model's ${model.dim_step}px step` : ""} ·
-              stored on the block.
+            <div className="pr-meta num">
+              {size.w} by {size.h}
+              {model?.dim_step ? `, snapped to the model's ${model.dim_step}px step` : ""}.
+              Stored on the block.
             </div>
 
             {/* Reference strength is a RENDER parameter, not a reference one —
                 it belongs with the other render parameters rather than under
                 the grid it does not describe. */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 7, paddingTop: 10,
-                          borderTop: "1px solid rgba(255,255,255,.07)" }}>
+            <div className="pr-sep" />
+            <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
               <div className="pr-row" style={{ gap: 8 }}>
-                <span className="pr-meta" style={{ flex: 1 }}>reference strength</span>
-                <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{strength.toFixed(2)}</span>
+                <span className="pr-meta" style={{ flex: 1, color: "var(--ink2)", fontSize: 13 }}>Reference strength</span>
+                <span className="qsh-num">{strength.toFixed(2)}</span>
               </div>
-              <input type="range" min={0.2} max={1} step={0.01} value={strength}
+              <input type="range" min={0.2} max={1} step={0.01} value={strength} className="qsh-range"
+                     aria-label="Reference strength"
                      title="Higher holds identity; lower lets the prompt move the camera."
-                     onChange={(e) => setStrength(+e.target.value)} style={{ width: "100%" }} />
+                     onChange={(e) => setStrength(+e.target.value)} />
             </div>
 
             {/* Refinement — a render parameter like the one above it, and shown
                 only where the model declares a recipe. */}
             {refineOk && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 10,
-                            borderTop: "1px solid rgba(255,255,255,.07)" }}>
-                <label className="pr-row" style={{ gap: 8, cursor: "pointer" }}>
-                  <input type="checkbox" checked={refine}
-                         onChange={(e) => setRefine(e.target.checked)} />
-                  <span className="pr-meta" style={{ flex: 1 }}>refinement pass</span>
-                  <span className="mono" style={{ fontSize: 12, fontWeight: 600,
-                                                  color: refine ? "#ffb454" : "#6b7385" }}>
-                    {refine ? "2-pass" : "1-pass"}
+              <>
+              <div className="pr-sep" />
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div className="pr-row" style={{ gap: 8 }}>
+                  <span style={{ flex: 1, fontSize: 13, color: "var(--ink)" }}>
+                    Refinement pass
+                    <span className="pr-meta" style={{ marginLeft: 6 }}>{refine ? "2 passes" : "1 pass"}</span>
                   </span>
-                </label>
-                <div style={{ fontSize: 11, lineHeight: 1.5, color: "#8b93a5" }}>
+                  <button type="button" role="switch" aria-checked={refine} className="qs-switch"
+                          aria-label="Refinement pass" onClick={() => setRefine((v) => !v)} />
+                </div>
+                <div className="pr-meta">
                   Renders as usual, then upscales 1.25x and samples again for 4
                   steps at low denoise. Measured +36-44% detail; the soundtrack is
                   carried across untouched. Roughly doubles the render, and on
                   blocks past ~9s it can drift in the back half.
                 </div>
               </div>
+              </>
             )}
 
             {model && model.provider !== "local" && (
-              <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#e8c268" }}>
+              <div className="pr-meta">
                 Hosted — runs on {model.provider}&rsquo;s API as an{" "}
                 <span className="mono">api_generate</span> job rather than on a GPU.
               </div>
@@ -1522,42 +1500,38 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 Intent tabs and model-mode tabs cannot both live at the top,
                 and nothing else in the product sets `block.mode` by hand — so
                 it stays reachable and stops competing for the same attention. */}
-            <button className={"pr-disc" + (showAdvanced ? " open" : "")}
-                    style={{ padding: "9px 11px", fontSize: 11.5 }}
+            <button className={"pr-disc sm" + (showAdvanced ? " open" : "")}
+                    aria-expanded={showAdvanced}
                     onClick={() => setShowAdvanced((v) => !v)}>
-              <ChevronRight size={11} />
-              <Settings2 size={12} style={{ flex: "none" }} />
+              <ChevronRight size={13} />
+              <Settings2 size={13} />
               Block mode
               <span className="pr-grow" />
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>{block.mode}</span>
+              <span className="pr-meta">{block.mode}</span>
             </button>
             {showAdvanced && (
               <>
-                <div className="ws-seg" style={{ width: "100%" }}>
+                <div className="qs-seg sm" style={{ width: "100%" }}>
                   {modes.map((m) => {
                     const why = modeBlocker(m);
                     return (
-                      <button key={m} className={"mono" + (block.mode === m ? " on" : "")}
+                      <button key={m} className={block.mode === m ? "on" : ""}
+                              aria-pressed={block.mode === m}
                               disabled={busy}
                               title={`${m} — takes ${MODE_INPUT[m] ?? "model-defined input"}` +
                                      (block.mode === m ? ". This block renders in this mode."
                                        : why ? `. ${why}` : ". Click to switch this block to it.")}
                               onClick={() => void setBlockMode(m)}
-                              style={{ fontSize: 11, padding: "0 8px",
-                                       opacity: block.mode === m ? 1 : why ? 0.4 : 0.72,
-                                       color: block.mode !== m && why ? "#c9b48b" : undefined }}>
+                              style={block.mode !== m && why ? { opacity: 0.45 } : undefined}>
                         {m}
                       </button>
                     );
                   })}
                   {!modes.length && (
-                    <button className="mono" disabled
-                            style={{ fontSize: 11, padding: "0 8px", opacity: 0.5, cursor: "default" }}>
-                      no modes listed
-                    </button>
+                    <button disabled>No modes listed</button>
                   )}
                 </div>
-                <div className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
+                <div className="pr-meta">
                   {block.mode} takes {MODE_INPUT[block.mode] ?? "model-defined input"}. An edit
                   ignores this and renders r2v.
                 </div>
@@ -1569,10 +1543,8 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             <div className="pr-row" style={{ gap: 8 }}>
               <span className="pr-st">Takes</span>
               <span className="pr-grow" />
-              <button className="mono" onClick={() => ws.openModal({ kind: "takes", blockId })}
-                      style={{ fontSize: 11, color: "#5aa2ff", background: "none", border: 0,
-                               cursor: "pointer", padding: "2px 4px" }}>
-                manage ({data.takes.length})
+              <button className="qsh-link" onClick={() => ws.openModal({ kind: "takes", blockId })}>
+                Manage all {data.takes.length}
               </button>
             </div>
             <div className="pr-takes">
@@ -1581,7 +1553,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 const isAnchor = mode === "edit" && t.id === anchor.take?.id;
                 const rejected = t.state === "rejected";
                 return (
-                  <button key={t.id}
+                  <button key={t.id} style={arStyle(data.assets.get(t.asset_id))}
                           className={(isActive ? "active " : "") + (isAnchor ? "anchor " : "")
                             + (rejected ? "rejected" : "")}
                           title={mode === "edit" && !rejected && t.asset_id
@@ -1595,15 +1567,14 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                             else ws.openModal({ kind: "takes", blockId });
                           }}>
                     {takeMedia(t, idx)}
-                    {isAnchor ? <span className="pr-tlbl anchor">ANCHOR</span>
-                      : isActive ? <span className="pr-tlbl">ACTIVE</span> : null}
+                    {isAnchor ? <span className="pr-tlbl anchor">Anchor</span>
+                      : isActive ? <span className="pr-tlbl">Active</span>
+                      : rejected ? <span className="pr-tlbl">Rejected</span> : null}
                   </button>
                 );
               })}
               {!data.takes.length && (
-                <div className="ws-empty" style={{ gridColumn: "1/-1", padding: 14, fontSize: 12 }}>
-                  Nothing rendered yet.
-                </div>
+                <div className="qsh-takeempty">Nothing rendered yet.</div>
               )}
             </div>
             <div className="pr-kv">
@@ -1612,13 +1583,13 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 <span>{(durMs / 1000).toFixed(1)}s</span>
               </div>
               <div>
-                <span>{isLocal ? "render ETA" : "runs on a hosted API"}</span>
+                <span>{isLocal ? "Render time" : "Runs on a hosted API"}</span>
                 <span>{eta}</span>
               </div>
               {activeTake && mode === "regenerate" && (
                 <div>
-                  <span>active</span>
-                  <span>take {data.takes.indexOf(activeTake) + 1}</span>
+                  <span>Active</span>
+                  <span>Take {data.takes.indexOf(activeTake) + 1}</span>
                 </div>
               )}
             </div>
@@ -1644,7 +1615,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                    ...(above ? { bottom: window.innerHeight - hover.rect.top + 10 }
                              : { top: hover.rect.bottom + 10 }),
                  }}>
-              <div style={{ position: "relative", aspectRatio: "16/9", background: "#000" }}
+              <div style={{ position: "relative", aspectRatio: "16/9", background: "var(--bg)" }}
                    onPointerMove={(e) => {
                      // Scrub rather than play: the question a take thumbnail
                      // cannot answer is "what happens in it", and dragging
@@ -1661,15 +1632,15 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                        onLoadedMetadata={poster}
                        style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3,
-                              background: "rgba(255,255,255,.16)" }}>
+                              background: "var(--raise2)" }}>
                   <span data-bar style={{ display: "block", height: "100%", width: "35%",
-                                          background: "#eaeef6" }} />
+                                          background: "var(--acc)" }} />
                 </div>
-                <span className="mono" style={{ position: "absolute", left: 9, top: 9,
-                                                padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
-                  {hover.label} · scrub to preview
+                <span style={{ position: "absolute", left: 8, top: 8, height: 22, padding: "0 8px",
+                               display: "flex", alignItems: "center", borderRadius: 6,
+                               background: "color-mix(in srgb, var(--bg) 82%, transparent)",
+                               fontSize: 12, color: "var(--ink)" }}>
+                  {hover.label} · move across to scrub
                 </span>
               </div>
             </div>

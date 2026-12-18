@@ -1,0 +1,369 @@
+/* ═══ Qamba tools: pickers, dialogs, the scene editor ═════════════════════
+   The redesign's language for the model pickers (board "Pickers"), the
+   dialogs that hang off them, and the shot-level editors. Every selector is
+   anchored on a root that exists wherever these render — the shell
+   (`.qs-app`), a portalled dialog (`.ws-scrim`), a portalled menu
+   (`.ws-menu`), a phone sheet (`.qs-sheet`) or a DEV harness (`.ws-harness`)
+   — so each rule is at least two classes deep and beats workspace.css's
+   single-class rules in any load order (CLAUDE.md, "THE WORKSPACE BUTTON
+   RESET").
+
+   `--ctl` (dashed edges) is named by the design and not yet declared in
+   tokens.css, so every use carries the design's value as its fallback. */
+
+/* ── shared primitives ─────────────────────────────────────────────────── */
+
+/* Segmented control: a --raise well, the chosen segment on --seg. Works off
+   aria-pressed (the design's markup) or .on. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 2px; padding: 3px; border-radius: 11px; background: var(--raise);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg > button {
+  height: 34px; min-width: 0; border-radius: 8px; padding: 0 8px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px; color: var(--ink2); background: transparent; border: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg > button:hover:not(:disabled) { color: var(--ink); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg > button:is([aria-pressed="true"], .on) {
+  background: var(--seg); color: var(--ink); font-weight: 500;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg > button:disabled { opacity: 0.45; cursor: default; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg.sm > button { height: 28px; font-size: 12px; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-seg.lg > button { height: 36px; }
+
+/* A labelled field: 12px ink2 label over a 38px box. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-field {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  font-size: 12px; color: var(--ink2);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-box {
+  height: 38px; padding: 0 12px; border-radius: 10px; width: 100%;
+  border: 1px solid var(--line2); background: var(--raise);
+  color: var(--ink); font: inherit; font-size: 14px;
+  display: flex; align-items: center; gap: 8px; text-align: left;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-box:hover { border-color: var(--ctl, #787C86); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-box:focus { outline: none; border-color: var(--ink2); background: var(--raise2); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) textarea.qs-box {
+  height: auto; padding: 9px 12px; line-height: 1.5; resize: vertical;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-box::placeholder { color: var(--ink3); }
+
+/* Switch: 34x20, marigold when on. A <button role="switch">. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-switch {
+  position: relative; flex: none; display: block; width: 34px; height: 20px;
+  border-radius: 10px; border: 0; padding: 0; background: var(--raise2);
+  transition: background-color var(--dur-med, 200ms) var(--ease-out);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-switch::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--ink2);
+  transition: transform var(--dur-med, 200ms) var(--ease-out), background-color var(--dur-med, 200ms) ease;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-switch[aria-checked="true"] { background: var(--acc); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-switch[aria-checked="true"]::after {
+  transform: translateX(14px); background: var(--on-btn);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-switch:disabled { opacity: 0.45; cursor: default; }
+
+/* Checkbox: 20x20, radius 6, marigold when ticked. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-check {
+  width: 20px; height: 20px; border-radius: 6px; flex: none; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1.5px solid var(--ctl, #787C86); background: transparent; color: var(--acc-ink);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-check[aria-checked="true"] {
+  background: var(--acc); border-color: var(--acc);
+}
+
+/* Buttons. `.qs-btn` is the 1px outline secondary; `.primary` the white one. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn {
+  height: 36px; padding: 0 14px; border-radius: 10px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid var(--line2); background: transparent; color: var(--ink);
+  font-size: 13px; font-weight: 400; white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn:hover:not(:disabled) {
+  background: var(--raise); border-color: var(--ctl, #787C86);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn:active:not(:disabled) { transform: scale(0.97); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.primary {
+  background: var(--btn); color: var(--on-btn); border-color: transparent; font-weight: 500;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.primary:hover:not(:disabled) { background: #fff; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn:disabled { opacity: 0.45; cursor: default; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.primary:disabled {
+  opacity: 1; background: var(--raise); color: var(--ink3);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.sm { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; gap: 6px; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.md { height: 32px; padding: 0 10px; border-radius: 8px; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.danger { color: var(--bad); border-color: rgba(240, 138, 123, 0.3); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.danger:hover:not(:disabled) { background: rgba(240, 138, 123, 0.12); border-color: rgba(240, 138, 123, 0.5); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.ghost { border-color: transparent; color: var(--ink2); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-btn.ghost:hover:not(:disabled) { color: var(--ink); background: var(--raise); border-color: transparent; }
+/* Square icon button: 32x32 radius 9, no edge, ink2. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-ico {
+  width: 32px; height: 32px; border-radius: 9px; flex: none; padding: 0; border: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-ico:hover:not(:disabled) { background: var(--raise); color: var(--ink); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-ico:active:not(:disabled) { transform: scale(0.97); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-ico:disabled { opacity: 0.4; cursor: default; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-ico.sm { width: 28px; height: 28px; border-radius: 8px; }
+
+/* Dashed "add" tile/button. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-dash {
+  border: 1px dashed var(--ctl, #787C86); background: transparent; color: var(--ink2);
+  border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-dash:hover:not(:disabled) { background: var(--raise); color: var(--ink); }
+
+/* A maker's logo in its 28px tile (picker rows, engine cards). */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-tile {
+  width: 28px; height: 28px; border-radius: 8px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--raise2); color: var(--ink);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-tile.lg { width: 34px; height: 34px; border-radius: 10px; }
+
+/* Dialog type. */
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-dtitle {
+  margin: 0; font-family: var(--font-serif); font-size: 28px; line-height: 1.1;
+  font-weight: 400; letter-spacing: -0.01em; color: var(--ink);
+}
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-dsub { font-size: 13px; color: var(--ink2); }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-cap { font-size: 12px; color: var(--ink3); line-height: 1.4; }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-label { font-size: 12px; color: var(--ink2); }
+/* An info note on a --raise card with a leading icon. */
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-note {
+  padding: 10px 12px; border-radius: 12px; background: var(--raise);
+  font-size: 13px; line-height: 1.45; color: var(--ink2); display: flex; gap: 10px;
+}
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-note > svg { flex: none; margin-top: 2px; color: var(--ink); }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-note.warn { color: var(--ink); }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-note.warn > svg { color: var(--acc); }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-note.bad > svg { color: var(--bad); }
+
+/* ── the picker (TieredModelMenu inside Dropdown; BackendMenu reuses) ─────
+   board "Pickers": groups headed This computer / Your API keys / Studio Cloud,
+   46px rows (28px logo tile, name, one-line note, a state at the right), a
+   footer control under a hairline. */
+.ws-menu.qs-pickpanel { border-radius: 16px; padding: 6px; gap: 0; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-ptier {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  padding: 10px 8px 4px; font-size: 12px; color: var(--ink2);
+}
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-ptier > svg { flex: none; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-ptier b { flex: 1; min-width: 0; font-weight: 500; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-ptier em { font-style: normal; color: var(--ink3); flex: none; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .ws-menu-row.qs-prow {
+  min-height: 46px; padding: 5px 8px; border-radius: 10px; gap: 10px;
+  font-size: 14px; color: var(--ink); align-items: center;
+  transition: background-color var(--dur-fast) ease;
+}
+:is(.ws-menu, .qs-sheet, .ws-harness) .ws-menu-row.qs-prow:hover:not(:disabled) { background: var(--raise); }
+:is(.ws-menu, .qs-sheet, .ws-harness) .ws-menu-row.qs-prow.on { background: var(--raise); }
+:is(.ws-menu, .qs-sheet, .ws-harness) .ws-menu-row.qs-prow:disabled { cursor: default; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow .qs-ptext { flex: 1; min-width: 0; display: block; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow .qs-pname {
+  display: block; font-size: 14px; font-weight: 400; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow.on .qs-pname { font-weight: 500; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow.off .qs-pname { color: var(--ink2); }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow .qs-pnote {
+  display: block; font-size: 12px; color: var(--ink3); line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* "Add key" / "Get, 9 GB" — a label shaped like the design's outline button.
+   The whole row is already the button (it opens the fix), so this is not a
+   second control. */
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow .qs-pact {
+  height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line2);
+  font-size: 12px; color: var(--ink); flex: none; display: inline-flex; align-items: center;
+  white-space: nowrap;
+}
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow:hover .qs-pact { border-color: var(--ctl, #787C86); }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-prow .qs-pcheck { color: var(--acc); display: flex; flex: none; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot {
+  margin: 6px 2px 0; padding: 10px 8px 6px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto;
+}
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot .qs-pfrow { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot .qs-pfrow > span:first-child { flex: none; color: var(--ink2); }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot .qs-pfrow .qs-seg { flex: 1; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot .qs-cap { font-size: 12px; color: var(--ink3); line-height: 1.4; }
+:is(.ws-menu, .qs-sheet, .ws-harness) .qs-pfoot .qs-plink {
+  font-size: 13px; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  color: var(--ink); text-decoration: underline; text-underline-offset: 3px; padding: 0;
+}
+
+/* The picker's trigger: 34px, logo + muted kind + model + chevron. */
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger {
+  height: 34px; padding: 0 8px 0 6px; border-radius: 10px; max-width: 100%;
+  border: 1px solid var(--line2); background: var(--raise);
+  display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink);
+  min-width: 0;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger:hover:not(:disabled) { border-color: var(--ctl, #787C86); }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger .k { color: var(--ink3); flex: none; }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger .v {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger > svg { flex: none; }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger.block { width: 100%; justify-content: flex-start; }
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger.block .v { flex: 1; text-align: left; }
+
+/* A picker panel (any menu holding picker rows) takes the board's frame: 16px
+   radius, 6px padding, no gap between rows. A caller's trailing
+   `.ws-menu-empty` note becomes the footer under a hairline. */
+.ws-menu.qs-drop:has(.qs-prow) { border-radius: 16px; padding: 6px; gap: 0; }
+.ws-menu:has(.qs-prow) > .ws-menu-empty:last-child {
+  margin: 6px 2px 0; padding: 10px 8px 6px; border-top: 1px solid var(--line);
+  font-size: 12px; line-height: 1.4; color: var(--ink3);
+}
+.ws-menu:has(.qs-pfoot) > .ws-menu-empty:last-child { margin-top: 0; border-top: 0; padding-top: 2px; }
+
+/* ── Dropdown panel motion: grows from its trigger ─────────────────────── */
+.ws-menu.qs-drop { animation: qs-dropin 180ms var(--ease-out) both; }
+.ws-menu.qs-drop.up { transform-origin: 24px 100%; }
+.ws-menu.qs-drop.dn { transform-origin: 24px 0; }
+.ws-menu.qs-drop.dn.right { transform-origin: calc(100% - 24px) 0; }
+.ws-menu.qs-drop.up.right { transform-origin: calc(100% - 24px) 100%; }
+@keyframes qs-dropin { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+
+/* ── phone: a dropdown becomes a bottom sheet ─────────────────────────── */
+.qs-sheetscrim {
+  position: fixed; inset: 0; z-index: 319; background: rgba(8, 9, 10, 0.32);
+  animation: qs-fadein 200ms var(--ease-out) both;
+}
+.ws-menu.qs-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 320;
+  max-height: 85vh; border-radius: 22px 22px 0 0; padding: 8px 10px 20px;
+  border-bottom: 0; gap: 0;
+  animation: qs-sheetin 260ms var(--ease-out) both;
+}
+.ws-menu.qs-sheet .qs-grab {
+  display: block; width: 36px; height: 4px; border-radius: 2px; flex: none;
+  background: var(--ctl, #787C86); align-self: center; margin: 0 auto 8px;
+}
+.ws-menu.qs-sheet .qs-sheethead {
+  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 6px 6px;
+  font-size: 16px; font-weight: 600; color: var(--ink);
+}
+.ws-menu.qs-sheet .ws-menu-row.qs-prow { min-height: 56px; padding: 6px 8px; border-radius: 12px; gap: 12px; }
+.ws-menu.qs-sheet .qs-prow .qs-pact { height: 36px; padding: 0 14px; border-radius: 10px; font-size: 13px; }
+.ws-menu.qs-sheet .qs-prow .qs-tile { width: 34px; height: 34px; border-radius: 10px; }
+.ws-menu.qs-sheet .qs-ptier { font-size: 13px; }
+@keyframes qs-sheetin { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes qs-fadein { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-menu.qs-drop, .ws-menu.qs-sheet, .qs-sheetscrim { animation: none; }
+}
+
+/* The trigger shows the bare logo, not the row's tile. */
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger .qs-tile {
+  width: auto; height: auto; background: none; border-radius: 0;
+}
+:is(.ws-scrim, .qs-app, .ws-harness, .qs-sheet) .qs-ptrigger.compact { height: 32px; }
+
+/* ── LoRA stack (board "EditAdvanced": Style add-ons) ──────────────────── */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-lora {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 10px;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-lorahead {
+  display: flex; align-items: center; gap: 8px; min-height: 24px;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-lorahead .t { font-size: 12px; color: var(--ink3); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-lorahead .c { font-size: 12px; color: var(--ink3); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-loratext {
+  display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; border-radius: 6px;
+  font-size: 12px; color: var(--ink2); background: none; border: 0;
+  transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-loratext:hover { color: var(--ink); background: var(--raise); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow {
+  display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 0; background: none; border: 0;
+  min-height: 28px;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow .k {
+  flex: 0 1 auto; max-width: 42%; font-size: 13px; font-weight: 400; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow .v,
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-loratail.qs-loratail .v {
+  flex: 0 0 34px; text-align: right; font-size: 13px; color: var(--ink2);
+  font-family: var(--font-ui); font-variant-numeric: tabular-nums;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow .v.out { color: var(--acc); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-loratail.qs-loratail {
+  display: flex; align-items: center; gap: 10px; padding-left: 14px; font-size: 12px; color: var(--ink3);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-loratail.qs-loratail .k2 { flex: none; font-size: 12px; color: var(--ink3); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-loratail.qs-loratail .qs-fader { flex: 1; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-loratail.qs-loratail .auto { font-size: 12px; color: var(--ink3); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .qs-loranote { font-size: 12px; line-height: 1.45; }
+
+/* The fader: a 4px track filled to the value in ink2, a 14px ink knob. The
+   fill is a gradient stop at `--pct`, set by the component. */
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader {
+  -webkit-appearance: none; appearance: none; width: 100%; min-width: 40px; height: 14px;
+  margin: 0; background: transparent; cursor: pointer;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--ink2) var(--pct, 50%), var(--raise2) var(--pct, 50%));
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px;
+  border-radius: 50%; background: var(--ink); border: 0;
+  transition: transform var(--dur-press, 140ms) var(--ease-out);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader:active::-webkit-slider-thumb { transform: scale(1.1); }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader::-moz-range-track {
+  height: 4px; border-radius: 2px; background: var(--raise2);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader::-moz-range-progress {
+  height: 4px; border-radius: 2px; background: var(--ink2);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 0;
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader:focus-visible { outline: none; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) input[type="range"].qs-fader:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--acc);
+}
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow .lb .band-track { margin: 0 7px; }
+:is(.ws-scrim, .ws-menu, .qs-app, .ws-harness, .qs-sheet) .ws-lorarow.qs-lorarow .lb .band {
+  background: var(--ok); opacity: 0.6; height: 2px; top: 0;
+}
+
+/* The add-a-LoRA menu rows, in the picker's type. */
+.ws-menu .ws-lorapick.ws-menu-row { padding: 7px 8px; border-radius: 10px; gap: 3px; }
+.ws-menu .ws-lorapick .top .nm { font-size: 14px; color: var(--ink); }
+.ws-menu .ws-lorapick .hint { font-size: 12px; line-height: 1.4; color: var(--ink3); }
+.ws-menu .ws-lorapick .top .trig {
+  font: 500 12px/1.2 var(--font-mono); letter-spacing: 0; color: var(--ink2);
+  background: var(--raise); padding: 2px 6px; border-radius: 6px;
+}
+.ws-menu .ws-lorapick .top .str { font: 400 12px/1.2 var(--font-ui); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-menu .ws-lorapick .top .part {
+  font: 500 12px/1.2 var(--font-ui); letter-spacing: 0; color: var(--acc);
+  background: var(--acc-dim, rgba(242, 193, 78, 0.14)); padding: 2px 6px; border-radius: 6px;
+}
+.ws-menu .ws-menu-label { font-size: 12px; color: var(--ink3); padding: 10px 8px 4px; }

@@ -1,10 +1,22 @@
-// The takes strip: a persistent panel under the stage showing every take of
+// The takes bar: a floating glass bar under the stage showing every take of
 // the selected block. Hovering a take thumbnail raises the floating video
 // preview — the popover moved here from the timeline clips, where it was the
 // primary affordance; on the timeline a click now just selects.
+//
+// Edit mode's design draws it as ONE row: "Takes", the thumbnails (the one in
+// the cut outlined in the accent, a take its review failed faded), a sentence
+// saying which take is in the cut, then Retake / Compare / Edit this take.
+// Everything the old strip offered beyond those three — assemble the best of
+// several, pick from the library, upload a file, hide the bar — is in the
+// bar's own "More" menu, and dropping a file or a library card on the bar
+// still adds it as a take.
 import React, { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Check, FolderOpen, Loader2, Plus, RefreshCw, Scissors, Upload, X } from "lucide-react";
+import {
+  AlertTriangle, Columns2, FolderOpen, Loader2, MoreHorizontal, Pencil, RefreshCw, Scissors, Upload, X,
+} from "lucide-react";
+import Dropdown from "../ui/Dropdown";
+import { useEditUi } from "../timeline/editUiStore";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
@@ -25,7 +37,7 @@ interface Hover { id: string; rect: DOMRect; assetId: string; label: string }
 function CloseTakes() {
   const ws = useWorkspaceStore();
   return (
-    <button className="ws-icobtn ws-takes-close" title="Hide takes — the clapperboard in the stage tools brings it back"
+    <button className="qs-tkbtn ico" title="Hide the takes bar — the clapperboard beside the timecode brings it back"
             aria-label="Hide takes" onClick={() => ws.set("takesOpen", false)}>
       <X size={14} />
     </button>
@@ -74,65 +86,48 @@ function ClipRenders({ clip }: { clip: Clip }) {
 
   if (!live.length && !failed) {
     return (
-      <div className="ws-takesbar ns-l2">
-        <div className="ws-empty" style={{ margin: 0, border: "none", background: "none" }}>
-          {`${clip.label ?? "Clip"} — imported media, no generation takes. `
-            + "Right-click it on the lane → Save as new block to give it takes."}
-        </div>
-        <span style={{ flex: 1 }} />
+      <div className="qs-takesbar" role="group" aria-label="Takes">
+        <span className="say">
+          {`${clip.label ?? "This clip"} is media you placed, so it has no takes. `
+            + "Right-click it and choose Save as its own shot to give it some."}
+        </span>
         <CloseTakes />
       </div>
     );
   }
 
   return (
-    <div className="ws-takesbar ns-l2">
-      <div className="ws-takes-main">
-        <div className="ws-takes-head">
-          <span style={{ fontSize: 13.5, fontWeight: 600 }}>{clip.label ?? "Clip"}</span>
-          {live.length > 0 && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#e8c268", display: "flex", alignItems: "center", gap: 5 }}>
-              <Loader2 size={11} className="ns-spin" />rendering
-            </span>
-          )}
-          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
-            · the clip is holding a still until it lands
+    <div className="qs-takesbar" role="group" aria-label={`Renders of ${clip.label ?? "this clip"}`}>
+      <span className="lbl">Takes</span>
+      {live.map((j) => (
+        <span key={j.id} className="qs-take live"
+              title={j.progress_note ?? (j.status === "queued" ? "Waiting for a worker" : "Rendering")}>
+          <span className="th"><JobPreview job={j} /></span>
+          <span className="n acc">
+            {j.cancel_requested ? "…" : j.status === "queued" ? "Q" : `${Math.round((j.progress || 0) * 100)}%`}
           </span>
-          <span style={{ flex: 1 }} />
-          <CloseTakes />
-        </div>
-        <div className="ws-takes-row ns-scroll">
-          {live.map((j) => (
-            <div key={j.id} className="ws-take ws-take-live"
-                 title={j.progress_note ?? (j.status === "queued" ? "Waiting for a worker" : "Rendering")}>
-              <span className="th">
-                <Loader2 size={16} className="ns-spin" style={{ color: "#e8c268" }} />
-                <JobPreview job={j} />
-              </span>
-              <span className="lbl" style={{ color: "#e8c268" }}>
-                {j.cancel_requested ? "canceling…"
-                  : j.status === "queued" ? "queued"
-                  : `${Math.round((j.progress || 0) * 100)}%`}
-              </span>
-            </div>
-          ))}
-          {failed && (
-            <div className="ws-take ws-take-fail" title={failed.error_msg ?? "The render failed"}>
-              <span className="th">
-                <AlertTriangle size={16} style={{ color: "#ff6b6b" }} />
-              </span>
-              <button className="lbl" style={{ background: "none", border: "none", padding: 0,
-                                               color: "#ff8a8a", cursor: "pointer", font: "inherit" }}
-                      disabled={retrying} onClick={() => void retry(failed)}>
-                {retrying ? "retrying…" : "failed · retry"}
-              </button>
-            </div>
-          )}
-        </div>
-        {failed?.error_msg && (
-          <div className="ws-take-failmsg">{failed.error_msg}</div>
-        )}
-      </div>
+        </span>
+      ))}
+      {failed && (
+        <span className="qs-take fail" title={failed.error_msg ?? "The render failed"}>
+          <span className="th"><AlertTriangle size={16} aria-hidden /></span>
+        </span>
+      )}
+      <span className="say">
+        {live.length
+          ? (live[0].status === "queued" ? "Waiting for a worker. The clip holds a still until it lands."
+            : `Rendering, ${Math.round((live[0].progress || 0) * 100)}%. The clip holds a still until it lands.`)
+          : `The render failed${failed?.error_msg ? `: ${failed.error_msg.slice(0, 80)}` : "."}`}
+      </span>
+      {failed && !live.length && (
+        <>
+          <span className="sep" aria-hidden="true" />
+          <button className="qs-tkbtn" disabled={retrying} onClick={() => void retry(failed)}>
+            <RefreshCw size={14} aria-hidden /> {retrying ? "Retrying…" : "Try again"}
+          </button>
+        </>
+      )}
+      <CloseTakes />
     </div>
   );
 }
@@ -222,16 +217,42 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
       if (!block) return null;
       const b = block as GenerationBlock;
       const ids = (takes ?? []).map((t) => t.asset_id);
-      const { data: assets } = ids.length
-        ? await supabase.from("assets").select("*").in("id", ids) : { data: [] };
+      const takeIds = (takes ?? []).map((t) => t.id);
+      const [{ data: assets }, { data: reviews }] = await Promise.all([
+        ids.length ? supabase.from("assets").select("*").in("id", ids) : Promise.resolve({ data: [] }),
+        // The newest review per take: what fades a take the reviewer failed.
+        takeIds.length
+          ? supabase.from("take_reviews").select("take_id,verdict,created_at")
+              .in("take_id", takeIds).order("created_at", { ascending: false })
+          : Promise.resolve({ data: [] }),
+      ]);
+      const verdict = new Map<string, string>();
+      for (const r of (reviews ?? []) as { take_id: string | null; verdict: string | null }[]) {
+        if (r.take_id && !verdict.has(r.take_id) && r.verdict) verdict.set(r.take_id, r.verdict);
+      }
       return {
         block: b,
         takes: (takes ?? []) as BlockTake[],
         assets: new Map(((assets ?? []) as Asset[]).map((a) => [a.id, a])),
+        verdict,
       };
     },
-    ["block_takes", "generation_blocks", "assets"], [clip?.block_id]
+    ["block_takes", "generation_blocks", "assets", "take_reviews"], [clip?.block_id]
   );
+
+  // Publish which take is in the cut, for the transport's "shot 6, take 2".
+  // Before the early returns: a hook may not sit behind one.
+  const takeN = (() => {
+    if (!clip || !data) return 0;
+    const pl = clip.take_id ?? data.block.active_take_id;
+    return data.takes.findIndex((t) => t.id === pl) + 1;
+  })();
+  React.useEffect(() => {
+    if (!clip) return;
+    const cur = useEditUi.getState().takeNo;
+    if (cur?.clipId === clip.id && cur.n === takeN) return;
+    useEditUi.setState({ takeNo: takeN ? { clipId: clip.id, n: takeN } : null });
+  }, [takeN, clip]);
 
   // No selection, no panel. It used to render "Select a clip…" — 116px of
   // dead column on every project open, above a player that wanted the room.
@@ -243,11 +264,9 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
   if (!clip.block_id) return <ClipRenders clip={clip} />;
   if (!data) {
     return (
-      <div className="ws-takesbar ns-l2">
-        <div className="ws-empty" style={{ margin: 0, border: "none", background: "none" }}>
-          Loading takes…
-        </div>
-        <span style={{ flex: 1 }} />
+      <div className="qs-takesbar" role="status">
+        <span className="lbl">Takes</span>
+        <span className="say"><Loader2 size={13} className="ns-spin" aria-hidden /> Loading takes…</span>
         <CloseTakes />
       </div>
     );
@@ -302,114 +321,119 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
   };
 
 
+  const playingIdx = takes.findIndex((t) => t.id === playing);
+  const say = playingIdx >= 0
+    ? `Take ${playingIdx + 1} is in the cut${many && clip.take_id ? " on this copy" : ""}`
+    : takes.length ? "No take in the cut yet" : "No takes yet";
+
   return (
-    <div className={"ws-takesbar ns-l2" + (dragOver ? " dragover" : "")}
+    <div className={"qs-takesbar" + (dragOver ? " dragover" : "")} role="group"
+         aria-label={`Takes of ${blockLabel(blockKind(block), block.idx)}`}
          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
          onDragLeave={() => setDragOver(false)}
          onDrop={handleDrop}>
-      <div className="ws-takes-main">
-        <div className="ws-takes-head">
-          {/* Named for what it IS. "Block 9" over a chain loses the one fact
-              that explains why it is 3.7s long and sits between two shots. */}
-          <span style={{ fontSize: 13.5, fontWeight: 600 }}>
-            {blockLabel(blockKind(block), block.idx)}
-          </span>
-          <span className="mono" style={{ fontSize: 12, color: "#7d869a" }}>
-            · {takes.length} take{takes.length === 1 ? "" : "s"}
-          </span>
-          {block.status === "generating" && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#e8c268", display: "flex", alignItems: "center", gap: 5 }}>
-              <Loader2 size={11} className="ns-spin" />rendering
-            </span>
-          )}
-          {dragOver && (
-            <span className="mono" style={{ fontSize: 11.5, color: "#5aa2ff", marginLeft: "auto" }}>
-              Drop asset or video file to add take
-            </span>
-          )}
-          <span style={{ flex: 1 }} />
-          <CloseTakes />
-        </div>
-        <div className="ws-takes-row ns-scroll">
-          {takes.map((t, i) => {
-            const a = data.assets.get(t.asset_id);
-            // THE LIT TILE IS WHAT THIS CLIP PLAYS, not what the block is on.
-            // The strip is shown for the selected clip and reads its block off
-            // it, so the clip is what it is about — and with no pin the two
-            // are the same take, which is every clip that exists today.
-            const here = t.id === playing;
-            const blockTake = t.id === block.active_take_id;
-            return (
-              <button key={t.id} className={"ws-take" + (here ? " on" : "") + (t.state === "rejected" ? " rej" : "")}
-                      onPointerEnter={(e) => a && open({ id: t.id, assetId: a.id, label: `Take ${i + 1}` }, e.currentTarget)}
-                      onPointerLeave={close}
-                      // With ONE copy on the cut, picking a take IS setting
-                      // the block's — they cannot differ, and activating is
-                      // the one that also moves the storyboard and a chained
-                      // block's anchor. With several, the click acts on the
-                      // copy this strip is showing.
-                      onClick={() => { if (here) return; void (many ? useHere(t) : activate(t)); }}
-                      onDoubleClick={() => ws.openModal({ kind: "takes", blockId: block.id })}
-                      title={here
-                        ? (clip.take_id ? "This copy plays this take — double-click to assemble"
-                                        : "Active take — double-click to assemble")
-                        : many ? "Click to play this take on THIS copy — the other copies keep "
-                                 + "the block's. Double-click to assemble"
-                               : "Click to use this take, double-click to assemble"}>
-                <span className="th">
-                  {a && (
-                    <video src={assetUrl(a) ?? undefined} muted preload="metadata" playsInline
-                           onLoadedMetadata={(e) => {
-                             const v = e.currentTarget;
-                             if (v.duration) v.currentTime = v.duration * 0.35;
-                           }} />
-                  )}
-                  {here && <span className="badge"><Check size={10} /></span>}
-                </span>
-                <span className="lbl">
-                  Take {i + 1}
-                  {t.kind !== "master" ? ` · ${t.kind}` : ""}
-                  {t.state === "rejected" ? " · rejected" : ""}
-                  {/* Where the block's own take has gone, once this copy has
-                      stopped following it — otherwise the lit tile is the only
-                      thing on screen and "active take" quietly means two
-                      different things on two copies of one block. */}
-                  {blockTake && !here ? " · the block's" : ""}
-                </span>
-              </button>
-            );
-          })}
-          {uploadPct != null && (
-            <div className="ws-take" style={{ opacity: 0.85 }}>
-              <span className="th" style={{ display: "grid", placeItems: "center", border: "1px dashed #5aa2ff", background: "rgba(90,162,255,.08)" }}>
-                <Loader2 size={16} className="ns-spin" style={{ color: "#5aa2ff" }} />
+      <span className="lbl" title={`${blockLabel(blockKind(block), block.idx)} · ${takes.length} take${takes.length === 1 ? "" : "s"}`}>
+        Takes
+      </span>
+      <span className="qs-takelist">
+        {takes.map((t, i) => {
+          const a = data.assets.get(t.asset_id);
+          // THE LIT TILE IS WHAT THIS CLIP PLAYS, not what the block is on.
+          const here = t.id === playing;
+          const blockTake = t.id === block.active_take_id;
+          const failedReview = data.verdict.get(t.id) === "retake" || t.state === "rejected";
+          return (
+            <button key={t.id}
+                    className={"qs-take" + (here ? " on" : "") + (failedReview ? " fail" : "")}
+                    aria-pressed={here}
+                    aria-label={`Take ${i + 1}${here ? ", in the cut" : ""}${failedReview ? ", failed review" : ""}`}
+                    onPointerEnter={(e) => a && open({ id: t.id, assetId: a.id, label: `Take ${i + 1}` }, e.currentTarget)}
+                    onPointerLeave={close}
+                    // With ONE copy on the cut, picking a take IS setting the
+                    // block's. With several, the click acts on this copy.
+                    onClick={() => { if (here) return; void (many ? useHere(t) : activate(t)); }}
+                    onDoubleClick={() => ws.openModal({ kind: "takes", blockId: block.id })}
+                    title={(here
+                      ? (clip.take_id ? "This copy plays this take" : "In the cut")
+                      : many ? "Click to play this take on this copy only — the other copies keep the block's"
+                             : "Click to put this take in the cut")
+                      + (t.kind !== "master" ? ` · ${t.kind}` : "")
+                      + (blockTake && !here ? " · the block's take" : "")
+                      + ". Double-click to compare."}>
+              <span className="th">
+                {a && (
+                  <video src={assetUrl(a) ?? undefined} muted preload="metadata" playsInline
+                         onLoadedMetadata={(e) => {
+                           const v = e.currentTarget;
+                           if (v.duration) v.currentTime = v.duration * 0.35;
+                         }} />
+                )}
               </span>
-              <span className="lbl" style={{ color: "#5aa2ff" }}>
-                {Math.round(uploadPct * 100)}%
-              </span>
-            </div>
-          )}
-          {takes.length > 1 && (
-            <button className="ws-take add" onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}
-                    title="Compare these takes, or cut the best parts of each into one">
-              <span className="th" style={{ borderColor: "rgba(90,162,255,.4)", color: "#8fc2ff" }}>
-                <Scissors size={15} /> Assemble
-              </span>
-              <span className="lbl">Best of {takes.length}</span>
+              <span className="n">{i + 1}</span>
             </button>
-          )}
-          <button className="ws-take add" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}
-                  title="Queue another AI take with notes">
-            <span className="th"><Plus size={15} /> Retake</span>
-            <span className="lbl">AI render</span>
+          );
+        })}
+        {block.status === "generating" && (
+          <span className="qs-take live" title="A new take is rendering">
+            <span className="th"><Loader2 size={15} className="ns-spin" aria-hidden /></span>
+          </span>
+        )}
+        {uploadPct != null && (
+          <span className="qs-take live" title="Uploading a take">
+            <span className="th"><Loader2 size={15} className="ns-spin" aria-hidden /></span>
+            <span className="n acc">{Math.round(uploadPct * 100)}%</span>
+          </span>
+        )}
+      </span>
+      <span className="say">{dragOver ? "Drop to add it as a take" : say}</span>
+      <span className="sep" aria-hidden="true" />
+      <button className="qs-tkbtn" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}
+              title="Render a new take, with notes if you like">
+        <RefreshCw size={14} aria-hidden /> Retake
+      </button>
+      <button className="qs-tkbtn" onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}
+              title={takes.length > 1 ? "Compare the takes side by side, or cut the best parts of each into one"
+                : "Open the take full size"}>
+        <Columns2 size={14} aria-hidden /> Compare
+      </button>
+      <button className="qs-tkbtn" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}
+              disabled={!takes.length}
+              title={takes.length ? "Change one thing about this take and keep the rest (choose Edit a take)"
+                : "Nothing to edit yet"}>
+        <Pencil size={14} aria-hidden /> Edit this take
+      </button>
+      <input ref={fileInputRef} type="file" accept="video/*,image/*" multiple hidden
+             onChange={(e) => void handleUploadFiles(e.target.files)} />
+      <Dropdown width={240} align="right"
+        trigger={({ open: o, toggle }) => (
+          <button className="qs-tkbtn ico" aria-label="More for this shot's takes" aria-haspopup="menu"
+                  aria-expanded={o} title="More" onClick={toggle}>
+            <MoreHorizontal size={15} />
           </button>
-          <button className="ws-take add" onClick={() => ws.openModal({ kind: "pickTake", blockId: block.id, clipId: clip.id })}
-                  title="Pick or upload a take from your library">
-            <span className="th"><FolderOpen size={15} /> Library</span>
-            <span className="lbl">From library</span>
-          </button>
-        </div>
-      </div>
+        )}>
+        {(closeMenu) => (
+          <div role="menu" aria-label="Takes">
+            {takes.length > 1 && (
+              <button role="menuitem" className="ws-menu-row"
+                      onClick={() => { closeMenu(); ws.openModal({ kind: "takes", blockId: block.id }); }}>
+                <Scissors size={14} aria-hidden /> <span>Cut the best of {takes.length} takes</span>
+              </button>
+            )}
+            <button role="menuitem" className="ws-menu-row"
+                    onClick={() => { closeMenu(); ws.openModal({ kind: "pickTake", blockId: block.id, clipId: clip.id }); }}>
+              <FolderOpen size={14} aria-hidden /> <span>Choose a take from the library</span>
+            </button>
+            <button role="menuitem" className="ws-menu-row"
+                    onClick={() => { closeMenu(); fileInputRef.current?.click(); }}>
+              <Upload size={14} aria-hidden /> <span>Upload a take</span>
+            </button>
+            <button role="menuitem" className="ws-menu-row"
+                    onClick={() => { closeMenu(); ws.set("takesOpen", false); }}>
+              <X size={14} aria-hidden /> <span>Hide the takes bar</span>
+            </button>
+          </div>
+        )}
+      </Dropdown>
 
       {hover && createPortal(
         (() => {
@@ -419,14 +443,14 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
             hover.rect.left + hover.rect.width / 2 - W / 2));
           const above = hover.rect.top > 250;
           return (
-            <div className="ws-hover ns-l2 ns-pop"
+            <div className="qs-hovercard qs-pop"
                  onPointerEnter={hold} onPointerLeave={close}
                  style={{
-                   position: "fixed", left, width: W,
+                   left, width: W,
                    ...(above ? { bottom: window.innerHeight - hover.rect.top + 10 }
                              : { top: hover.rect.bottom + 10 }),
                  }}>
-              <div style={{ position: "relative", aspectRatio: "16/9", background: "#000" }}
+              <div className="pic"
                    onPointerMove={(e) => {
                      const v = e.currentTarget.querySelector("video");
                      const bar = e.currentTarget.querySelector<HTMLElement>("[data-bar]");
@@ -434,36 +458,24 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
                      const r = e.currentTarget.getBoundingClientRect();
                      const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
                      v.currentTime = f * v.duration;
-                     if (bar) bar.style.width = `${f * 100}%`;
+                     if (bar) bar.style.transform = `scaleX(${f})`;
                    }}>
                 <video src={assetUrl(a) ?? undefined} muted preload="metadata" playsInline
                        onLoadedMetadata={(e) => {
                          const v = e.currentTarget;
                          if (v.duration) v.currentTime = v.duration * 0.35;
-                       }}
-                       style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                  <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
-                </div>
-                <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
-                  {hover.label} · scrub to preview
-                </span>
+                       }} />
+                <span className="bar"><i data-bar /></span>
+                <span className="tag">{hover.label}, move to scrub</span>
               </div>
-              <div style={{ padding: 11, display: "flex", gap: 7 }}>
-                <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid rgba(90,162,255,.45)",
-                                 background: "rgba(90,162,255,.11)", color: "#5aa2ff",
-                                 fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
+              <div className="row">
+                <button type="button" className="ws-ghost"
                         onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}>
-                  {takes.length > 1 ? `Assemble ${takes.length} takes` : "Open full size"}
+                  {takes.length > 1 ? `Compare ${takes.length} takes` : "Open full size"}
                 </button>
-                <button title="Retake with notes"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
-                                 display: "grid", placeItems: "center", cursor: "pointer" }}
+                <button type="button" className="ws-ghost" title="Retake with notes"
                         onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
-                  <RefreshCw size={14} />
+                  <RefreshCw size={14} aria-hidden /> Retake
                 </button>
               </div>
             </div>

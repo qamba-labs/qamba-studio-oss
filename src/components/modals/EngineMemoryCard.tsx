@@ -10,7 +10,7 @@ import { Loader2, MemoryStick, RotateCcw } from "lucide-react";
 import { engineLaunchSettings, setEngineLaunch, type LaunchFlags, type LaunchView } from "../../lib/desktop";
 import { onLocalWorker } from "../../lib/localWorker";
 
-const MUTE = "#8a93a6";
+const MUTE = "var(--ink3)";
 const RESERVES = [0, 0.5, 1, 2, 4];
 
 function describe(f: LaunchFlags, extra: number): string {
@@ -50,34 +50,34 @@ export default function EngineMemoryCard({ running, onRestart }: {
          style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <MemoryStick size={13} style={{ color: MUTE }} />
-        <span style={{ fontSize: 12.5, fontWeight: 600 }}>Engine memory</span>
-        <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+        <span style={{ fontSize: 13, fontWeight: 600 }}>Engine memory</span>
+        <span className="mono" style={{ fontSize: 12, color: MUTE }}>
           {s.auto ? `Auto · rule ${s.revision || "pending"}` : "Manual"}
         </span>
         <div style={{ flex: 1 }} />
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
           <input type="checkbox" checked={s.auto} disabled={busy}
                  onChange={(e) => void save({ auto: e.target.checked })} />
           Auto
         </label>
       </div>
-      <span style={{ fontSize: 12, color: "#c9d0dc" }}>{describe(s.applied, s.reserve_extra_gb)}</span>
-      <span className="mono" data-args style={{ fontSize: 10.5, color: MUTE }}>
+      <span style={{ fontSize: 12, color: "var(--ink2)" }}>{describe(s.applied, s.reserve_extra_gb)}</span>
+      <span className="mono" data-args style={{ fontSize: 12, color: MUTE }}>
         {view.args.length ? view.args.join(" ") : "no memory flags"}
       </span>
       {s.reserve_extra_gb > 0 && (
-        <span style={{ fontSize: 11.5, color: "#e8c268", display: "flex", gap: 8, alignItems: "center" }}>
+        <span style={{ fontSize: 13, color: "var(--acc-t)", display: "flex", gap: 8, alignItems: "center" }}>
           +{s.reserve_extra_gb}GB reserved after an out-of-memory render
-          <button className="ws-microbtn" disabled={busy} onClick={() => void save({ reserveExtraGb: 0 })}>
+          <button className="qh-btn xs" disabled={busy} onClick={() => void save({ reserveExtraGb: 0 })}>
             reset
           </button>
         </span>
       )}
       {!s.auto && (
-        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 11.5 }}>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
           <span style={{ color: MUTE }}>Keep free</span>
-          <select className="ws-input" value={String(s.applied.reserve_vram_gb ?? 0)} disabled={busy}
-                  style={{ width: "auto", padding: "4px 8px", fontSize: 11.5, borderRadius: 8 }}
+          <select className="qh-input" value={String(s.applied.reserve_vram_gb ?? 0)} disabled={busy}
+                  style={{ width: "auto", padding: "4px 8px", fontSize: 13, borderRadius: 8 }}
                   onChange={(e) => void manual({ reserve_vram_gb: +e.target.value || null })}>
             {[...new Set([...RESERVES, s.applied.reserve_vram_gb ?? 0])].sort((a, b) => a - b)
               .map((r) => <option key={r} value={String(r)}>{r ? `${r} GB` : "nothing extra"}</option>)}
@@ -90,11 +90,11 @@ export default function EngineMemoryCard({ running, onRestart }: {
           <span style={{ color: MUTE }}>Auto would: {describe(view.recommended, 0)}</span>
         </div>
       )}
-      {err && <span style={{ fontSize: 11.5, color: "#ff8080" }}>{err}</span>}
+      {err && <span style={{ fontSize: 13, color: "var(--bad)" }}>{err}</span>}
       {view.restart_needed && running && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "#e8c268" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--acc-t)" }}>
           The running engine started with other flags — they apply at the next start.
-          <button className="ws-microbtn" disabled={busy || rendering}
+          <button className="qh-btn xs" disabled={busy || rendering}
                   title={rendering ? "A render is running on this engine — restart after it" : undefined}
                   onClick={() => {
                     setBusy(true);

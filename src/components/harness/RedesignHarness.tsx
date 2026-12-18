@@ -21,6 +21,7 @@
 // (points the component at a project id that does not exist — the error/empty
 // path). The fixture project is reused across visits by title, so a reload does
 // not pile up projects.
+import { SHOP } from "../../lib/blocking3d/fixtures.ts";
 import React, { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
@@ -29,9 +30,13 @@ import IconRail from "../shell/IconRail";
 import StoryboardView from "../shell/StoryboardView";
 import SceneEditorModal from "../modals/SceneEditorModal";
 import WizardModal from "../modals/WizardModal";
+import { EpisodeRenderPage, RenderProgressStrip } from "../shell/EpisodeRender";
+import BlockRetakeRouter from "../modals/ClipRetakeModal";
+import { stepFromParam, type GuideStep } from "../../lib/guide";
 import NewProjectModal from "../modals/NewProjectModal";
 import { ProjectsView } from "../shell/ProjectsView";
-import { BibleView, LibraryView } from "../../routes/Workspace";
+import { BibleView } from "../../routes/workspace/BibleView";
+import { LibraryView } from "../../routes/workspace/LibraryView";
 import ProjectSettingsModal from "../modals/ProjectSettingsModal";
 import { useWorkspaceStore, type PanelKind } from "../../stores/useWorkspaceStore";
 import { useTimelineStore } from "../../stores/useTimelineStore";
@@ -51,7 +56,7 @@ import { HARNESS_CATALOG } from "./harnessCatalog";
  *  outbound-request guard in place before anything is written. Fails closed. */
 export const blockedRequests: string[] = [];
 let guarded = false;
-function assertSafe() {
+export function assertSafe() {
   const w = window as unknown as { __TAURI__?: { mock?: boolean } };
   if (!import.meta.env.DEV) throw new Error("harness refused: not a DEV build");
   if (!w.__TAURI__?.mock) throw new Error("harness refused: mocked desktop bridge not installed (add ?desktop=m3air)");
@@ -176,6 +181,8 @@ async function seedOnce(kind: HarnessFixture): Promise<Seeded | null> {
       storyboard_id: sb.id, idx: i, slug: s.slug, duration_ms: s.beats * 3000,
       environment_id: shop.id, cast_ids: [mara.id],
       scene_prompt: `Scene ${i + 1}: Mara at the counter as the shop hums.`,
+      // THE_DOOR carries a 3D layout, so the storyboard's "Render the blocking frames" runs for real.
+      ...(i === 1 ? { meta: { layout3d: { ...SHOP, at: "2026-12-16T12:00:00Z" } } } : {}),
     }).select().single()) as { id: string };
     sceneIds.push(sc.id);
     const beats = await one(supabase.from("beats").insert(
@@ -344,10 +351,107 @@ export function WizardHarness({ fixture }: { fixture: HarnessFixture }) {
   );
 }
 
+/** The GUIDE: the wizard as a page of the workspace (frame="page"), inside
+ *  the same shell classes Workspace.tsx gives it, with the step held in local
+ *  state where the app holds it in the route. `?step=` opens a step. */
+export function GuideHarness({ fixture }: { fixture: HarnessFixture }) {
+  const { seeded, err, ready } = useSeeded(fixture);
+  const q = new URLSearchParams(window.location.search);
+  const initial = stepFromParam(q.get("step"));
+  // `?ready=1` opens a PLANNED session through the wizard's DEV render fixture,
+  // so every step tab can be opened without a plan job.
+  const ready1 = q.get("ready") === "1";
+  // `?render=1` is an episode MID-RENDER: the session reads as queued and the
+  // dense fixture's blocks carry master-pass jobs (running, waiting, failed),
+  // so the Render step and the Chat/Edit progress strip have something to show.
+  const render1 = q.get("render") === "1";
+  const [jobsSeeded, setJobsSeeded] = useState(!render1);
+  useEffect(() => {
+    if (!render1 || !seeded?.episode) return;
+    void seedRenderJobs(seeded.project.id, seeded.episode.id).finally(() => setJobsSeeded(true));
+  }, [render1, seeded?.episode?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [step, setStep] = useState<GuideStep | null>(initial);
+  // `?page=1` (with `render=1`) is Chat mode's Render page: the progress list
+  // on its own, in the pane the app puts it in.
+  if (q.get("page") === "1") {
+    return (
+      <Frame label="renderpage" err={err} ready={ready && jobsSeeded}>
+        {seeded?.episode ? (
+          <div className="ws qs-app qs-chat" style={{ flex: 1, minHeight: 0, height: "100vh" }}>
+            <section className="qs-pane" aria-label="Episode" style={{ flex: 1 }}>
+              <main className="ws-main qs-panemain scroll ns-scroll">
+                <EpisodeRenderPage episode={seeded.episode} projectId={seeded.project.id} />
+              </main>
+              <GuidePromptModal />
+            </section>
+          </div>
+        ) : <div className="ws-card" style={{ margin: 24 }}>Needs ?fixture=dense or empty.</div>}
+      </Frame>
+    );
+  }
+  return (
+    <Frame label="guide" err={err} ready={ready && jobsSeeded}>
+      {seeded ? (
+        <div className="ws qs-app qs-guide" style={{ flex: 1, minHeight: 0, height: "100vh" }}>
+          <div className="ws-body" style={{ flexDirection: "column" }}>
+            {render1 && seeded.episode && (
+              <RenderProgressStrip projectId={seeded.project.id} episodeId={seeded.episode.id} />
+            )}
+            <main className="ws-main qs-guidemain">
+              <WizardModal frame="page" project={seeded.project} episode={seeded.episode}
+                           renderFixture={render1 ? RENDER_QUEUED : ready1 ? RENDER_STEP : undefined}
+                           opener={null} routeStep={step} onRouteStep={setStep} onExit={() => {}} />
+              <output data-guide-route={step ?? ""} hidden />
+              <GuidePromptModal />
+            </main>
+          </div>
+        </div>
+      ) : <div className="ws-card" style={{ margin: 24 }}>The guide needs a project; use ?fixture=dense or empty.</div>}
+    </Frame>
+  );
+}
+
+/** The prompt & references modal the Render step's "Change prompt" opens —
+ *  mounted by the shell in the app, so the harness mounts it too. */
+function GuidePromptModal() {
+  const modal = useWorkspaceStore((s) => s.modal);
+  return modal?.kind === "prompt" ? <BlockRetakeRouter blockId={modal.blockId} /> : null;
+}
+
 /** Wizard step 4 (models -> review) via Ryan's DEV-only `renderFixture` seam,
  *  which disables queueEpisode (WizardModal honours it only in DEV). */
 /** Exported so the harness test can pin that /ui/renderstep opens step 4. */
 export const RENDER_STEP = { initialStep: 4 } as const;
+export const RENDER_QUEUED = { initialStep: 4, queuedAt: "2026-12-16T20:44:29.072Z" } as const;
+
+/** Master-pass jobs for the dense fixture's blocks, once: one per block whose
+ *  status says a render touched it, in the state that status implies. */
+async function seedRenderJobs(projectId: string, episodeId: string): Promise<void> {
+  const { data: have } = await supabase.from("jobs").select("id").eq("episode_id", episodeId)
+    .eq("kind", "master_pass").limit(1);
+  if ((have as unknown[] | null)?.length) return;
+  const sb = await supabase.from("storyboards").select("id").eq("episode_id", episodeId).limit(1);
+  const sbId = (sb.data as { id: string }[] | null)?.[0]?.id;
+  if (!sbId) return;
+  const { data: blocks } = await supabase.from("generation_blocks").select("id,idx,status")
+    .eq("storyboard_id", sbId).order("idx");
+  const jobFor: Record<string, Record<string, unknown>> = {
+    generated: { status: "done", progress: 1 },
+    generating: { status: "running", progress: 0.42, progress_note: "sampling 9/20" },
+    queued: { status: "queued", progress: 0 },
+    failed: { status: "error", progress: 0,
+              error_msg: "torch.OutOfMemoryError: CUDA out of memory (SamplerCustomAdvanced)" },
+  };
+  const rows = ((blocks ?? []) as { id: string; idx: number; status: string }[])
+    .filter((b) => jobFor[b.status])
+    .map((b) => ({
+      kind: "master_pass", lane: "gpu", priority: 50,
+      project_id: projectId, episode_id: episodeId,
+      payload: { block_id: b.id, label: `b${b.idx + 1} master` },
+      ...jobFor[b.status],
+    }));
+  if (rows.length) await supabase.from("jobs").insert(rows);
+}
 
 export function RenderStepHarness({ fixture }: { fixture: HarnessFixture }) {
   const { seeded, err, ready } = useSeeded(fixture);
@@ -411,5 +515,27 @@ export function BibleHarness({ fixture }: { fixture: HarnessFixture }) {
       </div>
       {ws.modal?.kind === "projectSettings" && <ProjectSettingsModal projectId={ws.modal.projectId} />}
     </Frame>
+  );
+}
+
+
+/** The WHOLE SHELL on the fixture project: seeds it, then hands over to the
+ *  real route with `?harness=1`, which main.tsx lets past the sign-in gate in a
+ *  DEV build with the mocked bridge (and only then). `?to=` picks the view:
+ *  storyboard (Chat mode, the default), timeline (Edit mode), bible, library,
+ *  watch. Everything else stays exactly as it is in the app. */
+export function ShellHarness({ fixture }: { fixture: HarnessFixture }) {
+  const { seeded, err } = useSeeded(fixture);
+  useEffect(() => {
+    if (!seeded?.episode) return;
+    const q = new URLSearchParams(location.search);
+    const to = q.get("to") ?? "storyboard";
+    q.delete("to"); q.set("harness", "1");
+    location.replace(to === "home" ? `/project/${seeded.project.id}?${q}` : `/project/${seeded.project.id}/ep/${seeded.episode.id}/${to}?${q}`);
+  }, [seeded]);
+  return (
+    <div className="ws-harness" style={{ padding: 24 }}>
+      {err ? `Could not seed the fixture: ${err}` : "Seeding the fixture project…"}
+    </div>
   );
 }

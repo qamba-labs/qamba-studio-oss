@@ -26,6 +26,7 @@
 // asserting about `currentTime` would be.
 //
 // Nothing here touches Supabase or the network.
+import "../../styles/qs-hub.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AssemblyTrack, BenchScrub, Multiview, Stage, TakeRow, useDragPiece,
@@ -39,7 +40,7 @@ import {
 } from "../../lib/assembly";
 import type { BlockTake } from "../../lib/db/types";
 
-const HUES = ["#7fa8d4", "#d4a87f", "#84c9a1", "#9184d9"];
+const HUES = ["#7fa8d4", "#d98fb0", "#84c9a1", "#9184d9"];
 // MediaRecorder records in REAL TIME — there is no way to hurry it — so the
 // clip length is also how long this screen takes to open. Six seconds is long
 // enough to watch a cut land and short enough that an automated run is not
@@ -87,7 +88,7 @@ function makeClip(idx: number, w: number, h: number): Promise<string> {
       g.lineWidth = Math.max(2, Math.min(w, h) * 0.02);
       g.beginPath(); g.moveTo(0, 0); g.lineTo(w, h); g.moveTo(w, 0); g.lineTo(0, h); g.stroke();
       g.strokeRect(g.lineWidth, g.lineWidth, w - g.lineWidth * 2, h - g.lineWidth * 2);
-      g.fillStyle = "#12131e";
+      g.fillStyle = "#1F1F21";
       g.textAlign = "center"; g.textBaseline = "middle";
       g.font = `700 ${Math.round(Math.min(w, h) * 0.3)}px ui-monospace, monospace`;
       g.fillText(`${idx + 1}`, w / 2, h * 0.38);

@@ -184,10 +184,19 @@ export function openaiMessages(convo: NeutralMsg[], system: string): unknown[] {
  *  ever sees. Prefix-matched, so a dated snapshot of the same model routes the
  *  same way. */
 export function toolTransport(model: string): "chat" | "responses" {
-  const m = CHAT_MODELS.find(
-    (d) => d.toolTransport && String(model || "").startsWith(d.api));
-  return m?.toolTransport ?? "chat";
+  const id = String(model || "");
+  const m = CHAT_MODELS.find((d) => d.toolTransport && id.startsWith(d.api));
+  if (m?.toolTransport) return m.toolTransport;
+  const old = Object.keys(RETIRED_TOOL_TRANSPORT).find((k) => id.startsWith(k));
+  return old ? RETIRED_TOOL_TRANSPORT[old] : "chat";
 }
+
+/** Models that left the picker and still need their route. A thread opened
+ *  on GPT-6.2 Astra keeps `byok:openai:gpt-6.2-astra` as its backend, and its
+ *  tools are refused on chat completions exactly as 6.3's are. */
+export const RETIRED_TOOL_TRANSPORT: Record<string, "chat" | "responses"> = {
+  "gpt-6.2-astra": "responses",
+};
 
 export async function openaiTurn(req: ChatTurnReq, http = byokJson): Promise<TurnMessage> {
   // ROUTED ON THE TOOLS, NOT ON THE MODEL. A turn that carries none works on
@@ -485,9 +494,11 @@ export const CHAT_MODELS: ChatModelDef[] = [
   // OpenAI standard tier 2026-11-22: GPT-6.2 Astra $8/$40 and Sol $2/$10
   // replaced GPT-6 Astra $10/$50 and Sol $2/$10; GPT-6.1 Terra $1/$5
   // replaced GPT-5.6 Terra $2/$12; GPT-5.6 Sol is gone (GPT-6.2 Sol costs
-  // less).
-  { provider: "openai", api: "gpt-6.2-astra",
-    model: "GPT-6.2 Astra", short: "Astra",
+  // less). GPT-6.3 Astra replaced 6.2 on 2026-12-12 (released 2026-12-11):
+  // OpenAI's model page lists the same $8/$40 and the same reasoning efforts,
+  // and `gpt-6.3-astra` answers on /v1/models.
+  { provider: "openai", api: "gpt-6.3-astra",
+    model: "GPT-6.3 Astra", short: "Astra",
     toolTransport: "responses",
     hint: "OpenAI's frontier model on an OpenAI-compatible API key. Tool turns "
         + "go through its Responses endpoint." },
@@ -507,13 +518,15 @@ export const CHAT_MODELS: ChatModelDef[] = [
     model: "GPT-5.6 Luna", short: "Luna",
     hint: "The director's measured default: it finishes multi-step edits "
         + "GPT-6 Luna runs out of tool rounds on." },
-  // Checked against Google's model list on 2026-11-22. Gemini 4 Carbon is the
-  // flagship (replacing the 3.1 Pro PREVIEW) and Hydrogen the lower-cost
-  // general model; 3.8 Flash stays as the GA default. Carbon's $2/$10 rises
-  // to $4/$20 on 2026-12-01.
-  { provider: "google", api: "gemini-4-carbon",
-    model: "Gemini 4 Carbon", short: "4 Carbon",
-    hint: "Google's strongest Gemini for demanding reasoning and coding." },
+  // Checked against Google's model pages on 2026-12-12. Gemini 4 Neon
+  // (`gemini-4-neon`, GA 2026-11-18, $3/$15) took Carbon's place here on the
+  // owner's word: Carbon went to $4/$20 on 2026-12-01. Hydrogen is the
+  // lower-cost general model ($1.50/$7.50) and 3.8 Flash stays as the default.
+  // NOT yet run on a key: this studio holds no working Google chat key.
+  { provider: "google", api: "gemini-4-neon",
+    model: "Gemini 4 Neon", short: "4 Neon",
+    hint: "Google's Gemini 4 for demanding reasoning and coding, at a lower "
+        + "price than Carbon." },
   { provider: "google", api: "gemini-4-hydrogen",
     model: "Gemini 4 Hydrogen", short: "4 Hydrogen",
     hint: "Gemini 4 at a lower cost for everyday coding and agent work." },

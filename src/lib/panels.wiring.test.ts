@@ -31,7 +31,7 @@ test("both panel queuers go through ONE payload builder", () => {
   // and a payload field the runner does not expect is a job that queues and
   // then fails, minutes later, on a machine nobody is watching.
   for (const f of ["queueBeatPanel", "queueBeatPanelAlternates"]) {
-    assert.match(fn(f), /panelJobPayload\(spec, anchors, ctx\)|\.\.\.composed/,
+    assert.match(fn(f), /panelJobPayload\(spec, anchors, ctx, |\.\.\.composed/,
       `${f} builds its own payload instead of using panelJobPayload`);
     assert.doesNotMatch(fn(f), /prompt_spec:/,
       `${f} hardcodes prompt_spec instead of going through the builder`);
@@ -49,7 +49,7 @@ test("a panel job is a SPEC and its anchors, composed on the machine that render
   // instead would draw a sheet that renders perfectly well and is not the
   // sheet the pipeline would have drawn, after which a character's identity
   // anchor depends on which side composed it.
-  assert.match(fn("panelJobPayload"), /return \{ prompt_spec: spec, anchors \};/);
+  assert.match(fn("panelJobPayload"), /return \{ prompt_spec: spec, anchors, \.\.\.frame \};/);
 });
 
 test("panels.ts never picks the local lane itself", () => {

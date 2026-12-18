@@ -145,7 +145,7 @@ export default function LocalPlaneDemo() {
 
   return (
     <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14,
-                  maxWidth: 900, margin: "0 auto", color: "#c8cfdb" }}>
+                  maxWidth: 900, margin: "0 auto", color: "#CFCFCB" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <HardDrive size={18} />
         <h2 style={{ margin: 0, fontSize: 16, color: "#fff" }}>Local storage plane</h2>
@@ -232,7 +232,7 @@ export default function LocalPlaneDemo() {
                  data-testid={a.b2_key.includes("ghost-") ? "local-media-missing" : "local-media"}
                  src={mediaUrl(a.b2_key) ?? ""} alt={a.b2_key}
                  style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover",
-                          background: "#1b2030", border: "1px solid rgba(255,255,255,.1)" }} />
+                          background: "#2B2B2D", border: "1px solid rgba(255,255,255,.1)" }} />
           ))}
           {!assets.length && <span style={{ opacity: 0.6, fontSize: 12 }}>no media</span>}
         </div>
@@ -261,7 +261,7 @@ export default function LocalPlaneDemo() {
         <div data-testid="settings-rail"
              style={{ position: "fixed", top: 0, right: 0, bottom: 0, width: 360,
                       display: "flex", borderLeft: "1px solid rgba(255,255,255,.08)",
-                      background: "#0b0d12", zIndex: 40 }}>
+                      background: "#121315", zIndex: 40 }}>
           <ContextPanel episode={episode} projectId={active} />
         </div>
       )}

@@ -52,14 +52,14 @@ export default function QwenSection() {
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
         <Mic size={12} style={{ color: MUTE }} />
         <span style={{ fontSize: 13, fontWeight: 600 }}>Dialogue engine · commercial-safe</span>
-        <span style={{ fontSize: 11.5, color: MUTE }}>
+        <span style={{ fontSize: 13, color: MUTE }}>
           the same idea, under a licence you can ship
         </span>
       </div>
 
       <div className="ws-card" style={{ marginBottom: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Qwen3-TTS 1.7B</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: INK }}>Qwen3-TTS 1.7B</span>
           {status?.foreign && <Pill tone={WARN}>already running · started outside the app</Pill>}
           {status?.ours && <Pill tone={OK}>running</Pill>}
           {status?.starting && <Pill tone={ACCENT}>loading the models</Pill>}
@@ -67,22 +67,22 @@ export default function QwenSection() {
             && <Pill tone={MUTE}>installed, not running</Pill>}
           {!status?.installed && !status?.reachable && <Pill tone={MUTE}>not installed</Pill>}
           {status?.device && (
-            <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{status.device}</span>
+            <span className="mono" style={{ fontSize: 12, color: MUTE }}>{status.device}</span>
           )}
           <div style={{ flex: 1 }} />
           {ACTIONS[act.kind] && (
             <button type="button"
-                    className={"ws-btn" + (act.kind === "stop" ? "" : " primary")}
+                    className={"qh-btn sm" + (act.kind === "stop" ? "" : " pri")}
                     disabled={busy} title={act.note ?? undefined}
                     onClick={() => void run(ACTIONS[act.kind].fn)}>
               {busy
                 ? <><Loader2 size={13} className="ns-spin" /> Working…</>
                 : <>{ACTIONS[act.kind].icon}<span>{act.label}</span>
-                    {left > 0.1 && <span className="ws-btn-meta">{left.toFixed(1)} GB</span>}</>}
+                    {left > 0.1 && <span className="dim num">{left.toFixed(1)} GB</span>}</>}
             </button>
           )}
           {act.kind === "wait" && (
-            <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+            <span className="mono" style={{ fontSize: 12, color: MUTE }}>
               <Loader2 size={11} className="ns-spin" /> {act.label}
             </span>
           )}
@@ -91,7 +91,7 @@ export default function QwenSection() {
         {busy && prog && (
           <div style={{ marginTop: 8 }}>
             <Bar pct={prog.pct} />
-            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
+            <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 4 }}>
               {prog.label} {prog.detail}
             </div>
           </div>
@@ -100,7 +100,7 @@ export default function QwenSection() {
         {act.note && (
           <div style={{
             display: "flex", gap: 7, alignItems: "flex-start", marginTop: 8,
-            fontSize: 11, color: status?.foreign ? WARN : MUTE, lineHeight: 1.5,
+            fontSize: 12, color: status?.foreign ? WARN : MUTE, lineHeight: 1.5,
           }}>
             <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
             <span>{act.note}</span>
@@ -108,20 +108,20 @@ export default function QwenSection() {
         )}
 
         {err && (
-          <div className="mono" style={{ fontSize: 10.5, color: "#ff6b6b", marginTop: 8 }}>
+          <div className="mono" style={{ fontSize: 12, color: "var(--bad)", marginTop: 8 }}>
             {err}
           </div>
         )}
       </div>
 
       <div className="ws-card">
-        <div style={{ fontSize: 11.5, color: INK, lineHeight: 1.55 }}>
+        <div style={{ fontSize: 13, color: INK, lineHeight: 1.55 }}>
           Designs a voice from a character&rsquo;s description and speaks every line in
           it, exactly as Breeze does — and its weights and their outputs are
           Apache&nbsp;2.0, so what you make with it is yours to sell.
         </div>
         <ul style={{
-          margin: "8px 0 0", padding: "0 0 0 16px", fontSize: 11,
+          margin: "8px 0 0", padding: "0 0 0 16px", fontSize: 12,
           color: MUTE, lineHeight: 1.7,
         }}>
           {/* THE GOOD NEWS, in green, because it is the reason to choose this

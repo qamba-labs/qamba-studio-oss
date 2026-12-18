@@ -40,7 +40,8 @@ export default function DeleteProjectModal({
   return (
     <ModalShell
       width={460}
-      icon={<Trash2 size={16} style={{ color: "#ff6b6b" }} />}
+      tone="danger"
+      icon={<Trash2 size={16} />}
       title="Delete project"
       context="Permanent action"
       onClose={close}
@@ -52,9 +53,9 @@ export default function DeleteProjectModal({
           <button
             className="ws-primary"
             style={{
-              borderColor: "rgba(235, 87, 87, 0.6)",
-              background: "rgba(235, 87, 87, 0.16)",
-              color: "#ff6b6b",
+              borderColor: "var(--bad)",
+              background: "rgba(240, 138, 123, 0.14)",
+              color: "var(--bad)",
             }}
             onClick={handleDelete}
             disabled={busy}
@@ -64,9 +65,9 @@ export default function DeleteProjectModal({
         </>
       }
     >
-      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "16px 20px" }}>
-        <p style={{ fontSize: 13.5, color: "#c8cfdb", lineHeight: 1.6, margin: 0 }}>
-          Are you sure you want to delete <b style={{ color: "#fff" }}>“{title}”</b>? This will permanently remove all associated episodes, storyboards, generation blocks, lore documents, and timeline clips.
+      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <p style={{ fontSize: 13.5, color: "var(--ink2)", lineHeight: 1.6, margin: 0 }}>
+          Are you sure you want to delete <b style={{ color: "var(--ink)" }}>“{title}”</b>? This will permanently remove all associated episodes, storyboards, generation blocks, lore documents, and timeline clips.
         </p>
 
         <div
@@ -76,9 +77,9 @@ export default function DeleteProjectModal({
             alignItems: "center",
             padding: "10px 12px",
             borderRadius: 12,
-            background: "rgba(235, 87, 87, 0.08)",
-            border: "1px solid rgba(235, 87, 87, 0.2)",
-            color: "#ff8e8e",
+            background: "rgba(240, 138, 123, 0.09)",
+            border: "1px solid rgba(240, 138, 123, 0.25)",
+            color: "var(--bad)",
             fontSize: 12.5,
           }}
         >
@@ -91,9 +92,9 @@ export default function DeleteProjectModal({
             style={{
               padding: "9px 12px",
               borderRadius: 10,
-              background: "rgba(235, 87, 87, 0.15)",
-              border: "1px solid rgba(235, 87, 87, 0.3)",
-              color: "#ff8e8e",
+              background: "rgba(240, 138, 123, 0.14)",
+              border: "1px solid rgba(240, 138, 123, 0.3)",
+              color: "var(--bad)",
               fontSize: 12,
             }}
           >

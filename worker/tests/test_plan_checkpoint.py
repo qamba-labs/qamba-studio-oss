@@ -139,6 +139,7 @@ def test_plan_storyboard_resumes_before_it_plans():
         < body.index('stage[0] = "treatment"')
     # The worker's own bookkeeping never reaches the fingerprint — the stage
     # memo's pointer included (LLM-7), which a retry carries and a first
-    # attempt does not.
-    assert 'if k not in ("checkpoint", "result", "stage_memo")' in body
+    # attempt does not. The draft board too: a retry copies the failed
+    # attempt's draft, and a fingerprint that read it would never resume.
+    assert 'if k not in ("checkpoint", "result", "stage_memo", "draft")' in body
     assert body.index('_checkpoint("planned"') < body.index('"Continuity: writing storyboard"')

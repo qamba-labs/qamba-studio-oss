@@ -37,6 +37,8 @@ import type { Asset } from "../../lib/db/types";
 import PromptRefsModal from "./PromptRefsModal";
 import ModalShell, { Z_MODAL } from "./ModalShell";
 import type { GenerationBlock } from "../../lib/db/types";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
 import { WritingSwitch, rememberedWriting, type Writing } from "../shell/WritingSwitch";
 
 const KIND_BLURB: Record<BlockKind, string> = {
@@ -46,15 +48,6 @@ const KIND_BLURB: Record<BlockKind, string> = {
     + "prompt and its opening frame, not from storyboard beats.",
   shot: "A generated shot. It renders from this prompt, not from storyboard beats.",
   trim: "", plan: "",
-};
-
-/** `.ws-ghost` at chip size. Deliberately not `.bam-mini`: that class belongs
- *  to the extend/chain modal and lives in timeline.css, which the routes that
- *  can open THIS modal do not all load — the same reason `.tas-` and `.pr-`
- *  keep to their own screens. */
-const MINI: React.CSSProperties = {
-  height: 24, padding: "0 9px", borderRadius: 8, gap: 5,
-  fontSize: 11, fontFamily: "var(--font-mono, monospace)",
 };
 
 function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: ClipGenRecipe }) {
@@ -434,28 +427,28 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
           guard below is the other half; either alone leaves the trap for the
           next portalled child (`Dropdown` is one, and is safe only because it
           sits inside `.ws-modal`, whose stopPropagation catches it first). */}
-      <div className="ws-scrim" style={{ zIndex: Z_MODAL }}
+      <div className="ws-scrim qs-mscrim" style={{ zIndex: Z_MODAL }}
            onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
-        <div className="ws-modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+        <div className="ws-modal ns-l3 ns-rise qs-modal qsh-clip" role="dialog" aria-modal="true"
+             aria-label={`Retake ${blockLabel(blockKind(block), block.idx)}`}
+             onClick={(e) => e.stopPropagation()}>
           <div className="ws-modal-head">
-            <div className="ws-modal-ico"><RefreshCw size={16} /></div>
-            <div style={{ flex: 1 }}>
-              <div className="ws-modal-t">Retake · {blockLabel(blockKind(block), block.idx)}</div>
+            <span className="ws-modal-ico" aria-hidden="true"><RefreshCw size={16} /></span>
+            <div className="ws-modal-titles">
+              <div className="ws-modal-t">Retake {blockLabel(blockKind(block), block.idx)}</div>
               <div className="ws-modal-c">{KIND_BLURB[blockKind(block)]}</div>
             </div>
-            <button className="ws-ghost" style={{ width: 34, height: 34, padding: 0, justifyContent: "center" }}
-                    onClick={() => ws.closeModal()} aria-label="Close">
+            <button className="ws-icobtn lg" onClick={() => ws.closeModal()} aria-label="Close" title="Close">
               <X size={16} />
             </button>
           </div>
-          <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div className="ws-modal-body ns-scroll" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {/* FIRST, because everything below it is describing a block this
                 modal could not read. Without it the failure wore the loading
                 state's clothes and the tabs looked like a verdict. */}
             {loadErr && (
-              <div className="mono" style={{ fontSize: 11.5, lineHeight: 1.5,
-                                             color: "#ff8a8a", display: "flex", gap: 6 }}>
-                <AlertTriangle size={12} style={{ flex: "none", marginTop: 2 }} />
+              <div className="qsh-warn bad" role="alert">
+                <AlertTriangle size={14} />
                 <span>
                   Couldn't load this block's takes and model, so the tabs below are
                   showing what a block with nothing rendered looks like — not what
@@ -463,55 +456,45 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                 </span>
               </div>
             )}
-            {/* TWO INTENTS, the same pair the beats path offers. Both tabs are
-                always drawn — a tab that disappears cannot explain itself, and
-                "nothing rendered yet" is exactly what someone opening this
-                wants told. */}
-            <div style={{ display: "flex", gap: 8 }}>
+            {/* TWO INTENTS, the same pair the beats path offers, on the same
+                two-line segmented well. Both tabs are always drawn — a tab that
+                disappears cannot explain itself, and "nothing rendered yet" is
+                exactly what someone opening this wants told. */}
+            <div className="pr-tabs qsh-flush" role="radiogroup" aria-label="What this render does">
               {(["regenerate", "edit"] as const).map((m) => {
                 const on = mode === m;
                 const off = m === "edit" && !!editWhy;
+                const sub = m === "edit"
+                  // "nothing to hold yet" is a claim about the BLOCK, and
+                  // it is only true once the takes have been read. With
+                  // no answer yet — or none coming — say which.
+                  ? (!data ? (loadErr ? "couldn't load" : "loading…")
+                     : editWhy ? (takes.some(t => !!t.asset_id && t.state !== "rejected") ? "edit unavailable" : "nothing to hold yet")
+                     : COPY.edit.tabSub(anchor.index, on))
+                  : COPY.regenerate.tabSub(0, on);
                 return (
-                  <button key={m} type="button" className="ws-ghost"
+                  <button key={m} type="button" role="radio" aria-checked={on}
+                          className={"pr-tab" + (on ? " on" : "")}
                           disabled={off} title={off ? editWhy : undefined}
-                          onClick={() => setIntent(m)}
-                          style={{ flex: 1, height: "auto", padding: "9px 12px",
-                                   flexDirection: "column", alignItems: "flex-start", gap: 2,
-                                   ...(on ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
-                                              background: "rgba(90,162,255,.10)" } : {}) }}>
-                    <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                      {m === "edit" ? <Layers size={13} /> : <RefreshCw size={13} />}
-                      {COPY[m].tab}
-                    </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", fontWeight: 500 }}>
-                      {m === "edit"
-                        // "nothing to hold yet" is a claim about the BLOCK, and
-                        // it is only true once the takes have been read. With
-                        // no answer yet — or none coming — say which.
-                        ? (!data ? (loadErr ? "couldn't load" : "loading…")
-                           : editWhy ? (takes.some(t => !!t.asset_id && t.state !== "rejected") ? "edit unavailable" : "nothing to hold yet")
-                           : COPY.edit.tabSub(anchor.index, on))
-                        : COPY.regenerate.tabSub(0, on)}
-                    </span>
+                          onClick={() => setIntent(m)}>
+                    <b>{m === "edit" ? <Layers size={14} /> : <RefreshCw size={14} />}{COPY[m].tab}</b>
+                    <em>{sub ? sub[0].toUpperCase() + sub.slice(1) : sub}</em>
                   </button>
                 );
               })}
             </div>
-            <div className="mono" style={{ fontSize: 12, color: "#8b93a5" }}>
+            <div className="qsh-meta">
               {data ? `${data.modelName} · ${editing ? (data.hosted ? "edit" : "r2v · edit") : recipe.mode ?? "t2v"}${secs} · `
                       + `${data.takeCount} take${data.takeCount === 1 ? "" : "s"} so far · `
                       // The seed FOLLOWS the intent, so the line has to say which
                       // one is in force: an edit that rolled would re-decide
                       // everything the anchor is holding.
                       + (editing ? "seed held" : "seed rolls fresh")
-                    : loadErr ? "couldn't load this block's details" : "…"}
+                    : loadErr ? "Couldn't load this block's details" : "…"}
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#7d869a" }}>
-                  {editing ? copy.briefLabel : "Prompt"}
-                </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="pr-row" style={{ gap: 6, flexWrap: "wrap" }}>
+                <span className="pr-st">{editing ? copy.briefLabel : "Prompt"}</span>
                 <span style={{ flex: 1 }} />
                 {/* ONE BUTTON, TWO REQUESTS. The regenerate box holds the whole
                     compiled prompt — on this path the prompt IS the format
@@ -525,20 +508,20 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                     that completes "The one change: …" instead. */}
                 {preEnhance && preEnhance.mode === mode
                   && preEnhance.text !== (editing ? brief : prompt) && !enhancing && (
-                  <button type="button" className="ws-ghost" style={MINI}
+                  <button type="button" className="qs-btn sm"
                           title={`Put the ${editing ? "brief" : "prompt"} back the way it was`}
                           onClick={() => {
                             if (editing) setBrief(preEnhance.text);
                             else setPrompt(preEnhance.text);
                             setPreEnhance(null); setNote(null);
                           }}>
-                    <Undo2 size={12} /> undo
+                    <Undo2 size={13} /> Undo
                   </button>
                 )}
                 {!editing && guide.format === "h3" && (
                   <WritingSwitch value={writing} onChange={setWriting} disabled={enhancing} />
                 )}
-                <button type="button" className="ws-ghost" style={MINI}
+                <button type="button" className="qs-btn sm"
                         disabled={!data || !(editing ? brief : prompt).trim() || enhancing}
                         title={editing
                           ? "Tighten this into the one clause the edit carries — the change "
@@ -550,37 +533,34 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                             : `${data?.modelName ?? "This model"} has no stored guide; general `
                               + "video craft is applied instead."}
                         onClick={() => void enhance()}>
-                  {enhancing ? <Loader2 size={12} className="ns-spin" /> : <Wand2 size={12} />}
-                  {enhancing ? "rewriting…" : "enhance"}
+                  {enhancing ? <Loader2 size={13} className="ns-spin" /> : <Wand2 size={13} />}
+                  {enhancing ? "Sharpening…" : "Sharpen"}
                 </button>
               </div>
               {editing ? (
-                <textarea className="ws-input" rows={4} value={brief} autoFocus
-                          placeholder={copy.placeholder}
-                          onChange={(e) => setBrief(e.target.value)}
-                          style={{ resize: "vertical", lineHeight: 1.45 }} />
+                <textarea className="pr-ta live" rows={4} value={brief} autoFocus
+                          placeholder={copy.placeholder} aria-label={copy.briefLabel}
+                          onChange={(e) => setBrief(e.target.value)} />
               ) : (
-                <textarea className="ws-input" rows={7} value={prompt}
-                          onChange={(e) => setPrompt(e.target.value)}
-                          style={{ resize: "vertical", lineHeight: 1.45 }} />
+                <textarea className="pr-ta qsh-code" rows={7} value={prompt} aria-label="Prompt"
+                          onChange={(e) => setPrompt(e.target.value)} />
               )}
               {/* The same warning the block edit carries, for the same reason:
                   this brief reaches the render verbatim, and a subtraction is
                   the one phrasing that renders its opposite. */}
               {editing && readsAsRemoval(brief) && (
-                <div className="mono" style={{ fontSize: 11.5, lineHeight: 1.5,
-                                               color: "#ffb84d", display: "flex", gap: 6 }}>
-                  <AlertTriangle size={12} style={{ flex: "none", marginTop: 2 }} />
+                <div className="qsh-warn">
+                  <AlertTriangle size={14} />
                   <span>
                     This asks for something to be taken away, and the model can only
-                    add — say what is in its place instead, or press sharpen.
+                    add — say what is in its place instead, or press Sharpen.
                   </span>
                 </div>
               )}
               {editing && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <div className="pr-chips">
                   {copy.chips.map((c) => (
-                    <button key={c} type="button" className="ws-ghost" style={MINI}
+                    <button key={c} type="button" className="pr-chip"
                             onClick={() => setBrief((b) => (b.trim() ? `${b.trim()}, ${c}` : c))}>
                       {c}
                     </button>
@@ -597,17 +577,14 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                 from the anchor, which already holds the identity, the place and
                 the framing, and restating them would spend the slots twice. */}
             {editing && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#7d869a" }}>
-                  {copy.refsLabel}
-                </span>
-                <RefTiles refs={editRefs} cap={EDIT_REF_CAP} addLabel="add"
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <span className="pr-st">{copy.refsLabel}</span>
+                <RefTiles refs={editRefs} cap={EDIT_REF_CAP} addLabel="Add"
                           onAdd={() => setPicker(true)}
                           onRemove={(a) => setEditRefs((c) => c.filter((x) => x.id !== a.id))} />
-                <span className="mono" style={{ fontSize: 11, color: "#7d869a", lineHeight: 1.5 }}>
+                <span className="pr-meta">
                   {editRefs.length
-                    ? `${editRefs.length}/${EDIT_REF_CAP} · name them in the brief — “put the coat `
+                    ? `${editRefs.length} of ${EDIT_REF_CAP} · Name them in the brief — “put the coat `
                       + `from Picture 1 on her” — or they are staged and never referred to.`
                     : `A new character sheet, a different location plate, a prop. Everything you `
                       + `do not name is held from take ${anchor.index}.`}
@@ -616,57 +593,67 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                     offered when there IS another: a one-take block has nothing
                     to choose between and a picker there is furniture. */}
                 {takes.filter(isUsableAnchor).length > 1 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                    <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>anchor</span>
-                    {takes.map((t, i) => isUsableAnchor(t) && (
-                      <button key={t.id} type="button" className="ws-ghost" style={{
-                        ...MINI,
-                        ...(anchor.take?.id === t.id
-                          ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
-                              background: "rgba(90,162,255,.10)" } : {}),
-                      }} onClick={() => setAnchorId(t.id)}>
-                        take {i + 1}
-                      </button>
-                    ))}
+                  <div className="qsh-anchors">
+                    <span className="pr-meta" style={{ marginRight: 4 }}>Hold</span>
+                    <div className="qs-seg sm" role="radiogroup" aria-label="Take to hold">
+                      {takes.map((t, i) => isUsableAnchor(t) && (
+                        <button key={t.id} type="button" role="radio"
+                                aria-checked={anchor.take?.id === t.id}
+                                className={anchor.take?.id === t.id ? "on" : ""}
+                                onClick={() => setAnchorId(t.id)}>
+                          Take {i + 1}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
                 {anchor.fellBack && (
-                  <span className="mono" style={{ fontSize: 11, color: "#e8c268" }}>
-                    The take you had anchored is gone — holding take {anchor.index} instead.
-                  </span>
+                  <div className="qsh-warn">
+                    <AlertTriangle size={14} />
+                    <span>The take you had anchored is gone — holding take {anchor.index} instead.</span>
+                  </div>
                 )}
               </div>
             )}
-            <div style={{ display: "flex", gap: 8 }}>
-              {([["review", "Land beside the other takes", "It arrives pending — pick it in the takes strip."],
-                 ["replace", "Replace on the lane", "It becomes the active take and the clip repoints."]] as const)
-                .map(([v, label, hint]) => (
-                  <button key={v} type="button" className="ws-ghost"
-                          onClick={() => setActivate(v)} title={hint}
-                          style={{ flex: 1, justifyContent: "center",
-                                   ...(activate === v ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
-                                                          background: "rgba(90,162,255,.10)" } : {}) }}>
-                    {label}
-                  </button>
-                ))}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <span className="pr-st">When it lands</span>
+              <div className="qs-seg" role="radiogroup" aria-label="When it lands" style={{ display: "flex" }}>
+                {([["review", "Beside the other takes", "It arrives pending — pick it in the takes strip."],
+                   ["replace", "Replace on the lane", "It becomes the active take and the clip repoints."]] as const)
+                  .map(([v, label, hint]) => (
+                    <button key={v} type="button" role="radio" aria-checked={activate === v}
+                            className={activate === v ? "on" : ""}
+                            onClick={() => setActivate(v)} title={hint}
+                            style={{ flex: 1, justifyContent: "center" }}>
+                      {label}
+                    </button>
+                  ))}
+              </div>
+              <span className="pr-meta">
+                {activate === "review"
+                  ? "It arrives pending — pick it in the takes strip."
+                  : "It becomes the active take and the clip repoints."}
+              </span>
             </div>
-            {note && <div className="mono" style={{ fontSize: 12,
-                          color: note.startsWith("Couldn't") ? "#ff8a8a" : "#8fc2ff" }}>{note}</div>}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="ws-ghost" onClick={() => ws.closeModal()}>Close</button>
-              <button className="ws-primary"
-                      disabled={busy || !!queueWhy || (editing && (!!editWhy || !brief.trim()))}
-                      title={queueWhy || undefined}
-                      onClick={() => void queue()}>
-                {busy ? <Loader2 size={14} className="ns-spin" />
-                      // NO NUMBER while the count is unknown. `?? 0` made this
-                      // read "Regenerate as take 1" over a block that already
-                      // had one — a confident wrong answer on the one control
-                      // that spends GPU time.
-                      : !data ? COPY[mode].tab
-                      : copy.primary(data.takeCount + 1)}
-              </button>
-            </div>
+          </div>
+          <div className="ws-modal-foot">
+            {note
+              ? <span className={"qsh-receipt" + (note.startsWith("Couldn't") ? " bad" : "")}
+                      role="status" style={{ flex: 1, maxWidth: "none" }}>{note}</span>
+              : <span className="sum" style={{ flex: 1 }} />}
+            <button className="qs-btn" onClick={() => ws.closeModal()}>Close</button>
+            <button className="qs-btn primary"
+                    disabled={busy || !!queueWhy || (editing && (!!editWhy || !brief.trim()))}
+                    title={queueWhy || undefined}
+                    onClick={() => void queue()}>
+              {busy ? <Loader2 size={14} className="ns-spin" />
+                    // NO NUMBER while the count is unknown. `?? 0` made this
+                    // read "Regenerate as take 1" over a block that already
+                    // had one — a confident wrong answer on the one control
+                    // that spends GPU time.
+                    : !data ? COPY[mode].tab
+                    : copy.primary(data.takeCount + 1)}
+            </button>
           </div>
         </div>
       </div>
@@ -705,37 +692,39 @@ function NoRecipe({ block }: { block: GenerationBlock }) {
   const ws = useWorkspaceStore();
   const kind = blockKind(block);
   return createPortal(
-    <div className="ws-scrim"
+    <div className="ws-scrim qs-mscrim" style={{ zIndex: Z_MODAL }}
          onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
-      <div className="ws-modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+      <div className="ws-modal ns-l3 ns-rise qs-modal qsh-clip" role="dialog" aria-modal="true"
+           aria-label={blockLabel(kind, block.idx)} style={{ maxWidth: 520 }}
+           onClick={(e) => e.stopPropagation()}>
         <div className="ws-modal-head">
-          <div className="ws-modal-ico"><RefreshCw size={16} /></div>
-          <div style={{ flex: 1 }}>
+          <span className="ws-modal-ico" aria-hidden="true"><RefreshCw size={16} /></span>
+          <div className="ws-modal-titles">
             <div className="ws-modal-t">{blockLabel(kind, block.idx)}</div>
             <div className="ws-modal-c">No render recipe on this block.</div>
           </div>
-          <button className="ws-ghost" style={{ width: 34, height: 34, padding: 0, justifyContent: "center" }}
-                  onClick={() => ws.closeModal()} aria-label="Close">
+          <button className="ws-icobtn lg" onClick={() => ws.closeModal()} aria-label="Close" title="Close">
             <X size={16} />
           </button>
         </div>
         <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: "#a9b4c6" }}>
+          <p>
             This block was made from a clip that carries no generation recipe — imported
             media, or a render whose job has been pruned. Everything else about it works:
             it has takes, you can add more from your library, compare and assemble them.
           </p>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: "#a9b4c6" }}>
+          <p>
             To get a new render of this moment, use <b>Extend</b> or <b>Chain</b> on the
             lane — those write a recipe, so everything they make is retakeable from here.
           </p>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button className="ws-ghost" onClick={() => ws.closeModal()}>Close</button>
-            <button className="ws-primary"
-                    onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}>
-              Open takes
-            </button>
-          </div>
+        </div>
+        <div className="ws-modal-foot">
+          <span className="sum" style={{ flex: 1 }} />
+          <button className="qs-btn" onClick={() => ws.closeModal()}>Close</button>
+          <button className="qs-btn primary"
+                  onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}>
+            Open takes
+          </button>
         </div>
       </div>
     </div>,

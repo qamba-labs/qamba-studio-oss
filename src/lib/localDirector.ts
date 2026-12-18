@@ -271,6 +271,10 @@ export async function runLocalDirectorTurn(args: {
   const convo: unknown[] = [...args.history];
   const calls: { name: string; input: unknown; result: unknown }[] = [];
   const rounds = args.maxRounds ?? MAX_ROUNDS;
+  // Round 1 frequently pairs user-facing prose with its tool call (`note_brief`),
+  // then Round 2 ends the turn cleanly with empty text after `tool_result`.
+  // Keeping the last spoken text avoids wiping or failing the reply.
+  let lastSpoken = "";
 
   for (let i = 0; i < rounds; i++) {
     const msg = await chatTurn({ system, messages: convo, model, tools });
@@ -283,11 +287,13 @@ export async function runLocalDirectorTurn(args: {
       if (loose) wanted = [{ function: { name: loose.name, arguments: loose.arguments } }];
     }
     if (!wanted.length) {
-      let text = (msg?.content ?? "").trim();
+      let text = (msg?.content ?? "").trim() || lastSpoken;
       if (args.finalize) text = await args.finalize(text, chatTurn);
       onEvent?.({ t: "text", text });
       return { text, calls };
     }
+    const spoken = (msg?.content ?? "").trim();
+    if (spoken) lastSpoken = spoken;
     convo.push({ role: "assistant", content: msg?.content ?? "", tool_calls: wanted,
       ...(msg?.provider_state ? {provider_state:msg.provider_state} : {}) });
     for (const c of wanted) {

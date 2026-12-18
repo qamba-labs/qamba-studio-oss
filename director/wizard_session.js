@@ -216,6 +216,36 @@ export function pickResumeSession(threads) {
 }
 
 /**
+ * The session the GUIDE opens on, given the step its URL names.
+ *
+ * `pickResumeSession` skips a queued session on purpose: opening One-shot from
+ * scratch should start a new brief, not reopen an episode that is rendering.
+ * The guide's later steps are the opposite case. Its Render step is where a
+ * queued episode is watched and controlled, and Chat mode's Render tab is a
+ * link to `/guide/render` — so a fresh mount (switching from Chat to the guide
+ * is one) that resumed nothing sat on step 1 and rewrote the URL to the Brief.
+ *
+ * Past the brief, the newest session with a plan wins, queued or not, provided
+ * a queued one belongs to this episode (or says no episode). On the Brief, or
+ * with no step named, the old rule stands.
+ *
+ * @param {any[]} threads newest first
+ * @param {string|null|undefined} step the route's step name
+ * @param {string|null|undefined} episodeId
+ */
+export function pickGuideSession(threads, step, episodeId) {
+  if (step && step !== "brief") {
+    for (const t of threads ?? []) {
+      const w = t?.wizard ?? {};
+      if (!w.plan_job_id) continue;
+      if (w.queued_at && episodeId && t.episode_id && t.episode_id !== episodeId) continue;
+      return t;
+    }
+  }
+  return pickResumeSession(threads);
+}
+
+/**
  * What the director needs to know to be useful *on the cast & world step*.
  *
  * The side chat runs on the wizard's own thread, so the interview is already in

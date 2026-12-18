@@ -7,6 +7,15 @@ interface VideoPreviewThumbProps {
   style?: React.CSSProperties;
   onLoadedMetadata?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
   overlayBadge?: React.ReactNode;
+  /** The centred play mark. Off where the tile is a picture first and a
+   *  preview second (the storyboard's shots), so the board reads at rest. */
+  overlay?: boolean;
+  /** Preview only this window of the file, in seconds: the poster is its
+   *  first frame and a hover plays it on a loop. A storyboard shot is a slice
+   *  of its block's take, and previewing the whole take on every shot of it
+   *  shows the wrong shot for most of the loop. */
+  startSec?: number;
+  endSec?: number;
 }
 
 export default function VideoPreviewThumb({
@@ -15,6 +24,9 @@ export default function VideoPreviewThumb({
   style,
   onLoadedMetadata,
   overlayBadge,
+  overlay = true,
+  startSec,
+  endSec,
 }: VideoPreviewThumbProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -37,32 +49,46 @@ export default function VideoPreviewThumb({
     return () => io.disconnect();
   }, [near]);
 
+  /** Where a windowed preview rests: a hair into its first frame, inside the
+   *  file whatever the window says (a take can be shorter than its plan). */
+  const restAt = (v: HTMLVideoElement) => {
+    if (startSec == null) return v.duration > 0.1 ? 0.1 : 0;
+    const d = v.duration || 0;
+    return d ? Math.min(Math.max(0, startSec + 0.04), Math.max(0, d - 0.05)) : startSec;
+  };
+
   const handlePointerEnter = () => {
     setNear(true);
-    if (videoRef.current) {
-      videoRef.current.play().catch(() => {});
+    const v = videoRef.current;
+    if (v) {
+      if (startSec != null && v.readyState >= 1) v.currentTime = restAt(v);
+      v.play().catch(() => {});
     }
   };
 
   const handlePointerLeave = () => {
-    if (videoRef.current) {
-      videoRef.current.pause();
-      if (videoRef.current.duration && videoRef.current.duration > 0.1) {
-        videoRef.current.currentTime = 0.1;
-      } else {
-        videoRef.current.currentTime = 0;
-      }
+    const v = videoRef.current;
+    if (v) {
+      v.pause();
+      if (v.readyState >= 1) v.currentTime = restAt(v);
     }
   };
 
   const handleLoadedMetadata = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const v = e.currentTarget;
-    if (v.duration && v.currentTime === 0) {
-      v.currentTime = Math.min(0.1, v.duration * 0.1);
+    if (v.duration && (v.currentTime === 0 || startSec != null)) {
+      v.currentTime = startSec != null ? restAt(v) : Math.min(0.1, v.duration * 0.1);
     }
     if (onLoadedMetadata) {
       onLoadedMetadata(e);
     }
+  };
+
+  // A windowed preview loops its own slice rather than the whole file.
+  const handleTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (endSec == null || startSec == null) return;
+    const v = e.currentTarget;
+    if (v.currentTime >= endSec - 0.02) v.currentTime = restAt(v);
   };
 
   return (
@@ -90,6 +116,7 @@ export default function VideoPreviewThumb({
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onLoadedMetadata={handleLoadedMetadata}
+          onTimeUpdate={endSec != null ? handleTimeUpdate : undefined}
           style={{
             width: "100%",
             height: "100%",
@@ -98,11 +125,13 @@ export default function VideoPreviewThumb({
           }}
         />
       )}
-      <div className={`video-play-overlay ${isPlaying ? "playing" : ""}`}>
-        <span className="video-play-btn">
-          <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />
-        </span>
-      </div>
+      {overlay && (
+        <div className={`video-play-overlay ${isPlaying ? "playing" : ""}`}>
+          <span className="video-play-btn">
+            <Play size={15} fill="currentColor" style={{ marginLeft: 2 }} />
+          </span>
+        </div>
+      )}
       {overlayBadge}
     </div>
   );

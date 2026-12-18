@@ -17,8 +17,9 @@
 // change-and-change-back — stated in the footer instead of hidden behind a
 // "save as default" checkbox nobody would find.
 import React, { useMemo, useState } from "react";
-import { Ban, Clapperboard, Cpu, Download, Loader2, Lock } from "lucide-react";
-import ModalShell, { Card } from "./ModalShell";
+import { Ban, Clapperboard, Cpu, Download, Loader2, Lock, Upload } from "lucide-react";
+import ModalShell from "./ModalShell";
+import "../../styles/qs-pages.css";
 import PostChainToggles from "../ui/PostChainToggles";
 import PostRefPicker from "../ui/PostRefPicker";
 import PostOptionsPanel from "../ui/PostOptionsPanel";
@@ -252,244 +253,308 @@ export default function RenderSettingsModal({
   const blocked = facts ? renderBlock(facts) : null;
   const nowhere = !!blocked;
 
+  const [mode, setMode] = useState<"simple" | "advanced">("simple");
   const qualityLabel = def.quality === "profile"
     ? `ProRes ${PRORES_PROFILES[o.quality] ?? o.quality}`
     : `CRF ${o.quality}`;
+  const fmtCutLen = timeline.duration_ms
+    ? ` · ${Math.floor(timeline.duration_ms / 60000)}:${String(Math.round((timeline.duration_ms % 60000) / 1000)).padStart(2, "0")}`
+    : "";
+  const footNote = nowhere
+    ? "This machine cannot run this render yet."
+    : needsRef
+    ? "Color Match needs a grade reference before this can export."
+    : warnings[0] ?? `${size.w}×${size.h} · ${o.fps ?? timeline.fps} fps · Saved as this project's default.`;
+
+  const simpleSizes = [
+    { value: 720, label: "720p" },
+    { value: 1080, label: "1080p" },
+    { value: 2160, label: "4K" },
+  ] as const;
+  const simpleFormats: { id: VideoFormatId; label: string; sub: string }[] = [
+    { id: "h264", label: "MP4", sub: "H.264" },
+    { id: "h265", label: "MP4 small", sub: "H.265" },
+    { id: "prores", label: "ProRes", sub: "For editing" },
+  ];
+
+  // Absent when nothing is in the way, which is the common case. Closes this
+  // modal first: leaving it up puts a second scrim behind the engine window
+  // with no clear way back, and an engine install is not something anyone
+  // returns from mid-sentence.
+  const readySection = blocked ? (
+    <div>
+      <span className="qs-exp-label">Before this can render</span>
+      <ReadyNotice
+        blocked={blocked}
+        onFix={(tab) => {
+          forgetInstalledNodes();
+          onClose();
+          ws.openModal({ kind: "engine", tab });
+        }}
+      />
+    </div>
+  ) : null;
 
   return (
     <ModalShell
       icon={<Clapperboard size={17} />}
-      title="Render settings"
-      context={describeOutput(o)}
-      width={720}
-      maxH={760}
+      title="Export"
+      context={`${describeOutput(o)}${fmtCutLen}`}
+      headActions={
+        <div className="qs-seg" role="tablist" aria-label="Export options">
+          <button type="button" role="tab" aria-selected={mode === "simple"}
+                  className={mode === "simple" ? "on" : ""}
+                  onClick={() => setMode("simple")}>Simple</button>
+          <button type="button" role="tab" aria-selected={mode === "advanced"}
+                  className={mode === "advanced" ? "on" : ""}
+                  onClick={() => setMode("advanced")}>Advanced</button>
+        </div>
+      }
+      width={mode === "advanced" ? 960 : 820}
+      maxH={820}
       onClose={onClose}
       footer={
         <>
-          <div className="ws-mono" style={{ flex: 1, minWidth: 0, lineHeight: 1.5 }}>
-            {size.w}x{size.h} · {o.fps ?? timeline.fps}fps · {encoderOf(o, hwFamily)}
-            {" · "}
-            <span style={{ color: gpu ? "var(--amber)" : undefined }}>
-              {gpu ? "this machine · engine" : "this machine"}
-            </span>
-            <br />
-            <span style={{ opacity: 0.6,
-                           color: needsRef || nowhere ? "var(--amber)" : undefined }}>
-              {/* One line, so the FIRST thing standing between this click and
-                  a render is what it says. */}
-              {nowhere
-                ? "This machine cannot run this render yet."
-                : needsRef
-                ? "Color Match needs a grade reference before this can render."
-                : "Saved as this project's default."}
-            </span>
-          </div>
-          <button className="ws-ghost" onClick={onClose}>Cancel</button>
-          <button className="ws-render" disabled={busy || needsRef || nowhere}
+          <span className="qs-foot-note"
+                style={{ color: needsRef || nowhere ? "var(--acc)" : undefined }}>
+            {footNote}
+          </span>
+          <button type="button" className="qs-btnsec" onClick={onClose}>Cancel</button>
+          <button type="button" className="ws-render qs-btnpri" disabled={busy || needsRef || nowhere}
                   title={nowhere ? blocked?.why
                          : needsRef ? "Color Match needs a grade reference" : undefined}
                   onClick={() => onRender(o, chain, postRef, refMode, opts, refStrength,
                                           stems && o.audio !== "none")}>
-            {busy ? <Loader2 size={14} className="ws-spin" /> : <Clapperboard size={14} />}
-            <span>Render</span>
+            {busy ? <Loader2 size={14} className="ns-spin" /> : <Upload size={14} aria-hidden="true" />}
+            <span>Export</span>
           </button>
         </>
       }>
-      <div className="ws-modal-body rs-body">
+      <div className="ws-modal-body rs-body ns-scroll">
+        {mode === "simple" ? (
+          <div className="qs-exp-cols">
+            <section className="qs-exp-col">
+              <div>
+                <span className="qs-exp-label">Finishing passes</span>
+                <PostChainToggles chain={chain} onChange={setChain} disabled={busy} />
+                <p className="qs-fine" style={{ marginTop: 10 }}>
+                  These are the project's defaults. A shot can opt out in its Adjust tab.
+                </p>
+              </div>
+              {chain.color_match && (
+                <div>
+                  <span className="qs-exp-label">Grade reference</span>
+                  <PostRefPicker projectId={projectId ?? null} value={postRef}
+                                 onChange={setPostRef} disabled={busy}
+                                 mode={refMode} onMode={setRefMode}
+                                 strength={refStrength} onStrength={setRefStrength} />
+                </div>
+              )}
+              {gpu && (
+                <p className="qs-fine" style={{ margin: 0 }}>
+                  Selected passes run through the local engine, one clip at a time.
+                </p>
+              )}
+            </section>
 
-        <Card label="Format">
-          <Choice value={o.format}
-                  options={VIDEO_FORMATS.map((f) => ({
-                    value: f.id as VideoFormatId, label: f.label, title: f.hint,
-                  }))}
-                  onChange={setFormat} />
-          <p className="rs-hint">{def.hint}</p>
+            <section className="qs-exp-col">
+              <div>
+                <span className="qs-exp-label">Size</span>
+                <div className="qs-exp-seg">
+                  {simpleSizes.map((r) => {
+                    const dim = outputSize({ ...o, resolution: r.value }, timeline.width, timeline.height);
+                    const active = o.resolution === r.value
+                      || (o.resolution == null && Math.min(timeline.width, timeline.height) === r.value);
+                    return (
+                      <button key={r.value} type="button" disabled={busy}
+                              className={active ? "on" : ""}
+                              title={`${dim.w}×${dim.h}`}
+                              onClick={() => set({ resolution: r.value })}>
+                        <span className="t">{r.label}</span>
+                        <span className="s num">{dim.w} by {dim.h}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-          <div className="rs-row">
-            <label className="ws-mlabel" style={{ minWidth: 92 }}>Quality</label>
-            {def.quality === "profile" ? (
-              <Choice value={o.quality}
-                      options={Object.entries(PRORES_PROFILES).map(([v, label]) => ({
-                        value: Number(v), label,
-                      }))}
-                      onChange={(quality) => set({ quality })} />
-            ) : (
-              <>
-                {/* Lower CRF = higher quality, which is the opposite of every
-                    other slider in this app — so the ends are labelled rather
-                    than left to the number. */}
-                <span className="rs-end">smaller</span>
-                <input type="range" className="rs-range"
-                       min={def.qualityMin} max={def.qualityMax} step={1}
-                       value={o.quality}
-                       onChange={(e) => set({ quality: Number(e.target.value) })} />
-                <span className="rs-end">better</span>
-              </>
-            )}
-            <span className="ws-mono rs-val">{qualityLabel}</span>
+              <div>
+                <span className="qs-exp-label">Format</span>
+                <div className="qs-exp-seg">
+                  {simpleFormats.map((f) => {
+                    const active = o.format === f.id;
+                    return (
+                      <button key={f.id} type="button" disabled={busy}
+                              className={active ? "on" : ""}
+                              title={VIDEO_FORMAT[f.id].hint}
+                              onClick={() => setFormat(f.id)}>
+                        <span className="t">{f.label}</span>
+                        <span className="s">{f.sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {readySection}
+            </section>
           </div>
+        ) : (
+          <div className="qs-exp-cols">
+            <section className="qs-exp-col">
+              <div>
+                <span className="qs-exp-label">Finishing passes, in the order they run</span>
+                <PostChainToggles chain={chain} onChange={setChain} disabled={busy} />
+              </div>
+              {tunableOps(chain).size > 0 && (
+                <div>
+                  <PostOptionsPanel chain={chain} value={opts} disabled={busy}
+                                    onChange={(patch) => setOpts((c) => ({ ...c, ...patch }))} />
+                </div>
+              )}
+              {chain.color_match && (
+                <div>
+                  <span className="qs-exp-label">Grade reference</span>
+                  <PostRefPicker projectId={projectId ?? null} value={postRef}
+                                 onChange={setPostRef} disabled={busy}
+                                 mode={refMode} onMode={setRefMode}
+                                 strength={refStrength} onStrength={setRefStrength} />
+                </div>
+              )}
+              <div className="rs-summary">
+                <span className="ws-mono">{describeChain(chain)}</span>
+                <span className="rs-sep">·</span>
+                <span>
+                  {withPasses} of {clips.length} clip{clips.length === 1 ? "" : "s"} will be processed
+                  {overridden > 0 && ` · ${overridden} override${overridden === 1 ? "s" : ""} this default`}
+                </span>
+              </div>
+            </section>
 
-          {hwEnc && (
-            <label className="rs-check">
-              <input type="checkbox" checked={o.hardware}
-                     onChange={(e) => set({ hardware: e.target.checked })} />
-              <Cpu size={13} />
-              <span>Hardware encode <span className="ws-mono">({hwEnc})</span></span>
-            </label>
-          )}
+            <section className="qs-exp-col">
+              <div>
+                <span className="qs-exp-label">Format</span>
+                <Choice value={o.format}
+                        options={VIDEO_FORMATS.map((f) => ({
+                          value: f.id as VideoFormatId, label: f.label, title: f.hint,
+                        }))}
+                        onChange={setFormat} />
+                <p className="rs-hint">{def.hint}</p>
+              </div>
 
-          <div className="rs-row">
-            <label className="ws-mlabel" style={{ minWidth: 92 }}>Resolution</label>
-            {/* Named targets rather than multipliers: "0.75x" makes you do the
-                arithmetic to find out what you are delivering. Each is the
-                SHORT EDGE, so one label reads correctly on a landscape cut and
-                a vertical one — and the computed size sits beside it, which is
-                what makes a non-16:9 timeline visible instead of surprising. */}
-            <Choice value={o.resolution ?? 0}
-                    options={[
-                      { value: 0, label: "Timeline",
-                        title: `This cut's own frame — ${timeline.width}x${timeline.height}` },
-                      ...RESOLUTIONS.map((r) => ({
-                        value: r.value, label: r.label, title: r.title,
-                      })),
-                    ]}
-                    onChange={(v) => set({ resolution: v === 0 ? null : Number(v) })} />
-            <span className="ws-mono rs-val" data-up={up ? "1" : undefined}>
-              {size.w}x{size.h}
-            </span>
+              <div className="rs-row">
+                <label className="ws-mlabel" style={{ minWidth: 92 }}>Quality</label>
+                {def.quality === "profile" ? (
+                  <Choice value={o.quality}
+                          options={Object.entries(PRORES_PROFILES).map(([v, label]) => ({
+                            value: Number(v), label,
+                          }))}
+                          onChange={(quality) => set({ quality })} />
+                ) : (
+                  <>
+                    <span className="rs-end">smaller</span>
+                    <input type="range" className="rs-range"
+                           min={def.qualityMin} max={def.qualityMax} step={1}
+                           value={o.quality}
+                           onChange={(e) => set({ quality: Number(e.target.value) })} />
+                    <span className="rs-end">better</span>
+                  </>
+                )}
+                <span className="ws-mono rs-val">{qualityLabel}</span>
+              </div>
+
+              <div className="rs-row">
+                <label className="ws-mlabel" style={{ minWidth: 92 }}>Resolution</label>
+                <Choice value={o.resolution ?? 0}
+                        options={[
+                          { value: 0, label: "Timeline",
+                            title: `This cut's own frame — ${timeline.width}x${timeline.height}` },
+                          ...RESOLUTIONS.map((r) => ({
+                            value: r.value, label: r.label, title: r.title,
+                          })),
+                        ]}
+                        onChange={(v) => set({ resolution: v === 0 ? null : Number(v) })} />
+                <span className="ws-mono rs-val" data-up={up ? "1" : undefined}>
+                  {size.w}×{size.h}
+                </span>
+              </div>
+
+              <div className="rs-row">
+                <label className="ws-mlabel" style={{ minWidth: 92 }}>Frame rate</label>
+                <Choice value={o.fps ?? 0}
+                        options={[
+                          { value: 0, label: `Timeline (${timeline.fps})` },
+                          { value: 24, label: "24" }, { value: 25, label: "25" },
+                          { value: 30, label: "30" }, { value: 60, label: "60" },
+                        ]}
+                        onChange={(fps) => set({ fps: fps === 0 ? null : Number(fps) })} />
+              </div>
+
+              <div className="rs-row">
+                <label className="ws-mlabel" style={{ minWidth: 92 }}>Sound</label>
+                <Choice value={o.audio}
+                        options={def.audio.map((id) => ({
+                          value: id, label: AUDIO_CODEC[id].label,
+                          title: AUDIO_CODEC[id].hint,
+                        }))}
+                        onChange={(audio) => set({ audio })} />
+              </div>
+              {AUDIO_CODEC[o.audio].bitrates && (
+                <div className="rs-row">
+                  <label className="ws-mlabel" style={{ minWidth: 92 }}>Bitrate</label>
+                  <Choice value={o.audioBitrate}
+                          options={AUDIO_CODEC[o.audio].bitrates!.map((b) => ({
+                            value: b, label: `${b}k`,
+                          }))}
+                          onChange={(audioBitrate) => set({ audioBitrate })} />
+                </div>
+              )}
+              {o.audio !== "none" && o.audio !== "opus" && (
+                <div className="rs-row">
+                  <label className="ws-mlabel" style={{ minWidth: 92 }}>Sample rate</label>
+                  <Choice value={o.sampleRate}
+                          options={SAMPLE_RATES.map((r) => ({ value: r, label: `${r / 1000} kHz` }))}
+                          onChange={(sampleRate) => set({ sampleRate })} />
+                </div>
+              )}
+              {o.audio !== "none" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: 13 }}>Also export stems</span>
+                    <span style={{ display: "block", fontSize: 12, color: "var(--ink3)" }}>
+                      Voices, music and effects as separate 48 kHz WAVs
+                    </span>
+                  </span>
+                  <button type="button" role="switch" aria-checked={stems} aria-label="Also export stems"
+                          className={"qs-switch" + (stems ? " on" : "")} disabled={busy}
+                          onClick={() => setStems((v) => !v)}>
+                    <i aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {readySection}
+
+              {hwEnc && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <Cpu size={14} style={{ color: "var(--ink2)", flex: "none" }} aria-hidden="true" />
+                  <span style={{ flex: 1, fontSize: 13 }}>
+                    Use the graphics card to encode <span className="ws-mono">({hwEnc})</span>
+                  </span>
+                  <button type="button" role="switch" aria-checked={o.hardware}
+                          aria-label="Use the graphics card to encode"
+                          className={"qs-switch" + (o.hardware ? " on" : "")}
+                          onClick={() => set({ hardware: !o.hardware })}>
+                    <i aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </section>
           </div>
-
-          <div className="rs-row">
-            <label className="ws-mlabel" style={{ minWidth: 92 }}>Frame rate</label>
-            <Choice value={o.fps ?? 0}
-                    options={[
-                      { value: 0, label: `Timeline (${timeline.fps})` },
-                      { value: 24, label: "24" }, { value: 25, label: "25" },
-                      { value: 30, label: "30" }, { value: 60, label: "60" },
-                    ]}
-                    onChange={(fps) => set({ fps: fps === 0 ? null : Number(fps) })} />
-          </div>
-        </Card>
-
-        <Card label="Audio">
-          <div className="rs-row">
-            <label className="ws-mlabel" style={{ minWidth: 92 }}>Codec</label>
-            {/* Only the codecs this container will mux. The list changes with
-                the format above rather than showing greyed rows, because an
-                unavailable option here is not a limitation of the app — it is
-                the container's, and there is nothing to enable. */}
-            <Choice value={o.audio}
-                    options={def.audio.map((id) => ({
-                      value: id, label: AUDIO_CODEC[id].label,
-                      title: AUDIO_CODEC[id].hint,
-                    }))}
-                    onChange={(audio) => set({ audio })} />
-          </div>
-          <p className="rs-hint">{AUDIO_CODEC[o.audio].hint}</p>
-
-          {AUDIO_CODEC[o.audio].bitrates && (
-            <div className="rs-row">
-              <label className="ws-mlabel" style={{ minWidth: 92 }}>Bitrate</label>
-              <Choice value={o.audioBitrate}
-                      options={AUDIO_CODEC[o.audio].bitrates!.map((b) => ({
-                        value: b, label: `${b}k`,
-                      }))}
-                      onChange={(audioBitrate) => set({ audioBitrate })} />
-            </div>
-          )}
-
-          {o.audio !== "none" && o.audio !== "opus" && (
-            <div className="rs-row">
-              <label className="ws-mlabel" style={{ minWidth: 92 }}>Sample rate</label>
-              <Choice value={o.sampleRate}
-                      options={SAMPLE_RATES.map((r) => ({ value: r, label: `${r / 1000} kHz` }))}
-                      onChange={(sampleRate) => set({ sampleRate })} />
-            </div>
-          )}
-          {o.audio === "opus" && (
-            <p className="rs-hint">Opus encodes at 48 kHz; anything else would be
-              resampled on the way in, so the control is not offered.</p>
-          )}
-          {o.audio !== "none" && (
-            <label className="rs-row" style={{ gap: 8, cursor: "pointer" }}>
-              <input type="checkbox" checked={stems} disabled={busy}
-                     onChange={(e) => setStems(e.target.checked)} />
-              <span>Also deliver stems — dialogue, music and effects as
-                separate 48 kHz WAVs that sum back to the mix</span>
-            </label>
-          )}
-        </Card>
-
-        <Card label="Post processing">
-          <p className="rs-hint" style={{ marginTop: -2 }}>
-            The project default. Every clip that has not been given its own
-            chain in the inspector follows this one — these run per clip during
-            the render, not now.
-          </p>
-          <PostChainToggles chain={chain} onChange={setChain} disabled={busy} />
-          {tunableOps(chain).size > 0 && (
-            <>
-              <div className="ws-hdiv" />
-              <PostOptionsPanel chain={chain} value={opts} disabled={busy}
-                                onChange={(patch) => setOpts((c) => ({ ...c, ...patch }))} />
-            </>
-          )}
-          {chain.color_match && (
-            // Only when the pass is on: it is the one setting here that is
-            // REQUIRED rather than optional, and showing it otherwise is a
-            // slot with no consequence.
-            <>
-              <div className="ws-hdiv" />
-              <span className="ws-mlabel">Grade reference</span>
-              <PostRefPicker projectId={projectId ?? null} value={postRef}
-                             onChange={setPostRef} disabled={busy}
-                             mode={refMode} onMode={setRefMode}
-                             strength={refStrength} onStrength={setRefStrength} />
-            </>
-          )}
-          <div className="rs-summary">
-            <span className="ws-mono">{describeChain(chain)}</span>
-            <span className="rs-sep">·</span>
-            <span>
-              {withPasses} of {clips.length} clip{clips.length === 1 ? "" : "s"} will be processed
-              {overridden > 0 && ` · ${overridden} override${overridden === 1 ? "s" : ""} this default`}
-            </span>
-          </div>
-          {gpu && (
-            <p className="rs-hint">
-              This render drives ComfyUI, so it needs the local engine running
-              and takes one clip at a time.
-            </p>
-          )}
-        </Card>
-
-        {/* LAST, because it is the only card that is about neither the file
-            nor the picture — and because the two above are what decide it: the
-            post chain is what makes the local engine a precondition. Absent
-            when nothing is in the way, which is the common case. */}
-        {blocked && (
-          <Card label="Before this can render">
-            {/* CLOSES FIRST, which costs whatever was tuned here and is still
-                the right trade: the two modals are in different subtrees at
-                the same depth, so leaving this one up puts a second scrim
-                behind the engine window with no clear way back — and
-                installing an engine is a multi-gigabyte errand, not something
-                anyone returns from mid-sentence. */}
-            <ReadyNotice blocked={blocked}
-                         onFix={(tab) => {
-                           // The engine is about to change, so the cached class
-                           // list stops being an answer about it. Dropped here
-                           // rather than waited out, or a pack installed in the
-                           // next minute reads as still absent.
-                           forgetInstalledNodes();
-                           onClose();
-                           ws.openModal({ kind: "engine", tab });
-                         }} />
-          </Card>
         )}
 
-        {warnings.length > 0 && (
-          <div className="rs-warn">
+        {warnings.length > 1 && (
+          <div className="rs-warn" style={{ marginTop: 12 }}>
             {warnings.map((w, i) => <p key={i}>{w}</p>)}
           </div>
         )}

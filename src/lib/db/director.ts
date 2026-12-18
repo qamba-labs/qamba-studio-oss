@@ -102,6 +102,27 @@ export async function prepareRetry(
   return { resume, cleared: clear.length, answered };
 }
 
+/** Delete `messageId` and every message written after it in `threadId`,
+ *  rewinding the conversation so an edited user turn replaces that branch. */
+export async function truncateThreadFrom(threadId: string, messageId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("id")
+    .eq("thread_id", threadId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  const rows = (data ?? []) as { id: string }[];
+  const idx = rows.findIndex((r) => r.id === messageId);
+  if (idx < 0) return 0;
+  const ids = rows.slice(idx).map((r) => r.id);
+  const { error: delErr } = await supabase
+    .from("chat_messages")
+    .delete()
+    .in("id", ids);
+  if (delErr) throw delErr;
+  return ids.length;
+}
+
 /** Saved one-shot sessions, newest first — the wizard's history list. */
 export async function loadWizardSessions(projectId: string): Promise<ThreadSummary[]> {
   // Narrow and short on purpose: this query gates how fast the wizard can

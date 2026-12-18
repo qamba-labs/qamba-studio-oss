@@ -69,7 +69,7 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // Model strings are the ones the pod's own rows carry in `local_files`.
   "gpt-image-2.6-sunburst": { adapter: "openai-image", model: "gpt-image-2.6-sunburst" },
   "gpt-image-2.6-flare": { adapter: "openai-image", model: "gpt-image-2.6-flare" },
-  "nano-banana-2.1": { adapter: "gemini-image", model: "gemini-nano-banana-2.1" },
+  "nano-banana-3": { adapter: "gemini-image", model: "gemini-nano-banana-3" },
   "nano-banana-pro": { adapter: "gemini-image", model: "gemini-3-pro-image" },
   // The fal rows this repo's own adapters name. Everything else on fal is
   // user-added below.

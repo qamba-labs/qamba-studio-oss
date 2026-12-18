@@ -1,0 +1,453 @@
+/* ═══ Shot dialogs: the retake cockpit, panel redraw, stale blocks, cue sheet,
+   revert ═════════════════════════════════════════════════════════════════
+   No dedicated board draws these, so they take the dialog language of the
+   boards that do (Export, New voice, New reference module): a glass2 dialog
+   with a serif title, two-line segmented intents on a --raise well, 13px
+   ink2 section titles, --raise cards at radius 12-14 with no edge, 12px
+   ink3 captions, white primary / outline secondary, marigold only where
+   something is chosen or needs you.
+
+   Every selector is anchored on `.ws-scrim` (these all portal into one) or
+   on the dialog's own root class, so each is at least two classes deep and
+   beats workspace.css's single-class `.pr-*` rules in any load order. The
+   `.pr-` names are kept on purpose: legacy.css owns bare names like `.row`
+   and `.nm` at global scope (CLAUDE.md, the retake cockpit). New names here
+   are `qsh-`.
+
+   The dashed "add" edges use `--line-ctl`, the design's control-edge grey. */
+
+/* ── the two intents: a two-line segmented well ───────────────────────── */
+.ws-scrim .pr-tabs {
+  flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px; padding: 3px; margin: 14px 24px 0; border-radius: 11px; background: var(--raise);
+}
+.ws-scrim .pr-tabs.qsh-flush { margin: 0; }
+.ws-scrim .pr-tab {
+  min-width: 0; padding: 8px 4px; border-radius: 9px; border: 0;
+  background: transparent; color: var(--ink2); text-align: center; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font: inherit;
+  transition: background-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+.ws-scrim .pr-tab:hover:not(:disabled) { color: var(--ink); }
+.ws-scrim .pr-tab:active:not(:disabled) { transform: scale(0.97); }
+.ws-scrim .pr-tab b {
+  display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 400; line-height: 1.35;
+}
+.ws-scrim .pr-tab b > svg { flex: none; }
+.ws-scrim .pr-tab em {
+  font-style: normal; font-family: var(--font-ui); font-size: 11px; line-height: 1.4; color: var(--ink3); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-scrim .pr-tab.on { background: var(--seg); color: var(--ink); }
+.ws-scrim .pr-tab.on b { font-weight: 500; }
+.ws-scrim .pr-tab:disabled { opacity: 0.5; cursor: default; }
+
+/* ── body: a working column and a settings rail ──────────────────────── */
+.ws-scrim .pr-body { flex: 1; min-height: 0; display: flex; gap: 20px; padding: 16px 24px 8px; }
+.ws-scrim .pr-col {
+  flex: 1; min-width: 0; overflow-y: auto; padding-bottom: 8px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.ws-scrim .pr-rail {
+  flex: none; width: 300px; min-height: 0; overflow-y: auto; padding-bottom: 8px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+/* Flat cards inside the glass: --raise, no edge. */
+.ws-scrim .pr-body .ws-card {
+  background: var(--raise); border: 0; border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ws-scrim .pr-st { font-size: 13px; font-weight: 500; color: var(--ink2); }
+.ws-scrim .pr-meta { font-family: var(--font-ui); font-size: 12px; line-height: 1.45; color: var(--ink3); }
+.ws-scrim .pr-row { display: flex; align-items: center; gap: 10px; }
+.ws-scrim .pr-grow { flex: 1; min-width: 0; }
+.ws-scrim .pr-sep { height: 1px; background: var(--line); margin: 2px 0; }
+
+/* ── the anchor an edit holds ─────────────────────────────────────────── */
+.ws-scrim .pr-anchor {
+  display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 10px;
+  border-radius: 14px; background: var(--raise); border: 0;
+}
+/* Sized to the RENDER: the tile carries the take's aspect as --ar. */
+.ws-scrim .pr-anchor > .thumb {
+  height: 64px; width: auto; aspect-ratio: var(--ar, 16 / 9); flex: none;
+  border-radius: 8px; overflow: hidden; position: relative; background: var(--bg);
+  outline: 2px solid var(--acc); outline-offset: 2px;
+}
+.ws-scrim .pr-anchor .thumb > :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ws-scrim .pr-anchor .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ws-scrim .pr-anchor b { font-size: 14px; font-weight: 500; color: var(--ink); }
+.ws-scrim .pr-anchor em { font-style: normal; font-size: 12px; line-height: 1.4; color: var(--ink3); font-family: var(--font-ui); }
+
+/* ── the brief / prompt box ───────────────────────────────────────────── */
+.ws-scrim .pr-brief { display: flex; flex-direction: column; gap: 8px; }
+.ws-scrim .pr-ta {
+  width: 100%; border-radius: 12px; padding: 10px 12px; resize: vertical; min-height: 62px;
+  font: 400 14px/1.45 var(--font-ui); color: var(--ink);
+  background: transparent; border: 1px solid var(--line-ctl);
+  transition: border-color var(--dur-fast, 120ms) ease, background-color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-ta::placeholder { color: var(--ink3); }
+.ws-scrim .pr-ta:hover { border-color: var(--ink3); }
+.ws-scrim .pr-ta:focus { outline: none; border-color: var(--ink2); }
+/* An edit's brief is required — the render does nothing without it — so it
+   carries the "needs you" accent until it holds something. */
+.ws-scrim .pr-ta.live:placeholder-shown { border-color: color-mix(in srgb, var(--acc) 55%, transparent); }
+.ws-scrim .pr-ta.qsh-code { font-family: var(--font-mono); font-size: 12px; line-height: 1.65; }
+/* "Director writes the prompt" / "sent verbatim" — a note, not a control. */
+.ws-scrim .pr-aibadge {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px;
+  flex: none; border-radius: 8px; background: var(--raise); border: 0;
+  color: var(--ink3); font: 400 12px/1 var(--font-ui);
+}
+.ws-scrim .pr-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ws-scrim .pr-chip {
+  height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer; border: 0;
+  background: var(--raise); color: var(--ink2); font: 400 12px/1 var(--font-ui);
+  transition: background-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease,
+    transform var(--dur-press, 140ms) var(--ease-out);
+}
+.ws-scrim .pr-chip:hover { color: var(--ink); background: var(--raise2); }
+.ws-scrim .pr-chip:active { transform: scale(0.97); }
+.ws-scrim .pr-hint { display: flex; gap: 7px; align-items: flex-start; }
+.ws-scrim .pr-hint > svg { flex: none; margin-top: 2px; color: var(--ink3); }
+.ws-scrim .pr-hint.warn > svg { color: var(--acc); }
+
+/* ── references ───────────────────────────────────────────────────────── */
+.ws-scrim .pr-refs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px 10px; }
+.ws-scrim .pr-refs.qsh-small { grid-template-columns: repeat(auto-fill, 88px); }
+.ws-scrim .pr-ref { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ws-scrim .pr-ref .sq {
+  position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden;
+  background: var(--raise); box-shadow: none;
+}
+.ws-scrim .pr-ref .sq > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ws-scrim .pr-ref .sq.new { outline: 1.5px solid var(--ok); outline-offset: 2px; }
+.ws-scrim .pr-ref .sq.chain { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ws-scrim .pr-ref .sq.start { outline: 1.5px solid var(--ok); outline-offset: 2px; }
+.ws-scrim .pr-ref .qsh-empty {
+  position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink3);
+}
+/* Tile tags, the storyboard's "Draft" badge: dark glass, 12px, sentence case. */
+.ws-scrim :is(.pr-newbadge, .pr-chainbadge, .pr-tlbl, .qsh-tag) {
+  position: absolute; left: 6px; top: 6px; height: 20px; padding: 0 7px; border-radius: 5px;
+  display: flex; align-items: center; gap: 5px; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--ink);
+  font: 400 12px/1 var(--font-ui); letter-spacing: 0; text-transform: none;
+}
+.ws-scrim .pr-newbadge { color: var(--ok); }
+.ws-scrim .pr-chainbadge { color: var(--acc); }
+.ws-scrim .qsh-tag.acc {
+  height: 22px; padding: 0 8px; border-radius: 6px; background: var(--acc); color: var(--acc-ink); font-weight: 500;
+}
+.ws-scrim .pr-ref .del {
+  position: absolute; right: 5px; top: 5px; width: 26px; height: 26px; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center; padding: 0; border: 0;
+  background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--ink2);
+  opacity: 0; transition: opacity var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-ref:hover .del, .ws-scrim .pr-ref .del:focus-visible { opacity: 1; }
+.ws-scrim .pr-ref .del:hover { color: var(--bad); }
+@media (hover: none) { .ws-scrim .pr-ref .del { opacity: 1; } }
+/* A tile's caption, the reference-module sheet's: a 13px name, then a 12px
+   ink3 line. On the block modal the name is the ROLE, and it opens a menu. */
+.ws-scrim .pr-ref { gap: 0; }
+.ws-scrim .pr-ref .sq { margin-bottom: 5px; }
+.ws-scrim :is(.pr-role, .pr-name) {
+  height: 20px; max-width: 100%; padding: 0 2px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--ink); font: 400 13px/20px var(--font-ui); text-align: left;
+  display: flex; align-items: center; gap: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.ws-scrim .pr-role { cursor: pointer; transition: background-color var(--dur-fast, 120ms) ease; align-self: flex-start; }
+.ws-scrim .pr-role:hover { background: var(--raise); }
+.ws-scrim .pr-role > svg { color: var(--ink3); }
+.ws-scrim .pr-role > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-scrim .pr-role.new { color: var(--ok); }
+.ws-scrim .pr-name { display: block; }
+.ws-scrim .pr-cap {
+  padding: 0 2px; font: 400 12px/16px var(--font-ui); color: var(--ink3);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.ws-scrim .pr-add {
+  aspect-ratio: 1; height: auto; margin-bottom: 41px; padding: 0;
+  border: 1px dashed var(--line-ctl); border-radius: 10px; background: transparent;
+  color: var(--ink2); font: 400 12px/1.2 var(--font-ui);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  transition: background-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-add:hover { background: var(--raise); color: var(--ink); }
+/* The named frames an FL2VA render opens and closes on. */
+.ws-scrim .qsh-frames { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.ws-scrim .qsh-frame { width: 224px; display: flex; flex-direction: column; gap: 7px; }
+.ws-scrim .qsh-frame .pic {
+  position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--raise);
+}
+.ws-scrim .qsh-frame .pic.empty { background: transparent; border: 1px dashed var(--line-ctl); }
+.ws-scrim .qsh-frame .pic.chained { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ws-scrim .qsh-frame .pic.filled { outline: 1.5px solid var(--ok); outline-offset: 2px; }
+.ws-scrim .qsh-frame .pic > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ws-scrim .qsh-frame .pic .hold {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 6px; color: var(--ink3); font-size: 12px;
+}
+.ws-scrim .qsh-frame .pic.chained .hold { color: var(--ink); }
+.ws-scrim .qsh-frame .pic .clr { position: absolute; right: 6px; top: 6px; }
+.ws-scrim .qsh-frame .ttl { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-scrim .qsh-spare {
+  flex: 1; min-width: 170px; align-self: stretch; display: flex; flex-direction: column; gap: 7px;
+  padding: 11px 13px; border-radius: 12px; border: 1px dashed var(--line-ctl);
+}
+.ws-scrim .qsh-spare .row2 { display: flex; gap: 6px; flex-wrap: wrap; }
+.ws-scrim .qsh-spare .tile {
+  width: 34px; height: 34px; border-radius: 8px; overflow: hidden; background: var(--raise); opacity: 0.55;
+}
+.ws-scrim .qsh-spare .tile > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ── disclosures and the compiled prompt (one scroll surface: the column) ── */
+.ws-scrim .pr-disc {
+  width: 100%; display: flex; align-items: center; gap: 9px; padding: 0 12px; min-height: 40px;
+  border-radius: 12px; cursor: pointer; text-align: left; font: 400 13px/1.3 var(--font-ui);
+  border: 0; background: var(--raise); color: var(--ink);
+  transition: background-color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-disc:hover { background: var(--raise2); }
+.ws-scrim .pr-disc > svg { flex: none; color: var(--ink2); transition: transform var(--dur-med, 200ms) var(--ease-out); }
+.ws-scrim .pr-disc.open > svg:first-child { transform: rotate(90deg); }
+.ws-scrim .pr-disc.sm { min-height: 34px; font-size: 12px; border-radius: 10px; }
+.ws-scrim .pr-draft {
+  padding: 12px 14px; border-radius: 12px; border: 0; background: var(--raise);
+  font: 400 12px/1.6 var(--font-ui); color: var(--ink2);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ws-scrim .pr-draft h6 {
+  margin: 0 0 3px; font: 500 12px/1.3 var(--font-ui); letter-spacing: 0;
+  text-transform: none; color: var(--ink3);
+}
+.ws-scrim .pr-draft h6::first-letter { text-transform: uppercase; }
+.ws-scrim .pr-draft p { margin: 0; white-space: pre-wrap; word-break: break-word; }
+
+/* ── dialogue lines (the block's, not the decision's) ─────────────────── */
+.ws-scrim .qsh-lines { display: flex; flex-direction: column; gap: 6px; }
+.ws-scrim .qsh-line {
+  display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 10px;
+  background: var(--raise);
+}
+.ws-scrim .qsh-line .shot { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-line .who {
+  flex: none; max-width: 120px; font-size: 13px; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-scrim .qsh-line .voice {
+  flex: none; font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--raise2); color: var(--ink2);
+}
+.ws-scrim .qsh-line .said {
+  flex: 1; min-width: 0; font-family: var(--font-serif); font-size: 14px; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-scrim .qsh-line .at { flex: none; font-size: 12px; color: var(--ok); }
+.ws-scrim .qsh-line audio { height: 28px; width: 150px; flex: none; }
+
+/* ── rail controls ────────────────────────────────────────────────────── */
+.ws-scrim .pr-sel {
+  height: 36px; width: 100%; padding: 0 10px 0 12px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line2); background: var(--raise); color: var(--ink);
+  font: 400 13px/1 var(--font-ui);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  transition: border-color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-sel:hover { border-color: var(--line-ctl); }
+.ws-scrim .pr-sel > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-scrim .pr-sel > svg { flex: none; color: var(--ink2); }
+.ws-scrim .pr-seed {
+  flex: 1; height: 36px; padding: 0 12px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line2); background: var(--raise); color: var(--ink2);
+  font: 400 13px/1 var(--font-ui); font-variant-numeric: tabular-nums;
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  transition: border-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .pr-seed:hover { color: var(--ink); border-color: var(--line-ctl); }
+.ws-scrim .pr-seed.on { color: var(--ink); }
+.ws-scrim .qsh-range { width: 100%; accent-color: var(--ink2); }
+.ws-scrim .qsh-num { font-size: 13px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* Takes: every tile takes the render's own aspect (--ar), so nothing is
+   cropped into a box of the wrong shape. */
+.ws-scrim .pr-takes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.ws-scrim .pr-takes button {
+  position: relative; width: 100%; aspect-ratio: var(--ar, 16 / 9); border-radius: 8px;
+  overflow: hidden; padding: 0; cursor: pointer; display: block; box-sizing: border-box; border: 0;
+  background: var(--bg); box-shadow: none;
+  transition: transform var(--dur-press, 140ms) var(--ease-out);
+}
+.ws-scrim .pr-takes button:active { transform: scale(0.97); }
+.ws-scrim .pr-takes button > :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ws-scrim .pr-takes button > span:not([class]) {
+  display: grid; place-items: center; width: 100%; height: 100%; color: var(--ink3); font-size: 12px;
+}
+.ws-scrim .pr-takes button.active,
+.ws-scrim .pr-takes button.anchor { outline: 2px solid var(--acc); outline-offset: 2px; box-shadow: none; }
+.ws-scrim .pr-takes button.rejected { opacity: 0.5; box-shadow: none; }
+.ws-scrim .pr-takes .qsh-takeempty { grid-column: 1 / -1; font-size: 13px; color: var(--ink3); padding: 6px 0; }
+.ws-scrim .pr-kv {
+  display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line);
+  font: 400 12px/1.45 var(--font-ui); color: var(--ink2);
+}
+.ws-scrim .pr-kv > div { display: flex; justify-content: space-between; gap: 10px; }
+.ws-scrim .pr-kv > div > span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-link {
+  border: 0; background: none; padding: 2px 0; cursor: pointer; font: 400 12px/1 var(--font-ui);
+  color: var(--ink2); text-decoration: underline; text-underline-offset: 3px;
+}
+.ws-scrim .qsh-link:hover { color: var(--ink); }
+
+/* ── notices ──────────────────────────────────────────────────────────── */
+.ws-scrim .pr-note {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  font-size: 13px; line-height: 1.45; border: 0; background: var(--raise); color: var(--ink2);
+}
+.ws-scrim .pr-note > svg { flex: none; margin-top: 2px; color: var(--ink); }
+.ws-scrim .pr-note.warn { color: var(--ink); }
+.ws-scrim .pr-note.warn > svg { color: var(--acc); }
+.ws-scrim .pr-note.bad { background: color-mix(in srgb, var(--bad) 10%, transparent); color: var(--ink); }
+.ws-scrim .pr-note.bad > svg { color: var(--bad); }
+.ws-scrim .pr-note.info { color: var(--ink2); }
+.ws-scrim .pr-note .qs-btn { margin-left: auto; }
+
+/* ── footers ──────────────────────────────────────────────────────────── */
+.ws-scrim .qsh-foot { display: flex; align-items: center; gap: 10px; width: 100%; flex-wrap: wrap; }
+.ws-scrim .qsh-foot .sum { flex: 1; min-width: 160px; font-size: 12px; line-height: 1.45; color: var(--ink3); }
+/* The summary line is built lowercase in the shared modules (it is also read
+   as a sentence fragment elsewhere); in a footer it opens a sentence. */
+.ws-scrim .qsh-sum::first-letter { text-transform: uppercase; }
+.ws-scrim .qsh-receipt { font-size: 12px; line-height: 1.4; max-width: 340px; color: var(--ok); }
+.ws-scrim .qsh-receipt.bad { color: var(--bad); }
+/* The design's destructive action is the outline button in --bad, not a fill. */
+.ws-scrim .qs-btn.qsh-danger { color: var(--bad); }
+.ws-scrim .qs-btn.qsh-danger:hover:not(:disabled) { background: var(--raise); color: var(--bad); }
+
+/* ── the clip-born retake (its own frame, not ModalShell) ─────────────── */
+.ws-scrim .qsh-clip { width: 100%; max-width: 600px; }
+.ws-scrim .qsh-clip .qsh-meta { font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-clip .qsh-anchors { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ws-scrim .qsh-clip .qsh-warn { display: flex; gap: 7px; font-size: 12px; line-height: 1.45; color: var(--ink); }
+.ws-scrim .qsh-clip .qsh-warn > svg { flex: none; margin-top: 2px; color: var(--acc); }
+.ws-scrim .qsh-clip .qsh-warn.bad > svg { color: var(--bad); }
+.ws-scrim .qsh-clip .qsh-note { font-size: 13px; line-height: 1.45; color: var(--ink); }
+.ws-scrim .qsh-clip .qsh-note.bad { color: var(--bad); }
+.ws-scrim .qsh-clip p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink2); }
+
+/* ── out-of-date blocks ───────────────────────────────────────────────── */
+.ws-scrim .qsh-stale { display: flex; flex-direction: column; gap: 12px; }
+.ws-scrim .qsh-stale .intro { font-size: 13px; line-height: 1.55; color: var(--ink2); margin: 0; }
+.ws-scrim .qsh-list {
+  display: flex; flex-direction: column; border-radius: 14px; background: var(--raise); overflow: hidden;
+}
+.ws-scrim .qsh-srow { display: flex; align-items: flex-start; gap: 2px; border-top: 1px solid var(--line); }
+.ws-scrim .qsh-srow:first-child { border-top: 0; }
+.ws-scrim .qsh-srow .pick {
+  position: relative; display: grid; place-items: center; padding: 12px 6px 12px 12px; cursor: pointer;
+}
+.ws-scrim .qsh-srow .pick input {
+  position: absolute; opacity: 0; width: 20px; height: 20px; margin: 0; cursor: pointer;
+}
+.ws-scrim .qsh-srow .pick .box {
+  width: 20px; height: 20px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
+  border: 1.5px solid var(--line-ctl); color: var(--acc-ink);
+  transition: background-color var(--dur-fast, 120ms) ease, border-color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .qsh-srow.on .pick .box { background: var(--acc); border-color: var(--acc); }
+.ws-scrim .qsh-srow .pick input:focus-visible + .box { outline: 2px solid var(--acc); outline-offset: 2px; }
+.ws-scrim .qsh-srow .main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 11px 12px 11px 4px;
+  border: 0; background: none; text-align: left; cursor: pointer; color: var(--ink); font: inherit;
+}
+.ws-scrim .qsh-srow .hd { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ws-scrim .qsh-srow .rf { font-size: 13px; font-weight: 500; flex: none; font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-srow .sc { font-size: 13px; color: var(--ink2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-scrim .qsh-srow .mt { font-size: 12px; color: var(--ink3); flex: none; font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-srow .pv {
+  font-size: 12px; line-height: 1.45; color: var(--ink3);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ws-scrim .qsh-srow .shots { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+.ws-scrim .qsh-srow .shot { display: flex; align-items: flex-start; gap: 9px; }
+.ws-scrim .qsh-srow .shot .n { flex: none; width: 16px; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ws-scrim .qsh-srow .shot .tx { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; color: var(--ink2); }
+.ws-scrim .qsh-srow .shot .tx em { display: block; font-style: normal; font-size: 12px; color: var(--ink3); margin-top: 2px; }
+.ws-scrim .qsh-srow .shot .ln { flex: none; font-size: 12px; color: var(--ink3); }
+.ws-scrim .qsh-callout {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  background: var(--raise); font-size: 13px; line-height: 1.45; color: var(--ink);
+}
+.ws-scrim .qsh-callout > svg { flex: none; margin-top: 2px; color: var(--acc); }
+.ws-scrim .qsh-callout.bad { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+.ws-scrim .qsh-callout.bad > svg { color: var(--bad); }
+
+/* ── revert / consequence lists ───────────────────────────────────────── */
+.ws-scrim .qsh-bul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px;
+  font-size: 13px; line-height: 1.5; color: var(--ink2); }
+.ws-scrim .qsh-bul li { position: relative; padding-left: 14px; }
+.ws-scrim .qsh-bul li::before {
+  content: ""; position: absolute; left: 3px; top: 8px; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--ink3);
+}
+.ws-scrim .qsh-lead { font-size: 14px; line-height: 1.55; color: var(--ink); margin: 0; }
+
+/* ── the cue sheet ────────────────────────────────────────────────────── */
+.ws-scrim .qcs { display: flex; flex-direction: column; gap: 18px; }
+.ws-scrim .qcs-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink); }
+.ws-scrim .qcs-note.dim { color: var(--ink3); font-size: 12px; }
+.ws-scrim .qcs-empty { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink2); }
+.ws-scrim .qcs-scene { display: flex; flex-direction: column; gap: 8px; }
+.ws-scrim .qcs-scene h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--ink2); letter-spacing: 0; }
+.ws-scrim .qcs-cues { display: flex; flex-direction: column; border-radius: 12px; background: var(--raise); overflow: hidden; }
+.ws-scrim .qcs-cue { border-top: 1px solid var(--line); }
+.ws-scrim .qcs-cue:first-child { border-top: 0; }
+.ws-scrim .qcs-cue[data-kind="silence"] .qcs-head { color: var(--ink2); }
+.ws-scrim .qcs-head {
+  display: flex; gap: 12px; align-items: center; width: 100%; min-height: 44px; padding: 0 12px;
+  border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; font: inherit;
+  transition: background-color var(--dur-fast, 120ms) ease;
+}
+.ws-scrim .qcs-head:hover { background: var(--raise); }
+.ws-scrim .qcs-cue.open .qcs-head { background: var(--raise); }
+.ws-scrim .qcs-kind { font-size: 13px; font-weight: 500; min-width: 72px; flex: none; }
+.ws-scrim .qcs-purpose { flex: 1; min-width: 0; font-size: 13px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-scrim .qcs-win { flex: none; font-size: 12px; color: var(--ink3); }
+.ws-scrim .qcs-int { flex: none; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.ws-scrim .qcs-status { flex: none; font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--ink2); }
+.ws-scrim .qcs-status i { width: 7px; height: 7px; border-radius: 50%; display: block; }
+.ws-scrim .qcs-status .rev { color: var(--acc); }
+.ws-scrim .qcs-body { padding: 4px 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+.ws-scrim .qcs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ws-scrim .qcs-grid .qs-field select.qs-box, .ws-scrim .qcs-foot select.qs-box { padding-right: 8px; }
+.ws-scrim .qcs-row { display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap; }
+.ws-scrim .qcs-row .lbl { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); cursor: pointer; }
+.ws-scrim .qcs-err { color: var(--bad); font-size: 12px; }
+.ws-scrim .qcs-player { display: flex; gap: 10px; align-items: center; color: var(--ink2); font-size: 12px; }
+.ws-scrim .qcs-player audio { height: 30px; max-width: 360px; }
+.ws-scrim .qcs-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%; }
+.ws-scrim .qcs-foot select.qs-box { width: auto; max-width: 200px; height: 36px; }
+.ws-scrim .qcs-foot .grow { flex: 1; }
+
+/* ── phone: one column, one scroll ────────────────────────────────────── */
+@media (max-width: 760px) {
+  .ws-scrim .pr-tabs { margin: 12px 14px 0; }
+  .ws-scrim .pr-body { flex-direction: column; overflow-y: auto; padding: 14px; gap: 14px; }
+  .ws-scrim .pr-col, .ws-scrim .pr-rail { overflow: visible; flex: none; width: 100%; min-height: auto; padding-bottom: 0; }
+  .ws-scrim .pr-refs { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+  .ws-scrim .qsh-frame { width: 100%; }
+  .ws-scrim .qsh-line { flex-wrap: wrap; }
+  .ws-scrim .qsh-line .said { flex-basis: 100%; white-space: normal; }
+  .ws-scrim .qcs-head { flex-wrap: wrap; padding: 8px 12px; row-gap: 4px; }
+  .ws-scrim .qcs-purpose { flex-basis: 100%; order: 5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-scrim .pr-tab, .ws-scrim .pr-chip, .ws-scrim .pr-takes button, .ws-scrim .pr-disc > svg { transition: none; }
+}
+/* Chip and tag copy lives lowercase in the shared modules because it is also
+   inserted into prose; the LABEL reads in sentence case. */
+.ws-scrim .pr-chip::first-letter { text-transform: uppercase; }

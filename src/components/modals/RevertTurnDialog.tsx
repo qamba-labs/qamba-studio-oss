@@ -17,6 +17,8 @@ import {
   describeChanges, revertTurn, undoTurnMessages, type RevertOutcome,
 } from "../../lib/directorRevert";
 import type { StoredTurn } from "../../lib/directorRetry";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
 
 export default function RevertTurnDialog({
   ops, threadId, messageId, isLast, onCancel, onDone, onRestore,
@@ -80,29 +82,27 @@ export default function RevertTurnDialog({
       icon={partial ? <AlertTriangle size={15} /> : <RotateCcw size={15} />}
       title={outcome ? (partial ? "Reverted, with gaps" : "Reverted") : "Revert this turn"}
       context="Director">
-      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {outcome ? (
           <>
-            <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+            <p className="qsh-lead num">
               {outcome.done} step{outcome.done === 1 ? "" : "s"} put back.
-            </div>
+            </p>
             {!!outcome.failed.length && (
-              <ul className="sb-delnote">
+              <ul className="qsh-bul">
                 {outcome.failed.map((f, i) => <li key={i}>Could not undo — {f}</li>)}
               </ul>
             )}
             {!!outcome.skipped.length && (
-              <ul className="sb-delnote">
+              <ul className="qsh-bul">
                 {outcome.skipped.map((f, i) => <li key={i}>Not recorded, left as is — {f}</li>)}
               </ul>
             )}
           </>
         ) : (
           <>
-            <div style={{ fontSize: 13.5, lineHeight: 1.55 }}>
-              Put back everything this turn changed?
-            </div>
-            <ul className="sb-delnote">
+            <p className="qsh-lead">Put back everything this turn changed?</p>
+            <ul className="qsh-bul">
               {lines.map((l) => <li key={l}>{l}</li>)}
               {queued && (
                 <li>
@@ -124,22 +124,22 @@ export default function RevertTurnDialog({
                 </li>
               )}
             </ul>
-            <div className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+            <p className="qs-cap" style={{ margin: 0 }}>
               Rows are restored to what they held before this turn; edits made since
               to the same fields are lost with it.
-            </div>
+            </p>
           </>
         )}
       </div>
       <div className="ws-modal-foot">
         <span className="sum" />
         {outcome ? (
-          <button className="ws-primary" autoFocus onClick={onDone}>Close</button>
+          <button className="qs-btn primary" autoFocus onClick={onDone}>Close</button>
         ) : (
           <>
-            <button className="ws-ghost" autoFocus disabled={busy} onClick={onCancel}>Keep changes</button>
-            <button className="ws-primary danger" disabled={busy} onClick={() => void run()}>
-              {busy ? <Loader2 size={13} className="ns-spin" /> : <RotateCcw size={13} />}
+            <button className="qs-btn" autoFocus disabled={busy} onClick={onCancel}>Keep changes</button>
+            <button className="qs-btn qsh-danger" disabled={busy} onClick={() => void run()}>
+              {busy ? <Loader2 size={14} className="ns-spin" /> : <RotateCcw size={14} />}
               {busy ? "Reverting…" : "Revert"}
             </button>
           </>

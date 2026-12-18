@@ -28,20 +28,20 @@ export default function ReplanDemo() {
   return (
     // The wizard's own shell, verbatim from WizardModal's return, so the
     // stacking context under the popup is the real one.
-    <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)", padding: 34 }}>
+    <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(16, 16, 18, 0.88)", padding: 34 }}>
       <div style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
                     flexDirection: "column", borderRadius: 26, overflow: "hidden",
-                    background: "rgba(13,17,25,.94)", border: "1px solid rgba(255,255,255,.1)" }}>
+                    background: "rgba(27, 27, 29, 0.94)", border: "1px solid rgba(255,255,255,.1)" }}>
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16,
                       padding: "15px 20px", borderBottom: "1px solid rgba(255,255,255,.07)" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
-            <Sparkles size={15} style={{ color: "#c97aff" }} />One-shot
+            <Sparkles size={15} style={{ color: "#D2D0C8" }} />One-shot
           </span>
         </div>
         <div style={{ flex: 1, padding: 24 }}>
           <div style={{ fontSize: 18, fontWeight: 600 }}>Here's the episode. Change anything.</div>
           <div className="mono" data-testid="replan-result"
-               style={{ fontSize: 11, color: "#7d869a", marginTop: 10 }}>
+               style={{ fontSize: 11, color: "#9A9EA7", marginTop: 10 }}>
             {last || "…"}
           </div>
           {!open && (

@@ -92,14 +92,14 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
       context={`${kindLabel} · ${doc.chunks} passage${doc.chunks === 1 ? "" : "s"}`
                + (doc.source ? ` · ${doc.source}` : "")}
       footer={<>
-        <span className="sum" style={{ color: note ? "#e8c268" : "#7d869a" }}>
+        <span className="sum" style={{ color: note ? "var(--acc-t)" : "var(--ink3)" }}>
           {note ?? "Retrieved a passage at a time, when it is relevant to the scene being written."}
         </span>
         {confirmDelete ? (
           <>
             <button className="ws-ghost" disabled={busy} onClick={() => setConfirmDelete(false)}>Keep</button>
             <button className="ws-ghost" disabled={busy}
-                    style={{ borderColor: "rgba(228,110,110,.5)", color: "#e46e6e" }}
+                    style={{ borderColor: "color-mix(in srgb, var(--bad) 50%, transparent)", color: "var(--bad)" }}
                     onClick={() => void act(async () => {
                       await deleteLoreDoc(doc.id);
                       ws.closeModal();
@@ -122,14 +122,14 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
         <div className="ws-card" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           {pending === 0 && doc.chunks > 0 ? (
             <>
-              <Check size={15} style={{ color: "#6fd08c" }} />
+              <Check size={15} style={{ color: "var(--ok)" }} />
               <span style={{ fontSize: 13 }}>
                 Indexed — all {doc.chunks} passage{doc.chunks === 1 ? "" : "s"} are searchable by the director.
               </span>
             </>
           ) : live.length ? (
             <>
-              <Loader2 size={15} className="ns-spin" style={{ color: "#8fc2ff" }} />
+              <Loader2 size={15} className="ns-spin" style={{ color: "var(--ink)" }} />
               <span style={{ fontSize: 13 }}>
                 Indexing in the studio cloud — {doc.embedded} of {doc.chunks} done
                 {live[0].progress_note ? ` · ${live[0].progress_note}` : ""}
@@ -137,10 +137,10 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
             </>
           ) : (
             <>
-              <AlertTriangle size={15} style={{ color: "#e8c268" }} />
+              <AlertTriangle size={15} style={{ color: "var(--acc-t)" }} />
               <span style={{ flex: 1, minWidth: 220, fontSize: 13, lineHeight: 1.55 }}>
                 {doc.embedded} of {doc.chunks} passages indexed.
-                <span style={{ color: "#9aa4b6" }}>
+                <span style={{ color: "var(--ink2)" }}>
                   {" "}Until the rest are, this document is stored but the director cannot
                   retrieve it — indexing runs in the studio cloud, so it waits for that to be awake.
                 </span>
@@ -161,7 +161,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
         </div>
 
         {failed.length > 0 && (
-          <div className="ws-card" style={{ borderColor: "rgba(228,110,110,.35)" }}>
+          <div className="ws-card" style={{ borderColor: "rgba(229, 127, 112, 0.35)" }}>
             <span style={{ fontSize: 12.5, color: "#ff9a9a", lineHeight: 1.6 }}>
               A job for this document failed: {failed[0].error_msg ?? "no reason recorded"}.
               {" "}Embedding needs <span className="mono">OPENAI_API_KEY</span> with quota on the
@@ -206,7 +206,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
                 </>
               )}
             </Dropdown>
-            <span style={{ flex: 1, minWidth: 200, fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
+            <span style={{ flex: 1, minWidth: 200, fontSize: 11.5, lineHeight: 1.55, color: "var(--ink3)" }}>
               Entries extracted from here start out with this timing. Changing it does not
               re-time entries already proposed — those may have been corrected by hand.
             </span>
@@ -224,7 +224,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span style={{ fontSize: 14, fontWeight: 600 }}>Extract bible entries</span>
             {extracting && (
-              <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff",
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink)",
                                               display: "flex", alignItems: "center", gap: 6 }}>
                 <Loader2 size={11} className="ns-spin" />
                 {extracting.progress_note ?? "reading the document"}
@@ -241,7 +241,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
               {extracting ? "Reading…" : proposed.length ? "Read it again" : "Read it and propose entries"}
             </button>
           </div>
-          <div style={{ fontSize: 11.5, lineHeight: 1.65, color: "#9aa4b6" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.65, color: "var(--ink2)" }}>
             The document stays as it is — this reads it and proposes named lore entries
             (a faction, a rule, a piece of history) so the things the story leans on hardest are
             in the planner's context for <i>every</i> scene, not only when retrieval surfaces them.
@@ -251,10 +251,10 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
           {proposed.length > 0 && (
             <>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4,
-                            paddingTop: 10, borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                            paddingTop: 10, borderTop: "1px solid var(--line)" }}>
                 <span style={{ fontSize: 13, fontWeight: 600 }}>
                   {proposed.length} proposed
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", marginLeft: 8 }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)", marginLeft: 8 }}>
                     awaiting your decision
                   </span>
                 </span>
@@ -280,15 +280,15 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
               {proposed.map((p) => (
                 <div key={p.id} className="ws-card"
                      style={{ display: "flex", flexDirection: "column", gap: 7,
-                              background: "rgba(255,255,255,.02)" }}>
+                              background: "var(--hover)" }}>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
                     <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
                       <span style={{ fontSize: 13.5, fontWeight: 600 }}>{p.name}</span>
                       {/* The summary is the load-bearing field — it is what the
                           planner sees for this entry in EVERY scene — so it is
                           what a reviewer should be reading, not the body. */}
-                      <span style={{ fontSize: 12, lineHeight: 1.6, color: "#9aa4b6" }}>
-                        {p.summary || <i style={{ color: "#e8c268" }}>no summary — it would reach the planner blank</i>}
+                      <span style={{ fontSize: 12, lineHeight: 1.6, color: "var(--ink2)" }}>
+                        {p.summary || <i style={{ color: "var(--acc-t)" }}>no summary — it would reach the planner blank</i>}
                       </span>
                     </span>
                     <button className="ws-microbtn" disabled={busy} title="Make this canon"
@@ -307,7 +307,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
                     </button>
                   </div>
                   {p.body && (
-                    <span className="ns-scroll" style={{ fontSize: 11.5, lineHeight: 1.65, color: "#7d869a",
+                    <span className="ns-scroll" style={{ fontSize: 11.5, lineHeight: 1.65, color: "var(--ink3)",
                                                          maxHeight: 88, overflowY: "auto", whiteSpace: "pre-wrap" }}>
                       {p.body}
                     </span>
@@ -322,7 +322,7 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
           )}
 
           {!proposed.length && lastExtract?.status === "done" && (
-            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#7d869a" }}>
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--ink3)" }}>
               The last pass proposed nothing new — either this document's concepts are already
               in the bible, or it is narrative rather than canon. Nothing was changed.
             </div>
@@ -333,23 +333,23 @@ export default function LoreDocModal({ docId, projectId }: { docId: string; proj
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
             <span className="ws-mlabel">Passages</span>
-            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
               each one is what a retrieval hit returns
             </span>
           </div>
           {data.chunks.map((c) => (
             <div key={c.id} className="ws-card" style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", flex: "0 0 auto", marginTop: 2 }}>
                 {String(c.idx + 1).padStart(2, "0")}
               </span>
-              <span style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.7, color: "#9aa4b6",
+              <span style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.7, color: "var(--ink2)",
                              whiteSpace: "pre-wrap" }}>
                 {c.content}
               </span>
             </div>
           ))}
           {data.chunks.length >= 200 && (
-            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
               showing the first 200 passages
             </span>
           )}

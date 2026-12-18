@@ -1,5 +1,14 @@
-// The right rail: a persistent inspector with Inspector / Takes / History
-// tabs. The Inspector tab leads with an effects toolbar — Cut, Trim,
+// The right rail. In Edit mode it is three tabs for a selected shot —
+// Shot (what the plan says happens, who is in it, what the reviewer made of
+// the take), Adjust (speed, crop, flip, direction, fades, position, trim,
+// volume and the finishing passes) and Advanced (what it renders on, the
+// references and prompt it was sent, the block's numbers, its job history) —
+// and Mix / Effects rack for a selected sound lane. A box at the foot hands a
+// sentence to the director. Everything below was the old Inspector / Takes /
+// History rail's, regrouped; the takes themselves live in the takes bar under
+// the stage.
+//
+// (Old notes:) The Inspector tab leads with an effects toolbar — Cut, Trim,
 // Transform, Crop, Retime, Slice — that writes real ClipOps the worker
 // renders (mirror src/lib/db/types.ts ClipOp). Below it, Block info is a
 // collapsed one-liner (expand for the full readout: mode, frames, trim,
@@ -12,11 +21,12 @@
 // wrong and what replaced it. Here it is a two-option picker (inherit the
 // project's chain, or override it for this clip) whose writes land on
 // `clips.post` and are cashed in by tl_render.
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  Blend, Check, ChevronDown, ChevronRight, Clock, Crop, FlipHorizontal2,
-  FlipVertical2, FolderOpen, Frame, Gauge, RefreshCw, Rewind, Ruler,
-  Scissors, Slice, Snowflake, Upload, Wand2, X,
+  AlertTriangle, AlignLeft, ArrowUp, AudioLines, Blend, Check, ChevronDown, ChevronRight, Clock, Crop, Dices,
+  ExternalLink, Eye, Film, FlipHorizontal2, Frame, Gauge, Headphones, Images, Layers, Lock, Maximize,
+  MoveHorizontal, Plus, Rewind, RotateCw, Ruler, Scissors, Slice, SlidersHorizontal, Snowflake, Sparkles,
+  Trash2, Unlock, Users, Video, Volume2, VolumeX, Workflow, X,
 } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useTimelineStore } from "../../stores/useTimelineStore";
@@ -30,14 +40,21 @@ import {
   clipRate, freezeSourceMs, maxClipMs, retimeGeometry, MIN_CLIP_MS, SPLIT_EDGE_MS,
 } from "../../lib/clipFrames";
 import { assetUrl } from "../../lib/db/assets";
-import { uploadAndAddTake } from "../../lib/db/director";
+import { updateTrack } from "../../lib/db/timeline";
 import PatchRangeModal from "../timeline/PatchRangeModal";
 import AudioFxPanel from "../timeline/AudioFxPanel";
 import Dropdown from "../ui/Dropdown";
 import PostChainToggles from "../ui/PostChainToggles";
-import { activeOps, describeChain, resolvePost, type PostChain } from "../../lib/postChain";
+import { describeChain, resolvePost, type PostChain } from "../../lib/postChain";
 import { resolveDefaults, type ProjectSettings } from "../../lib/projectSettings";
-import { ST } from "./ContextPanel";
+import { activeFx, defaultFx, describeFx, FX_CATALOG, normalizeFx } from "../../lib/audioFx";
+import { AUTO_MAX_DB, AUTO_MIN_DB } from "../../lib/mix";
+import { jobLabel } from "../../lib/jobMeta";
+import { isDesktop } from "../../lib/desktop";
+import { openComfy } from "../../lib/comfyLocal";
+import { ST, loadCast } from "./ContextPanel";
+import { useEditUi } from "../timeline/editUiStore";
+import { beatTitle, cameraChips, sceneTitle, useEditDataCtx, type EditBeat } from "../timeline/editShots";
 import type {
   Asset, BlockTake, Clip, ClipOp, GenerationBlock, Job, RefSlot, Track,
 } from "../../lib/db/types";
@@ -130,97 +147,6 @@ function NumField({ label, value, step, min, max, suffix, onCommit }: {
   );
 }
 
-/* ── post process ────────────────────────────────────────────────────────── */
-
-/** Which finishing passes this clip gets when the timeline is rendered.
- *
- *  Two options, because a clip has exactly two things it can say: follow the
- *  project (the default, and `clips.post === null`) or decide for itself. The
- *  rows render in BOTH modes — read-only while inheriting — since "inherit" is
- *  not an answer to "what happens to this shot", and the whole reason this is a
- *  picker rather than five loose switches is that the answer now comes from two
- *  possible places.
- *
- *  Switching mode is deliberately non-destructive: going to Custom seeds the
- *  clip's chain from whatever was resolving a moment ago, so the picker changes
- *  where the decision lives and never what will render. */
-function PostSection({ clip, projectChain, onChange }: {
-  clip: Clip;
-  projectChain: PostChain;
-  onChange: (post: PostChain | null) => void;
-}) {
-  const { mode, chain } = resolvePost(clip.post, projectChain);
-  const inherit = mode === "inherit";
-  const ops = activeOps(chain);
-
-  return (
-    <div>
-      <div className="ws-insp-sec"><span>Post process</span></div>
-
-      <Dropdown width={248} align="left"
-        trigger={({ open, toggle }) => (
-          <button type="button" className={`ws-model-select-btn ${open ? "open" : ""}`}
-                  onClick={toggle}
-                  title={inherit
-                    ? "Following this project's post-processing defaults"
-                    : "This clip overrides the project's defaults"}>
-            <span className="ws-model-select-title">
-              {inherit ? "Inherit project settings" : "Custom"}
-              <span className="mono" style={{ color: ops.length ? "#8fc2ff" : "#7d869a", marginLeft: 6, fontSize: 10.5 }}>
-                · {describeChain(chain)}
-              </span>
-            </span>
-            <ChevronDown size={13} style={{
-              flex: "none", color: "#7d869a",
-              transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform 0.15s ease",
-            }} />
-          </button>
-        )}>
-        {(close) => (
-          <>
-            <div className="ws-menu-label">Post process</div>
-            <button type="button" className={`ws-menu-row ${inherit ? "on" : ""}`}
-                    onClick={() => { close(); onChange(null); }}>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 12.5, fontWeight: inherit ? 600 : 400 }}>
-                  Inherit project settings
-                </span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
-                  {describeChain(projectChain)}
-                </span>
-              </span>
-              {inherit && <Check size={12} style={{ color: "#5aa2ff", flex: "none", marginLeft: 6 }} />}
-            </button>
-            <button type="button" className={`ws-menu-row ${!inherit ? "on" : ""}`}
-                    onClick={() => { close(); onChange({ ...chain }); }}>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 12.5, fontWeight: !inherit ? 600 : 400 }}>
-                  Custom
-                </span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 1 }}>
-                  pick the passes for this clip
-                </span>
-              </span>
-              {!inherit && <Check size={12} style={{ color: "#5aa2ff", flex: "none", marginLeft: 6 }} />}
-            </button>
-          </>
-        )}
-      </Dropdown>
-
-      <div style={{ marginTop: 10 }}>
-        <PostChainToggles chain={chain} readOnly={inherit}
-                          onChange={(next) => onChange(next)} />
-      </div>
-
-      <div className="ws-inline-note" style={{ marginTop: 9 }}>
-        {inherit
-          ? "Set on the project — Project settings in the left rail. Change it there and every inheriting clip follows."
-          : "This clip only. Nothing runs now: the chain is applied when you render the timeline."}
-      </div>
-    </div>
-  );
-}
-
 /** A live playhead readout, isolated so the 10Hz tick re-renders only this
  *  leaf. Subscribing at the rail level — even 100ms-quantised — re-rendered
  *  the whole ~900-line rail (toolbar, takes <video> thumbs, the FX rack) ten
@@ -237,88 +163,170 @@ function PlayheadReadout({ render }: { render: (playheadMs: number) => React.Rea
   return <>{render(ms)}</>;
 }
 
+/* ── edit mode helpers ───────────────────────────────────────────────────── */
+
+/** A labelled slider row: icon + name, the track, the value. */
+function SliderRow({ icon, label, value, min, max, step, shown, onInput, onCommit, disabled, title }: {
+  icon: React.ReactNode; label: string; value: number; min: number; max: number; step: number;
+  shown: string; onInput: (v: number) => void; onCommit?: () => void; disabled?: boolean; title?: string;
+}) {
+  const pct = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+  return (
+    <label className="qs-srow" title={title}>
+      <span className="k">{icon}{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} disabled={disabled}
+             style={{ ["--p" as string]: `${pct}%` }}
+             onChange={(e) => onInput(+e.target.value)}
+             onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <span className="v num">{shown}</span>
+    </label>
+  );
+}
+
+function Seg<T extends string | number>({ value, options, onPick }: {
+  value: T | null; options: { v: T; label: string; title?: string }[]; onPick: (v: T) => void;
+}) {
+  return (
+    <span className="qs-chips">
+      {options.map((o) => (
+        <button key={String(o.v)} type="button" className={value === o.v ? "on" : ""}
+                aria-pressed={value === o.v} title={o.title} onClick={() => onPick(o.v)}>
+          {o.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function Switch({ on, onChange, label, disabled }: {
+  on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled}
+            className={"qs-switch" + (on ? " on" : "")} onClick={() => onChange(!on)}>
+      <i />
+    </button>
+  );
+}
+
+/** "Tell the director what to change" — prefills the director drawer's
+ *  composer and opens it. The director already knows which shot is selected
+ *  (lib/directorContext), so the sentence goes as typed. */
+export function DirectorBox({ placeholder }: { placeholder: string }) {
+  const [text, setText] = useState("");
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    const ws = useWorkspaceStore.getState();
+    ws.askDirector(t);
+    // askDirector lifts the dock over a modal scrim; there is no modal here,
+    // and a lift left set would outlive this handoff.
+    ws.set("dockLifted", false);
+    setText("");
+  };
+  return (
+    <div className="qs-dirbox">
+      <div className="box">
+        <input value={text} placeholder={placeholder} aria-label={placeholder}
+               onChange={(e) => setText(e.target.value)}
+               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); send(); } }} />
+        <button type="button" aria-label="Send to the director" title="Opens the director with this message"
+                disabled={!text.trim()} onClick={send}>
+          <ArrowUp size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const MODE_WORD: Record<string, string> = {
+  r2v: "Reference to video", i2v: "Picture to video", t2v: "Text to video", flf: "First and last frame",
+};
+
+const LANE_WORD: Record<string, string> = {
+  A1: "Music", A2: "Effects", A3: "Voices", V1: "Picture", V2: "Overlay", V3: "Titles",
+};
+export function laneName(t: Pick<Track, "name" | "kind">): string {
+  const n = t.name ?? "";
+  return LANE_WORD[n] ?? (n || (t.kind === "audio" ? "Sound" : "Picture"));
+}
+
+/* ── the inspector ───────────────────────────────────────────────────────── */
+
 export default function InspectorRail({ clip, track, projectId }: {
   clip: Clip | null;
-  /** A LANE's rack, when a lane is what is selected. Mutually exclusive with
-   *  `clip` — the store keeps the two selections apart. */
+  /** A LANE's mix and rack, when a lane is what is selected. Mutually exclusive
+   *  with `clip` — the store keeps the two selections apart. */
   track?: Track | null;
   projectId?: string;
 }) {
+  if (!clip && track) {
+    return (
+      <aside className="qs-insp" aria-label="Selected lane">
+        <LaneInspector track={track} />
+      </aside>
+    );
+  }
+  if (!clip) {
+    return (
+      <aside className="qs-insp" aria-label="Inspector">
+        <div className="qs-insp-empty">
+          <p>Nothing selected</p>
+          <span>
+            Click a shot on the timeline or in the storyboard to see what happens in it,
+            adjust it, or retake it. Drag across empty lane to select several. Click a
+            lane's name to mix it.
+          </span>
+        </div>
+        <DirectorBox placeholder="Tell the director what to change" />
+      </aside>
+    );
+  }
+  return <ClipInspector clip={clip} projectId={projectId} />;
+}
+
+function ClipInspector({ clip, projectId }: { clip: Clip; projectId?: string }) {
   const ws = useWorkspaceStore();
   const tlStore = useTimelineStore();
-  const [tab, setTab] = useState<"inspector" | "takes" | "history">("inspector");
-  const [railUploading, setRailUploading] = useState(false);
-  const railUploadRef = useRef<HTMLInputElement>(null);
-  const [effect, setEffect] = useState<EffectTool | null>(null);
+  const edit = useEditDataCtx();
+  const tab = useEditUi((s) => s.inspTab);
+  const setUi = useEditUi((s) => s.set);
   /** The FLF patch's range picker is open. */
   const [patching, setPatching] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
-  const [customRetime, setCustomRetime] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    setCustomRetime(null);
-  }, [clip?.id]);
-  // The live playhead readouts live in <PlayheadReadout> leaves now: state at
-  // this level — even quantised to 100ms — re-rendered this entire rail (the
-  // effects toolbar, the takes tab's <video> thumbs, AudioFxPanel) ten times a
-  // second for the whole of every playback, to keep two mono spans current.
-
-  const handleRailUpload = async (files: FileList | File[] | null) => {
-    const list = Array.from(files ?? []).filter((f) => f.type.startsWith("video/") || f.type.startsWith("image/"));
-    if (!list.length || !clip?.block_id) return;
-    setRailUploading(true);
-    try {
-      for (const file of list) {
-        await uploadAndAddTake({
-          blockId: clip.block_id,
-          file,
-          clipId: clip.id,
-          activate: true,
-        });
-      }
-      reload();
-    } catch (err) {
-      console.error("Upload take failed", err);
-    } finally {
-      setRailUploading(false);
-      if (railUploadRef.current) railUploadRef.current.value = "";
-    }
-  };
+  const [rackOpen, setRackOpen] = useState(false);
+  const [moreAdjust, setMoreAdjust] = useState<"size" | "trim" | null>(null);
+  const [retimeDraft, setRetimeDraft] = useState<number | null>(null);
+  const [comfyNote, setComfyNote] = useState<string | null>(null);
+  useEffect(() => { setRetimeDraft(null); setRackOpen(false); }, [clip.id]);
 
   const { data, reload } = useLiveQuery(
     async () => {
-      if (!clip?.block_id) return null;
+      if (!clip.block_id) return null;
       const [{ data: block }, { data: takes }] = await Promise.all([
         supabase.from("generation_blocks").select("*").eq("id", clip.block_id).single(),
         supabase.from("block_takes").select("*").eq("block_id", clip.block_id).order("created_at"),
       ]);
       if (!block) return null;
       const b = block as GenerationBlock;
-      // No downstream-stale count any more: the bar it fed handed the whole
-      // fan-out to the director as a typed sentence, and the review popup on
-      // the dock now shows those blocks with their shots and a checkbox each.
-      // Dropping it also drops a query from every clip selection.
-      const [{ data: jobs }, { data: assets }] = await Promise.all([
+      const refIds = asArray<RefSlot>(b.ref_plan).map((r) => r.asset_id).filter((id) => id && id !== "prev_last_frame");
+      const [{ data: jobs }, { data: refAssets }] = await Promise.all([
         supabase.from("jobs").select("*")
           .or(`payload->>block_id.eq.${b.id},payload->>clip_id.eq.${clip.id},payload->>asset_id.eq.${clip.asset_id}`)
           .order("created_at", { ascending: false }).limit(30),
-        (takes ?? []).length
-          ? supabase.from("assets").select("*").in("id", (takes ?? []).map((t) => t.asset_id))
-          : Promise.resolve({ data: [] as Asset[] }),
+        refIds.length ? supabase.from("assets").select("*").in("id", refIds) : Promise.resolve({ data: [] }),
       ]);
       return {
         block: b,
         takes: (takes ?? []) as BlockTake[],
         jobs: (jobs ?? []) as Job[],
-        assets: new Map(((assets ?? []) as Asset[]).map((a) => [a.id, a])),
+        refAssets: new Map(((refAssets ?? []) as Asset[]).map((a) => [a.id, a])),
       };
     },
-    ["generation_blocks", "block_takes", "jobs"], [clip?.block_id, clip?.id]
+    ["generation_blocks", "block_takes", "jobs"], [clip.block_id, clip.id]
   );
 
   // Separate from the block query above, which returns null for a clip with no
-  // block: the post chain applies to every clip on the timeline, block-backed
-  // or dragged in from the library.
+  // block: the post chain applies to every clip on the timeline.
   const { data: projectPost } = useLiveQuery(
     async () => {
       if (!projectId) return {} as PostChain;
@@ -327,97 +335,50 @@ export default function InspectorRail({ clip, track, projectId }: {
     },
     ["projects"], [projectId]
   );
+  // The cast, for "In this shot" — only while the Shot tab is showing.
+  const { data: cast } = useLiveQuery(
+    () => (projectId ? loadCast(projectId) : Promise.resolve(null)),
+    ["bible_entries", "bible_assets"], [projectId], 400, 0,
+    { enabled: tab === "shot" && !!clip.block_id, minIntervalMs: 2000 });
 
-  const ops = useMemo(() => clip?.ops ?? [], [clip?.ops]);
-
-  if (!clip && track) {
-    // The lane rack, and deliberately nothing else. Everything else this rail
-    // shows is about one piece of media — takes, ops, block info, the post
-    // chain — and a lane is not one. Its level, mute and solo already live in
-    // the lane header, where they are next to the waveform they act on.
-    return (
-      <aside className="ws-insp ns-l2 ns-scroll">
-        <div className="ws-insp-tabs">
-          <button className="on">{track.name || "Lane"}</button>
-          <span style={{ flex: 1 }} />
-          <button className="ws-icobtn" style={{ width: 26, height: 26 }} title="Close"
-                  onClick={() => tlStore.selectTrack(null)}>
-            <X size={14} />
-          </button>
-        </div>
-        <div style={{ padding: "12px 15px 18px", display: "flex", flexDirection: "column", gap: 18 }}>
-          <AudioFxPanel target={{ kind: "track", track }} />
-        </div>
-      </aside>
-    );
-  }
-
-  if (!clip) {
-    return (
-      <aside className="ws-insp ns-l2 ns-scroll">
-        <div className="ws-insp-tabs">
-          <button className="on">Inspector</button>
-        </div>
-        <div className="ws-empty" style={{ margin: 12 }}>
-          Nothing selected. Click a clip on the timeline — or drag across empty
-          lane to rubber-band several at once.
-        </div>
-      </aside>
-    );
-  }
-
+  const ops = useMemo(() => clip.ops ?? [], [clip.ops]);
   const block = data?.block;
   const asset = tlStore.assets.get(clip.asset_id);
   const isAudio = tlStore.tracks.find((t) => t.id === clip.track_id)?.kind === "audio";
-  const tools = isAudio ? TOOLS.filter((t) => AUDIO_TOOLS.has(t.id)) : TOOLS;
   const refs = asArray<RefSlot>(block?.ref_plan);
-  const refImgs = refs.filter((r) => (r.purpose ?? "").includes("audio") === false && (r.purpose ?? "") !== "video").length;
+  const refImgs = refs.filter((r) => (r.purpose ?? "").includes("audio") === false && (r.purpose ?? "") !== "video");
   const refAud = block?.audio_mode === "locked" ? 1 : 0;
+  const scene = block ? edit?.plan?.sceneById.get(block.scene_ids?.[0] ?? "") ?? null : null;
+  const beats = (block?.beat_ids ?? []).map((id) => edit?.plan?.beatById.get(id)).filter(Boolean) as EditBeat[];
+  const blockName = block ? blockLabel(blockKind(block), block.idx) : null;
+  const where = block ? `${sceneTitle(scene)}, ${blockName!.toLowerCase()}` : isAudio ? "Sound clip" : "Clip";
+  const title = beatTitle(beats[0]) ?? clip.label ?? blockName ?? asset?.b2_key.split("/").pop() ?? "Clip";
+  const playingTakeId = clip.take_id ?? block?.active_take_id ?? null;
+  const takeNo = data ? data.takes.findIndex((t) => t.id === playingTakeId) + 1 : 0;
 
   /* ── effect helpers: each writes a real ClipOp (or edits clip geometry) ── */
   const applyOp = (kind: ClipOp["op"], op: ClipOp | null, opts: { drag?: boolean } = {}) => {
     const rest = (clip.ops ?? []).filter((o) => o.op !== kind);
-    // `drag` marks a slider: those fire per step of the gesture and have no
-    // release to hang a bracket off, so one sweep coalesces into one undo.
     tlStore.patchClip(clip.id, { ops: op ? [...rest, op] : rest },
                       opts.drag ? { coalesceKey: `op:${kind}:${clip.id}` } : {});
   };
-
   const tf = ops.find(isTf);
-  /** The transform op with `patch` over it — every other field it carries
-   *  (position, opacity) rides along, or moving one slider resets the rest. */
   const tfWith = (patch: Partial<TransformOp>): TransformOp =>
     ({ ...(tf ?? { op: "transform" as const }), ...patch, op: "transform" });
   const fade = fadeOf(clip.ops);
-  /** One fade edit. A slider coalesces its sweep into one undo, as the
-   *  transform sliders do; the op disappears when both ramps reach zero. */
   const setFade = (patch: Partial<Fade>) =>
-    tlStore.patchClip(clip.id, { ops: withFade(clip.ops, patch) },
-                      { coalesceKey: `op:fade:${clip.id}` });
+    tlStore.patchClip(clip.id, { ops: withFade(clip.ops, patch) }, { coalesceKey: `op:fade:${clip.id}` });
   const fadeMax = Math.max(0, Math.min(clip.duration_ms, 10000));
   const tlFrame = { w: tlStore.timeline?.width || 1920, h: tlStore.timeline?.height || 1080 };
   const crop = ops.find(isCrop);
-  const speed = ops.find((o): o is SpeedOp => o.op === "speed");
   const rate = clipRate(clip);
-  const isPresetRate = (RETIME_PRESETS as readonly number[]).includes(speed?.rate ?? 1);
-  const showCustomRetime = customRetime ?? !isPresetRate;
-  const isCustomRetimeActive = showCustomRetime || !isPresetRate;
-  /** What the media can still fill at the CURRENT rate — the ceiling the trim
-   *  fields clamp to and the number the retime hint reports against. */
   const capMs = maxClipMs(clip, asset, rate);
   const reversed = ops.some((o) => o.op === "reverse");
   const frozen = ops.some((o) => o.op === "freeze");
-
-  /** The playhead inside this clip at THIS instant — for the actions, which
-   *  must not inherit the readout leaf's 100ms quantisation. */
   const relNow = () => {
     const at = usePlaybackStore.getState().nowMs() - clip.t_start_ms;
     return Math.max(0, Math.min(at, clip.duration_ms));
   };
-  // The picker and the preview must agree about the media a rect is measured
-  // against, or the stage draws a window the render does not cut — so the
-  // fallback for an asset with no recorded dimensions is imported, not
-  // repeated here.
   const { w: srcW, h: srcH } = sourceBox(asset);
   const cropActive = CROP_PRESETS.findIndex((p) => {
     if (!crop) return p.rect(srcW, srcH) === null;
@@ -425,18 +386,12 @@ export default function InspectorRail({ clip, track, projectId }: {
     return !!r && Math.abs(r.x - crop.x) <= 2 && Math.abs(r.y - crop.y) <= 2
       && Math.abs(r.w - crop.w) <= 2 && Math.abs(r.h - crop.h) <= 2;
   });
-
   const cut = async () => {
     const at = usePlaybackStore.getState().nowMs();
-    // The store's own guard, so the button cannot look live at a position
-    // `splitAt` will refuse. WHERE the blade lands in the source is
-    // splitGeometry's — it carries the rate, which is what a retimed clip's
-    // right half used to open without.
     if (at <= clip.t_start_ms + SPLIT_EDGE_MS
         || at >= clip.t_start_ms + clip.duration_ms - SPLIT_EDGE_MS) return;
     await tlStore.splitAt(clip.id, at);
   };
-
   const sliceInto = async (n: number) => {
     const seg = clip.duration_ms / n;
     let left = clip.id;
@@ -444,18 +399,13 @@ export default function InspectorRail({ clip, track, projectId }: {
       const at = clip.t_start_ms + seg * k;
       await useTimelineStore.getState().splitAt(left, at);
       const next = useTimelineStore.getState().clips.find(
-        (c) => c.track_id === clip.track_id && c.id !== left && Math.abs(c.t_start_ms - at) < 2
-      );
+        (c) => c.track_id === clip.track_id && c.id !== left && Math.abs(c.t_start_ms - at) < 2);
       if (!next) return;
       left = next.id;
     }
   };
-
-  /* Both trim fields are in SOURCE ms — that is what an in/out point is — and
-     the lane is in TIMELINE ms, so every conversion between them carries the
-     rate. At 2x, moving the out-point a second later widens the clip by half
-     a second; writing the source delta straight onto `duration_ms` is how a
-     retimed clip drifts off its own media again the first time it is trimmed. */
+  /* In/out are SOURCE ms and the lane is TIMELINE ms — every conversion
+     carries the rate (see clipFrames). */
   const trimIn = (ms: number) => {
     const inMs = Math.max(0, Math.min(Math.round(ms),
                                       clip.in_ms + (clip.duration_ms - MIN_CLIP_MS) * rate));
@@ -474,17 +424,9 @@ export default function InspectorRail({ clip, track, projectId }: {
       duration_ms: Math.round((outMs - clip.in_ms) / rate),
     });
   };
-
-  /** Speed — and the op alone is only half of it. A clip consumes
-   *  `duration_ms * rate` of source, so a 2x that leaves the width where it
-   *  was asks for twice the media and plays the back half off the end of the
-   *  file. `retimeGeometry` contracts to what is left and never grows; see
-   *  there for why the growth half is deliberately refused.
-   *
-   *  `linked: false` deliberately: a detached audio half renders through the
-   *  audio mixing path, which reads no speed op at all (AUDIO_TOOLS says so
-   *  from the other side), so its length really is unchanged. Shrinking it
-   *  with the picture would draw a lane the render will not produce. */
+  /** Speed — `retimeGeometry` contracts the clip to what the media can fill
+   *  and never grows it. `linked: false`: a detached audio half reads no
+   *  speed op in the render, so its length really is unchanged. */
   const retime = (r: number) => {
     const rest = ops.filter((o) => o.op !== "speed");
     tlStore.patchClip(clip.id, {
@@ -492,565 +434,693 @@ export default function InspectorRail({ clip, track, projectId }: {
       ...retimeGeometry(clip, r, asset),
     }, { linked: false });
   };
-  const toggleReverse = () => {
+  const toggleReverse = (want: boolean) => {
+    if (want === reversed) return;
     const rest = ops.filter((o) => o.op !== "reverse");
-    tlStore.patchClip(clip.id, { ops: reversed ? rest : [...rest, { op: "reverse" }] });
+    tlStore.patchClip(clip.id, { ops: want ? [...rest, { op: "reverse" }] : rest });
   };
-  const freeze = () => {
-    // SOURCE ms, not the playhead's own offset: the renderer cuts the three
-    // pieces out of the un-sped source, so on a retimed clip the two differ by
-    // the rate. See freezeSourceMs.
-    applyOp("freeze", { op: "freeze", at_ms: freezeSourceMs(clip, relNow()), dur_ms: 1000 });
-  };
-
+  const freeze = () => applyOp("freeze", { op: "freeze", at_ms: freezeSourceMs(clip, relNow()), dur_ms: 1000 });
   const toggleFlip = (dir: "h" | "v") => {
     const has = ops.some((o) => isFlip(o) && o.dir === dir);
     const rest = ops.filter((o) => !(isFlip(o) && o.dir === dir));
     tlStore.patchClip(clip.id, { ops: has ? rest : [...rest, { op: "flip", dir }] });
   };
+  /** Speed on a log scale: 0.25x..4x, 1x in the middle of the track. */
+  const toLog = (r: number) => Math.log2(r);
+  const fromLog = (v: number) => Math.round(2 ** v * 100) / 100;
+  const shownRate = retimeDraft ?? rate;
+
+  const { mode: postMode, chain: postChain } = resolvePost(clip.post, projectPost ?? {});
+  const inherit = postMode === "inherit";
+  const clipFx = activeFx(normalizeFx(clip.audio_fx));
+
+  /* ── in this shot ── */
+  const inShot = useMemo(() => {
+    if (!cast) return [] as { id: string; name: string; face: Asset | null }[];
+    const names = new Set<string>();
+    for (const b of beats) for (const n of asArray<string>((b.meta as { cast?: unknown })?.cast)) names.add(n.toLowerCase());
+    const ids = new Set<string>(scene?.cast_ids ?? []);
+    if (scene?.environment_id) ids.add(scene.environment_id);
+    const faceOf = (entryId: string, kind: string) => {
+      const links = cast.links.filter((l) => l.entry_id === entryId);
+      const pick = links.find((l) => l.role === (kind === "character" ? "face" : "master")) ?? links[0];
+      return pick ? cast.assetById.get(pick.asset_id) ?? null : null;
+    };
+    return cast.entries
+      .filter((e) => (names.size ? names.has(e.name.toLowerCase()) : ids.has(e.id))
+        || (e.kind === "environment" && e.id === scene?.environment_id))
+      .slice(0, 8)
+      .map((e) => ({ id: e.id, name: e.name, face: faceOf(e.id, e.kind) }));
+  }, [cast, beats, scene]);
+
+  const multi = tlStore.selectedClipIds.length > 1;
 
   return (
-    <aside className="ws-insp ns-l2 ns-scroll">
-      <div className="ws-insp-tabs">
-        {(["inspector", "takes", "history"] as const).map((t) => (
-          <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-            {t[0].toUpperCase() + t.slice(1)}
+    <aside className="qs-insp" aria-label="Selected shot">
+      <div className="qs-tabs3" role="tablist" aria-label="Inspector">
+        {(["shot", "adjust", "advanced"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""}
+                  onClick={() => setUi("inspTab", t)}>
+            {t === "shot" ? (isAudio ? "Clip" : "Shot") : t === "adjust" ? "Adjust" : "Advanced"}
           </button>
         ))}
-        <span style={{ flex: 1 }} />
-        <button className="ws-icobtn" style={{ width: 26, height: 26 }} title="Hide inspector"
-                onClick={() => ws.toggle("inspOpen")}>
-          <X size={14} />
-        </button>
       </div>
-
-      {/* WHICH of the selected clips this panel is about.
-          Everything below is one clip's — its ops, its takes, its gain, its
-          post chain — so with five lit on the timeline and nothing said, every
-          control here reads as though it applied to all five. The lane marks
-          the primary with a brighter ring (`.pri`); this says the number. */}
-      {tlStore.selectedClipIds.length > 1 && (
-        <div className="ws-selbanner">
-          <b>{tlStore.selectedClipIds.length} clips selected</b>
-          <span>
-            This panel edits “{clip.label ?? "clip"}”. Move, nudge and delete take all of them.
-          </span>
+      {multi && (
+        <div className="qs-selbanner" role="status">
+          <b>{tlStore.selectedClipIds.length} clips selected.</b> This panel edits “{clip.label ?? title}”.
+          Move, nudge and delete take all of them.
         </div>
       )}
 
-      {tab === "inspector" && (
-        <div style={{ padding: "12px 15px 18px", display: "flex", flexDirection: "column", gap: 18 }}>
-          {/* ── effects toolbar ── */}
-          <div className="ws-fx">
-            <div className="ws-fx-tools">
-              {tools.map((t) => (
-                <button key={t.id} className={"ws-fx-btn" + (effect === t.id ? " on" : "")}
-                        title={t.title} onClick={() => setEffect(effect === t.id ? null : t.id)}>
-                  {t.icon}
-                  <span>{t.label}</span>
-                </button>
-              ))}
+      <div className="qs-insp-body ns-scroll">
+        {/* ══════════════════════════════════════════════════════ SHOT ══ */}
+        {tab === "shot" && (
+          <>
+            <div className="qs-ihead">
+              <span className="where">{where}</span>
+              <h2>{title}</h2>
             </div>
-
-            {effect && (
-              <div className="ws-fx-panel ns-pop" key={effect}>
-                {effect === "cut" && (
-                  <div className="ws-fx-col">
-                    <button className="ws-fx-primary" onClick={() => void cut()}>
-                      <Scissors size={13} /> Cut at playhead
-                    </button>
-                    <span className="mono ws-fx-hint">
-                      clip {clip.t_start_ms / 1000 < 10 ? "0" : ""}{(clip.t_start_ms / 1000).toFixed(1)}–{((clip.t_start_ms + clip.duration_ms) / 1000).toFixed(1)}s
-                      {" · "}playhead <PlayheadReadout render={(ph) => {
-                        const rr = ph - clip.t_start_ms;
-                        return rr >= 0 && rr <= clip.duration_ms
-                          ? `${(rr / 1000).toFixed(1)}s in` : "outside";
-                      }} />
-                    </span>
-                  </div>
-                )}
-
-                {effect === "trim" && (
-                  <div className="ws-fx-col">
-                    <div style={{ display: "flex", gap: 7 }}>
-                      <NumField label="In" value={(clip.in_ms ?? 0) / 1000} step={0.1}
-                                min={0}
-                                max={(clip.in_ms + (clip.duration_ms - MIN_CLIP_MS) * rate) / 1000} suffix="s"
-                                onCommit={(v) => trimIn(v * 1000)} />
-                      <NumField label="Out" value={(clip.in_ms + clip.duration_ms * rate) / 1000} step={0.1}
-                                min={(clip.in_ms + MIN_CLIP_MS * rate) / 1000}
-                                max={(asset?.duration_ms ?? clip.in_ms + clip.duration_ms * rate) / 1000} suffix="s"
-                                onCommit={(v) => trimOut(v * 1000)} />
-                    </div>
-                    {reversed && (
-                      /* These two fields set the SOURCE window's ends, which is
-                         what they have always meant and what the render reads.
-                         On a reversed clip that window plays backwards, so Out
-                         is the frame the viewer sees first — said here rather
-                         than by relabelling them, because the numbers are
-                         source times and renaming them would make the panel
-                         disagree with every other surface that quotes one.
-                         The lane's own handles are in PLAYBACK order
-                         (clipFrames.trimPatch). */
-                      <span className="mono ws-fx-hint">
-                        reversed — Out is the frame this clip opens on, In the
-                        one it ends on
-                      </span>
-                    )}
-                    <button className="ws-fx-rowbtn" onClick={() => trimIn(clip.in_ms + relNow())}>
-                      <Ruler size={12} /> Trim in to playhead
-                      <span className="mono"><PlayheadReadout render={(ph) =>
-                        `${(Math.max(0, Math.min(ph - clip.t_start_ms, clip.duration_ms)) / 1000).toFixed(1)}s`
-                      } /></span>
-                    </button>
-                    <button className="ws-fx-rowbtn" onClick={() => trimOut(clip.in_ms + relNow())}>
-                      <Ruler size={12} /> Trim out to playhead
-                      <span className="mono"><PlayheadReadout render={(ph) =>
-                        `${(Math.max(0, Math.min(ph - clip.t_start_ms, clip.duration_ms)) / 1000).toFixed(1)}s`
-                      } /></span>
-                    </button>
-                  </div>
-                )}
-
-                {effect === "transform" && (
-                  <div className="ws-fx-col">
-                    <label className="ws-fx-slider">
-                      <span>Scale</span>
-                      <input type="range" min={0.25} max={2} step={0.05}
-                             value={tf?.scale ?? 1}
-                             onChange={(e) => applyOp("transform",
-                               tfWith({ scale: +e.target.value }), { drag: true })} />
-                      <b>{((tf?.scale ?? 1) * 100).toFixed(0)}%</b>
-                    </label>
-                    <label className="ws-fx-slider">
-                      <span>Rotate</span>
-                      <input type="range" min={-180} max={180} step={1}
-                             value={tf?.rotate ?? 0}
-                             onChange={(e) => applyOp("transform",
-                               tfWith({ rotate: +e.target.value }), { drag: true })} />
-                      <b>{Math.round(tf?.rotate ?? 0)}°</b>
-                    </label>
-                    {/* Opacity: real alpha over the lane below; on the lowest
-                        lane, over the black the stage has there. */}
-                    <label className="ws-fx-slider">
-                      <span>Opacity</span>
-                      <input type="range" min={0} max={1} step={0.01}
-                             value={tf?.opacity ?? 1}
-                             onChange={(e) => applyOp("transform",
-                               tfWith({ opacity: +e.target.value }), { drag: true })} />
-                      <b>{Math.round((tf?.opacity ?? 1) * 100)}%</b>
-                    </label>
-                    {/* Position in TIMELINE pixels from the centred place —
-                        the unit the render moves a layer in. The box on the
-                        stage drags the same numbers. */}
-                    <div style={{ display: "flex", gap: 7 }}>
-                      <NumField label="X" value={tf?.tx ?? 0} step={1}
-                                min={-(tlFrame.w)} max={tlFrame.w} suffix="px"
-                                onCommit={(v) => applyOp("transform", tfWith({ tx: Math.round(v) }))} />
-                      <NumField label="Y" value={tf?.ty ?? 0} step={1}
-                                min={-(tlFrame.h)} max={tlFrame.h} suffix="px"
-                                onCommit={(v) => applyOp("transform", tfWith({ ty: Math.round(v) }))} />
-                    </div>
-                    <div className="ws-fx-chips">
-                      <button className={(ops.some((o) => isFlip(o) && o.dir === "h") ? "on" : "")}
-                              onClick={() => toggleFlip("h")}>
-                        <FlipHorizontal2 size={12} /> Flip H
-                      </button>
-                      <button className={(ops.some((o) => isFlip(o) && o.dir === "v") ? "on" : "")}
-                              onClick={() => toggleFlip("v")}>
-                        <FlipVertical2 size={12} /> Flip V
-                      </button>
-                    </div>
-                    {(tf?.scale && tf.scale !== 1) || tf?.rotate || tf?.tx || tf?.ty
-                      || (tf?.opacity != null && tf.opacity < 1) ? (
-                      <button className="ws-fx-rowbtn" onClick={() => applyOp("transform", null)}>
-                        <RefreshCw size={12} /> Reset transform
-                      </button>
-                    ) : null}
-                  </div>
-                )}
-
-                {effect === "fade" && (
-                  <div className="ws-fx-col">
-                    <label className="ws-fx-slider">
-                      <span>Fade in</span>
-                      <input type="range" min={0} max={fadeMax} step={50}
-                             value={Math.min(fade.in_ms, fadeMax)}
-                             onChange={(e) => setFade({
-                               in_ms: Math.min(+e.target.value, Math.max(0, clip.duration_ms - fade.out_ms)),
-                             })} />
-                      <b>{(fade.in_ms / 1000).toFixed(2)}s</b>
-                    </label>
-                    <label className="ws-fx-slider">
-                      <span>Fade out</span>
-                      <input type="range" min={0} max={fadeMax} step={50}
-                             value={Math.min(fade.out_ms, fadeMax)}
-                             onChange={(e) => setFade({
-                               out_ms: Math.min(+e.target.value, Math.max(0, clip.duration_ms - fade.in_ms)),
-                             })} />
-                      <b>{(fade.out_ms / 1000).toFixed(2)}s</b>
-                    </label>
-                    {/* What the PICTURE fades to. The sound always fades to
-                        silence; on the lowest video lane the two choices are
-                        the same pixels, since the stage under it is black. */}
-                    {!isAudio && (
-                      <div className="ws-fx-chips">
-                        <button className={fade.kind === "alpha" ? "on" : ""}
-                                title="Reveal the lane below — black on the lowest lane"
-                                onClick={() => setFade({ kind: "alpha" })}>
-                          To lane below
-                        </button>
-                        <button className={fade.kind === "black" ? "on" : ""}
-                                title="Fade the picture to black on any lane"
-                                onClick={() => setFade({ kind: "black" })}>
-                          To black
-                        </button>
-                      </div>
-                    )}
-                    <p className="ws-fx-hint">Drag the diamonds on the clip's top corners to fade from the timeline.</p>
-                    {(fade.in_ms > 0 || fade.out_ms > 0) && (
-                      <button className="ws-fx-rowbtn" onClick={() => setFade({ in_ms: 0, out_ms: 0 })}>
-                        <RefreshCw size={12} /> Remove fades
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {effect === "crop" && (
-                  <div className="ws-fx-col">
-                    <div className="ws-fx-chips">
-                      {CROP_PRESETS.map((p, i) => (
-                        <button key={p.label} className={cropActive === i ? "on" : ""}
-                                onClick={() => {
-                                  const r = p.rect(srcW, srcH);
-                                  applyOp("crop", r ? { op: "crop", ...r } : null);
-                                }}>
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="mono ws-fx-hint">
-                      {crop
-                        ? `${crop.w}×${crop.h} @ ${crop.x},${crop.y} of ${srcW}×${srcH}`
-                        : "Full frame"}
-                    </span>
-                  </div>
-                )}
-
-                {effect === "retime" && (
-                  <div className="ws-fx-col">
-                    <div className="ws-seg" style={{ flex: 1 }}>
-                      {RETIME_PRESETS.map((r) => (
-                        <button
-                          key={r}
-                          className={!isCustomRetimeActive && (speed?.rate ?? 1) === r ? "on" : ""}
-                          onClick={() => {
-                            setCustomRetime(false);
-                            retime(r);
-                          }}
-                        >
-                          {r === 0.25 ? "¼" : r === 0.5 ? "½" : r === 1 ? "1×" : `${r}×`}
-                        </button>
-                      ))}
-                      <button
-                        className={isCustomRetimeActive ? "on" : ""}
-                        style={{ flex: "1.2 1 0", fontSize: 11 }}
-                        onClick={() => setCustomRetime((prev) => !(prev ?? !isPresetRate))}
-                        title="Custom retime multiplier"
-                      >
-                        Custom
-                      </button>
-                    </div>
-                    {showCustomRetime && (
-                      <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
-                        <NumField
-                          label="Custom"
-                          value={rate}
-                          step={0.05}
-                          min={0.05}
-                          max={16}
-                          suffix="×"
-                          onCommit={(v) => {
-                            if (!Number.isFinite(v) || v <= 0) return;
-                            const clamped = Math.max(0.05, Math.min(16, Math.round(v * 100) / 100));
-                            retime(clamped);
-                          }}
-                        />
-                      </div>
-                    )}
-                    <div className="ws-fx-chips">
-                      <button className={reversed ? "on" : ""} onClick={toggleReverse}>
-                        <Rewind size={12} /> Reverse
-                      </button>
-                      <button className={frozen ? "on" : ""} onClick={freeze}>
-                        <Snowflake size={12} /> Freeze 1s
-                      </button>
-                    </div>
-                    {/* The old readout quoted `duration_ms / rate` as "s
-                        timeline" — a length nothing wrote, so it described a
-                        clip the lane never showed. These two numbers are the
-                        row as it stands: how long it runs, and how much source
-                        that eats. */}
-                    <span className="mono ws-fx-hint">
-                      {`${rate.toFixed(2)}× · ${(clip.duration_ms / 1000).toFixed(1)}s timeline`}
-                      {` · ${((clip.duration_ms * rate) / 1000).toFixed(1)}s source`}
-                      {reversed ? " · reversed" : ""}{frozen ? " · frozen" : ""}
-                    </span>
-                    {reversed && (
-                      /* The stage SCRUBS a reversed clip rather than playing
-                         it — no browser implements a negative playbackRate —
-                         so it is silent and only as smooth as the codec
-                         allows. Said here because the alternative is a
-                         preview that looks like it is failing. */
-                      <span className="mono ws-fx-hint">
-                        reversed clips are scrubbed in the preview — silent, and
-                        smooth only in the render
-                      </span>
-                    )}
-                    {Number.isFinite(capMs) && clip.duration_ms >= capMs - 1 && (
-                      <span className="mono ws-fx-hint">
-                        at the end of the media — a faster rate shortens the clip
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {effect === "slice" && (
-                  <div className="ws-fx-col">
-                    <div className="ws-fx-chips" style={{ justifyContent: "stretch" }}>
-                      {[2, 3, 4].map((n) => (
-                        <button key={n} style={{ flex: 1 }} onClick={() => void sliceInto(n)}>
-                          {n} <span className="mono">parts</span>
-                        </button>
-                      ))}
-                    </div>
-                    <span className="mono ws-fx-hint">
-                      {(clip.duration_ms / 1000).toFixed(1)}s clip → equal, back-to-back segments
-                    </span>
-                  </div>
-                )}
+            {!block && (
+              <p className="qs-ip">
+                {isAudio
+                  ? "A sound clip. Its volume, fades and effects are under Adjust; click the lane's name to mix the whole lane."
+                  : "Media you placed rather than a planned shot, so there is no plan to show. Right-click it on the timeline and choose Save as its own shot to give it takes."}
+              </p>
+            )}
+            {!!beats.length && (
+              <div className="qs-isec">
+                <span className="h"><AlignLeft size={14} aria-hidden /> What happens</span>
+                {beats.slice(0, 4).map((b) => (
+                  <p key={b.id} className="qs-ip">{b.action}</p>
+                ))}
+                {beats.length > 4 && <span className="qs-imore">and {beats.length - 4} more shots in this block</span>}
+                {beats.flatMap((b) => b.dialogue ?? []).slice(0, 4).map((d, i) => (
+                  <p key={i} className="qs-line"><span>{d.speaker ?? ""}</span> <q>{d.line}</q></p>
+                ))}
               </div>
             )}
-          </div>
-
-          {/* ── audio effects (audio lanes only) ──
-              A clip on a video lane gets nothing here: its sound is baked into
-              the picture, and the way to shape it is "detach audio", which
-              gives it a lane — and this panel — of its own. */}
-          {isAudio && <AudioFxPanel target={{ kind: "clip", clip }} />}
-
-          {/* ── block info (minimized: a one-liner until expanded) ── */}
-          <div className="ws-info">
-            <button className="ws-info-head" onClick={() => setInfoOpen((o) => !o)}>
-              <span className="ws-insp-sec" style={{ marginBottom: 0 }}>
-                <span>Block info</span>
-                {block && (() => {
-                  // `displayBlockStatus`, so a block whose PLAN moved on still
-                  // reads as the kept take it is — the inspector describes the
-                  // clip in front of you. Stale is the storyboard's and the
-                  // director banner's to report (lib/staleBlocks).
-                  const st = displayBlockStatus(block.status, !!block.active_take_id);
-                  return (
-                    <span className="mono chip" style={{ color: ST[st] ?? "#8b93a7",
-                                                         borderColor: `${ST[st] ?? "#7d869a"}55`,
-                                                         background: `${ST[st] ?? "#7d869a"}1f` }}>
-                      {st === "generated" ? "kept" : st}
-                    </span>
-                  );
-                })()}
-              </span>
-              <span style={{ flex: 1 }} />
-              <span className="mono ws-info-sum">
-                {block
-                  ? `${block.idx + 1} · ${block.mode}${block.chain_from_block_id ? "·chained" : ""} · ${(clip.duration_ms / 1000).toFixed(1)}s`
-                  : `${(clip.duration_ms / 1000).toFixed(1)}s clip`}
-              </span>
-              {infoOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-            </button>
-
-            {infoOpen && (
-              <div className="ws-info-body">
-                <Row k={block ? blockLabel(blockKind(block), block.idx) : "Clip"}>
-                  <span style={{ color: "#eaeef6" }}>{clip.label ?? asset?.b2_key.split("/").pop()}</span>
-                </Row>
-                <Row k="Time">
-                  {fmtClock(clip.t_start_ms)} – {fmtClock(clip.t_start_ms + clip.duration_ms)}
-                  {" "}({(clip.duration_ms / 1000).toFixed(1)}s)
-                </Row>
-                {block && (
-                  <>
-                    <Row k="Mode">
-                      {block.mode}{block.chain_from_block_id ? " (chained)" : ""}
-                    </Row>
-                    {!!block.frames && <Row k="Frames">{block.frames} rendered (17n+5)</Row>}
-                    {block.trim && (
-                      <Row k="Trim">{block.trim.warmup_f}f warmup · {block.trim.cooldown_f}f cooldown</Row>
-                    )}
-                    <Row k="Audio">
-                      {block.audio_mode === "locked" && block.audio_slice
-                        ? `Locked (slice ${(block.audio_slice.offset_ms / 1000).toFixed(1)}s – ${((block.audio_slice.offset_ms + block.audio_slice.duration_ms) / 1000).toFixed(1)}s)`
-                        : "Native (H3)"}
-                    </Row>
-                    <Row k="Refs">{refImgs} images · {refAud} audio</Row>
-                    {block.seed != null && <Row k="Seed">{block.seed}</Row>}
-                  </>
-                )}
-                {asset && <Row k="Source">{asset.width}×{asset.height}{asset.fps ? ` · ${asset.fps}fps` : ""}</Row>}
-              </div>
-            )}
-          </div>
-
-          {block && (
-            <div>
-              <div className="ws-insp-sec"><span>Actions</span></div>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                <button className="ws-actbtn" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
-                  <RefreshCw size={12} />Retake
-                </button>
-                {/* It used to send the take's first four seconds, always — a
-                    glitch at 6s could not be patched, and a clip trimmed to
-                    start 3s in patched three seconds nobody sees. The picker
-                    brackets any span, in the take's own time. */}
-                <button className="ws-actbtn" title="Bracket a range and regenerate just that span"
-                        onClick={() => setPatching(true)}
-                        disabled={!block.active_take_id}>
-                  <Scissors size={12} />FLF Patch
-                </button>
-                <button className="ws-actbtn" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
-                  <Wand2 size={12} />Edit with Prompt
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Video only: every pass in the chain is a picture pass, and
-              tl_render applies it to the video track. Offered on an audio clip
-              it would be a control that writes a value nothing ever reads. */}
-          {!isAudio && (
-            <PostSection clip={clip} projectChain={projectPost ?? {}}
-                         onChange={(post) => tlStore.patchClip(clip.id, { post })} />
-          )}
-
-          <div>
-            <div className="ws-insp-sec"><span>Clip settings</span></div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-              <div className="ws-inforow">
-                <span className="k">Label</span>
-                <input className="ws-input" defaultValue={clip.label ?? ""} key={clip.id}
-                       style={{ height: 30, fontSize: 12.5, flex: 1, minWidth: 0 }}
-                       onBlur={(e) => e.target.value !== (clip.label ?? "") &&
-                         tlStore.patchClip(clip.id, { label: e.target.value })} />
-              </div>
-              <div style={{ display: "flex", gap: 9 }}>
-                <div className="ws-inforow" style={{ flex: 1 }}>
-                  <span className="k">In</span><span className="v">{(clip.in_ms / 1000).toFixed(1)}s</span>
-                </div>
-                <div className="ws-inforow" style={{ flex: 1 }}>
-                  <span className="k">Out</span>
-                  <span className="v">{((clip.out_ms ?? clip.duration_ms) / 1000).toFixed(1)}s</span>
-                </div>
-              </div>
-              <div className="ws-inforow">
-                <span className="k">Gain</span>
-                <input type="range" min={-24} max={12} step={0.5} value={clip.gain_db ?? 0}
-                       style={{ flex: 1 }}
-                       onChange={(e) => tlStore.patchClip(clip.id, { gain_db: +e.target.value },
-                                                          { coalesceKey: `gain:${clip.id}` })} />
-                <span className="v" style={{ width: 54, textAlign: "right" }}>
-                  {(clip.gain_db ?? 0).toFixed(1)} dB
+            {!!cameraChips(beats[0]?.camera).length && (
+              <div className="qs-isec">
+                <span className="h"><Video size={14} aria-hidden /> Camera</span>
+                <span className="qs-tags">
+                  {cameraChips(beats[0]?.camera).map((c) => <span key={c}>{c}</span>)}
                 </span>
               </div>
-              {!!ops.length && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                  {ops.map((o, i) => (
-                    <button key={i} className="ws-pill" title="Remove"
-                            onClick={() => tlStore.removeOp(clip.id, i)}>
-                      {o.op}<X size={10} />
+            )}
+            {!!inShot.length && (
+              <div className="qs-isec">
+                <span className="h"><Users size={14} aria-hidden /> In this shot</span>
+                <span className="qs-tags">
+                  {inShot.map((e) => (
+                    <button key={e.id} type="button" className="face" title={`${e.name} — open in the bible`}
+                            onClick={() => ws.openModal({ kind: "entry", entryId: e.id })}>
+                      {e.face ? <img src={assetUrl(e.face) ?? undefined} alt="" /> : <i />}
+                      {e.name}
                     </button>
                   ))}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ════════════════════════════════════════════════════ ADJUST ══ */}
+        {tab === "adjust" && (
+          <>
+            {!isAudio && (
+              <div className="qs-isec">
+                <span className="h">Picture</span>
+                <SliderRow icon={<Gauge size={14} aria-hidden />} label="Speed"
+                           value={toLog(shownRate)} min={-2} max={2} step={0.05}
+                           shown={`${shownRate.toFixed(shownRate < 1 ? 2 : 1)}x`}
+                           title={Number.isFinite(capMs) && clip.duration_ms >= capMs - 1
+                             ? "At the end of the media — a faster speed shortens the clip"
+                             : "Drag for speed. A slower clip uses less of its media; it never grows past it."}
+                           onInput={(v) => setRetimeDraft(fromLog(v))}
+                           onCommit={() => {
+                             if (retimeDraft != null && retimeDraft !== rate) retime(retimeDraft);
+                             setRetimeDraft(null);
+                           }} />
+                <div className="qs-krow">
+                  <span className="k"><Crop size={14} aria-hidden />Crop</span>
+                  <Seg value={cropActive} onPick={(i) => {
+                    const r = CROP_PRESETS[i].rect(srcW, srcH);
+                    applyOp("crop", r ? { op: "crop", ...r } : null);
+                  }} options={CROP_PRESETS.map((p, i) => ({
+                    v: i, label: CROP_WORD[p.label] ?? p.label,
+                    title: p.label === "None" ? "The whole frame" : `Crop to ${p.label}`,
+                  }))} />
+                </div>
+                <div className="qs-krow">
+                  <span className="k"><FlipHorizontal2 size={14} aria-hidden />Flip</span>
+                  <span className="qs-chips">
+                    <button type="button" className={ops.some((o) => isFlip(o) && o.dir === "h") ? "on" : ""}
+                            aria-pressed={ops.some((o) => isFlip(o) && o.dir === "h")}
+                            onClick={() => toggleFlip("h")}>Mirror</button>
+                    <button type="button" className={ops.some((o) => isFlip(o) && o.dir === "v") ? "on" : ""}
+                            aria-pressed={ops.some((o) => isFlip(o) && o.dir === "v")}
+                            onClick={() => toggleFlip("v")}>Upside down</button>
+                  </span>
+                </div>
+                <div className="qs-krow">
+                  <span className="k"><Rewind size={14} aria-hidden />Play</span>
+                  <Seg value={reversed ? "back" : "fwd"} onPick={(v) => toggleReverse(v === "back")}
+                       options={[{ v: "fwd", label: "Forwards" },
+                                 { v: "back", label: "Backwards",
+                                   title: "The viewer scrubs a backwards clip silently; the render plays it smoothly" }]} />
+                </div>
+              </div>
+            )}
+            <div className="qs-isec">
+              {isAudio && <span className="h">Sound</span>}
+              <SliderRow icon={<Blend size={14} aria-hidden />} label="Fade in"
+                         value={Math.min(fade.in_ms, fadeMax)} min={0} max={fadeMax || 1} step={50}
+                         shown={`${(fade.in_ms / 1000).toFixed(1)}s`}
+                         onInput={(v) => setFade({ in_ms: Math.min(v, Math.max(0, clip.duration_ms - fade.out_ms)) })} />
+              <SliderRow icon={<Blend size={14} aria-hidden style={{ transform: "scaleX(-1)" }} />} label="Fade out"
+                         value={Math.min(fade.out_ms, fadeMax)} min={0} max={fadeMax || 1} step={50}
+                         shown={`${(fade.out_ms / 1000).toFixed(1)}s`}
+                         onInput={(v) => setFade({ out_ms: Math.min(v, Math.max(0, clip.duration_ms - fade.in_ms)) })} />
+              {!isAudio && (fade.in_ms > 0 || fade.out_ms > 0) && (
+                <div className="qs-krow">
+                  <span className="k">Fades to</span>
+                  <Seg value={fade.kind} onPick={(k) => setFade({ kind: k })}
+                       options={[{ v: "black", label: "Black", title: "Fade the picture to black on any lane" },
+                                 { v: "alpha", label: "Lane below", title: "Reveal the lane below — black on the lowest lane" }]} />
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
 
-      {tab === "takes" && (
-        <div style={{ padding: "12px 15px 18px", display: "flex", flexDirection: "column", gap: 8 }}>
-          {(data?.takes ?? []).map((t, i) => {
-            const a = data?.assets.get(t.asset_id);
-            const active = t.id === block?.active_take_id;
-            return (
-              <div key={t.id} className={"ws-takerow" + (active ? " on" : "")}>
-                <span className="th">
-                  {a && <video src={assetUrl(a) ?? undefined} muted preload="metadata"
-                               onLoadedMetadata={(e) => {
-                                 const v = e.currentTarget;
-                                 if (v.duration) v.currentTime = v.duration * 0.35;
-                               }} />}
-                </span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: "block", fontSize: 12.5, fontWeight: 600 }}>Take {i + 1}</span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                    {t.kind} · {t.state}{a?.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
-                  </span>
-                </span>
-                {!active && (
-                  <button className="ws-microbtn" style={{ padding: "0 9px" }}
-                          onClick={async () => {
-                            await supabase.from("block_takes").update({ state: "kept" }).eq("id", t.id);
-                            await supabase.from("generation_blocks")
-                              .update({ active_take_id: t.id, status: "generated" }).eq("id", block!.id);
-                            tlStore.patchClip(clip.id, { asset_id: t.asset_id });
-                            reload();
-                          }}>use</button>
+            <div className="qs-isec">
+              <div className="qs-hrow">
+                <span className="h">{isAudio ? "Level" : "Sound"}</span>
+                {isAudio && (
+                  <button type="button" className="qs-link" onClick={() => setRackOpen((o) => !o)}>
+                    {rackOpen ? "Close the effects rack" : "Open the effects rack"}
+                  </button>
                 )}
-                {active && <Check size={14} style={{ color: "#6fd08c" }} />}
               </div>
-            );
-          })}
-          {!data?.takes.length && <div className="ws-empty">No takes yet.</div>}
-          {!!block && (
-            <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
-              <button className="ws-primary" style={{ flex: 1, justifyContent: "center", height: 28, fontSize: 12 }}
-                      onClick={() => ws.openModal({ kind: "takes", blockId: block.id })}>
-                Compare
-              </button>
-              <button className="ws-ghost" style={{ flex: 1, justifyContent: "center", height: 28, fontSize: 12 }}
-                      onClick={() => ws.openModal({ kind: "pickTake", blockId: block.id, clipId: clip?.id })}>
-                <FolderOpen size={12} /> Library
-              </button>
+              <SliderRow icon={<Volume2 size={14} aria-hidden />} label="Volume"
+                         value={clip.gain_db ?? 0} min={-24} max={12} step={0.5}
+                         shown={`${(clip.gain_db ?? 0) > 0 ? "+" : ""}${(clip.gain_db ?? 0).toFixed(1)} dB`}
+                         onInput={(v) => tlStore.patchClip(clip.id, { gain_db: v }, { coalesceKey: `gain:${clip.id}` })} />
+              {isAudio ? (
+                <div className="qs-krow">
+                  <span className="k"><Layers size={14} aria-hidden />Effects</span>
+                  <span className="qs-chips">
+                    {clipFx.map((f) => (
+                      <span key={f.id} className="qs-fxchip" title={describeFx(f)}>{fxLabel(f.id)}</span>
+                    ))}
+                    <button type="button" className="add" onClick={() => setRackOpen(true)}>
+                      <Plus size={13} aria-hidden /> Add
+                    </button>
+                  </span>
+                </div>
+              ) : (
+                <p className="qs-ip dim">
+                  This shot's sound is part of the picture. Right-click it and choose
+                  Move sound to its own lane to give it a fader and effects.
+                </p>
+              )}
+              {isAudio && rackOpen && <AudioFxPanel target={{ kind: "clip", clip }} />}
             </div>
-          )}
-        </div>
-      )}
 
-      {tab === "history" && (
-        <div style={{ padding: "12px 15px 18px", display: "flex", flexDirection: "column", gap: 7 }}>
-          {(data?.jobs ?? []).map((j) => (
-            <div key={j.id} className="ws-histrow">
-              <span style={{ color: j.status === "error" ? "#ff8080" : j.status === "done" ? "#6fd08c" : "#e8c268" }}>
-                {j.status === "done" ? <Check size={12} />
-                  : j.status === "error" ? <X size={12} />
-                  : <Clock size={12} />}
-              </span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "block", fontSize: 12, fontWeight: 600 }}>{j.kind}</span>
-                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
-                  {new Date(j.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                  {j.model_id ? ` · ${j.model_id}` : ""}
+            {!isAudio && (
+              <div className="qs-isec">
+                <span className="h">Finishing for this shot</span>
+                <div className="qs-swrow">
+                  <span>Same as the rest of the episode
+                    <small>{inherit ? describeChain(postChain) : "This shot has its own passes"}</small>
+                  </span>
+                  <Switch on={inherit} label="Same finishing as the rest of the episode"
+                          onChange={(v) => tlStore.patchClip(clip.id, { post: v ? null : { ...postChain } })} />
+                </div>
+                {!inherit && (
+                  <PostChainToggles chain={postChain} onChange={(next) => tlStore.patchClip(clip.id, { post: next })} />
+                )}
+                <p className="qs-ip dim">
+                  {inherit
+                    ? "Set for the whole episode in Project settings. Nothing runs now: passes apply when you export."
+                    : "This shot only. Nothing runs now: passes apply when you export."}
+                </p>
+              </div>
+            )}
+
+            <div className="qs-isec">
+              <span className="h">More</span>
+              <div className="qs-btnrow">
+                <button type="button" className="ws-ghost" onClick={() => void cut()}
+                        title="Split this clip at the playhead (S)">
+                  <Scissors size={14} aria-hidden /> Split here
+                </button>
+                {!isAudio && (
+                  <button type="button" className={"ws-ghost" + (frozen ? " on" : "")} onClick={freeze}
+                          title="Hold the frame at the playhead for a second">
+                    <Snowflake size={14} aria-hidden /> Freeze 1s
+                  </button>
+                )}
+                <Dropdown width={200} align="left" trigger={({ toggle }) => (
+                  <button type="button" className="ws-ghost" onClick={toggle} title="Cut into equal parts">
+                    <Slice size={14} aria-hidden /> Slice
+                  </button>
+                )}>
+                  {(close) => (
+                    <div role="menu" aria-label="Slice into">
+                      {[2, 3, 4].map((n) => (
+                        <button key={n} role="menuitem" className="ws-menu-row"
+                                onClick={() => { close(); void sliceInto(n); }}>
+                          {n} equal parts
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Dropdown>
+              </div>
+              {!isAudio && (
+                <button type="button" className="qs-disc" aria-expanded={moreAdjust === "size"}
+                        onClick={() => setMoreAdjust(moreAdjust === "size" ? null : "size")}>
+                  {moreAdjust === "size" ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  Position and size
+                </button>
+              )}
+              {!isAudio && moreAdjust === "size" && (
+                <div className="qs-subsec">
+                  <SliderRow icon={<Frame size={14} aria-hidden />} label="Scale" value={tf?.scale ?? 1}
+                             min={0.25} max={2} step={0.05} shown={`${Math.round((tf?.scale ?? 1) * 100)}%`}
+                             onInput={(v) => applyOp("transform", tfWith({ scale: v }), { drag: true })} />
+                  <SliderRow icon={<RotateCw size={14} aria-hidden />} label="Rotate" value={tf?.rotate ?? 0}
+                             min={-180} max={180} step={1} shown={`${Math.round(tf?.rotate ?? 0)}°`}
+                             onInput={(v) => applyOp("transform", tfWith({ rotate: v }), { drag: true })} />
+                  <SliderRow icon={<Eye size={14} aria-hidden />} label="Opacity" value={tf?.opacity ?? 1}
+                             min={0} max={1} step={0.01} shown={`${Math.round((tf?.opacity ?? 1) * 100)}%`}
+                             onInput={(v) => applyOp("transform", tfWith({ opacity: v }), { drag: true })} />
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <NumField label="X" value={tf?.tx ?? 0} step={1} min={-(tlFrame.w)} max={tlFrame.w} suffix="px"
+                              onCommit={(v) => applyOp("transform", tfWith({ tx: Math.round(v) }))} />
+                    <NumField label="Y" value={tf?.ty ?? 0} step={1} min={-(tlFrame.h)} max={tlFrame.h} suffix="px"
+                              onCommit={(v) => applyOp("transform", tfWith({ ty: Math.round(v) }))} />
+                  </div>
+                  {((tf?.scale && tf.scale !== 1) || tf?.rotate || tf?.tx || tf?.ty
+                    || (tf?.opacity != null && tf.opacity < 1)) ? (
+                    <button type="button" className="qs-link" onClick={() => applyOp("transform", null)}>
+                      Reset position and size
+                    </button>
+                  ) : null}
+                </div>
+              )}
+              <button type="button" className="qs-disc" aria-expanded={moreAdjust === "trim"}
+                      onClick={() => setMoreAdjust(moreAdjust === "trim" ? null : "trim")}>
+                {moreAdjust === "trim" ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                Trim by numbers
+              </button>
+              {moreAdjust === "trim" && (
+                <div className="qs-subsec">
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <NumField label="In" value={(clip.in_ms ?? 0) / 1000} step={0.1} min={0}
+                              max={(clip.in_ms + (clip.duration_ms - MIN_CLIP_MS) * rate) / 1000} suffix="s"
+                              onCommit={(v) => trimIn(v * 1000)} />
+                    <NumField label="Out" value={(clip.in_ms + clip.duration_ms * rate) / 1000} step={0.1}
+                              min={(clip.in_ms + MIN_CLIP_MS * rate) / 1000}
+                              max={(asset?.duration_ms ?? clip.in_ms + clip.duration_ms * rate) / 1000} suffix="s"
+                              onCommit={(v) => trimOut(v * 1000)} />
+                  </div>
+                  {reversed && (
+                    <span className="qs-ip dim">
+                      Backwards: Out is the frame this clip opens on, In the one it ends on.
+                    </span>
+                  )}
+                  <div className="qs-btnrow">
+                    <button type="button" className="ws-ghost" onClick={() => trimIn(clip.in_ms + relNow())}>
+                      <Ruler size={14} aria-hidden /> Start at playhead
+                    </button>
+                    <button type="button" className="ws-ghost" onClick={() => trimOut(clip.in_ms + relNow())}>
+                      <Ruler size={14} aria-hidden /> End at playhead
+                    </button>
+                  </div>
+                  <span className="qs-ip dim mono">
+                    Playhead <PlayheadReadout render={(ph) => {
+                      const rr = ph - clip.t_start_ms;
+                      return rr >= 0 && rr <= clip.duration_ms ? `${(rr / 1000).toFixed(1)}s into this clip` : "is outside this clip";
+                    }} />
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ══════════════════════════════════════════════════ ADVANCED ══ */}
+        {tab === "advanced" && (
+          <>
+            {block && (
+              <>
+                <button type="button" className="qs-modelcard"
+                        onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}
+                        title="Change it from Retake">
+                  <span className="ico"><Film size={16} aria-hidden /></span>
+                  <span className="tx">
+                    <span className="k">Video model</span>
+                    <span className="v">
+                      {String((block.params as { model_key?: string })?.model_key ?? "minimax-h3")}
+                      {(block.params as { model_key?: string })?.model_key ? "" : ", the studio default"}
+                    </span>
+                  </span>
+                  <ChevronRight size={15} aria-hidden />
+                </button>
+                {!!asArray<{ key: string; strength?: number }>((block.params as { loras?: unknown })?.loras).length && (
+                  <div className="qs-isec">
+                    <span className="h"><Sparkles size={14} aria-hidden /> Style and motion add-ons</span>
+                    {asArray<{ key: string; strength?: number }>((block.params as { loras?: unknown })?.loras).map((l) => (
+                      <div key={l.key} className="qs-kv"><span>{l.key}</span><b className="num">{(l.strength ?? 1).toFixed(2)}</b></div>
+                    ))}
+                  </div>
+                )}
+                <div className="qs-wfcard">
+                  <span className="tx">
+                    <span className="k"><Workflow size={14} aria-hidden /> Workflow</span>
+                    <span className="v">{MODE_WORD[block.mode] ?? block.mode}{block.chain_from_block_id ? ", chained" : ""}</span>
+                  </span>
+                  {isDesktop() && (
+                    <button type="button" className="ws-ghost"
+                            onClick={() => void openComfy().then(
+                              (how) => setComfyNote(how === "window" ? null : "Opened ComfyUI in your browser."),
+                              (e) => setComfyNote(String((e as Error).message ?? e).slice(0, 100)))}>
+                      <ExternalLink size={14} aria-hidden /> Open in ComfyUI
+                    </button>
+                  )}
+                </div>
+                {comfyNote && <p className="qs-ip dim">{comfyNote}</p>}
+              </>
+            )}
+            <div className="qs-grid3 num">
+              <div><span className="k"><Maximize size={14} aria-hidden />Size</span>
+                <span className="v">{asset?.width && asset?.height ? `${asset.width} by ${asset.height}` : "Not known"}</span></div>
+              <div><span className="k"><Clock size={14} aria-hidden />Length</span>
+                <span className="v">{(clip.duration_ms / 1000).toFixed(1)} seconds</span></div>
+              <div><span className="k"><Dices size={14} aria-hidden />Seed</span>
+                <span className="v">{block?.seed != null ? block.seed : "Random"}</span></div>
+            </div>
+            {block && (
+              <div className="qs-isec">
+                <div className="qs-hrow">
+                  <span className="h"><Images size={14} aria-hidden /> References sent with this shot</span>
+                  <span className="num dim">{refImgs.length} of 9</span>
+                </div>
+                <span className="qs-refs">
+                  {refImgs.slice(0, 8).map((r) => {
+                    const a = data?.refAssets.get(r.asset_id);
+                    return a
+                      ? <img key={r.slot} src={assetUrl(a) ?? undefined} alt={r.label} title={`${r.label} (${r.purpose})`} />
+                      : <span key={r.slot} className="ph" title={`${r.label} (${r.purpose})`}>{r.slot}</span>;
+                  })}
+                  <button type="button" className="add" aria-label="Add a reference"
+                          title="Add or change references in Retake"
+                          onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
+                    <Plus size={15} />
+                  </button>
                 </span>
-              </span>
-
+                <button type="button" className="qs-link" onClick={() => ws.openModal({ kind: "prompt", blockId: block.id })}>
+                  Show the prompt that was sent
+                </button>
+              </div>
+            )}
+            {block && (
+              <div className="qs-isec">
+                <span className="h">Fix part of this take</span>
+                <div className="qs-btnrow">
+                  <button type="button" className="ws-ghost" disabled={!block.active_take_id}
+                          title="Bracket a moment of the take and regenerate just that span"
+                          onClick={() => setPatching(true)}>
+                    <Scissors size={14} aria-hidden /> Redo a moment
+                  </button>
+                  <button type="button" className="ws-ghost"
+                          title="Write new sound for this shot from its picture"
+                          onClick={() => ws.openModal({ kind: "blockAudio", blockId: block.id, clipId: clip.id })}>
+                    <AudioLines size={14} aria-hidden /> Change the sound
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="qs-isec">
+              <span className="h">Details</span>
+              <div className="qs-kv"><span>{blockName ?? "Clip"}</span><b>{clip.label ?? asset?.b2_key.split("/").pop()}</b></div>
+              <div className="qs-kv"><span>On the cut</span>
+                <b className="num">{fmtClock(clip.t_start_ms)} to {fmtClock(clip.t_start_ms + clip.duration_ms)}</b></div>
+              {block && (
+                <>
+                  {!!block.frames && <div className="qs-kv"><span>Frames rendered</span><b className="num">{block.frames}</b></div>}
+                  {block.trim && <div className="qs-kv"><span>Trimmed off</span>
+                    <b className="num">{block.trim.warmup_f} lead-in, {block.trim.cooldown_f} tail frames</b></div>}
+                  <div className="qs-kv"><span>Sound</span>
+                    <b>{block.audio_mode === "locked" && block.audio_slice
+                      ? `Locked to the track (${(block.audio_slice.offset_ms / 1000).toFixed(1)}s for ${(block.audio_slice.duration_ms / 1000).toFixed(1)}s)`
+                      : "Made with the picture"}</b></div>
+                  <div className="qs-kv"><span>References</span><b>{refImgs.length} pictures, {refAud} sound</b></div>
+                  <div className="qs-kv"><span>Status</span>
+                    <b style={{ color: ST[displayBlockStatus(block.status, !!block.active_take_id)] }}>
+                      {(() => {
+                        const st = displayBlockStatus(block.status, !!block.active_take_id);
+                        return st === "generated" ? "Kept" : st[0].toUpperCase() + st.slice(1);
+                      })()}
+                    </b></div>
+                </>
+              )}
+              {asset?.fps ? <div className="qs-kv"><span>Source</span><b className="num">{asset.fps} fps</b></div> : null}
+              <label className="qs-kv edit">
+                <span>Name on the lane</span>
+                <input className="ws-input" defaultValue={clip.label ?? ""} key={clip.id}
+                       onBlur={(e) => e.target.value !== (clip.label ?? "")
+                         && tlStore.patchClip(clip.id, { label: e.target.value })} />
+              </label>
+              {!!ops.length && (
+                <span className="qs-chips wrap" aria-label="Changes on this clip">
+                  {ops.map((o, i) => (
+                    <button key={i} type="button" className="x" title="Remove this change"
+                            onClick={() => tlStore.removeOp(clip.id, i)}>
+                      {OP_WORD[o.op] ?? o.op}<X size={12} aria-hidden />
+                    </button>
+                  ))}
+                </span>
+              )}
             </div>
-          ))}
-          {!data?.jobs.length && <div className="ws-empty">No jobs touched this clip yet.</div>}
-        </div>
-      )}
+            <div className="qs-isec">
+              <span className="h">History</span>
+              {(data?.jobs ?? []).map((j) => (
+                <div key={j.id} className="qs-hist">
+                  <span className={"i " + (j.status === "error" ? "bad" : j.status === "done" ? "ok" : "acc")}>
+                    {j.status === "done" ? <Check size={13} /> : j.status === "error" ? <X size={13} /> : <Clock size={13} />}
+                  </span>
+                  <span className="tx">
+                    <span>{jobLabel(j)}</span>
+                    <small>{new Date(j.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                      {j.model_id ? `, ${j.model_id}` : ""}</small>
+                  </span>
+                </div>
+              ))}
+              {data && !data.jobs.length && <span className="qs-ip dim">Nothing has been run for this clip yet.</span>}
+              {!data && clip.block_id && <span className="qs-ip dim">Loading…</span>}
+            </div>
+          </>
+        )}
+      </div>
+
+      <DirectorBox placeholder={isAudio ? "Tell the director how it should sound" : "Tell the director what to change"} />
+
       {patching && block?.active_take_id && (
         <PatchRangeModal blockId={block.id} takeId={block.active_take_id} clip={clip} asset={asset}
                          onClose={() => setPatching(false)} onQueued={() => reload()} />
       )}
     </aside>
+  );
+}
+
+const CROP_WORD: Record<string, string> = {
+  None: "Original", "1:1": "Square", "9:16": "Tall", "16:9": "Wide", "4:3": "4:3", "80%": "Zoom in",
+};
+const OP_WORD: Record<string, string> = {
+  speed: "Speed", reverse: "Backwards", freeze: "Freeze", flip: "Flip", crop: "Crop",
+  transform: "Position", fade: "Fade",
+};
+const fxLabel = (id: string) => FX_CATALOG.find((f) => f.id === id)?.label ?? id;
+
+/* ── a lane: mix and effects rack ────────────────────────────────────────── */
+
+function LaneInspector({ track }: { track: Track }) {
+  const store = useTimelineStore();
+  const tab = useEditUi((s) => s.laneTab);
+  const setUi = useEditUi((s) => s.set);
+  const armed = useEditUi((s) => s.autoLanes.has(track.id));
+  const toggleAuto = useEditUi((s) => s.toggleAuto);
+  const [delArmed, setDelArmed] = useState(false);
+  useEffect(() => {
+    if (!delArmed) return;
+    const t = setTimeout(() => setDelArmed(false), 3500);
+    return () => clearTimeout(t);
+  }, [delArmed]);
+  const audio = track.kind === "audio";
+  const pts = (track.automation ?? []) as { t_ms: number; gain_db: number }[];
+  const chain = normalizeFx(track.audio_fx);
+  const panIdx = chain.findIndex((f) => f.id === "pan");
+  const pan = panIdx >= 0 ? Number(chain[panIdx].params.pan) || 0 : 0;
+  const clips = store.clips.filter((c) => c.track_id === track.id).length;
+  const sameKind = store.tracks.filter((t) => t.kind === track.kind).length;
+  const name = laneName(track);
+  const voiceTarget = useMemo(() => {
+    const others = store.tracks.filter((t) => t.kind === "audio" && t.id !== track.id);
+    if (!others.length) return null;
+    return others.find((t) => /voice|dialogue|^a3$/i.test((t.name ?? "").trim()))
+      ?? others.find((t) => /voice|dialog/i.test(laneName(t)))
+      ?? others[0];
+  }, [store.tracks, track.id]);
+  const duckOn = !!track.duck_under_track_id;
+  const setDuck = (on: boolean) => {
+    const nextId = on ? (voiceTarget?.id ?? null) : null;
+    if (on && !nextId) return;
+    useTimelineStore.setState((st) => ({
+      tracks: st.tracks.map((t) => (t.id === track.id ? { ...t, duck_under_track_id: nextId } : t)),
+    }));
+    void updateTrack(track.id, { duck_under_track_id: nextId });
+  };
+
+  /** Left / right is the rack's own Pan effect, so it renders: moving the
+   *  slider adds one if the lane has none, and centring it leaves it in place
+   *  (a pan at centre is the identity, and removing it under the cursor would
+   *  make the slider jump). */
+  const setPan = (v: number) => {
+    const next = [...chain];
+    if (panIdx >= 0) next[panIdx] = { ...next[panIdx], params: { ...next[panIdx].params, pan: v } };
+    else {
+      const fx = defaultFx("pan");
+      if (!fx) return;
+      next.push({ ...fx, params: { ...fx.params, pan: v } });
+    }
+    store.setTrackFx(track.id, next, { undoable: false });
+  };
+
+  return (
+    <>
+      <div className="qs-lanehead">
+        <div className="tx">
+          <span className="k">{audio ? "Sound lane" : "Picture lane"}</span>
+          <h2 title={track.name ?? undefined}>{name}</h2>
+        </div>
+        <button type="button" className={"qs-ms" + (track.muted ? " on" : "")} aria-pressed={track.muted}
+                aria-label={`Mute ${name}`} title={track.muted ? "Unmute" : "Mute"}
+                onClick={() => store.setTrackMuted(track.id, !track.muted)}>
+          {track.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
+        <button type="button" className={"qs-ms" + (track.solo ? " on" : "")} aria-pressed={track.solo}
+                aria-label={`Solo ${name}`} title={track.solo ? "Un-solo" : "Solo — silences every lane that isn't soloed"}
+                onClick={() => store.setTrackSolo(track.id, !track.solo)}>
+          <Headphones size={16} />
+        </button>
+        <button type="button" className="qs-ms" aria-label="Close" title="Close"
+                onClick={() => store.selectTrack(null)}>
+          <X size={16} />
+        </button>
+      </div>
+      {audio && (
+        <div className="qs-segtabs" role="tablist" aria-label="Lane">
+          <button role="tab" aria-selected={tab === "mix"} className={tab === "mix" ? "on" : ""}
+                  onClick={() => setUi("laneTab", "mix")}><SlidersHorizontal size={14} aria-hidden /> Mix</button>
+          <button role="tab" aria-selected={tab === "rack"} className={tab === "rack" ? "on" : ""}
+                  onClick={() => setUi("laneTab", "rack")}><AudioLines size={14} aria-hidden /> Effects rack</button>
+        </div>
+      )}
+      <div className="qs-insp-body ns-scroll">
+        {(!audio || tab === "mix") && (
+          <>
+            {audio && (
+              <>
+                <SliderRow icon={<Volume2 size={14} aria-hidden />} label="Level"
+                           value={pts.length ? 0 : Number(track.gain_db) || 0}
+                           min={AUTO_MIN_DB} max={AUTO_MAX_DB} step={0.5}
+                           disabled={pts.length > 0}
+                           title={pts.length ? "The volume curve owns this lane's level — clear it to use the slider" : "Lane level"}
+                           shown={pts.length ? "Curve" : `${(Number(track.gain_db) || 0) > 0 ? "+" : ""}${(Number(track.gain_db) || 0).toFixed(1)} dB`}
+                           onInput={(v) => store.setTrackGain(track.id, v)} />
+                <SliderRow icon={<MoveHorizontal size={14} aria-hidden />} label="Left, right"
+                           value={pan} min={-1} max={1} step={0.02}
+                           shown={Math.abs(pan) < 0.01 ? "Centre" : `${pan < 0 ? "L" : "R"}${Math.round(Math.abs(pan) * 100)}`}
+                           onInput={setPan}
+                           onCommit={() => store.setTrackFx(track.id, normalizeFx(
+                             useTimelineStore.getState().tracks.find((t) => t.id === track.id)?.audio_fx))} />
+                <div className="qs-swrow">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 5.5H6l1.5 5h1l1.5-5h3.5" /></svg>
+                  <span>Lower under voices
+                    <small>{voiceTarget
+                      ? "Dips 9 dB while someone speaks"
+                      : "Needs another sound lane for voices"}</small>
+                  </span>
+                  <Switch on={duckOn} disabled={!voiceTarget && !duckOn}
+                          label="Lower under voices" onChange={setDuck} />
+                </div>
+                <div className="qs-swrow">
+                  <AudioLines size={14} aria-hidden />
+                  <span>Volume curve
+                    <small>{armed ? "Click the lane to add a point, alt-click one to remove it"
+                      : pts.length ? `${pts.length} point${pts.length === 1 ? "" : "s"} on the lane` : "Drag the line on the lane"}</small>
+                  </span>
+                  <Switch on={armed} label="Edit the volume curve" onChange={() => toggleAuto(track.id)} />
+                </div>
+                {!!pts.length && (
+                  <button type="button" className="qs-link" onClick={() => store.setTrackAutomation(track.id, [])}>
+                    Clear the curve
+                  </button>
+                )}
+                <div className="qs-isec">
+                  <span className="h">Effects on this lane</span>
+                  {chain.map((f, i) => (
+                    <div key={`${f.id}:${i}`} className="qs-fxline">
+                      <span className="nm">{fxLabel(f.id)}</span>
+                      <span className="d">{describeFx(f)}</span>
+                      <Switch on={f.enabled !== false} label={`${fxLabel(f.id)} on`}
+                              onChange={(v) => store.setTrackFx(track.id,
+                                chain.map((x, k) => (k === i ? { ...x, enabled: v } : x)))} />
+                    </div>
+                  ))}
+                  {!chain.length && <span className="qs-ip dim">None yet.</span>}
+                  <button type="button" className="qs-link" onClick={() => setUi("laneTab", "rack")}>
+                    Open the effects rack
+                  </button>
+                </div>
+              </>
+            )}
+            {!audio && (
+              <p className="qs-ip dim">
+                A picture lane. Mute and solo here silence the sound that is part of its shots.
+              </p>
+            )}
+            <div className="qs-isec">
+              <span className="h">Lane</span>
+              <div className="qs-btnrow">
+                <button type="button" className={"ws-ghost" + (track.locked ? " on" : "")}
+                        onClick={() => {
+                          useTimelineStore.setState((st) => ({
+                            tracks: st.tracks.map((t) => (t.id === track.id ? { ...t, locked: !t.locked } : t)),
+                          }));
+                          void updateTrack(track.id, { locked: !track.locked });
+                        }}>
+                  {track.locked ? <Lock size={14} aria-hidden /> : <Unlock size={14} aria-hidden />}
+                  {track.locked ? "Unlock lane" : "Lock lane"}
+                </button>
+                <button type="button" className={"ws-ghost" + (delArmed ? " danger" : "")}
+                        disabled={sameKind <= 1} onBlur={() => setDelArmed(false)}
+                        title={sameKind <= 1 ? "Can't remove the last lane of this kind" : undefined}
+                        onClick={() => {
+                          if (clips && !delArmed) { setDelArmed(true); return; }
+                          void store.removeTrack(track.id);
+                        }}>
+                  <Trash2 size={14} aria-hidden />
+                  {delArmed ? `Delete it and its ${clips} clip${clips === 1 ? "" : "s"}?` : "Delete lane"}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+        {audio && tab === "rack" && <AudioFxPanel target={{ kind: "track", track }} />}
+      </div>
+      <DirectorBox placeholder={audio ? "Tell the director how it should sound" : "Tell the director what to change"} />
+    </>
   );
 }

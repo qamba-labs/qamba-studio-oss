@@ -349,9 +349,18 @@ def record_cost(job, amount_usd, category, *, provider=None, quantity=None,
             "amount_usd": round(float(amount_usd), 6),
             "quantity": quantity, "unit": unit, "note": note, "estimate": estimate,
         })
-        patch(f"jobs?id=eq.{job['id']}", {"cost_usd": round(float(amount_usd), 4)})
     except Exception as e:
         print("record_cost failed:", e)
+        return
+    # jobs.cost_usd is the job's whole cost: the sum of its ledger rows. A job
+    # can book several (a hosted provider charge AND the worker time it held,
+    # an LLM plan's stages), and writing only the latest one replaced the rest.
+    try:
+        rows = get(f"cost_ledger?job_id=eq.{job['id']}&select=amount_usd")
+        total = sum(float(r.get("amount_usd") or 0) for r in rows or [])
+        patch(f"jobs?id=eq.{job['id']}", {"cost_usd": round(total, 4)})
+    except Exception as e:
+        print("record_cost total failed:", e)
 
 
 # ----------------------------------------------------------------- assets ----

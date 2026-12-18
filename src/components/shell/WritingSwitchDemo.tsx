@@ -12,24 +12,24 @@ export default function WritingSwitchDemo() {
   const [a, setA] = useState<Writing>("faithful");
   const [b, setB] = useState<Writing>("creative");
   return (
-    <div style={{ padding: 24, display: "grid", gap: 28, background: "#0b0e14", minHeight: "100vh",
-                  color: "#c8cfdb", fontSize: 12, fontFamily: "var(--font-ui)" }}>
+    <div style={{ padding: 24, display: "grid", gap: 28, background: "#101113", minHeight: "100vh",
+                  color: "#CFCFCB", fontSize: 12, fontFamily: "var(--font-ui)" }}>
       <section>
-        <div className="mono" style={{ color: "#7d869a", marginBottom: 8 }}>composer toolbar</div>
+        <div className="mono" style={{ color: "#9A9EA7", marginBottom: 8 }}>composer toolbar</div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: 520, padding: 10,
                       borderRadius: 14, background: "rgba(255,255,255,0.03)" }}>
           <button className="gd-round wand" title="enhance"><Wand2 size={14} /></button>
           <button className="gd-round" title="undo"><Undo2 size={14} /></button>
           <WritingSwitch value={a} onChange={setA} />
           <span className="gd-sep" />
-          <span style={{ color: "#8a93a6" }}>MiniMax H3 · PDD</span>
+          <span style={{ color: "#9A9EA7" }}>MiniMax H3 · PDD</span>
         </div>
       </section>
       <section style={{ maxWidth: 560 }}>
-        <div className="mono" style={{ color: "#7d869a", marginBottom: 8 }}>extend / chain modal</div>
+        <div className="mono" style={{ color: "#9A9EA7", marginBottom: 8 }}>extend / chain modal</div>
         <div className="bam-promptbar">
-          <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em",
-                                           textTransform: "uppercase", color: "#7d869a" }}>Prompt</label>
+          <label className="mono" style={{ fontSize: 11, letterSpacing: "0.08em",
+                                           textTransform: "none", color: "#9A9EA7" }}>Prompt</label>
           <span style={{ flex: 1 }} />
           <button type="button" className="bam-mini"><Undo2 size={12} /> undo</button>
           <WritingSwitch value={b} onChange={setB} />
@@ -39,7 +39,7 @@ export default function WritingSwitchDemo() {
                   defaultValue={'Mara says, "You put pineapple on the pizza again?"'} />
       </section>
       <section>
-        <div className="mono" style={{ color: "#7d869a", marginBottom: 8 }}>while rewriting</div>
+        <div className="mono" style={{ color: "#9A9EA7", marginBottom: 8 }}>while rewriting</div>
         <WritingSwitch value="faithful" onChange={() => {}} disabled />
       </section>
     </div>

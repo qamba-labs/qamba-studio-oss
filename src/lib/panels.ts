@@ -30,8 +30,8 @@ import { enqueueJob, USER_PRIORITY } from "./db/jobs";
 import { type Anchor } from "./panelPrompt";
 import { modelKeyOf, resolveDefaults, type ProjectSettings } from "./projectSettings";
 import {
-  PANEL_ALTS, PANEL_H, PANEL_W, PLANNER_STYLE_FALLBACK, panelSpec, seedBase,
-  sceneStillSpec, type PanelCtx,
+  PANEL_ALTS, PANEL_H, PANEL_W, PLANNER_STYLE_FALLBACK, beatBlocking, panelSpec, seedBase,
+  sceneStillSpec, type BeatBlocking, type PanelCtx,
 } from "./panelSpec";
 import type { Beat, Scene } from "./db/types";
 
@@ -61,8 +61,10 @@ export * from "./panelSpec";
 export function panelDefaults(
   settings: ProjectSettings | null | undefined,
   projectStyle?: string | null,
-): { style: string; imageModel: string; quality: string } {
+): { style: string; imageModel: string; quality: string; blocking: boolean } {
   return {
+    // A panel stages its shot's 3D blocking frame only when the project turned blocking on.
+    blocking: settings?.blocking_3d === true,
     style: (projectStyle ?? "").trim() || PLANNER_STYLE_FALLBACK,
     imageModel: resolveDefaults(settings).image_model,
     // Carried so a panel queued from ANY surface renders at the tier the
@@ -83,9 +85,12 @@ export function panelDefaults(
  *  `panelPrompt.ts` is the browser's twin of that composer and is still what
  *  `/ui/panel` renders a preview from; it is not what a render is given. */
 function panelJobPayload(
-  spec: Record<string, unknown>, anchors: Anchor[], _ctx: PanelCtx,
+  spec: Record<string, unknown>, anchors: Anchor[], _ctx: PanelCtx, blocking: BeatBlocking | null = null,
 ): Record<string, unknown> {
-  return { prompt_spec: spec, anchors };
+  // The worker decides, per family, whether to stage a blocking frame
+  // (images._blocking_for); it is sent either way.
+  const frame = blocking ? { blocking: { asset_id: blocking.asset_id, key: blocking.key } } : {};
+  return { prompt_spec: spec, anchors, ...frame };
 }
 
 /** Draw one shot. Lands on `beats.meta.panel_asset_id` (the auto slot) — a
@@ -98,6 +103,7 @@ export async function queueBeatPanel(
   scene: Scene, beat: Beat, ctx: PanelCtx, sceneBeats: Beat[],
 ) {
   const { spec, anchors } = panelSpec(scene, beat, ctx, sceneBeats);
+  const blocking = ctx.blocking === true ? beatBlocking(beat) : null;
   // Returned so a caller can DEPEND on it — the composed segment storyboard
   // (`blockSheet.queueBlockSheet`, source "compose") waits for the panels it
   // lays out.
@@ -105,7 +111,7 @@ export async function queueBeatPanel(
     kind: "image_gen", lane: "gpu", priority: ctx.priority ?? USER_PRIORITY,
     project_id: ctx.projectId ?? undefined, episode_id: ctx.episodeId ?? undefined,
     payload: {
-      ...panelJobPayload(spec, anchors, ctx),
+      ...panelJobPayload(spec, anchors, ctx, blocking),
       model_key: modelKeyOf(ctx.imageModel),
       ...(ctx.quality ? { quality: ctx.quality } : {}),
       width: PANEL_W, height: PANEL_H,
@@ -155,7 +161,7 @@ export async function queueBeatPanelAlternates(
   const base = seedBase(beat);
   // Composed ONCE for all N — it is the same picture rolled again, and
   // resolving the anchors per alternate would be five identical round trips.
-  const composed = panelJobPayload(spec, anchors, ctx);
+  const composed = panelJobPayload(spec, anchors, ctx, ctx.blocking === true ? beatBlocking(beat) : null);
   for (let i = 0; i < n; i++) {
     await enqueueJob({
       kind: "image_gen", lane: "gpu", priority: ctx.priority ?? USER_PRIORITY,

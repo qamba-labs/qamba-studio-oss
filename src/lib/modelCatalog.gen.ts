@@ -2203,6 +2203,7 @@ const CATALOG: ModelCatalogRow[] = [
       "note": "MiniMax's own image model: native 4MP, up to 16 references, and edits that keep whatever you do not name. 6 steps, about two minutes cold. Admin-only until MiniMax authorises hosted use."
     },
     "local_files": {
+      "pod_only": "not rendered through the desktop pipeline yet: this builder loads the int8 file only (no GGUF branch) and nothing there checks the engine's ComfyUI is 0.46 — the composer's own recipe (localGraphs minimax-h3-image) is the desktop path",
       "family": "h3img",
       "unet": "minimax_h3_image_pruned_int8_convrot.safetensors",
       "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
@@ -2317,7 +2318,8 @@ const CATALOG: ModelCatalogRow[] = [
       "multiRef": 14,
       "edit": true,
       "imageSize": "2K",
-      "note": "up to 5 character refs + 6 object + 3 style"
+      "note": "up to 5 character refs + 6 object + 3 style",
+      "blocked": "Uses your own Google key."
     },
     "local_files": {
       "model": "gemini-3-pro-image"
@@ -2326,9 +2328,9 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 68
   },
   {
-    "id": "nano-banana-2.1",
+    "id": "nano-banana-3",
     "family": "gemini",
-    "display_name": "Nano Banana 2.1",
+    "display_name": "Nano Banana 3",
     "kind": "image",
     "provider": "google",
     "modes": [
@@ -2347,15 +2349,16 @@ const CATALOG: ModelCatalogRow[] = [
       "estimate": true,
       "text_in": 1.5,
       "image_out": 30.0,
-      "note": "$0.0336 at 1K, $0.0504 at 2K (Google, 2026-11-22)"
+      "note": "$0.0336 at 1K, $0.0504 at 2K, plus thinking tokens (Google, 2026-12-13)"
     },
     "capabilities": {
       "multiRef": 14,
       "edit": true,
-      "imageSize": "2K"
+      "imageSize": "2K",
+      "blocked": "Uses your own Google key."
     },
     "local_files": {
-      "model": "gemini-nano-banana-2.1"
+      "model": "gemini-nano-banana-3"
     },
     "enabled": false,
     "sort": 67
@@ -2823,7 +2826,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 50
+    "sort": 52
   },
   {
     "id": "elevenlabs-v3",
@@ -2854,7 +2857,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 57
+    "sort": 51
   },
   {
     "id": "elevenlabs-v4",
@@ -2886,7 +2889,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 51
+    "sort": 50
   },
   {
     "id": "fish-s2",
@@ -2916,7 +2919,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 52
+    "sort": 54
   },
   {
     "id": "fish-s2-local",
@@ -2981,7 +2984,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": false,
-    "sort": 56
+    "sort": 58
   },
   {
     "id": "breeze-tts-2",
@@ -3016,7 +3019,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 53
+    "sort": 56
   },
   {
     "id": "qwen3-tts",
@@ -3046,7 +3049,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 54
+    "sort": 57
   },
   {
     "id": "fish-drama-3",
@@ -3083,7 +3086,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 58
+    "sort": 53
   },
   {
     "id": "claude-api",

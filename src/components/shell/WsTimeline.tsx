@@ -1,11 +1,22 @@
-// The timeline slab, recreated from the design file: 120px sticky lane
-// labels, a 28px ruler, V2/V1 video lanes and A1..A3 audio lanes, clips with
-// filmstrip + take strip, and a white playhead with a triangular cap.
-// Data comes from useTimelineStore / usePlaybackStore exactly as before.
+// The timeline, as Edit mode's design draws it: a 44px toolbar (cut picker,
+// Split, Snap, Close gaps, Add a transition, Add sound, undo, zoom), a 72px
+// gutter naming each lane (148px with the mixer's mute and solo showing), a
+// serif scene ribbon over a mono ruler, 76px picture clips as filmstrips and
+// 38px sound lanes as waveforms, under a 2px accent playhead.
+// Data comes from useTimelineStore / usePlaybackStore exactly as before; every
+// gesture (drag, trim with the frame card, ripple, rubber band, linked audio,
+// automation, markers, context menus, drops) is unchanged.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlignLeft, AudioLines, Clapperboard, Headphones, Link2, Lock, Magnet, Move, Plus, Redo2, RefreshCw, Scissors, SlidersHorizontal, Trash2, Undo2, Unlock, Volume2, VolumeX, ZoomIn, ZoomOut,
+  AlignHorizontalSpaceAround, AudioLines, AudioWaveform, Blend, Clapperboard, Film,
+  Headphones, Link2, Lock, Magnet, Mic, Minus, MoreHorizontal, Move, Music, Plus, Redo2, RefreshCw, Scissors,
+  SlidersHorizontal, Sparkles, Undo2, Volume2, VolumeX,
 } from "lucide-react";
+import Dropdown from "../ui/Dropdown";
+import { useEditUi } from "../timeline/editUiStore";
+import { jobForBlock, sceneTitle, useEditDataCtx } from "../timeline/editShots";
+import { laneName } from "./InspectorRail";
+import { planBlockStatus, STALE_UI } from "../../lib/staleBlocks";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import TimelineMenu from "../timeline/TimelineMenu";
 import { usePlaybackStore } from "../../stores/usePlaybackStore";
@@ -23,6 +34,8 @@ import type { Asset, BlockTake, Clip, GenerationBlock, Track } from "../../lib/d
 import { asArray } from "../../lib/jsonb";
 import AudioClipMenu from "../timeline/AudioClipMenu";
 import BlockContextMenu from "../timeline/BlockContextMenu";
+import { earlyFrameUrl, isMovingImage } from "../../lib/assetThumb";
+import { assetUrl } from "../../lib/db/assets";
 import BlockActionModal, { BlockModalMode } from "../timeline/BlockActionModal";
 import TrimFramePopover from "../timeline/TrimFramePopover";
 import { trimPatch, trimReadout, MIN_CLIP_MS } from "../../lib/clipFrames";
@@ -46,8 +59,11 @@ import { rulerStep, smpte, timelineFps } from "../../lib/timecode";
 import { MarkerEditor, MarkerLines, RulerMarkers } from "../timeline/TimelineMarkers";
 import type { TimelineMarker } from "../../lib/db/types";
 
-const LANE_LABEL_W = 120;
-const AUDIO_LANE_H = 54;
+/** The gutter's width — basic, mixer showing, and phone (icons only). Read
+ *  by the zoom anchor and the rubber band's edge scroll, which both have to
+ *  know where the lanes start; the CSS reads the same number as `--gut`. */
+const GUT_W = { basic: 72, mixer: 148, phone: 36 } as const;
+let LANE_LABEL_W: number = GUT_W.basic;
 
 /** Payloads a lane accepts. Blocks come from the scene rail, assets from the
  *  library grid — both already set these on dragstart; nothing accepted them. */
@@ -59,135 +75,52 @@ const LANE_ROLE: Record<string, string> = {
   A1: "music", A2: "sfx", A3: "vox",
 };
 
-/** Lane header: name + role, mute/solo (audio), lock, and delete — plus, on an
- * audio lane, the mixer strip: a fader and the automation arm.
- *
- * Deleting a lane takes its clips with it (FK cascade), so a non-empty lane
- * arms the trash button first (it goes red and says what it will take) and
- * only deletes on a second click — the label column is too narrow for a
- * confirm row. It refuses to remove the last lane of its kind. */
-function LaneLabel({ track, tone, fallback, clips, audio = false, autoArmed = false, onArmAuto }: {
-  track: Track; tone: string; fallback: string; clips: number; audio?: boolean;
-  autoArmed?: boolean; onArmAuto?: () => void;
+/** The gutter cell for one lane: its icon and plain name, and — with the
+ *  mixer showing — mute and solo. Clicking the name selects the LANE, which
+ *  opens its Mix and Effects rack in the inspector; the level, the volume
+ *  curve, lock and delete moved there with it (they were five 18px buttons in
+ *  a 120px column, and the trash button painted over the clips). */
+function LaneLabel({ track, audio = false, mixer, phone }: {
+  track: Track; audio?: boolean; mixer: boolean; phone: boolean;
 }) {
   const store = useTimelineStore();
-  const sameKind = store.tracks.filter((t) => t.kind === track.kind).length;
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 3500);   // don't stay armed
-    return () => clearTimeout(t);
-  }, [armed]);
-  const remove = () => {
-    if (sameKind <= 1) return;
-    if (clips && !armed) { setArmed(true); return; }
-    void store.removeTrack(track.id);
-  };
-  const delTitle = sameKind <= 1 ? "Can't remove the last lane of this kind"
-    : armed ? `Click again — takes ${clips} clip${clips === 1 ? "" : "s"} with it`
-    : clips ? `Delete lane (${clips} clip${clips === 1 ? "" : "s"})` : "Delete lane";
-  const pts = (track.automation ?? []) as AutoPoint[];
-  // What the FX button reports: how many effects are actually DOING something,
-  // the same test both engines make. A rack of four bypassed effects is not a
-  // lane anyone needs told about.
-  const nFx = activeFx(normalizeFx(track.audio_fx)).length;
-  const rackOpen = store.selectedTrackId === track.id;
-  // Mute and solo are on VIDEO lanes too. A block's audio is baked into the
-  // picture, `syncBlocksToTimeline` silently mutes V1 for a locked-audio music
-  // video, and soloing an audio lane silences the picture's audio as well —
-  // none of which had any UI at all, so the lane that carries the dialogue was
-  // the one lane whose sound could not be seen or switched.
-  const acts = (
-    <span className="ws-laneacts">
-      <button className={track.muted ? "on danger" : ""}
-              title={track.muted ? "Unmute lane" : audio ? "Mute lane" : "Mute this lane's clip audio"}
-              onClick={() => store.setTrackMuted(track.id, !track.muted)}>
-        {track.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
-      </button>
-      <button className={track.solo ? "on solo" : ""}
-              title={track.solo ? "Un-solo lane" : "Solo lane — silences every lane that isn't soloed"}
-              onClick={() => store.setTrackSolo(track.id, !track.solo)}>
-        <Headphones size={12} />
-      </button>
-      <button className={track.locked ? "on warn" : ""}
-              title={track.locked ? "Unlock lane" : "Lock lane"}
-              onClick={() => {
-                useTimelineStore.setState((st) => ({
-                  tracks: st.tracks.map((t) => (t.id === track.id ? { ...t, locked: !t.locked } : t)),
-                }));
-                void updateTrack(track.id, { locked: !track.locked });
-              }}>
-        {track.locked ? <Lock size={11} /> : <Unlock size={11} />}
-      </button>
-      <button title={delTitle} onBlur={() => setArmed(false)}
-              className={armed ? "on danger" : ""}
-              style={{ opacity: sameKind <= 1 ? 0.35 : undefined }}
-              onClick={remove}>
-        <Trash2 size={11} />
-      </button>
-    </span>
-  );
+  const on = store.selectedTrackId === track.id;
+  const name = laneName(track);
+  const n = track.name ?? "";
+  const icon = !audio ? <Film size={14} aria-hidden />
+    : n === "A1" ? <Music size={14} aria-hidden />
+    : n === "A2" ? <Sparkles size={14} aria-hidden />
+    : n === "A3" ? <Mic size={14} aria-hidden />
+    : <Volume2 size={14} aria-hidden />;
+  const nFx = audio ? activeFx(normalizeFx(track.audio_fx)).length : 0;
   return (
-    <div className={"ws-lanelabel" + (audio ? " audio" : " video")}>
-      <span className="ws-lanetop">
-        <span className="k" style={{ color: tone }}
-              title={LANE_ROLE[track.name ?? ""] ?? (audio ? "audio" : "video")}>
-          {track.name ?? fallback}
-        </span>
-        {/* The role word is the first thing to go on an audio lane: four act
-            buttons and a 120px sticky column leave it no room, and it is a
-            static hint derived from the lane's own name — the fader, the
-            meter-less dB readout and M/S are all live state. It stays in the
-            name's tooltip. */}
-        <span className="d">{LANE_ROLE[track.name ?? ""] ?? (audio ? "audio" : "video")}</span>
-        {audio && acts}
-      </span>
-      {/* A VIDEO lane has the height for a second row, and needs it: the name,
-          the role word and four 20px buttons asked for ~118px of a 96px
-          column, so the trash button painted over the clips. The buttons get
-          their own row; the role word, which the old row squeezed to nothing,
-          is visible again above them. An audio lane keeps them on the name
-          row — its second row is the mixer. */}
-      {!audio && acts}
-
-      {audio && (
-        <span className="ws-lanemix">
-          <input type="range" min={AUTO_MIN_DB} max={AUTO_MAX_DB} step={0.5}
-                 value={pts.length ? 0 : Number(track.gain_db) || 0}
-                 disabled={pts.length > 0}
-                 title={pts.length
-                   ? "The automation curve owns this lane's level — clear it to use the fader"
-                   : "Lane volume"}
-                 onChange={(e) => store.setTrackGain(track.id, +e.target.value)} />
-          <span className="db mono">
-            {pts.length ? "auto" : `${(Number(track.gain_db) || 0).toFixed(1)}`}
-          </span>
-          <button className={"ws-autobtn" + (autoArmed ? " on" : "") + (pts.length ? " has" : "")}
-                  title={autoArmed
-                    ? "Done editing volume automation (clips on this lane are draggable again)"
-                    : "Draw volume automation — click the lane to add a point, alt-click to remove"}
-                  onClick={onArmAuto}>
-            <AudioLines size={12} />
+    <div className={"ws-lanelabel qs-gut" + (on ? " on" : "") + (audio ? " audio" : " video")
+         + (track.muted ? " muted" : "")}>
+      <button type="button" className="qs-gutname"
+              aria-pressed={on}
+              title={`${name}${track.name && track.name !== name ? ` (${track.name})` : ""}`
+                + (track.locked ? " · locked" : "")
+                + (nFx ? ` · ${nFx} effect${nFx === 1 ? "" : "s"}` : "")
+                + (on ? ". Click to close its mix." : ". Click to mix this lane.")}
+              onClick={() => store.selectTrack(on ? null : track.id)}>
+        {icon}{!phone && <span>{name}</span>}
+        {track.locked && !phone && <Lock size={11} aria-hidden className="lk" />}
+      </button>
+      {mixer && !phone && (
+        <>
+          <button type="button" className={"qs-gutms" + (track.muted ? " on" : "")}
+                  aria-pressed={track.muted} aria-label={`Mute ${name}`}
+                  title={track.muted ? "Unmute" : audio ? "Mute" : "Mute the sound in this lane's shots"}
+                  onClick={() => store.setTrackMuted(track.id, !track.muted)}>
+            {track.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
           </button>
-          {!!pts.length && (
-            <button className="ws-autobtn" title={`Clear ${pts.length} automation point${pts.length === 1 ? "" : "s"}`}
-                    onClick={() => store.setTrackAutomation(track.id, [])}>
-              <Trash2 size={10} />
-            </button>
-          )}
-          {/* The lane's effect rack. Here rather than in the acts row above:
-              it is a mixer-strip control like the fader beside it, and that
-              row is already four buttons wide in a 120px column. It opens the
-              inspector on the LANE — which closes any clip selection, since
-              the two are alternatives. */}
-          <button className={"ws-autobtn" + (rackOpen ? " on" : "") + (nFx ? " has" : "")}
-                  title={rackOpen ? "Close the lane's effects"
-                    : nFx ? `Lane effects — ${nFx} on this lane`
-                    : "Lane effects — inserts every clip on this lane passes through"}
-                  onClick={() => store.selectTrack(rackOpen ? null : track.id)}>
-            <SlidersHorizontal size={11} />
+          <button type="button" className={"qs-gutms" + (track.solo ? " on" : "")}
+                  aria-pressed={track.solo} aria-label={`Solo ${name}`}
+                  title={track.solo ? "Un-solo" : "Solo — silences every lane that isn't soloed"}
+                  onClick={() => store.setTrackSolo(track.id, !track.solo)}>
+            <Headphones size={13} />
           </button>
-        </span>
+        </>
       )}
     </div>
   );
@@ -365,11 +298,23 @@ const MOD = isMacUA() ? "⌘" : "Ctrl+";
 
 export default function WsTimeline({
   onRender,
+  phone = false,
 }: {
   onRender?: () => void;
   /** Only provided once the cut has a rendered asset. */
+  /** The phone layout: icon gutter, no toolbar (the bar under the timeline
+   *  carries those actions), no scene ribbon (the chips above it do). */
+  phone?: boolean;
 }) {
   const ws = useWorkspaceStore();
+  const mixerPicked = useEditUi((s) => s.mixer);
+  const setUi = useEditUi((s) => s.set);
+  const selectedTrackId = useTimelineStore((s) => s.selectedTrackId);
+  // The mixer gutter shows while a lane is being mixed, or when asked for.
+  const mixer = !phone && (mixerPicked || !!selectedTrackId);
+  const gutW = phone ? GUT_W.phone : mixer ? GUT_W.mixer : GUT_W.basic;
+  LANE_LABEL_W = gutW;
+  const editData = useEditDataCtx();
   const { clips, tracks, assets, beatsMs, selectedClipId, selectedClipIds,
           select, selectMany, patchClip, snap } = useTimelineStore();
   // A Set for the render: every clip on every lane asks "am I selected", and
@@ -407,7 +352,7 @@ export default function WsTimeline({
   const [scrubbing, setScrubbing] = useState(false);
   /** Lanes whose automation curve is being edited (UI only, never persisted —
    *  arming a lane is about this minute, not about the project). */
-  const [autoLanes, setAutoLanes] = useState<Set<string>>(new Set());
+  const autoLanes = useEditUi((s) => s.autoLanes);
   /** The time scale, held still for the length of a gesture.
    *
    *  Every position on this timeline is a percentage of the whole duration, so
@@ -564,12 +509,37 @@ export default function WsTimeline({
       const at = i * minor;
       const isMajor = i % per === 0;
       out.push({ at, major: isMajor,
-                 label: isMajor ? smpte(at, tlFps, { short: total < 3600000 }) : undefined });
+                 // Whole seconds read as 0:10; a ruler zoomed onto frames keeps
+                 // the frame-accurate SMPTE it needs.
+                 label: isMajor ? (major >= 1000 && at % 1000 === 0
+                   ? `${Math.floor(at / 60000)}:${String(Math.floor(at / 1000) % 60).padStart(2, "0")}`
+                   : smpte(at, tlFps, { short: total < 3600000 })) : undefined });
     }
     return out;
   }, [total, trackPx, tlFps]);
 
   const divisorPct = 100 / (total / 10000) / ws.divisor;
+
+  /** The scene ribbon: runs of picture clips on the base lane that open the
+   *  same scene, measured on the CUT (where the clips are), not on the plan. */
+  const ribbon = useMemo(() => {
+    const base = videoTracks[videoTracks.length - 1];
+    if (!base || phone) return [] as { key: string; name: string; start: number; end: number }[];
+    const laneClips = clips.filter((c) => c.track_id === base.id)
+      .sort((a, b) => a.t_start_ms - b.t_start_ms);
+    const out: { key: string; id: string; name: string; start: number; end: number }[] = [];
+    for (const c of laneClips) {
+      const b = c.block_id ? blockData?.blocks.get(c.block_id) : null;
+      const sid = b?.scene_ids?.[0] ?? null;
+      const sc = sid ? editData?.plan?.sceneById.get(sid) ?? null : null;
+      if (!sc) continue;
+      const last = out[out.length - 1];
+      const end = c.t_start_ms + c.duration_ms;
+      if (last && last.id === sc.id && c.t_start_ms - last.end < 100) last.end = Math.max(last.end, end);
+      else out.push({ key: `${sc.id}:${out.length}`, id: sc.id, name: sceneTitle(sc), start: c.t_start_ms, end });
+    }
+    return out;
+  }, [videoTracks, clips, blockData, editData?.plan, phone]);
 
   /** Press anywhere on the ruler (or grab the playhead) and drag to scrub. */
   const startScrub = (e: React.PointerEvent<HTMLElement>) => {
@@ -1333,8 +1303,8 @@ export default function WsTimeline({
       <div className="takes">
         {takes.slice(0, 6).map((t) => (
           <span key={t.id} style={
-            t.state === "kept" ? { height: 11, background: "#ffb454" }
-              : t.state === "rejected" ? { height: 8, background: "rgba(255,90,90,.5)" }
+            t.state === "kept" ? { height: 11, background: "var(--acc-t)" }
+              : t.state === "rejected" ? { height: 8, background: "rgba(240, 138, 123, 0.5)" }
               : { height: 8, background: "rgba(255,255,255,.16)" }
           } />
         ))}
@@ -1359,10 +1329,16 @@ export default function WsTimeline({
     const kind = block ? blockKind(block) : null;
     const sub = status === "planned" ? `planned · ${(c.duration_ms / 1000).toFixed(1)}s`
       : `${(c.duration_ms / 1000).toFixed(1)}s${speed ? ` · ×${speed.rate}` : ""}`;
+    // OUT OF DATE is the plan's word, shown only where the product shows
+    // stale at all (lib/staleBlocks STALE_UI) — the take on the lane is fine.
+    const stale = STALE_UI && planBlockStatus(block?.status, !!block?.active_take_id) === "stale";
+    const job = block ? jobForBlock(editData?.jobs ?? [], block.id) : undefined;
+    const busy = !!job || block?.status === "generating";
     return (
       <div
         key={c.id}
         className={"ws-clip" + (selSet.has(c.id) ? " on" : "")
+          + (busy ? " busy" : "")
           + (selSet.size > 1 && selectedClipId === c.id ? " pri" : "")
           + (status === "planned" ? " planned" : "")
           + (c.disabled ? " off" : "")
@@ -1398,6 +1374,20 @@ export default function WsTimeline({
             <ClipFilmstrip meta={asset?.meta} inMs={c.in_ms} durationMs={c.duration_ms}
                            ops={c.ops} px={(trackPx * c.duration_ms) / total} />
           )}
+          {stale && !busy && (
+            <span className="qs-cchip" title="The plan for this shot changed after this take was made">
+              <RefreshCw size={11} aria-hidden /> Out of date
+            </span>
+          )}
+          {busy && (
+            <span className="qs-cbusy" role="status">
+              <b>{block?.active_take_id ? "Retake rendering" : "Rendering"}</b>
+              <span className="num">
+                {job?.status === "queued" ? "Waiting for a worker"
+                  : job?.progress ? `${Math.round(job.progress * 100)}%` : "Starting"}
+              </span>
+            </span>
+          )}
           {c.transition_in?.type === "xfade" && (
             <span className="ws-xfade mono">
               Xfade<br />{((c.transition_in.dur_ms ?? 0) / 1000).toFixed(1)}s
@@ -1406,14 +1396,14 @@ export default function WsTimeline({
           {c.transition_in?.type === "generated" && (
             <span style={{
               position: "absolute", left: 0, top: 0, bottom: 0, width: 14,
-              background: "linear-gradient(90deg, rgba(201,122,255,.55), transparent)",
+              background: "linear-gradient(90deg, rgba(255, 255, 255, 0.33), transparent)",
             }} />
           )}
-          <span className="lbl" style={status === "planned" ? { color: "#8b93a7" } : undefined}>
+          <span className="lbl" style={status === "planned" ? { color: "var(--ink3)" } : undefined}>
             {c.label ?? asset?.b2_key.split("/").pop() ?? "clip"}
           </span>
           <span className="sub" style={
-            status === "planned" ? { color: "#7d869a" } : undefined
+            status === "planned" ? { color: "var(--ink3)" } : undefined
           }>{sub}</span>
           {/* A silent picture has to say it is silent — otherwise "detach"
               reads as "the audio vanished". */}
@@ -1459,93 +1449,190 @@ export default function WsTimeline({
       : "Nothing to detach.");
   };
 
+  /** Split at the playhead: the selected clip when the playhead is inside it,
+   *  else whatever picture is under the playhead on the base lane. */
+  const splitHere = () => {
+    const at = usePlaybackStore.getState().nowMs();
+    const st = useTimelineStore.getState();
+    const inside = (c: Clip) => at > c.t_start_ms + 40 && at < c.t_start_ms + c.duration_ms - 40;
+    const sel = st.clips.find((c) => c.id === st.selectedClipId);
+    const base = videoTracks[videoTracks.length - 1];
+    const target = sel && inside(sel) ? sel
+      : st.clips.find((c) => c.track_id === base?.id && inside(c));
+    if (!target) { setDropNote("Nothing under the playhead to split — move it onto a clip."); return; }
+    void st.splitAt(target.id, at);
+  };
+  /** The selected picture clip and the one before it on its lane — a
+   *  transition goes INTO a clip, from the one ahead of it. */
+  const selClip = clips.find((c) => c.id === selectedClipId) ?? null;
+  const selIsVideo = !!selClip && tracks.find((t) => t.id === selClip.track_id)?.kind === "video";
+  const prevOf = (c: Clip) => clips
+    .filter((x) => x.track_id === c.track_id && x.t_start_ms < c.t_start_ms)
+    .sort((a, b) => b.t_start_ms - a.t_start_ms)[0] ?? null;
+  const setTransition = (ms: number | null) => {
+    if (!selClip) return;
+    patchClip(selClip.id, { transition_in: ms == null ? null : { type: "xfade", dur_ms: ms, style: "fade" } });
+  };
+  const zoomMax = 40;
+  const zoomLog = Math.log(zoom) / Math.log(zoomMax);
+
   return (
-    <div className="ws-slab ns-l2">
-      <div className="ws-slab-head">
-        {/* The title was a static word describing a table that has always held
-            a LIST per episode — `timelinesForEpisode` returns every row and
-            `ensureTimeline` merely picks "Main" out of it. This is the picker
-            that word was standing in for, plus the two ways to make another. */}
+    <div className={"ws-slab qs-tl" + (phone ? " phone" : "") + (mixer ? " mixer" : "")}
+         style={{ ["--gut" as string]: `${gutW}px` }}>
+      {!phone && (
+      <div className="qs-tlbar" role="toolbar" aria-label="Timeline">
+        {/* The cut picker — `timelines` holds a list per episode. */}
         <TimelineMenu />
-        <span style={{ flex: 1 }} />
-        {/* ⌘Z has always been bound; the buttons are here because a keyboard
-            shortcut nobody is told about is not a recoverable delete, and the
-            tooltip is the only thing that says WHAT will be rewound. */}
-        <div className="ws-toolsseg" role="group" aria-label="History">
-          <button disabled={!undoDepth} aria-label="Undo"
-                  title={undoDepth
-                    ? `Undo ${useTimelineStore.getState().undoLabel()} (${MOD}Z)`
-                    : "Nothing to undo"}
-                  onClick={() => useTimelineStore.getState().undo()}>
-            <Undo2 size={14} />
-          </button>
-          <button disabled={!redoDepth} aria-label="Redo"
-                  title={redoDepth
-                    ? `Redo ${useTimelineStore.getState().redoLabel()} (${MOD}⇧Z)`
-                    : "Nothing to redo"}
-                  onClick={() => useTimelineStore.getState().redo()}>
-            <Redo2 size={14} />
-          </button>
-        </div>
-        <div className="ws-toolsseg" role="group" aria-label="Edit tools">
-          {(["select", "blade", "ripple"] as const).map((t) => (
-            <button key={t} className={ws.tool === t ? "on" : ""}
-                    title={t === "select" ? "Select & move clips"
-                      : t === "blade" ? "Blade — click a clip to split it at the playhead"
-                      : "Ripple edit"}
-                    aria-label={t[0].toUpperCase() + t.slice(1)}
-                    onClick={() => ws.set("tool", t)}>
-              {t === "select" ? <Move size={14} />
-                : t === "blade" ? <Scissors size={14} /> : <RefreshCw size={14} />}
-            </button>
-          ))}
-        </div>
-        <button className={"ws-pillbtn" + (ws.autoAlign ? " on" : "")}
-                title="Auto-align blocks end-to-end with zero gaps (Assembly mode)"
-                onClick={() => {
-                  ws.toggle("autoAlign");
-                  if (!ws.autoAlign) {
-                    useTimelineStore.getState().autoAlignAllTracks();
-                  }
-                }}>
-          <AlignLeft size={14} />AUTO ALIGN
+        <span className="qs-vsep" aria-hidden="true" />
+        <button type="button" className="qs-tlb" onClick={splitHere}
+                title="Split at the playhead (S) — the selected clip, or the picture under the playhead">
+          <Scissors size={15} aria-hidden /> Split
         </button>
-        {/* Its own switch since snap stopped being Auto Align's other name:
-            edges, markers, the playhead and beats catch a drag, and a drag
-            nothing catches lands on a frame. */}
-        <button className={"ws-pillbtn" + (ws.snap ? " on" : "")} style={{ padding: "0 11px" }}
-                aria-pressed={ws.snap} aria-label="Snap"
+        {/* Snap: edges, markers, the playhead and beats catch a drag, and a
+            drag nothing catches lands on a frame. */}
+        <button type="button" className={"qs-tlb" + (ws.snap ? " on" : "")} aria-pressed={ws.snap}
                 title={ws.snap
-                  ? "Snap is on — clip edges, markers, the playhead and beats catch a drag, and positions land on frames"
+                  ? "Snap is on — clip edges, markers, the playhead and beats catch a drag"
                   : "Snap is off — drags land wherever they are let go"}
                 onClick={() => ws.toggle("snap")}>
-          <Magnet size={14} />
+          <Magnet size={15} aria-hidden /> Snap
         </button>
-        {/* Icon + count: this row already overflows below ~1000px, and a
-            second worded pill was what pushed the drop note off the end. */}
-        <button className="ws-pillbtn" disabled={!attachedBlockClips.length}
-                style={{ opacity: attachedBlockClips.length ? 1 : 0.4, padding: "0 11px" }}
-                title={attachedBlockClips.length
-                  ? `Detach audio: move ${attachedBlockClips.length} clip`
-                    + `${attachedBlockClips.length === 1 ? "'s" : "s'"} baked audio onto audio lanes, `
-                    + "linked to the picture — where a fader, solo and automation can reach it"
-                  : "Detach audio — every video clip's audio is already on an audio lane"}
-                onClick={() => void detachAll()}>
-          <AudioLines size={14} />
-          {!!attachedBlockClips.length && <b style={{ opacity: 0.7 }}>{attachedBlockClips.length}</b>}
+        <button type="button" className={"qs-tlb" + (ws.autoAlign ? " on" : "")} aria-pressed={ws.autoAlign}
+                title={ws.autoAlign
+                  ? "Closing gaps: shots stay end to end with nothing between them. Click to place freely."
+                  : "Close gaps: pack every lane end to end and keep it that way as you edit"}
+                onClick={() => {
+                  ws.toggle("autoAlign");
+                  if (!ws.autoAlign) useTimelineStore.getState().autoAlignAllTracks();
+                }}>
+          <AlignHorizontalSpaceAround size={15} aria-hidden /> Close gaps
         </button>
-        <div className="ws-zoom">
-          <button onClick={() => setZoom((z) => Math.max(1, z / 1.4))}><ZoomOut size={14} /></button>
-          <span>{zoom < 1.05 ? "fit" : `${zoom.toFixed(1)}×`}</span>
-          <button onClick={() => setZoom((z) => Math.min(12, z * 1.4))}><ZoomIn size={14} /></button>
-        </div>
-        {onRender && (
-          <button className="ws-render" onClick={onRender}>
-            <Clapperboard size={14} />
-            <span style={{ whiteSpace: "nowrap" }}>Render</span>
-          </button>
-        )}
+        <Dropdown width={260} align="left"
+          trigger={({ open, toggle }) => (
+            <button type="button" className={"qs-tlb" + (open ? " on" : "")} onClick={toggle}
+                    aria-haspopup="menu" aria-expanded={open}
+                    title={selIsVideo ? "Choose how the selected shot comes in" : "Select a shot first"}>
+              <Blend size={15} aria-hidden /> Add a transition
+            </button>
+          )}>
+          {(close) => (
+            <div role="menu" aria-label="Transition into the selected shot">
+              {!selIsVideo ? (
+                <div className="ws-menu-label">Select a shot on the picture lane first.</div>
+              ) : (
+                <>
+                  <div className="ws-menu-label">Into {selClip?.label ?? "this shot"}</div>
+                  {([null, 500, 1000, 2000] as const).map((ms) => {
+                    const on = ms == null ? !selClip?.transition_in
+                      : selClip?.transition_in?.type === "xfade" && selClip.transition_in.dur_ms === ms;
+                    return (
+                      <button key={String(ms)} role="menuitemradio" aria-checked={!!on}
+                              className={"ws-menu-row" + (on ? " on" : "")}
+                              onClick={() => { close(); setTransition(ms); }}>
+                        {ms == null ? "Straight cut" : `Crossfade, ${(ms / 1000).toFixed(1)} seconds`}
+                      </button>
+                    );
+                  })}
+                  {(() => {
+                    const prev = selClip ? prevOf(selClip) : null;
+                    return (
+                      <button role="menuitem" className="ws-menu-row" disabled={!prev}
+                              title={prev ? "Render a new shot that moves from the one before into this one"
+                                : "There is no shot before this one to bridge from"}
+                              onClick={() => {
+                                close();
+                                if (prev && selClip) setBlockModal({ mode: "chain", clip: prev, nextClip: selClip });
+                              }}>
+                        Bridge from the shot before…
+                      </button>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
+        </Dropdown>
+        <button type="button" className="qs-tlb"
+                title="Make a voice, music, an effect or sound from the picture, and place it at the playhead"
+                onClick={() => useEditUi.getState().openAddSound(usePlaybackStore.getState().nowMs())}>
+          <AudioWaveform size={15} aria-hidden /> Add sound
+        </button>
+        <span className="qs-spacer" />
+        <Dropdown width={280} align="right"
+          trigger={({ open, toggle }) => (
+            <button type="button" className={"qs-tlb ico" + (open ? " on" : "")} onClick={toggle}
+                    aria-haspopup="menu" aria-expanded={open} aria-label="More timeline tools" title="More">
+              <MoreHorizontal size={16} />
+            </button>
+          )}>
+          {(close) => (
+            <div role="menu" aria-label="More timeline tools">
+              <div className="ws-menu-label">Pointer</div>
+              {(["select", "blade", "ripple"] as const).map((t) => (
+                <button key={t} role="menuitemradio" aria-checked={ws.tool === t}
+                        className={"ws-menu-row" + (ws.tool === t ? " on" : "")}
+                        onClick={() => { close(); ws.set("tool", t); }}>
+                  {t === "select" ? <Move size={14} aria-hidden /> : t === "blade" ? <Scissors size={14} aria-hidden /> : <RefreshCw size={14} aria-hidden />}
+                  <span>{t === "select" ? "Select and move" : t === "blade" ? "Blade: click a clip to split it" : "Ripple: trims close the gap"}</span>
+                </button>
+              ))}
+              <div className="ws-menu-label">Sound</div>
+              <button role="menuitemcheckbox" aria-checked={mixer} className={"ws-menu-row" + (mixer ? " on" : "")}
+                      onClick={() => { close(); setUi("mixer", !mixerPicked); if (mixerPicked) store.getState().selectTrack(null); }}>
+                <SlidersHorizontal size={14} aria-hidden /> <span>Show the mixer beside the lanes</span>
+              </button>
+              <button role="menuitem" className="ws-menu-row" disabled={!attachedBlockClips.length}
+                      title={attachedBlockClips.length
+                        ? "Move each shot's sound onto a sound lane, linked to its picture, where a fader, solo and the volume curve can reach it"
+                        : "Every shot's sound is already on a sound lane"}
+                      onClick={() => { close(); void detachAll(); }}>
+                <AudioLines size={14} aria-hidden />
+                <span>Move every shot's sound to its own lane{attachedBlockClips.length ? ` (${attachedBlockClips.length})` : ""}</span>
+              </button>
+              <div className="ws-menu-label">Lanes</div>
+              <button role="menuitem" className="ws-menu-row"
+                      onClick={() => { close(); void store.getState().addTrack("video"); }}>
+                <Plus size={14} aria-hidden /> <span>Add a picture lane</span>
+              </button>
+              <button role="menuitem" className="ws-menu-row"
+                      onClick={() => { close(); void store.getState().addTrack("audio"); }}>
+                <Plus size={14} aria-hidden /> <span>Add a sound lane</span>
+              </button>
+              {onRender && <div className="ws-menu-label">This cut</div>}
+              {onRender && (
+                <button role="menuitem" className="ws-menu-row" onClick={() => { close(); onRender(); }}>
+                  <Clapperboard size={14} aria-hidden /> <span>Export…</span>
+                </button>
+              )}
+            </div>
+          )}
+        </Dropdown>
+        <span className="qs-vsep" aria-hidden="true" />
+        {/* ⌘Z has always been bound; the buttons say WHAT will be rewound. */}
+        <button type="button" className="qs-tlb ico" disabled={!undoDepth} aria-label="Undo"
+                title={undoDepth ? `Undo ${useTimelineStore.getState().undoLabel()} (${MOD}Z)` : "Nothing to undo"}
+                onClick={() => useTimelineStore.getState().undo()}>
+          <Undo2 size={16} />
+        </button>
+        <button type="button" className="qs-tlb ico" disabled={!redoDepth} aria-label="Redo"
+                title={redoDepth ? `Redo ${useTimelineStore.getState().redoLabel()} (${MOD}⇧Z)` : "Nothing to redo"}
+                onClick={() => useTimelineStore.getState().redo()}>
+          <Redo2 size={16} />
+        </button>
+        <button type="button" className="qs-tlb ico" aria-label="Zoom out" title="Zoom out"
+                onClick={() => zoomAt(1 / 1.4)}>
+          <Minus size={16} />
+        </button>
+        <input type="range" className="qs-zoom" min={0} max={1} step={0.01} value={zoomLog}
+               aria-label="Zoom" title={zoom < 1.05 ? "Whole cut" : `${zoom.toFixed(1)}×`}
+               style={{ ["--p" as string]: `${zoomLog * 100}%` }}
+               onChange={(e) => zoomAt(zoomMax ** +e.target.value / zoom)} />
+        <button type="button" className="qs-tlb ico" aria-label="Zoom in" title="Zoom in"
+                onClick={() => zoomAt(1.4)}>
+          <Plus size={16} />
+        </button>
       </div>
+      )}
 
       {/* The note reports a refused drop or a failed detach. It floats over
           the lanes rather than sitting in the toolbar, where it was the item
@@ -1559,9 +1646,24 @@ export default function WsTimeline({
 
       <div className="ws-tracks ns-scroll" ref={scrollRef}>
         <div className="ws-tinner" style={{ width: `${zoom * 100}%` }} ref={lanesRef}>
+          {/* the scene ribbon and the ruler, one sticky header */}
+          <div className="qs-tlhead">
+          {!phone && (
+            <div className="qs-ribbon">
+              <div className="ws-lanelabel qs-gut"><span className="qs-gutname plain">Scenes</span></div>
+              <div className="qs-ribbontrack">
+                {ribbon.map((r) => (
+                  <span key={r.key} className="qs-scene" title={r.name}
+                        style={{ left: `${pct(r.start)}%`, width: `${pct(r.end - r.start)}%` }}>
+                    <span>{r.name}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {/* ruler */}
           <div className="ws-ruler">
-            <div className="ws-lanelabel">TC</div>
+            <div className="ws-lanelabel qs-gut" aria-hidden="true" />
             <div className="ws-rulertrack" onPointerDown={startScrub}
                  title="Drag to scrub · double-click to add a marker (M at the playhead)"
                  onDoubleClick={(e) => {
@@ -1579,16 +1681,6 @@ export default function WsTimeline({
                             onEdit={(marker, anchor) => setMarkerEdit({ marker, anchor })} />
             </div>
           </div>
-
-          {/* add video lane */}
-          <div className="ws-addlanes">
-            <div className="ws-lanelabel" style={{ gap: 5 }}>
-              <button className="ws-lanebtn" title="Add a video lane"
-                      onClick={() => void store.getState().addTrack("video")}>
-                <Plus size={11} />V
-              </button>
-            </div>
-            <div style={{ flex: 1 }} />
           </div>
 
           {/* video lanes */}
@@ -1600,11 +1692,9 @@ export default function WsTimeline({
             return (
               <div className={"ws-lane vid" + (dropLane === t.id ? " drop" : "")
                     + (silenced ? " silenced" : "") + (t.solo ? " soloed" : "")} key={t.id}
-                   data-track-id={t.id} style={{ height: isBase ? 100 : 48 }}
+                   data-track-id={t.id} style={{ height: isBase ? 76 : 40 }}
                    {...laneDrop(t)}>
-                <LaneLabel track={t} tone={isBase ? "#5aa2ff" : "#8b93a7"}
-                           fallback={t.name ?? `V${videoTracks.length - i}`}
-                           clips={laneClips.length} />
+                <LaneLabel track={t} mixer={mixer} phone={phone} />
                 <div className="ws-track" onPointerDown={onLaneDown}
                      style={{ ["--div" as string]: `${divisorPct}%` }}>
                   {laneClips.map(renderVideoClip)}
@@ -1629,16 +1719,9 @@ export default function WsTimeline({
             return (
               <div className={"ws-lane aud" + (i === 0 ? " first-audio" : "") + (dropLane === t.id ? " drop" : "")
                     + (silenced ? " silenced" : "") + (t.solo ? " soloed" : "")} key={t.id}
-                   data-track-id={t.id} style={{ height: AUDIO_LANE_H }}
+                   data-track-id={t.id} style={{ height: mixer ? 28 : 38 }}
                    {...laneDrop(t)}>
-                <LaneLabel track={t} tone={dialogue ? "#6fd08c" : "#8b93a7"}
-                           fallback={t.name ?? `A${i + 1}`} clips={laneClips.length} audio
-                           autoArmed={armed}
-                           onArmAuto={() => setAutoLanes((s) => {
-                             const next = new Set(s);
-                             if (next.has(t.id)) next.delete(t.id); else next.add(t.id);
-                             return next;
-                           })} />
+                <LaneLabel track={t} audio mixer={mixer} phone={phone} />
                 <div className="ws-track" onPointerDown={onLaneDown}
                      style={{ ["--div" as string]: `${divisorPct}%` }}>
                   {laneClips.map((c) => {
@@ -1665,7 +1748,7 @@ export default function WsTimeline({
                         <ClipWave peaks={a?.meta?.peaks} peaksMs={a?.meta?.peaks_ms}
                                   assetMs={a?.duration_ms} inMs={c.in_ms} durationMs={c.duration_ms}
                                   ops={c.ops} px={(trackPx * c.duration_ms) / total}
-                                  color={dialogue ? "#6fd08c" : "#8b93a7"} opacity={dialogue ? 0.75 : 0.6} />
+                                  color={dialogue ? "#7FD1A0" : "#9A9EA7"} opacity={dialogue ? 0.75 : 0.6} />
                         <span className="lbl">{c.label ?? a?.b2_key.split("/").pop()}</span>
                         {/* An effect chain is otherwise invisible unless the
                             clip happens to be selected. */}
@@ -1698,16 +1781,14 @@ export default function WsTimeline({
             );
           })}
 
-          {/* add audio lane */}
-          <div className="ws-addlanes">
-            <div className="ws-lanelabel" style={{ gap: 5 }}>
-              <button className="ws-lanebtn" title="Add an audio lane"
-                      onClick={() => void store.getState().addTrack("audio")}>
-                <Plus size={11} />A
+          {phone && (
+            <div className="qs-addsoundrow">
+              <button type="button" className="qs-dashbtn"
+                      onClick={() => useEditUi.getState().openAddSound(usePlaybackStore.getState().nowMs())}>
+                <Plus size={14} aria-hidden /> Add sound
               </button>
             </div>
-            <div style={{ flex: 1 }} />
-          </div>
+          )}
 
           {/* playhead + beat grid */}
           <div className="ws-playhead-wrap" ref={headWrapRef}>
@@ -1715,7 +1796,7 @@ export default function WsTimeline({
               <span key={b} className="ws-beatline" style={{ left: `${pct(b)}%`, opacity: 0.25 }} />
             ))}
             <MarkerLines pct={pct} />
-            <div className={"ws-playhead" + (scrubbing ? " grabbing" : "")} ref={headRef} style={{ left: 0 }}>
+            <div className={"ws-playhead qs-head" + (scrubbing ? " grabbing" : "")} ref={headRef} style={{ left: 0 }}>
               <i />
               <b title="Drag to scrub" onPointerDown={startScrub} />
             </div>
@@ -1738,12 +1819,33 @@ export default function WsTimeline({
         </div>
       </div>
 
-      {contextMenu && (
+      {contextMenu && (() => {
+        const c = contextMenu.clip;
+        const a = assets.get(c.asset_id);
+        const url = assetUrl(a);
+        const b = c.block_id ? editData?.shots?.blocks.find((x) => x.id === c.block_id) ?? null : null;
+        const sid = b?.scene_ids?.[0] ?? null;
+        const sc = sid ? editData?.plan?.sceneById.get(sid) ?? null : null;
+        const shotN = b && editData?.shots
+          ? editData.shots.blocks.filter((x) => (x.scene_ids?.[0] ?? null) === sid && x.idx <= b.idx).length : 0;
+        const heading = b ? (sc ? `${sceneTitle(sc)}, shot ${shotN}` : blockLabel(blockKind(b), b.idx)) : (c.label ?? "Clip");
+        const at = usePlaybackStore.getState().nowMs();
+        const inside = at > c.t_start_ms + 40 && at < c.t_start_ms + c.duration_ms - 40;
+        return (
         <BlockContextMenu
           clip={contextMenu.clip}
           x={contextMenu.x}
           y={contextMenu.y}
           hasNextClip={contextMenu.hasNext}
+          heading={heading}
+          thumbUrl={url ? (isMovingImage(a) ? earlyFrameUrl(url) : url) : null}
+          thumbIsVideo={isMovingImage(a)}
+          onSplit={inside ? () => void useTimelineStore.getState().splitAt(c.id, usePlaybackStore.getState().nowMs()) : null}
+          onRemove={() => {
+            const st = useTimelineStore.getState();
+            const ids = st.selectedClipIds.includes(c.id) && st.selectedClipIds.length > 1 ? st.selectedClipIds : [c.id];
+            void st.removeClips(ids, false);
+          }}
           onClose={() => setContextMenu(null)}
           onAssemble={() => {
             if (contextMenu.clip.block_id) {
@@ -1808,7 +1910,8 @@ export default function WsTimeline({
           onReattachAudio={() => void useTimelineStore.getState().reattachAudio(contextMenu.clip.id)}
           onUnlinkAudio={() => useTimelineStore.getState().unlinkAudio(contextMenu.clip.id)}
         />
-      )}
+        );
+      })()}
 
       {audioMenu && (() => {
         // The block is made from the PICTURE, and a detached pair mirrors its

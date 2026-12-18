@@ -31,9 +31,9 @@ import {
 } from "../../lib/engineCatalog";
 import { DEFAULT_COMFY, pingComfy, type ComfyStatus } from "../../lib/comfyLocal";
 
-const INK_MUTE = "#7d869a";
-const C_OK = "#6fd08c";
-const C_RISK = "#e8a13a";
+const INK_MUTE = "var(--ink3)";
+const C_OK = "var(--ok)";
+const C_RISK = "var(--acc-t)";
 
 const SETUP_KEY = "qamba.desktop.setup";
 
@@ -180,17 +180,17 @@ export default function FirstRunSetupModal() {
     <ModalShell
       icon={<Sparkles size={15} />}
       title="Welcome to Qamba Studio"
-      context={["Your machine", "How to render"][step]}
-      width={720}
+      context={["Your machine", "Where should your shots render?"][step]}
+      width={780}
       onClose={ws.closeModal}
       footer={
         <>
-          <span className="mono" style={{ fontSize: 11, color: INK_MUTE }}>
+          <span className="mono" style={{ fontSize: 12, color: INK_MUTE }}>
             step {step + 1} of 2
           </span>
           <div style={{ flex: 1 }} />
           {step > 0 && (
-            <button className="ws-actbtn" onClick={() => setStep((s) => s - 1)}>Back</button>
+            <button className="ws-ghost" onClick={() => setStep((s) => s - 1)}>Back</button>
           )}
           {step < 1 ? (
             <button className="ws-primary" disabled={probing} onClick={() => setStep((s) => s + 1)}>
@@ -206,7 +206,7 @@ export default function FirstRunSetupModal() {
         </>
       }
     >
-      <div className="ws-modal-body ns-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="ws-modal-body ns-scroll" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
 
         {step === 0 && (
           <>
@@ -251,8 +251,8 @@ export default function FirstRunSetupModal() {
             </div>
 
             <div className="ws-card" style={{
-              border: `1px solid ${best.image || best.video
-                ? "rgba(111,208,140,0.28)" : "rgba(232,161,58,0.3)"}`,
+              border: `1px solid ${best.image || best.video ? "var(--line2)" : "var(--acc-t)"}`,
+              borderRadius: 16,
             }}>
               <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                 {best.image || best.video
@@ -337,46 +337,50 @@ export default function FirstRunSetupModal() {
         )}
 
         {step === 1 && (
-          <>
-            {/* The recommended path leads, because for anyone without a ComfyUI
-                already running it is the only one that ends in a render. */}
-            <button className="ws-card" onClick={() => setEngine("install")}
-                    style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "install" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+          <div role="radiogroup" aria-label="Where to render" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <button role="radio" aria-checked={engine === "install"} className="ws-card" onClick={() => setEngine("install")}
+                    style={{ textAlign: "left", width: "100%", borderRadius: 16,
+                             background: engine === "install" ? "var(--raise2)" : "var(--panel)",
+                             outline: engine === "install" ? "2px solid var(--acc-t)" : "none",
+                             outlineOffset: -2,
+                             border: "1px solid var(--line)" }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <Rocket size={14} style={{ color: engine === "install" ? "#5aa2ff" : INK_MUTE }} />
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Install a private engine</span>
-                <span className="mono" style={{
-                  fontSize: 10.5, padding: "2px 6px", borderRadius: 999, color: C_OK,
-                  background: "rgba(111,208,140,0.12)", border: "1px solid rgba(111,208,140,0.35)",
-                }}>recommended</span>
+                <Rocket size={15} style={{ color: engine === "install" ? "var(--acc-t)" : INK_MUTE }} />
+                <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink)" }}>Install a private engine</span>
+                <span style={{
+                  marginLeft: "auto", fontSize: 12, padding: "2px 8px", borderRadius: 6,
+                  color: "var(--acc-t)", background: "var(--raise)",
+                }}>Suggested</span>
               </div>
-              <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>
+              <p style={{ fontSize: 13, color: "var(--ink2)", margin: 0, lineHeight: 1.45 }}>
                 A self-contained ComfyUI with its own Python, packages and models folder.
                 No terminal, and nothing on your system is modified. About 2GB, then you
                 pick a model.
               </p>
             </button>
 
-            <button className="ws-card" onClick={() => setEngine("local")}
-                    style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "local" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+            <button role="radio" aria-checked={engine === "local"} className="ws-card" onClick={() => setEngine("local")}
+                    style={{ textAlign: "left", width: "100%", borderRadius: 16,
+                             background: engine === "local" ? "var(--raise2)" : "var(--panel)",
+                             outline: engine === "local" ? "2px solid var(--acc-t)" : "none",
+                             outlineOffset: -2,
+                             border: "1px solid var(--line)" }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <Plug size={14} style={{ color: engine === "local" ? "#5aa2ff" : INK_MUTE }} />
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Use a ComfyUI on this machine</span>
-                {status?.reachable && <span className="mono" style={{ fontSize: 10.5, color: C_OK }}>· detected</span>}
+                <Plug size={15} style={{ color: engine === "local" ? "var(--acc-t)" : INK_MUTE }} />
+                <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink)" }}>Use a ComfyUI on this machine</span>
+                {status?.reachable && <span className="mono" style={{ marginLeft: "auto", fontSize: 11.5, color: C_OK }}>· detected</span>}
               </div>
-              <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>
+              <p style={{ fontSize: 13, color: "var(--ink2)", margin: 0, lineHeight: 1.45 }}>
                 Renders run on your own GPU, for free, and imported workflows are checked
                 against the nodes you actually have installed.
               </p>
             </button>
 
             {engine === "local" && (
-              <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8, borderRadius: 14 }}>
                 <span className="ws-mlabel">ENGINE ADDRESS</span>
                 <div style={{ display: "flex", gap: 6 }}>
-                  <input className="ws-input mono" style={{ flex: 1, fontSize: 11.5 }}
+                  <input className="ws-input mono" style={{ flex: 1, fontSize: 12 }}
                          value={comfyUrl} onChange={(e) => setComfyUrl(e.target.value)} />
                   <button className="ws-actbtn" onClick={() => void test()} disabled={testing}>
                     {testing ? <Loader2 size={12} className="ws-spin" /> : <Plug size={12} />} Test
@@ -413,21 +417,24 @@ export default function FirstRunSetupModal() {
               </div>
             )}
 
-            <button className="ws-card" onClick={() => setEngine("keys")}
-                    style={{ textAlign: "left", width: "100%",
-                             border: `1px solid ${engine === "keys" ? "rgba(90,162,255,0.5)" : "rgba(255,255,255,0.07)"}` }}>
+            <button role="radio" aria-checked={engine === "keys"} className="ws-card" onClick={() => setEngine("keys")}
+                    style={{ textAlign: "left", width: "100%", borderRadius: 16,
+                             background: engine === "keys" ? "var(--raise2)" : "var(--panel)",
+                             outline: engine === "keys" ? "2px solid var(--acc-t)" : "none",
+                             outlineOffset: -2,
+                             border: "1px solid var(--line)" }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
-                <KeyRound size={14} style={{ color: engine === "keys" ? "#5aa2ff" : INK_MUTE }} />
-                <span style={{ fontSize: 13, fontWeight: 600 }}>Use your own API keys</span>
+                <KeyRound size={15} style={{ color: engine === "keys" ? "var(--acc-t)" : INK_MUTE }} />
+                <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink)" }}>Use your own API keys</span>
               </div>
-              <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>
+              <p style={{ fontSize: 13, color: "var(--ink2)", margin: 0, lineHeight: 1.45 }}>
                 Hosted models from a provider you have a key for (OpenAI, Google, Anthropic,
                 fal and others), billed by them. No GPU needed and nothing to install; the
                 key stays in this computer's keychain.
               </p>
             </button>
 
-          </>
+          </div>
         )}
 
       </div>

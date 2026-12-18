@@ -11,6 +11,14 @@
 // stacking context; the cost is repositioning on scroll/resize, below.
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import "../../styles/qs-tools.css";
+
+/** A phone-width window: the menu becomes a bottom sheet (boards PhonePicker,
+ *  PhonePickerVideo) — a 260px panel anchored to a 30px chip is unreadable at
+ *  390px and its rows are too short to hit with a thumb. Read at OPEN, so a
+ *  window resized while a menu is open keeps the shape it opened with. */
+const PHONE_Q = "(max-width: 600px)";
+const isPhone = () => typeof window !== "undefined" && !!window.matchMedia?.(PHONE_Q).matches;
 
 const MARGIN = 8;   // keep the panel this far from any viewport edge
 const GAP = 7;      // matches the old `top: calc(100% + 7px)`
@@ -44,6 +52,7 @@ const hitIndex = (t: Node) => {
 
 export default function Dropdown({
   trigger, children, width = 260, align = "left", maxHeight = "60vh", className,
+  panelClassName, sheetTitle,
 }: {
   trigger: (o: { open: boolean; toggle: () => void }) => React.ReactNode;
   /** receives `close` so a row can dismiss the menu after acting */
@@ -57,9 +66,15 @@ export default function Dropdown({
    *  so a long label pushes the rest of the row off the end instead of
    *  ellipsising. */
   className?: string;
+  /** Extra classes on the PANEL (the portalled menu). */
+  panelClassName?: string;
+  /** The bottom sheet's heading on a phone. Optional: a picker's group
+   *  headers already say what the list is. */
+  sheetTitle?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number; maxH: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxH: number; up: boolean } | null>(null);
+  const [sheet, setSheet] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -75,11 +90,12 @@ export default function Dropdown({
     const top = up ? Math.max(MARGIN, a.top - GAP - h) : a.bottom + GAP;
     const rawLeft = align === "right" ? a.right - width : a.left;
     const left = Math.max(MARGIN, Math.min(rawLeft, vw - width - MARGIN));
-    setPos({ top, left, maxH: Math.max(140, up ? above : below) });
+    setPos({ top, left, maxH: Math.max(140, up ? above : below), up });
   };
 
   useLayoutEffect(() => {
     if (!open) { setPos(null); return; }
+    if (sheet) return;
     place();
     // second pass once the panel has a height (flip-up needs it)
     const r = requestAnimationFrame(place);
@@ -92,7 +108,7 @@ export default function Dropdown({
       cancelAnimationFrame(r);
       ro?.disconnect();
     };
-  }, [open, width, align]);
+  }, [open, width, align, sheet]);
 
   useEffect(() => {
     if (!open) return;
@@ -116,7 +132,7 @@ export default function Dropdown({
       e.stopPropagation();
       setOpen(false);
     };
-    const onMove = () => place();
+    const onMove = () => { if (!sheet) place(); };
     // defer: the click that opened this is still propagating
     const t = setTimeout(() => document.addEventListener("mousedown", onDown), 0);
     document.addEventListener("keydown", onKey, true);
@@ -132,13 +148,39 @@ export default function Dropdown({
       window.removeEventListener("resize", onMove);
       window.removeEventListener("scroll", onMove, true);
     };
-  }, [open]);
+  }, [open, sheet]);
+
+  const toggle = () => setOpen((o) => {
+    if (!o) setSheet(isPhone());
+    return !o;
+  });
+  const close = () => setOpen(false);
 
   return (
     <div className={className} style={{ position: "relative" }} ref={anchorRef}>
-      {trigger({ open, toggle: () => setOpen((o) => !o) })}
-      {open && createPortal(
-        <div ref={panelRef} className="ws-menu ns-l2 ns-pop"
+      {trigger({ open, toggle })}
+      {open && sheet && createPortal(
+        <>
+          {/* Outside the panel on purpose: a press here is "outside" to the
+              stack test below, which is what closes the sheet. */}
+          <div className="qs-sheetscrim" aria-hidden="true" />
+          <div ref={panelRef} role="dialog" aria-modal="true"
+               className={"ws-menu ns-l2 qs-sheet" + (panelClassName ? ` ${panelClassName}` : "")}>
+            <span className="qs-grab" aria-hidden="true" />
+            {sheetTitle && <div className="qs-sheethead">{sheetTitle}</div>}
+            {children(close)}
+          </div>
+        </>,
+        document.body,
+      )}
+      {open && !sheet && createPortal(
+        // Grows from the trigger (`.qs-drop`, transform-origin on the side it
+        // opened from). The first placement happens in a layout effect, before
+        // paint, so the entrance starts where the panel is actually drawn.
+        <div ref={panelRef}
+             className={"ws-menu ns-l2 qs-drop " + (pos?.up ? "up" : "dn")
+               + (align === "right" ? " right" : "")
+               + (panelClassName ? ` ${panelClassName}` : "")}
              style={{
                position: "fixed", zIndex: 320,
                top: pos?.top ?? -9999, left: pos?.left ?? -9999,
@@ -148,7 +190,7 @@ export default function Dropdown({
                  : maxHeight,
                visibility: pos ? "visible" : "hidden",
              }}>
-          {children(() => setOpen(false))}
+          {children(close)}
         </div>,
         document.body,
       )}

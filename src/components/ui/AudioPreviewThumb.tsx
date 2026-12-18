@@ -6,6 +6,24 @@ interface AudioPreviewThumbProps {
   durationMs?: number | null;
   className?: string;
   style?: React.CSSProperties;
+  /** The track's own peaks (assets.meta.peaks, 0..1). Given, the card draws
+   *  the real waveform as one line across the middle, the way the library's
+   *  sound cards do; absent, the generic bars stay. */
+  peaks?: number[] | null;
+}
+
+/** Down-sample peaks to at most `n` bars, taking the max of each bucket so a
+ *  short loud hit is not averaged away. */
+function bucket(peaks: number[], n: number): number[] {
+  if (peaks.length <= n) return peaks.map((v) => Math.max(0, Math.min(1, Math.abs(v))));
+  const out: number[] = [];
+  const step = peaks.length / n;
+  for (let i = 0; i < n; i++) {
+    let m = 0;
+    for (let j = Math.floor(i * step); j < Math.floor((i + 1) * step); j++) m = Math.max(m, Math.abs(peaks[j] ?? 0));
+    out.push(Math.min(1, m));
+  }
+  return out;
 }
 
 // Global coordinator so only one audio previews at a time across all picker cards
@@ -19,6 +37,7 @@ export default function AudioPreviewThumb({
   durationMs,
   className,
   style,
+  peaks,
 }: AudioPreviewThumbProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -100,13 +119,21 @@ export default function AudioPreviewThumb({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "radial-gradient(ellipse at 50% 35%, rgba(138, 75, 255, 0.22), rgba(8, 11, 17, 0.95))",
+        background: "radial-gradient(ellipse at 50% 35%, rgba(255, 255, 255, 0.132), rgba(21, 21, 23, 0.95))",
         borderRadius: 8,
         userSelect: "none",
         ...style,
       }}
     >
-      {/* Visualizer bars */}
+      {peaks !== undefined ? (
+        <svg className={"apt-wave" + (isPlaying ? " playing" : "")} viewBox="0 0 120 44"
+             preserveAspectRatio="none" aria-hidden="true">
+          {(peaks && peaks.length ? bucket(peaks, 60) : Array(60).fill(0.06)).map((v: number, i: number) => {
+            const h = Math.max(1.5, v * 42);
+            return <rect key={i} x={i * 2} y={22 - h / 2} width={1.1} height={h} rx={0.5} />;
+          })}
+        </svg>
+      ) : (
       <div className="audio-wave-bars">
         {WAVE_BARS.map((height, i) => (
           <span
@@ -119,6 +146,7 @@ export default function AudioPreviewThumb({
           />
         ))}
       </div>
+      )}
 
       {/* Center Action Overlay */}
       <div className={`audio-play-overlay ${isPlaying ? "playing" : ""}`}>

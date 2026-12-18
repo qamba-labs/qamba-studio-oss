@@ -1,8 +1,17 @@
-import React, { useEffect, useRef } from "react";
+// The right-click menu on a picture clip, in Edit mode's design: a glass card
+// with the shot's frame and name at the top, then what you do to the shot
+// (retake, edit this take, compare), what you make from it (extend, bridge,
+// a shot after), what you do on the cut (split, duplicate, the sound), and
+// removing it last and in red.
+//
+// Every action is the parent's — this component decides layout, never
+// eligibility (`hasNextClip`, `saveAsNewBlockBlocker`, `pasteBlocker` arrive
+// computed). Disabled items stay listed with the reason on them.
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  AudioLines, Camera, ClipboardPaste, Copy, CopyPlus, Files, FolderOpen, Layers, Link2,
-  Music4, Plus, RefreshCw, Scissors, Undo2, Unlink, Wand2,
+  AudioLines, Camera, ClipboardPaste, Columns2, Copy, CopyPlus, Files, FolderOpen, Layers, Link2,
+  Music4, Pencil, Plus, RefreshCw, Scissors, Trash2, Undo2, Unlink, Wand2,
 } from "lucide-react";
 import { isMacUA } from "../../lib/titlebar";
 import type { Clip } from "../../lib/db/types";
@@ -13,8 +22,16 @@ interface BlockContextMenuProps {
   y: number;
   hasNextClip: boolean;
   onClose: () => void;
+  /** "Borrowed sky, shot 6" — the menu's heading. Falls back to the label. */
+  heading?: string | null;
+  /** A frame of the shot for the heading. */
+  thumbUrl?: string | null;
+  /** The thumb is a video (an early-frame URL), not a still. */
+  thumbIsVideo?: boolean;
   onAssemble?: () => void;
   onRetake?: () => void;
+  /** Open the retake cockpit on its Edit intent. */
+  onEditTake?: () => void;
   onCompareTakes?: () => void;
   onPickTakeFromLibrary?: () => void;
   /** Re-score the block: a model watches one of its takes and writes a new
@@ -23,73 +40,37 @@ interface BlockContextMenuProps {
   onSaveLastFrame: () => void;
   /** Promote this clip's trimmed window to a block of its own. */
   onSaveAsNewBlock?: () => void;
-  /** Why that cannot be done here, in the words the tooltip should use.
-   *  Computed by the parent (it holds the asset), for the same reason
-   *  `hasNextClip` is: this component decides layout, never eligibility. */
   saveAsNewBlockBlocker?: string | null;
   onAddBlockAfter: () => void;
   onExtendBlock: () => void;
   onChainWithNext: () => void;
-  /** Copy / paste / duplicate. Supplied by the parent, which owns the note
-   *  these report through — a paste that silently does nothing is
-   *  indistinguishable from a menu item that is broken. */
+  /** Split at the playhead. Null when the playhead is not inside the clip. */
+  onSplit?: (() => void) | null;
+  /** Remove it from this cut (the storyboard keeps the shot). */
+  onRemove?: () => void;
   onDuplicate?: () => void;
   onCopy?: () => void;
   onPaste?: () => void;
-  /** Why paste cannot run here (nothing copied, wrong lane kind, locked). */
   pasteBlocker?: string | null;
-
-  /** Audio actions — omitted on surfaces that have no audio lanes. */
   onDetachAudio?: () => void;
   onReattachAudio?: () => void;
   onUnlinkAudio?: () => void;
 }
 
-export default function BlockContextMenu({
-  clip,
-  x,
-  y,
-  hasNextClip,
-  onClose,
-  onAssemble,
-  onRetake,
-  onCompareTakes,
-  onPickTakeFromLibrary,
-  onChangeAudio,
-  onSaveLastFrame,
-  onSaveAsNewBlock,
-  saveAsNewBlockBlocker,
-  onAddBlockAfter,
-  onExtendBlock,
-  onChainWithNext,
-  onDuplicate,
-  onCopy,
-  onPaste,
-  pasteBlocker,
-  onDetachAudio,
-  onReattachAudio,
-  onUnlinkAudio,
-}: BlockContextMenuProps) {
+export default function BlockContextMenu(p: BlockContextMenuProps) {
+  const { clip, x, y, hasNextClip, onClose } = p;
   const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   // ⌘ on a Mac, Ctrl everywhere else — the desktop app ships on both, and a
   // hint naming the wrong one is worse than none.
   const mod = isMacUA() ? "⌘" : "Ctrl+";
 
   useEffect(() => {
     const handlePointerDown = (e: MouseEvent | PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) onClose();
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-
-    const timer = setTimeout(() => {
-      window.addEventListener("pointerdown", handlePointerDown);
-    }, 50);
+    const handleKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const timer = setTimeout(() => window.addEventListener("pointerdown", handlePointerDown), 50);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       clearTimeout(timer);
@@ -98,264 +79,95 @@ export default function BlockContextMenu({
     };
   }, [onClose]);
 
-  // Adjust positioning to stay within viewport bounds
-  const menuWidth = 220;
-  const menuHeight = 560;
-  const left = Math.max(12, Math.min(x, window.innerWidth - menuWidth - 12));
-  const top = Math.max(12, Math.min(y, window.innerHeight - menuHeight - 12));
+  // Measured, then kept inside the window: the menu opens below-right of the
+  // pointer and flips up when the timeline is near the bottom of the screen,
+  // which it always is.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const left = Math.max(12, Math.min(x, window.innerWidth - w - 12));
+    const top = y + h + 12 > window.innerHeight ? Math.max(12, y - h) : y;
+    setPos({ left, top });
+  }, [x, y]);
+
+  const item = (key: string, icon: React.ReactNode, label: string, run: (() => void) | undefined | null,
+                opts: { disabled?: boolean; title?: string; kbd?: string; danger?: boolean } = {}) => {
+    const off = opts.disabled || !run;
+    return (
+      <button key={key} type="button" role="menuitem" disabled={off}
+              className={"qs-mi" + (opts.danger ? " bad" : "")} title={opts.title}
+              onClick={() => { if (off) return; onClose(); run!(); }}>
+        <span className="i">{icon}</span>
+        <span className="l">{label}</span>
+        {opts.kbd && <span className="k mono">{opts.kbd}</span>}
+      </button>
+    );
+  };
+  const noBlock = !clip.block_id;
+  const why = "Media you placed has no takes — save it as its own shot first";
 
   return createPortal(
-    <div
-      ref={menuRef}
-      className="tl-contextmenu"
-      style={{
-        position: "fixed",
-        left,
-        top,
-        zIndex: 1000,
-        maxHeight: "calc(100vh - 24px)",
-        overflowY: "auto",
-      }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <div className="menu-header">
-        <span className="clip-name">{clip.label ?? "Block"}</span>
-        <span className="clip-dur">{(clip.duration_ms / 1000).toFixed(1)}s</span>
+    <div ref={menuRef} className="qs-ctxmenu qs-pop" role="menu" aria-label={`${p.heading ?? clip.label ?? "Clip"} actions`}
+         style={{ left: pos?.left ?? x, top: pos?.top ?? y, visibility: pos ? "visible" : "hidden" }}
+         onContextMenu={(e) => e.preventDefault()}>
+      <div className="qs-ctxhead">
+        {p.thumbUrl
+          ? (p.thumbIsVideo
+              ? <video src={p.thumbUrl} muted preload="metadata" playsInline />
+              : <img src={p.thumbUrl} alt="" />)
+          : <span className="ph" />}
+        <span>{p.heading ?? clip.label ?? "Clip"}</span>
       </div>
-      <div className="menu-divider" />
-
-      {onAssemble && (
-        <button
-          className={"menu-item" + (!clip.block_id ? " disabled" : "")}
-          disabled={!clip.block_id}
-          title={!clip.block_id ? "No generation block associated with clip" : "Assemble takes for this block"}
-          onClick={() => {
-            if (!clip.block_id) return;
-            onClose();
-            onAssemble();
-          }}
-        >
-          <Scissors size={14} className="menu-icon" />
-          <span>Assemble...</span>
-        </button>
-      )}
-
-      {onRetake && (
-        <button
-          className={"menu-item" + (!clip.block_id ? " disabled" : "")}
-          disabled={!clip.block_id}
-          title={!clip.block_id ? "No generation block associated with clip" : "Retake this block with AI"}
-          onClick={() => {
-            if (!clip.block_id) return;
-            onClose();
-            onRetake();
-          }}
-        >
-          <RefreshCw size={14} className="menu-icon" />
-          <span>Retake...</span>
-        </button>
-      )}
-
-      {onCompareTakes && (
-        <button
-          className={"menu-item" + (!clip.block_id ? " disabled" : "")}
-          disabled={!clip.block_id}
-          title={!clip.block_id ? "No generation block associated with clip" : "Compare takes for this block"}
-          onClick={() => {
-            if (!clip.block_id) return;
-            onClose();
-            onCompareTakes();
-          }}
-        >
-          <Layers size={14} className="menu-icon" />
-          <span>Compare takes...</span>
-        </button>
-      )}
-
-      {onPickTakeFromLibrary && (
-        <button
-          className={"menu-item" + (!clip.block_id ? " disabled" : "")}
-          disabled={!clip.block_id}
-          title={!clip.block_id ? "No generation block associated with clip" : "Choose take from library for this block"}
-          onClick={() => {
-            if (!clip.block_id) return;
-            onClose();
-            onPickTakeFromLibrary();
-          }}
-        >
-          <FolderOpen size={14} className="menu-icon" />
-          <span>Choose take from library...</span>
-        </button>
-      )}
-
-      {/* CHANGE THE AUDIO. Needs a BLOCK, not just a clip: what it produces is
-          another take, and a clip with no block has nothing to publish one to.
-          Disabled with the reason rather than hidden, the way the two take
-          actions above are. */}
-      {onChangeAudio && (
-        <button
-          className={"menu-item" + (!clip.block_id ? " disabled" : "")}
-          disabled={!clip.block_id}
-          title={!clip.block_id
-            ? "This clip is not a generation block, so there is no take to publish "
-              + "a re-score to. Use the Audio panel's Video tab to score it into "
-              + "the library instead."
-            : "A model watches this shot and writes a new soundtrack for it. The "
-              + "picture is copied untouched — same frames, same length."}
-          onClick={() => {
-            if (!clip.block_id) return;
-            onClose();
-            onChangeAudio();
-          }}
-        >
-          <Music4 size={14} className="menu-icon" />
-          <span>Change the audio...</span>
-        </button>
-      )}
-
-      <button
-        className="menu-item"
-        onClick={() => {
-          onClose();
-          onSaveLastFrame();
-        }}
-      >
-        <Camera size={14} className="menu-icon" />
-        <span>Save last frame</span>
-      </button>
-
-      {/* SAVE AS NEW BLOCK. A trim on the lane lives in the cut and nowhere
-          else: the block still describes the whole render, `assemble_cut`
-          concatenates take assets whole, and the next take repoints the media
-          under the clip. This makes the trim its own block, with its own take
-          cut to exactly what is on screen. */}
-      {onSaveAsNewBlock && (
-        <button
-          className={"menu-item" + (saveAsNewBlockBlocker ? " disabled" : "")}
-          disabled={!!saveAsNewBlockBlocker}
-          title={saveAsNewBlockBlocker
-            ?? "Cut this clip's trimmed window to its own take and save it as a new "
-               + "block in the storyboard"}
-          onClick={() => {
-            if (saveAsNewBlockBlocker) return;
-            onClose();
-            onSaveAsNewBlock();
-          }}
-        >
-          <CopyPlus size={14} className="menu-icon" />
-          <span>Save as new block...</span>
-        </button>
-      )}
-
-      <div className="menu-divider" />
-
-      <button
-        className="menu-item"
-        onClick={() => {
-          onClose();
-          onAddBlockAfter();
-        }}
-      >
-        <Plus size={14} className="menu-icon" />
-        <span>Add block after...</span>
-      </button>
-
-      <button
-        className="menu-item"
-        onClick={() => {
-          onClose();
-          onExtendBlock();
-        }}
-      >
-        <Wand2 size={14} className="menu-icon" />
-        <span>Extend block...</span>
-      </button>
-
-      <button
-        className={"menu-item" + (!hasNextClip ? " disabled" : "")}
-        disabled={!hasNextClip}
-        title={!hasNextClip ? "No next clip available on track to chain with" : "Chain with next block"}
-        onClick={() => {
-          if (!hasNextClip) return;
-          onClose();
-          onChainWithNext();
-        }}
-      >
-        <Link2 size={14} className="menu-icon" />
-        <span>Chain with next block...</span>
-      </button>
-
-      {/* Copy / paste / duplicate. A copy is placed as close to where it was
-          asked for as it FITS — it never re-packs the lane and never moves a
-          clip nobody touched, because on a lane holding a linked clip that
-          would slide dialogue off the shot it was detached from. */}
-      {(onDuplicate || onCopy || onPaste) && <div className="menu-divider" />}
-      {onDuplicate && (
-        <button className="menu-item" title="A copy of this clip immediately after it"
-                onClick={() => { onClose(); onDuplicate(); }}>
-          <Files size={14} className="menu-icon" />
-          <span>Duplicate</span>
-          <span className="menu-key">{mod}D</span>
-        </button>
-      )}
-      {onCopy && (
-        <button className="menu-item" title="Copy this clip (and its linked audio, if any)"
-                onClick={() => { onClose(); onCopy(); }}>
-          <Copy size={14} className="menu-icon" />
-          <span>Copy</span>
-          <span className="menu-key">{mod}C</span>
-        </button>
-      )}
-      {onPaste && (
-        <button className={"menu-item" + (pasteBlocker ? " disabled" : "")}
-                disabled={!!pasteBlocker}
-                title={pasteBlocker ?? "Paste the copied clip onto this lane at the playhead"}
-                onClick={() => { if (pasteBlocker) return; onClose(); onPaste(); }}>
-          <ClipboardPaste size={14} className="menu-icon" />
-          <span>Paste at playhead</span>
-          <span className="menu-key">{mod}V</span>
-        </button>
-      )}
-
-      {/* Audio. A block arrives as one file with its sound baked in, so the
-          only volume control over it is the whole lane's mute until it has a
-          lane of its own. */}
-      {(onDetachAudio || onReattachAudio || onUnlinkAudio) && <div className="menu-divider" />}
-      {onDetachAudio && !clip.audio_detached && (
-        <button className="menu-item"
-                title="Put this clip's audio on an audio lane, where it has a fader and automation"
-                onClick={() => { onClose(); onDetachAudio(); }}>
-          <AudioLines size={14} className="menu-icon" />
-          <span>Detach audio to lane</span>
-        </button>
-      )}
-      {onUnlinkAudio && clip.linked_clip_id && (
-        <button className="menu-item" title="Move and trim picture and sound independently"
-                onClick={() => { onClose(); onUnlinkAudio(); }}>
-          <Unlink size={14} className="menu-icon" />
-          <span>Unlink audio</span>
-        </button>
-      )}
-      {/* Two different actions wearing one icon. Linked, this deletes the
-          audio clip and gives the picture its sound back. UNLINKED, there is
-          no partner to delete — the copy on the audio lane is now a clip in
-          its own right, wherever the user dragged it — so un-muting the
-          picture means both play. Say so rather than doubling the dialogue
-          and letting them work out why. */}
-      {onReattachAudio && clip.audio_detached && (
-        <button className="menu-item"
-                title={clip.linked_clip_id
-                  ? "Drop the linked audio clip and play this clip's own sound again"
-                  : "Un-mute this clip's own audio. Its detached copy is unlinked, so if that "
-                    + "clip is still on an audio lane you will hear the take twice — delete it too."}
-                onClick={() => { onClose(); onReattachAudio(); }}>
-          <Undo2 size={14} className="menu-icon" />
-          <span>{clip.linked_clip_id ? "Re-attach audio" : "Un-mute clip audio"}</span>
-        </button>
-      )}
+      <span className="qs-msep" aria-hidden="true" />
+      {item("assemble", <Layers size={15} />, "Assemble", p.onAssemble, { disabled: noBlock || !p.onAssemble, title: noBlock ? why : "Assemble from takes" })}
+      {item("retake", <RefreshCw size={15} />, "Retake", p.onRetake, { disabled: noBlock, title: noBlock ? why : undefined })}
+      {item("edit", <Pencil size={15} />, "Edit this take", p.onEditTake ?? p.onRetake,
+        { disabled: noBlock, title: noBlock ? why : "Change one thing about the take that is in the cut" })}
+      {item("compare", <Columns2 size={15} />, "Compare takes", p.onCompareTakes,
+        { disabled: noBlock, title: noBlock ? why : "Put the takes side by side and cut the best of them" })}
+      <span className="qs-msep" aria-hidden="true" />
+      {item("extend", <Wand2 size={15} />, "Extend from the last frame", p.onExtendBlock)}
+      {item("bridge", <Link2 size={15} />, "Bridge to the next shot", p.onChainWithNext,
+        { disabled: !hasNextClip, title: hasNextClip ? "Render a shot that moves from this one into the next"
+          : "There is no shot after this one on the lane" })}
+      {item("after", <Plus size={15} />, "Add a shot after", p.onAddBlockAfter)}
+      <span className="qs-msep" aria-hidden="true" />
+      {item("split", <Scissors size={15} />, "Split at the playhead", p.onSplit,
+        { kbd: "S", title: p.onSplit ? undefined : "Move the playhead inside this clip to split it" })}
+      {p.onDuplicate && item("dup", <Files size={15} />, "Duplicate", p.onDuplicate, { kbd: `${mod}D` })}
+      {p.onCopy && item("copy", <Copy size={15} />, "Copy", p.onCopy, { kbd: `${mod}C` })}
+      {p.onPaste && item("paste", <ClipboardPaste size={15} />, "Paste at the playhead", p.onPaste,
+        { kbd: `${mod}V`, disabled: !!p.pasteBlocker, title: p.pasteBlocker ?? undefined })}
+      {/* The sound. A block arrives as one file with its sound baked in, so
+          until it has a lane of its own the only control over it is the whole
+          lane's mute. Two different returns wear one icon: linked, re-attach
+          deletes the audio clip; unlinked there is no partner to delete, so it
+          only un-mutes and says you will hear the take twice. */}
+      {p.onDetachAudio && !clip.audio_detached && item("detach", <AudioLines size={15} />,
+        "Move sound to its own lane", p.onDetachAudio,
+        { title: "Put this shot's sound on a sound lane, linked to the picture, with a fader and effects" })}
+      {p.onUnlinkAudio && clip.linked_clip_id && item("unlink", <Unlink size={15} />,
+        "Unlink its sound", p.onUnlinkAudio, { title: "Move and trim picture and sound independently" })}
+      {p.onReattachAudio && clip.audio_detached && item("reattach", <Undo2 size={15} />,
+        clip.linked_clip_id ? "Put its sound back" : "Un-mute its own sound", p.onReattachAudio,
+        { title: clip.linked_clip_id
+          ? "Drop the linked sound clip and play this shot's own sound again"
+          : "Un-mute this shot's own sound. Its detached copy is unlinked, so if it is still on a sound lane you will hear the take twice." })}
+      {p.onChangeAudio && item("sound", <Music4 size={15} />, "Change the sound", p.onChangeAudio,
+        { disabled: noBlock, title: noBlock
+          ? "This clip is not a shot, so there is no take to publish new sound to. Use Add sound, From picture."
+          : "A model watches this shot and writes a new soundtrack for it. Same frames, same length." })}
+      <span className="qs-msep" aria-hidden="true" />
+      {p.onSaveAsNewBlock && item("save", <CopyPlus size={15} />, "Save as its own shot", p.onSaveAsNewBlock,
+        { disabled: !!p.saveAsNewBlockBlocker, title: p.saveAsNewBlockBlocker
+          ?? "Cut this clip's trimmed window to its own take and save it as a new shot in the storyboard" })}
+      {p.onPickTakeFromLibrary && item("pick", <FolderOpen size={15} />, "Choose a take from the library",
+        p.onPickTakeFromLibrary, { disabled: noBlock, title: noBlock ? why : undefined })}
+      {item("frame", <Camera size={15} />, "Save the last frame", p.onSaveLastFrame)}
+      {p.onRemove && item("remove", <Trash2 size={15} />, "Remove from this cut", p.onRemove,
+        { kbd: "Del", danger: true, title: "Take it off this cut. The shot stays in the storyboard; drag it back from there." })}
     </div>,
-    document.body
+    document.body,
   );
 }
-
-

@@ -824,3 +824,17 @@ test("the panel ref cap follows the family, like the planner's", () => {
   assert.equal(panelRefCap("krea2"), 4);
   assert.equal(PANEL_PROP_CAP, 2);
 });
+
+test("everyone the blocking frame shows gets a sheet, after the shot's own picks", () => {
+  const beat = { id: "b1", idx: 0, camera: "a medium shot on Rei", action: "Rei braces against the rail.",
+    meta: { cast: ["Rei"], blocking: { asset_id: "a-frame", key: "k", people: ["Rei", "Guide Rei"] } } } as unknown as Beat;
+  const { spec, anchors } = panelSpec(scene(), beat, { ...CTX, blocking: true }, [beat]);
+  const ids = anchors.map((a) => a.entry_id);
+  assert.ok(ids.includes("e-rei") && ids.includes("e-guide"));
+  assert.deepEqual((spec.cast as { name: string }[]).map((c) => c.name).sort(), ["Guide Rei", "Rei"]);
+  // blocking off (the default): nothing added
+  for (const ctx of [CTX, { ...CTX, blocking: false }]) {
+    const off = panelSpec(scene(), beat, ctx, [beat]);
+    assert.ok(!off.anchors.some((a) => a.entry_id === "e-guide"));
+  }
+});

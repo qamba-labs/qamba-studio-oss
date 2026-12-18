@@ -66,7 +66,7 @@ export type Modal =
   // chunked into rag_chunks and read back a passage at a time.
   | { kind: "loreImport"; projectId: string }
   | { kind: "loreDoc"; docId: string; projectId: string }
-  | { kind: "projectSettings"; projectId: string }
+  | { kind: "projectSettings"; projectId: string; tab?: "general" | "models" | "finishing" }
   | { kind: "deleteProject"; projectId: string; title: string }
   | { kind: "deleteEntry"; entryId: string; name: string; kindName?: string }
   // fromScene: opened from the scene editor, so closing returns there
@@ -77,7 +77,19 @@ export type Modal =
   // soundtrack, published as another take. `clipId` is provenance only — the
   // take is the block's, and the lane repoints through the usual activation.
   | { kind: "blockAudio"; blockId: string; clipId?: string }
-  | { kind: "wizard"; projectId?: string }
+  // `seed` and the rest come from the projects page's composer, for a brand
+  // new project: the sentence becomes the interview's first message and the
+  // chips (medium, look, frame, video model, where it renders) seed the
+  // wizard's own pickers, so nothing is typed or chosen twice.
+  // `seedAssets` are uploads to attach to that first message; `lengthSec` the
+  // target length; `start` which door the user came through (a script, a song,
+  // or just talk); `newEpisode` plans into a NEW episode of a series rather
+  // than over the one that already has a storyboard (the project home's "what
+  // happens next" asks for that, and so does a `lengthSec` without it).
+  | { kind: "wizard"; projectId?: string; seed?: string; seedAssets?: string[];
+      medium?: string; style?: string; aspect?: string; model?: string;
+      place?: "local" | "cloud" | "byok"; lengthSec?: number;
+      start?: "script" | "song" | "talk"; newEpisode?: boolean }
   // The Civitai hub. `projectId` scopes what an import is filed under; without
   // one the workflow lands on the account-wide shelf, which is deliberate —
   // the hub is reachable from the studio-wide Workflows tab, where no project
@@ -85,6 +97,7 @@ export type Modal =
   | { kind: "civitai"; projectId?: string | null }
   // Desktop only, once, on first launch.
   | { kind: "firstRun" }
+  /** "Connect an assistant" — the hosted MCP address and how to add it. */
   // The local engine: install, start/stop, models and add-ons.
   // `tab` lets a caller land on the screen that answers its own
   // refusal — "add your openai key" opens the keys tab, not the
@@ -125,6 +138,12 @@ interface WorkspaceState extends Persisted {
    *  (see GenComposer.applyShelf): the dock is always mounted, so it consumes
    *  the ids on the next render. */
   chatShelf: string[];
+  /** What opened the guide (the projects page's sentence and picks, the top
+   *  bar's "new episode"): read ONCE by the guide page, exactly as the wizard
+   *  modal read `modal` before the guide was a page. Kept, not cleared: the
+   *  wizard keys its once-only seed on this object's identity, so a remount
+   *  of the same opening does not post the first message twice. */
+  wizardOpener: Extract<Modal, { kind: "wizard" }> | null;
   set<K extends keyof WorkspaceState>(k: K, v: WorkspaceState[K]): void;
   toggle(k: "panelOpen" | "chatOpen" | "inspOpen" | "takesOpen" | "snap" | "autoAlign" | "queueOpen" | "pipOn"): void;
   openModal(m: Modal): void;
@@ -154,6 +173,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   genPreset: null,
   refShelf: [],
   chatShelf: [],
+  wizardOpener: null,
 
   set(k, v) {
     set({ [k]: v } as Partial<WorkspaceState>);

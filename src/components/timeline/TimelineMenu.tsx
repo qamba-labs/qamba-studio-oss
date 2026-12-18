@@ -203,7 +203,7 @@ export default function TimelineMenu() {
                     </span>
                   </button>
                   {c.id === timeline.id
-                    && <Check size={12} style={{ flex: "none", color: "#5aa2ff" }} />}
+                    && <Check size={12} style={{ flex: "none", color: "#F2C14E" }} />}
                   <button className="act" title="Rename this cut"
                           onClick={() => { setRenaming(c.id); setDraft(c.name); }}>
                     <Pencil size={11} />
@@ -228,18 +228,18 @@ export default function TimelineMenu() {
                   style={{ opacity: busy ? 0.5 : undefined }}
                   title="An empty cut. The blocks already rendered are left off it — drag the ones you want from the Shots rail."
                   onClick={() => void create(() => createBlankTimeline(episodeId as string), close)}>
-            <FilePlus2 size={13} style={{ color: "#58a6ff", flex: "none" }} />
+            <FilePlus2 size={13} style={{ color: "#F2C14E", flex: "none" }} />
             <span style={{ flex: 1, fontSize: 12.5 }}>New blank cut</span>
           </button>
           <button className="ws-menu-row" disabled={busy}
                   style={{ opacity: busy ? 0.5 : undefined }}
                   title={`Branch “${timeline.name}” — same lanes, clips, trims and effects, as its own cut`}
                   onClick={() => void create(() => duplicateTimeline(timeline.id), close)}>
-            <Copy size={13} style={{ color: "#58a6ff", flex: "none" }} />
+            <Copy size={13} style={{ color: "#F2C14E", flex: "none" }} />
             <span style={{ flex: 1, fontSize: 12.5 }}>Duplicate this cut</span>
           </button>
           {busy && <div className="ws-menu-empty">Working…</div>}
-          {err && <div className="ws-menu-empty" style={{ color: "#ff8080" }}>{err}</div>}
+          {err && <div className="ws-menu-empty" style={{ color: "#F08A7B" }}>{err}</div>}
         </>
       )}
     </Dropdown>

@@ -1,0 +1,83 @@
+/* Project home (routes/workspace/ProjectHome.tsx): the Main board. A 248px
+   sidebar (project switcher, episodes, series, where you left off) beside the
+   next-episode composer. Composer, chips and pills reuse the qs-hm-* rules of
+   the new-project page (qs-pages.css). Two classes deep throughout. */
+.qs-app .ws-main.qs-page:has(> .qs-phome) { padding: 0; }
+.qs-home.qs-phome { flex-direction: row; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; min-height: 100%; }
+.qs-phome .qs-ph-side {
+  flex: 0 0 248px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--tint);
+  display: flex; flex-direction: column; gap: 20px; min-height: 0; overflow-y: auto; scrollbar-width: none;
+}
+.qs-phome .qs-ph-flex { flex: 1; }
+.qs-phome .qs-ph-switchwrap { display: block; width: 100%; }
+.qs-phome .qs-ph-switch {
+  display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; text-align: left; width: 100%;
+  background: transparent; border: 0; color: var(--ink); transition: background-color var(--dur-fast) ease;
+}
+.qs-phome .qs-ph-switch:hover, .qs-phome .qs-ph-switch[aria-expanded="true"] { background: var(--raise); }
+.qs-phome .qs-ph-switch img, .qs-phome .qs-ph-switch .ph { width: 36px; height: 36px; border-radius: 9px; object-fit: cover; flex: none; }
+.qs-phome .qs-ph-switch .ph { display: grid; place-items: center; background: var(--raise2); font-weight: 600; color: var(--ink2); }
+.qs-phome .qs-ph-switch .body { flex: 1; min-width: 0; }
+.qs-phome .qs-ph-switch .t { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-phome .qs-ph-switch .s { display: block; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-phome .qs-ph-group { display: flex; flex-direction: column; gap: 2px; }
+.qs-phome .qs-ph-label { padding: 0 8px 6px; font-size: 12px; color: var(--ink3); }
+.qs-phome .qs-ph-row {
+  display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; width: 100%; text-align: left;
+  background: transparent; border: 0; color: var(--ink); font-size: 14px;
+  transition: background-color var(--dur-fast) ease, transform 120ms var(--ease-out);
+}
+.qs-phome .qs-ph-row:hover:not(:disabled) { background: var(--raise); }
+.qs-phome .qs-ph-row:active:not(:disabled) { transform: scale(.98); }
+.qs-phome .qs-ph-row:disabled { opacity: .5; cursor: default; }
+.qs-phome .qs-ph-row.on { background: var(--raise); }
+.qs-phome .qs-ph-row.muted { color: var(--ink3); }
+.qs-phome .qs-ph-row .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-phome .qs-ph-row .t.strong { font-weight: 500; }
+.qs-phome .qs-ph-row .meta { font-size: 12px; color: var(--ink3); flex: none; }
+.qs-phome .qs-ph-row .glyph { flex: none; }
+.qs-phome .qs-ph-row .ico { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; flex: none; }
+.qs-phome .qs-ph-row .ico.ph { display: grid; place-items: center; background: var(--raise2); color: var(--ink3); }
+.qs-phome .qs-ph-resume {
+  display: flex; flex-direction: column; gap: 10px; padding: 8px; border-radius: 14px; background: var(--raise);
+  border: 0; text-align: left; color: var(--ink); transition: background-color var(--dur-fast) ease, transform 120ms var(--ease-out);
+}
+.qs-phome .qs-ph-resume:hover { background: var(--raise2); }
+.qs-phome .qs-ph-resume img, .qs-phome .qs-ph-resume .ph { width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; object-fit: cover; background: var(--raise2); display: grid; place-items: center; color: var(--ink3); }
+.qs-phome .qs-ph-resume .body { display: flex; flex-direction: column; gap: 6px; padding: 0 4px 4px; }
+.qs-phome .qs-ph-resume .k { font-size: 12px; color: var(--ink3); }
+.qs-phome .qs-ph-resume .t { font-weight: 500; }
+.qs-phome .qs-ph-resume .pbar { display: block; height: 3px; border-radius: 2px; background: var(--raise2); }
+.qs-phome .qs-ph-resume .pbar i { display: block; height: 3px; border-radius: 2px; background: var(--acc); transition: width 300ms var(--ease-out); }
+.qs-phome .qs-ph-resume .s { font-size: 12px; color: var(--ink2); }
+
+.qs-phome .qs-ph-main { flex: 999 1 480px; min-width: 0; display: flex; justify-content: center; padding: 40px 24px; overflow-y: auto; scrollbar-width: none; }
+.qs-phome .qs-ph-hero { margin: auto 0; max-width: 720px; }
+.qs-phome .qs-ph-mentions { display: flex; flex-wrap: wrap; gap: 8px; }
+.qs-phome .qs-ph-mention {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 10px;
+  background: var(--raise); font-size: 13px; max-width: 100%;
+}
+.qs-phome .qs-ph-mention img, .qs-phome .qs-ph-mention .ph { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; display: grid; place-items: center; background: var(--raise2); color: var(--ink2); }
+.qs-phome .qs-ph-mention .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-phome .qs-ph-mention button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: var(--ink3); }
+.qs-phome .qs-ph-mention button:hover { background: var(--raise2); color: var(--ink); }
+.qs-phome .qs-ph-cast { margin-top: 28px; display: flex; flex-direction: column; gap: 12px; }
+.qs-phome .qs-ph-cast .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.qs-phome .qs-ph-cast h2 { margin: 0; font-size: 14px; font-weight: 500; }
+.qs-phome .qs-ph-cast .c { font-size: 13px; color: var(--ink2); }
+.qs-phome .qs-ph-cast .lnk { font-size: 13px; color: var(--ink2); text-decoration: underline; text-underline-offset: 3px; transition: color var(--dur-fast) ease; }
+.qs-phome .qs-ph-cast .lnk:hover { color: var(--ink); }
+.qs-phome .qs-ph-cast .strip { display: flex; flex-wrap: wrap; gap: 12px; }
+.qs-phome .qs-ph-cast figure { margin: 0; }
+.qs-phome .qs-ph-cast figure.sq { width: 72px; }
+.qs-phome .qs-ph-cast figure.wide { width: 112px; }
+.qs-phome .qs-ph-cast figure img, .qs-phome .qs-ph-cast figure .ph { width: 100%; height: 72px; border-radius: 14px; object-fit: cover; background: var(--raise2); display: grid; place-items: center; color: var(--ink2); font-weight: 600; }
+.qs-phome .qs-ph-cast figcaption { margin-top: 6px; font-size: 12px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 860px) {
+  .qs-home.qs-phome { flex-direction: column; overflow-y: auto; }
+  .qs-phome .qs-ph-side { flex: none; border-right: 0; border-bottom: 1px solid var(--line); gap: 14px; }
+  .qs-phome .qs-ph-resume { display: none; }
+  .qs-phome .qs-ph-main { padding: 24px 16px 40px; overflow: visible; }
+}

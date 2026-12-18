@@ -86,10 +86,10 @@ export default function PanelRegenDemo() {
   });
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "#070910" }}>
+    <div style={{ position: "fixed", inset: 0, background: "var(--bg)" }}>
       {!open && (
-        <button className="ws-pillbtn" style={{ height: 28, margin: 20 }}
-                onClick={() => setOpen(true)}>Redraw…</button>
+        <button className="ws-pillbtn" style={{ height: 30, margin: 20 }}
+                onClick={() => setOpen(true)}>Redraw the panel…</button>
       )}
       {open && (
         <PanelRegenModal

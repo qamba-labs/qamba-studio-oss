@@ -375,7 +375,86 @@ export function panelPrompt(spec: PanelSpecLike, family: string): string {
       `panelPrompt cannot compose for "${family}" — only ${PROSE_FAMILIES.join("/")}. `
       + "Every other family composes on the worker (worker/image_prompt.py).");
   }
-  return panelProse(spec);
+  if (hasBlocking(spec)) return panelBlocked(spec, family);
+  const body = panelProse(spec);
+  const b = blockingClause(spec);
+  return b ? `${body} ${b}` : body;
+}
+
+/** Twin of `image_prompt.BLOCKING_LABEL` / `BLOCKING_RULE`: what a prompt says about a staged 3D
+ *  blocking frame, which is always the FIRST staged picture. Pinned by the golden fixture. */
+export const BLOCKING_LABEL = "a rough 3D blocking render of this exact shot";
+export const BLOCKING_RULE = "Copy from the blocking render only the camera (its position, height, angle, lens "
+  + "and framing) and where each person and object is and how they are posed. Copy "
+  + "nothing else from it: not its colours, clay bodies, simple shapes, textures or "
+  + "lighting. Draw the people, costumes, props and place from the other references "
+  + "and the words.";
+
+/** Twin of `image_prompt.blocking_clause`: '' when the spec carries no `blocking`. */
+export function blockingClause(spec: PanelSpecLike): string {
+  const b = (spec as { blocking?: unknown }).blocking;
+  if (!b || typeof b !== "object") return "";
+  const key = clean((b as { key?: unknown }).key);
+  return `The first reference image is ${BLOCKING_LABEL}. ${BLOCKING_RULE}` + (key ? ` ${key}` : "");
+}
+
+/** Twins of `image_prompt.BLOCKED_*`: what a sentence-reading model is told when a blocking frame is
+ *  staged first. The frame IS the camera, so the prompt leads with it and describes no camera of its
+ *  own (see `_panel_blocked` for the measurement). Pinned by the golden fixture. */
+export const BLOCKED_USE = "Use its camera exactly: the same position, height, angle, lens and framing. Put "
+  + "each person where it shows them, facing and posed the way it shows them.";
+export const BLOCKED_SKIP = "It is only a stand-in: copy nothing else from it, not its colours, clay bodies, "
+  + "simple shapes, textures or lighting. Never draw a person in their clay colour; "
+  + "dress and draw each one from their own description and character sheet.";
+const BLOCKED_TIE = (pic: string) =>
+  `Where these words and ${pic} disagree about the camera or about where someone is, follow ${pic}.`;
+export const BLOCKED_KEEP = "Keep each person's face and hair exactly as in their sheet, and their costume as "
+  + "described here wherever the sheet does not show it, and keep the place's design "
+  + "exactly as in its picture.";
+export const BLOCKED_ONE = "One single frame: no split screen, no panels, no borders, no captions, no lettering "
+  + "and no names written in the picture.";
+
+function hasBlocking(spec: PanelSpecLike): boolean {
+  const b = (spec as { blocking?: unknown }).blocking;
+  return !!b && typeof b === "object";
+}
+
+/** Twin of `image_prompt._panel_blocked`: a panel with a 3D blocking frame staged FIRST. */
+export function panelBlocked(spec: PanelSpecLike, family: string): string {
+  const pic = (n: number) => (family === "h3img" ? `<Picture ${n}>` : `image ${n}`);
+  const first = pic(1);
+  const key = clean(((spec as { blocking?: { key?: unknown } }).blocking ?? {}).key);
+  let lead = `${first.slice(0, 1).toUpperCase()}${first.slice(1)} is ${BLOCKING_LABEL}. ${BLOCKED_USE}`;
+  if (key) lead += ` ${key}`;
+  const out: string[] = [`${lead} ${BLOCKED_SKIP} ${BLOCKED_TIE(first)}`];
+  const action = (stillAction(clean(spec.action)) || "the scene continues").replace(/\.+$/, "");
+  out.push(`The shot: ${action}.`);
+  for (const c of (spec.cast ?? []).slice(0, 6)) {
+    if (!c || typeof c !== "object") continue;
+    const nm = clean(c.name), ident = clean(c.identity);
+    if (nm && ident) out.push(`${nm}: ${ident.replace(/\.+$/, "")}.`);
+  }
+  const loc = (spec.location && typeof spec.location === "object" ? spec.location : {}) as
+    { name?: unknown; identity?: unknown };
+  const place = clean(loc.name), placeDesc = clean(loc.identity);
+  if (place) out.push(`The place is ${place}${placeDesc ? `: ${placeDesc.replace(/\.+$/, "")}` : ""}.`);
+  const tod = clean(spec.time_of_day);
+  if (tod) out.push(`It is ${tod}.`);
+  let labels = (Array.isArray(spec.refs) ? spec.refs : []).map((r) => clean(String(r))).filter(Boolean);
+  if (labels.length && labels[0] === BLOCKING_LABEL) labels = labels.slice(1);
+  if (labels.length) {
+    const listed = labels.slice(0, 15).map((lab, i) => `${pic(i + 2)} is ${lab}`).join("; ");
+    out.push(`References: ${listed}. ${BLOCKED_KEEP}`);
+  }
+  out.push(BLOCKED_ONE);
+  const style = clean(spec.style) || "cinematic";
+  const world = (spec.world && typeof spec.world === "object" ? spec.world : {}) as { palette?: unknown };
+  const pal = clean(world.palette);
+  const art = "aeiou".includes(style.slice(0, 1).toLowerCase()) ? "an" : "a";
+  const styled = `In the style of ${art} ${style} storyboard frame` + (pal ? `, ${cap(pal, 8)}` : "") + ".";
+  if (spec.style_position === "lead") out.unshift(styled);
+  else out.push(styled);
+  return out.join(" ");
 }
 
 // ── what actually resolved ────────────────────────────────────────────────

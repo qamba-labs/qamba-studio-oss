@@ -864,7 +864,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
               {error && (
                 <div style={{
                   padding: "10px 14px", borderRadius: 10, fontSize: 12, fontWeight: 600,
-                  background: "rgba(255, 80, 80, 0.12)", border: "1px solid rgba(255, 80, 80, 0.3)", color: "#ff6b6b",
+                  background: "rgba(240, 138, 123, 0.12)", border: "1px solid rgba(240, 138, 123, 0.3)", color: "#EE7C6C",
                 }}>{error}</div>
               )}
 
@@ -899,7 +899,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
                                    alt={`Last frame of ${clip.label ?? "block A"}`} />
                       <FrameStamp clip={clip} asset={curAsset} position="last" />
                     </div>
-                    <ArrowRight size={18} style={{ color: "#7d869a", flexShrink: 0 }} />
+                    <ArrowRight size={18} style={{ color: "var(--ink3)", flexShrink: 0 }} />
                     <div className="bam-frame-item">
                       <span>Frame B · Start</span>
                       {nextClip && (
@@ -915,7 +915,7 @@ export default function BlockActionModal({ mode, clip, nextClip, onClose }: Bloc
               {/* Prompt */}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <div className="bam-promptbar">
-                  <label className="mono" style={{ fontSize: 10.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "#7d869a" }}>
+                  <label className="mono" style={{ fontSize: 11, letterSpacing: "0.08em", textTransform: "none", color: "var(--ink3)" }}>
                     Prompt
                   </label>
                   <span style={{ flex: 1 }} />

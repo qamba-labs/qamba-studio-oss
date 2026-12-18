@@ -12,118 +12,113 @@
 // inviting someone to trust the second one as far as the first.
 import React, { useState } from "react";
 import {
-  AlertTriangle, Check, ChevronDown, Cpu, Download, ExternalLink, HardDrive, Package,
+  AlertTriangle, Check, ChevronDown, Cpu, Download, ExternalLink,
 } from "lucide-react";
 import {
-  VERDICT_COLOR, VERDICT_LABEL, type CompatReport, type SizeSource, type WeightNeed,
+  VERDICT_LABEL, type CompatReport, type SizeSource, type Verdict, type WeightNeed,
 } from "../../lib/compat";
 import { openExternal } from "../../lib/desktop";
+import "../../styles/qs-hub.css";
 
-const INK_MUTE = "#7d869a";
+export const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
 
-const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
+/** The verdict's tone, in the design's three colours: it runs, it needs you,
+ *  it will not. "Not checked" is neither good nor bad, so it stays quiet. */
+export const VERDICT_TONE: Record<Verdict, "ok" | "acc" | "bad" | ""> = {
+  ready: "ok", tight: "acc", downloads: "acc", nodes: "bad", wont_fit: "bad", unknown: "",
+};
+
+/** Sentence-case words for a verdict chip (the lib's labels are lower case). */
+export const verdictWords = (v: Verdict) =>
+  VERDICT_LABEL[v].charAt(0).toUpperCase() + VERDICT_LABEL[v].slice(1);
 
 /** How a size was arrived at. The wording is the disclaimer. */
 const SOURCE: Record<SizeSource, { label: string; title: string }> = {
   disk: { label: "on disk", title: "measured — the file is here" },
   catalog: { label: "known", title: "the size this studio's own catalog records for that file" },
-  filename: { label: "≈ est", title: "estimated from the parameter count and precision in the filename" },
-  unknown: { label: "?", title: "nothing could size this file — the filename carries no parameter count" },
+  filename: { label: "estimated", title: "estimated from the parameter count and precision in the filename" },
+  unknown: { label: "unknown", title: "nothing could size this file — the filename carries no parameter count" },
 };
 
 function WeightRow({ w }: { w: WeightNeed }) {
   return (
-    <div style={{ display: "flex", gap: 8, alignItems: "baseline", padding: "3px 0", fontSize: 11.5 }}>
+    <div className="qh-crow">
       {w.installed
-        ? <Check size={11} style={{ color: "#6fd08c", flex: "none" }} />
-        : <Download size={11} style={{ color: "#e8a13a", flex: "none" }} />}
-      <span className="mono" style={{ flex: 1, minWidth: 0, overflow: "hidden",
-              textOverflow: "ellipsis", whiteSpace: "nowrap",
-              color: w.installed ? "#c7cddb" : "#eaeef6" }} title={`${w.input} · ${w.class_type}`}>
-        {w.name}
-      </span>
-      <span className="mono" style={{ color: INK_MUTE, fontSize: 10.5, flex: "none" }}
-            title={SOURCE[w.from].title}>
+        ? <Check size={13} strokeWidth={1.75} style={{ color: "var(--ok)" }} />
+        : <Download size={13} strokeWidth={1.75} style={{ color: "var(--acc)" }} />}
+      <span className="n" title={`${w.input} · ${w.class_type}`}
+            style={{ color: w.installed ? "var(--ink2)" : "var(--ink)" }}>{w.name}</span>
+      <span className="z" title={SOURCE[w.from].title}>
         {w.mb != null ? gb(w.mb) : "size unknown"}
-        {w.from !== "disk" && ` · ${SOURCE[w.from].label}`}
+        {w.from !== "disk" && `, ${SOURCE[w.from].label}`}
       </span>
     </div>
   );
 }
 
-export default function CompatPanel({ r, compact = false }: {
+export default function CompatPanel({ r, compact = false, boxed = false }: {
   r: CompatReport;
-  /** the import report already has its own headings, so it wants the body only */
+  /** the import report already says "will this run here", so it wants the body only */
   compact?: boolean;
+  /** drawn on a raised box (the detail screen's side column) */
+  boxed?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const color = VERDICT_COLOR[r.verdict];
+  const tone = VERDICT_TONE[r.verdict];
   const absent = r.weights.filter((w) => !w.installed);
   const shown = open ? r.weights : absent.length ? absent : r.weights.slice(0, 4);
 
   return (
-    <div className="ws-card" style={{ borderColor: `${color}44` }}>
-      {!compact && <span className="ws-mlabel" style={{ color }}>WILL THIS RUN HERE</span>}
-      <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: compact ? 0 : 4 }}>
-        <span className="mono" style={{
-          fontSize: 10.5, padding: "2px 7px", borderRadius: 6, flex: "none", marginTop: 1,
-          color, background: `${color}1a`, border: `1px solid ${color}3d`,
-        }}>{VERDICT_LABEL[r.verdict]}</span>
-        <span style={{ fontSize: 12, lineHeight: 1.5 }}>{r.headline}</span>
+    <div className={"qh-compat" + (boxed ? " boxed" : "")}>
+      {!compact && <h3 className="qh-h3">Will this run here?</h3>}
+      <div className="qh-cverdict">
+        <span className={`qh-chip ${tone}`}>{verdictWords(r.verdict)}</span>
+        <span>{r.headline}</span>
       </div>
 
       {/* missing node packs — the hard wall, and the one worth a link */}
       {r.nodes.missing.length > 0 && (
-        <div style={{ marginTop: 9 }}>
-          <span className="ws-mlabel">MISSING NODES ({r.nodes.missing.length} of {r.nodes.total})</span>
+        <div className="qh-cblock">
+          <div className="qh-chead">
+            <span>Missing steps, {r.nodes.missing.length} of {r.nodes.total}</span>
+          </div>
           {r.nodes.missing.slice(0, 8).map((m) => (
-            <div key={m.class_type} style={{ display: "flex", gap: 7, alignItems: "baseline",
-                                             padding: "3px 0", fontSize: 11.5 }}>
-              <AlertTriangle size={11} style={{ color: "#e8734a", flex: "none" }} />
-              <span className="mono" style={{ flex: 1, minWidth: 0, overflow: "hidden",
-                      textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.class_type}</span>
+            <div key={m.class_type} className="qh-crow">
+              <AlertTriangle size={13} strokeWidth={1.75} style={{ color: "var(--bad)" }} />
+              <span className="n">{m.class_type}</span>
               {m.url ? (
-                <button className="mono" onClick={() => void openExternal(m.url!)}
-                        style={{ fontSize: 10.5, color: "#5aa2ff", flex: "none" }}>
-                  <Package size={10} style={{ marginBottom: -1 }} /> {m.pack}
-                  <ExternalLink size={9} style={{ marginLeft: 3, marginBottom: -1, opacity: 0.7 }} />
+                <button className="pk" onClick={() => void openExternal(m.url!)}
+                        title={`Open ${m.pack}'s page`}>
+                  {m.pack}<ExternalLink size={11} strokeWidth={1.75} />
                 </button>
               ) : (
                 // Never guess at a repository. Sending someone to install the
                 // wrong pack is worse than telling them to search for it.
-                <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE, flex: "none" }}>
-                  pack unknown
-                </span>
+                <span className="pk unk">Pack unknown</span>
               )}
             </div>
           ))}
           {r.nodes.missing.length > 8 && (
-            <span style={{ fontSize: 11, color: INK_MUTE }}>
-              …and {r.nodes.missing.length - 8} more
-            </span>
+            <span className="qh-note">and {r.nodes.missing.length - 8} more</span>
           )}
         </div>
       )}
 
       {/* weights */}
       {r.weights.length > 0 && (
-        <div style={{ marginTop: 9 }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-            <span className="ws-mlabel" style={{ flex: 1 }}>
-              WEIGHTS ({r.weights.length - absent.length} of {r.weights.length} on disk)
-            </span>
+        <div className="qh-cblock">
+          <div className="qh-chead">
+            <span>Files, {r.weights.length - absent.length} of {r.weights.length} on this computer</span>
             {absent.length > 0 && (
-              <span className="mono" style={{ fontSize: 10.5, color: "#e8a13a" }}>
-                <HardDrive size={10} style={{ marginBottom: -1 }} />{" "}
-                {r.downloadMb != null ? `${gb(r.downloadMb)} to fetch` : "size not fully known"}
+              <span className="r">
+                {r.downloadMb != null ? `${gb(r.downloadMb)} to fetch` : "Size not fully known"}
               </span>
             )}
           </div>
           {shown.map((w) => <WeightRow key={w.name} w={w} />)}
           {!open && shown.length < r.weights.length && (
-            <button onClick={() => setOpen(true)}
-                    style={{ fontSize: 11, color: INK_MUTE, marginTop: 3 }}>
-              <ChevronDown size={11} style={{ marginBottom: -2 }} /> show all {r.weights.length}
+            <button className="qh-cmore" onClick={() => setOpen(true)}>
+              <ChevronDown size={13} strokeWidth={1.75} /> Show all {r.weights.length}
             </button>
           )}
         </div>
@@ -131,20 +126,20 @@ export default function CompatPanel({ r, compact = false }: {
 
       {/* the estimate, and what it is not counting */}
       {r.vram && r.vram.peakMb != null && (
-        <div style={{ marginTop: 9, display: "flex", gap: 7, alignItems: "flex-start" }}>
-          <Cpu size={12} style={{ color: INK_MUTE, flex: "none", marginTop: 2 }} />
-          <p style={{ fontSize: 11, color: INK_MUTE, margin: 0, lineHeight: 1.55 }}>
-            Largest single weight <b style={{ color: "#c7cddb" }}>{gb(r.vram.peakMb)}</b> against{" "}
-            <b style={{ color: "#c7cddb" }}>{gb(r.vram.budgetMb)}</b> on {r.vram.gpu}
-            {r.vram.unified && " (60% of unified memory — the OS needs the rest)"}.
-            {" "}ComfyUI loads the text encoder and the diffusion model one at a time, so the peak
+        <div className="qh-cfoot">
+          <Cpu size={13} strokeWidth={1.75} />
+          <p style={{ margin: 0 }}>
+            Largest single file <b className="num">{gb(r.vram.peakMb)}</b> against{" "}
+            <b className="num">{gb(r.vram.budgetMb)}</b> on {r.vram.gpu}
+            {r.vram.unified && " (60% of unified memory, the system needs the rest)"}.
+            {" "}ComfyUI loads the text encoder and the main model one at a time, so the peak
             is the largest file rather than their total.
             {/* Say what the number excludes. Activations scale with the render
                 size and this module will not invent a coefficient for them. */}
-            {r.frame?.width ? ` This graph renders ${r.frame.width}×${r.frame.height}`
-              + `${r.frame.length && r.frame.length > 1 ? ` × ${r.frame.length} frames` : ""}`
-              + " — activations scale with that and are not in the figure." : ""}
-            {r.vram.unsized > 0 && ` ${r.vram.unsized} file(s) could not be sized at all.`}
+            {r.frame?.width ? ` This graph renders ${r.frame.width} by ${r.frame.height}`
+              + `${r.frame.length && r.frame.length > 1 ? `, ${r.frame.length} frames` : ""}`
+              + "; working memory grows with that and is not in the figure." : ""}
+            {r.vram.unsized > 0 && ` ${r.vram.unsized} file${r.vram.unsized === 1 ? "" : "s"} could not be sized at all.`}
           </p>
         </div>
       )}

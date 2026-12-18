@@ -1,6 +1,6 @@
 [package]
 name = "qamba-studio-desktop"
-version = "0.2.6"
+version = "0.2.8"
 description = "Qamba Studio — AI video builder, desktop shell"
 authors = ["Qamba Studio"]
 edition = "2021"

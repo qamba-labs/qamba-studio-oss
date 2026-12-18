@@ -38,6 +38,8 @@ DB writes stay in llm.plan_storyboard. Everything here is testable off-pod.
 import json
 import math
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from h3_timing import MAX_CONTENT_MS
 
@@ -3470,10 +3472,129 @@ def repair_request(story, shots_by_slug, issues_by_slug):
 
 
 # --------------------------------------------------------------- pipeline ---
+# ---------------------------------------------------------- concurrency ----
+#
+# A plan is a chain of LLM calls, and output tokens are what set its clock, so
+# the wall time is the sum of every call that has to wait for another. Most do
+# not have to. Measured on a 60-second plan (2026-12-16): 836s for 111k output
+# tokens, every call strictly one after the other. These are the ones that do
+# not depend on each other, and `run_pipeline(parallel=n)` runs them together:
+#
+#   * the per-character voice passes — each rewrites ONE speaker's lines and
+#     reads the rest as context, so they only ever touch disjoint lines;
+#   * blocking beside the whole dialogue chain — blocking reads who SPEAKS in a
+#     beat (`blocking_messages`, `blocking_issues`), never the words, and every
+#     dialogue stage keeps the same speakers and line counts by contract;
+#   * the cinematographer's scene batches — each batch is its own scenes;
+#   * the composer beside the choreographer — one reads scene purposes and
+#     durations, the other rewrites shot ACTION, and neither changes a length.
+#
+# `parallel=1` is the old pipeline exactly: same calls, same order. The only
+# difference parallelism makes to WHAT is asked is the per-character passes,
+# which all see the lines as the whole-script pass left them instead of each
+# seeing the previous character's rewrite — they only ever change their own
+# speaker's lines, so the context they lose is another person's wording.
+
+def _limited(ask, n):
+    """`ask` behind a semaphore: at most `n` model calls in flight however many
+    branches are running. A provider's rate limit is per account, so the cap
+    belongs on the calls rather than on any one stage."""
+    if n <= 1:
+        return ask
+    sem = threading.BoundedSemaphore(n)
+
+    def limited(*a, **k):
+        with sem:
+            return ask(*a, **k)
+    return limited
+
+
+def _gather(fns, workers):
+    """Run zero-argument callables, at most `workers` at a time. Returns
+    `[(value, exception)]` in INPUT order, so a caller merges results in the
+    same order a sequential loop would have produced them."""
+    if workers <= 1 or len(fns) <= 1:
+        out = []
+        for f in fns:
+            try:
+                out.append((f(), None))
+            except Exception as e:  # noqa: BLE001 — returned, the caller decides
+                out.append((None, e))
+        return out
+    with ThreadPoolExecutor(max_workers=min(workers, len(fns))) as ex:
+        futs = [ex.submit(f) for f in fns]
+        out = []
+        for fu in futs:
+            try:
+                out.append((fu.result(), None))
+            except Exception as e:  # noqa: BLE001
+                out.append((None, e))
+        return out
+
+
+def _clip(s, n):
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[:n - 1].rstrip() + "…"
+
+
+#: The phases a plan's draft passes through, in order. The wizard reads the
+#: draft's `phase` to say which department has the plan. Pinned by a test
+#: against the UI's own list (src/lib/planDraft.ts).
+DRAFT_PHASES = ("story", "cast", "dialogue", "camera", "planned")
+
+
+def draft_outline(story, shots_by_slug=None, phase="story"):
+    """The plan as it stands, small enough to ride the job row — what the
+    wizard draws while the departments are still working.
+
+    A board you can read in the time the writer takes is the difference between
+    watching a progress bar and reading your episode, and everything after the
+    writer refines it rather than replacing it: the scenes, their order, the
+    cast and the places are decided in the writers' room. Bounded on every
+    axis (40 scenes, 16 names a list, short strings) because the job row is
+    re-read on every realtime tick of the queue. Pure."""
+    shots_by_slug = shots_by_slug or {}
+    scenes = []
+    for s in (story.get("scenes") or [])[:40]:
+        beats = s.get("beats") or []
+        lines = [d for b in beats for d in (b.get("dialogue") or [])
+                 if (d.get("line") or "").strip()]
+        first = next((f"{(d.get('speaker') or '').strip()}: {d['line'].strip()}"
+                      for d in lines if (d.get("speaker") or "").strip()), None)
+        shots = shots_by_slug.get(s.get("slug"))
+        scenes.append({
+            "slug": s.get("slug"),
+            "purpose": _clip(s.get("purpose") or s.get("scene_prompt"), 180) or None,
+            "type": s.get("type"),
+            "environment": s.get("environment"),
+            "cast": [str(c) for c in (s.get("cast") or [])][:8],
+            "duration_ms": int(s.get("duration_ms") or 0) or None,
+            "beats": len(beats),
+            "lines": len(lines),
+            # None until the cinematographer has run: "no shots yet" and
+            # "zero shots" are different things to show.
+            "shots": len(shots) if shots is not None else None,
+            "first_line": _clip(first, 140) if first else None,
+            "beat_labels": [_clip(b.get("label"), 60) for b in beats[:8]
+                            if b.get("label")],
+        })
+    return {
+        "v": 1,
+        "phase": phase if phase in DRAFT_PHASES else "story",
+        "title": _clip(story.get("title"), 120) or None,
+        "characters": [str(c.get("name")) for c in (story.get("characters") or [])
+                       if c.get("name")][:16],
+        "places": [str(e.get("name")) for e in (story.get("environments") or [])
+                   if e.get("name")][:16],
+        "scenes": scenes,
+    }
+
+
 def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                  skip_editor=False, revision_note="", medium=None,
                  want_score=True, comedy=False, story=None,
-                 keep_dialogue=False, checkpoint=None, resumed=False):
+                 keep_dialogue=False, checkpoint=None, resumed=False,
+                 parallel=1, draft=None):
     """Run writer → editor → cinematographer over injected `ask`.
 
     ask(stage, system_suffix, messages, max_tokens) -> text
@@ -3494,8 +3615,25 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     with `resumed` and `keep_dialogue`. A checkpoint that fails to write never
     costs the plan.
 
+    `parallel` is how many model calls may be in flight at once (see the
+    concurrency notes above); 1 is the sequential pipeline exactly.
+    `draft(phase, story, shots_by_slug)` is called at each phase boundary
+    (DRAFT_PHASES) with the plan as it stands, from this thread only; a draft
+    that fails never costs the plan.
+
     Returns (story, shots_by_slug, editor_notes)."""
     from llm import json_repair  # local import: llm imports this module too
+
+    workers = max(1, min(int(parallel or 1), 8))
+    ask = _limited(ask, workers)
+
+    def _draft(phase, shots=None):
+        if draft is None:
+            return
+        try:
+            draft(phase, story, shots)
+        except Exception:  # noqa: BLE001 — a draft is a courtesy, never a gate
+            pass
 
     if story is not None:
         note("Resuming from the plan's story checkpoint" if resumed
@@ -3516,6 +3654,9 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                                f"That was invalid ({str(e)[:120]}). Reply with ONLY the "
                                f"corrected complete JSON object."}], 16000)
             story = normalize_story(json_repair(text))
+
+    # The first readable board: scenes, beats, cast and places exist from here.
+    _draft("story")
 
     editor_notes = []
     if not skip_editor:
@@ -3633,6 +3774,8 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                 story.setdefault("environments", []).append(env)
             s["environment"] = env["name"]
 
+    _draft("cast")
+
     # Dialogue polish AFTER cast completeness (every speaker now has a
     # personality to write against) and BEFORE the cinematographer (lines are
     # placed into shots downstream, and shot floors are computed from the
@@ -3640,9 +3783,12 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     #
     # Skipped outright for an imported script whose dialogue is to be kept:
     # every stage below this one exists to REWRITE lines.
-    if keep_dialogue:
-        note("Dialogue: authored lines kept verbatim")
-    elif any(b.get("dialogue") for s in story["scenes"] for b in s.get("beats") or []):
+    def _dialogue():
+        if keep_dialogue:
+            note("Dialogue: authored lines kept verbatim")
+            return
+        if not any(b.get("dialogue") for s in story["scenes"] for b in s.get("beats") or []):
+            return
         formal = {}
         note("Dialogue pass: sharpening voices")
         try:
@@ -3668,15 +3814,38 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                         speakers[nm] = speakers.get(nm, 0) + 1
         ranked = [nm for nm, n in sorted(speakers.items(), key=lambda kv: -kv[1])
                   if n >= 2][:6]
-        for nm in ranked:
+        def _merge_voice_of(nm, ctext):
             try:
-                ctext = ask("character", CHARACTER_VOICE_CONTRACT,
-                            character_messages(story, nm), 8000)
                 n_c = merge_character_pass(story, json_repair(ctext), nm, formal)
                 if n_c:
                     note(f"Voice of {nm}: {n_c} line(s) rewritten")
             except Exception as e:  # noqa: BLE001 — one voice failing keeps the rest
                 note(f"Voice of {nm}: skipped ({str(e)[:40]})")
+
+        if workers <= 1:
+            for nm in ranked:
+                try:
+                    ctext = ask("character", CHARACTER_VOICE_CONTRACT,
+                                character_messages(story, nm), 8000)
+                except Exception as e:  # noqa: BLE001 — one voice failing keeps the rest
+                    note(f"Voice of {nm}: skipped ({str(e)[:40]})")
+                    continue
+                _merge_voice_of(nm, ctext)
+        else:
+            # Together, merged in rank order. Every message is built BEFORE any
+            # merge, so each speaker reads the script as the whole-script pass
+            # left it; a merge only ever touches its own speaker's lines.
+            if ranked:
+                note(f"Dialogue: {len(ranked)} voice(s) in parallel")
+            msgs = {nm: character_messages(story, nm) for nm in ranked}
+            got = _gather([(lambda nm=nm: ask("character", CHARACTER_VOICE_CONTRACT,
+                                              msgs[nm], 8000)) for nm in ranked],
+                          workers)
+            for nm, (ctext, err) in zip(ranked, got):
+                if err is not None:
+                    note(f"Voice of {nm}: skipped ({str(err)[:40]})")
+                    continue
+                _merge_voice_of(nm, ctext)
 
         # Deterministic style validation, then ONE batched re-ask — the same
         # shape as blocking and camera coverage. The contract already asks for
@@ -3738,96 +3907,140 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
             note(f"Dialogue: kept {formal['formal']} line(s) whose rewrite read as "
                  f"written prose")
 
-    # THE STORY IS FINISHED HERE (A15): every stage above writes it, every
-    # stage below stages and shoots it. Checkpointed so a failure in the
-    # blocking, the cinematographer or the storyboard writes resumes from this
-    # point on a retry instead of re-running the writer's room.
-    if checkpoint and not resumed:
-        try:
-            checkpoint("story", {"story": story, "editor_notes": editor_notes})
-        except Exception as e:  # noqa: BLE001 — a checkpoint never costs a plan
-            note(f"Checkpoint skipped ({str(e)[:60]})")
+    def _checkpoint_story():
+        # THE STORY IS FINISHED HERE (A15): every stage above writes it, every
+        # stage below stages and shoots it. Checkpointed so a failure in the
+        # blocking, the cinematographer or the storyboard writes resumes from this
+        # point on a retry instead of re-running the writer's room.
+        if checkpoint and not resumed:
+            try:
+                checkpoint("story", {"story": story, "editor_notes": editor_notes})
+            except Exception as e:  # noqa: BLE001 — a checkpoint never costs a plan
+                note(f"Checkpoint skipped ({str(e)[:60]})")
 
     # Blocking BEFORE the cinematographer: the continuity director fixes the
     # geography (positions, facing, entrances per beat), the DP then chooses
     # only cameras against it. Advisory-but-validated: a scene whose blocking
     # contradicts itself gets one batched re-ask, then drops its blocking
     # (the cine's own positions stand) rather than shipping a broken map.
-    blocking_by_slug = {}
-    note("Continuity: blocking the scenes")
-    try:
-        btext = ask("blocking", BLOCKING_CONTRACT, blocking_messages(story), 12000)
-        blocking_by_slug = parse_blocking(btext, json_repair)
-        # A pass that parses to NOTHING used to be indistinguishable from a
-        # pass that worked: `bad` stays empty, no scene gets `blocking`, and
-        # the only two notes this stage can emit are "revising N" and
-        # "skipped (exception)" — neither fires. Measured on AFTERLIGHT E3: ten
-        # scenes, zero blocking, and the progress log read exactly like a clean
-        # run. `normalize_blocking` wants {"scenes": [{slug, start, beats}]} and
-        # returns {} for any other shape, so this is the likeliest way the
-        # Continuity Director silently doesn't happen.
-        if not blocking_by_slug:
-            note("Continuity: blocking produced nothing usable — "
-                 f"cameras stand on their own (got {btext[:80]!r})")
-        bad = {}
-        for s in story["scenes"]:
-            bl = blocking_by_slug.get(s["slug"])
-            if bl:
-                probs = blocking_issues(s, bl)
-                if probs:
-                    bad[s["slug"]] = probs
-        if bad:
-            note(f"Continuity: revising {len(bad)} scene(s) of blocking")
-            lines = [f"- {slug}: {p}" for slug, ps in bad.items() for p in ps]
-            rtext = ask("blocking", BLOCKING_CONTRACT, blocking_messages(story) + [
-                {"role": "assistant", "content": btext[:12000]},
-                {"role": "user", "content":
-                    "Your blocking for these scenes contradicts the script:\n"
-                    + "\n".join(lines) +
-                    "\n\nResend ONLY these scenes, fixed, same JSON shape."}], 8000)
-            # The revision goes through the same forgiving parser as the first
-            # pass. It used `normalize_blocking(json_repair(...))`, which
-            # RAISES on a reply that will not parse — and this `try` then
-            # dropped the blocking of EVERY scene, not just the ones being
-            # revised. Measured on a 21-scene import (gpt-6-sol, 2026-09-23):
-            # one scene sent back for revision, an unparseable reply, and 20
-            # correct scenes of blocking discarded with it. A revision that
-            # cannot be read is a revision that did not happen: the scenes it
-            # was for lose their blocking below, the rest keep theirs.
-            fixed = parse_blocking(rtext, json_repair)
-            if not fixed:
-                note(f"Continuity: revision unreadable — dropping blocking for "
-                     f"{len(bad)} scene(s), keeping the rest")
-            for slug in bad:
-                if slug in fixed and not blocking_issues(
-                        next(s for s in story["scenes"] if s["slug"] == slug),
-                        fixed[slug]):
-                    blocking_by_slug[slug] = fixed[slug]
-                else:
-                    blocking_by_slug.pop(slug, None)
-        for s in story["scenes"]:
-            if s["slug"] in blocking_by_slug:
-                s["blocking"] = blocking_by_slug[s["slug"]]
-    except Exception as e:  # noqa: BLE001 — blocking is scaffolding, not a gate
-        note(f"Continuity: blocking skipped ({str(e)[:60]})")
+    #
+    # A function of a VIEW of the story that WRITES NOTHING to it: it
+    # returns the validated blocking and the caller applies it. That is
+    # what lets it run beside the dialogue passes on a snapshot — it reads
+    # who speaks in each beat, and no dialogue stage changes a speaker.
+    def _blocking(view):
         blocking_by_slug = {}
+        note("Continuity: blocking the scenes")
+        try:
+            btext = ask("blocking", BLOCKING_CONTRACT, blocking_messages(view), 12000)
+            blocking_by_slug = parse_blocking(btext, json_repair)
+            # A pass that parses to NOTHING used to be indistinguishable from a
+            # pass that worked: `bad` stays empty, no scene gets `blocking`, and
+            # the only two notes this stage can emit are "revising N" and
+            # "skipped (exception)" — neither fires. Measured on AFTERLIGHT E3: ten
+            # scenes, zero blocking, and the progress log read exactly like a clean
+            # run. `normalize_blocking` wants {"scenes": [{slug, start, beats}]} and
+            # returns {} for any other shape, so this is the likeliest way the
+            # Continuity Director silently doesn't happen.
+            if not blocking_by_slug:
+                note("Continuity: blocking produced nothing usable — "
+                     f"cameras stand on their own (got {btext[:80]!r})")
+            bad = {}
+            for s in view["scenes"]:
+                bl = blocking_by_slug.get(s["slug"])
+                if bl:
+                    probs = blocking_issues(s, bl)
+                    if probs:
+                        bad[s["slug"]] = probs
+            if bad:
+                note(f"Continuity: revising {len(bad)} scene(s) of blocking")
+                lines = [f"- {slug}: {p}" for slug, ps in bad.items() for p in ps]
+                rtext = ask("blocking", BLOCKING_CONTRACT, blocking_messages(view) + [
+                    {"role": "assistant", "content": btext[:12000]},
+                    {"role": "user", "content":
+                        "Your blocking for these scenes contradicts the script:\n"
+                        + "\n".join(lines) +
+                        "\n\nResend ONLY these scenes, fixed, same JSON shape."}], 8000)
+                # The revision goes through the same forgiving parser as the first
+                # pass. It used `normalize_blocking(json_repair(...))`, which
+                # RAISES on a reply that will not parse — and this `try` then
+                # dropped the blocking of EVERY scene, not just the ones being
+                # revised. Measured on a 21-scene import (gpt-6-sol, 2026-09-23):
+                # one scene sent back for revision, an unparseable reply, and 20
+                # correct scenes of blocking discarded with it. A revision that
+                # cannot be read is a revision that did not happen: the scenes it
+                # was for lose their blocking below, the rest keep theirs.
+                fixed = parse_blocking(rtext, json_repair)
+                if not fixed:
+                    note(f"Continuity: revision unreadable — dropping blocking for "
+                         f"{len(bad)} scene(s), keeping the rest")
+                for slug in bad:
+                    if slug in fixed and not blocking_issues(
+                            next(s for s in view["scenes"] if s["slug"] == slug),
+                            fixed[slug]):
+                        blocking_by_slug[slug] = fixed[slug]
+                    else:
+                        blocking_by_slug.pop(slug, None)
+        except Exception as e:  # noqa: BLE001 — blocking is scaffolding, not a gate
+            note(f"Continuity: blocking skipped ({str(e)[:60]})")
+            blocking_by_slug = {}
+        return blocking_by_slug
+
+    if workers > 1:
+        # A snapshot, because the dialogue passes rewrite line text in place
+        # while blocking serialises the scenes; the speakers it reads are the
+        # same in both.
+        view = json.loads(json.dumps(story))
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            blocked = ex.submit(_blocking, view)
+            _dialogue()
+            _checkpoint_story()
+            blocking_by_slug = blocked.result()
+    else:
+        _dialogue()
+        _checkpoint_story()
+        blocking_by_slug = _blocking(story)
+    for s in story["scenes"]:
+        if s["slug"] in blocking_by_slug:
+            s["blocking"] = blocking_by_slug[s["slug"]]
+    _draft("dialogue")
 
     note("Cinematographer: planning coverage")
     shots_by_slug = {}
     slugs = [s["slug"] for s in story["scenes"]]
-    for i in range(0, len(slugs), 8):
-        batch = slugs[i:i + 8]
-        if i:
-            note(f"Cinematographer: scenes {i + 1}-{i + len(batch)}")
+
+    def _cine_batch(batch):
         ctext = ask("cinematographer", CINE_CONTRACT,
                     cine_messages(story, set(batch), revision_note), 16000)
         try:
-            part = normalize_shots(json_repair(ctext), {
+            return normalize_shots(json_repair(ctext), {
                 **story, "scenes": [s for s in story["scenes"] if s["slug"] in batch]})
         except Exception:  # noqa: BLE001 — degrade to one-shot-per-beat
-            part = normalize_shots({}, {
+            return normalize_shots({}, {
                 **story, "scenes": [s for s in story["scenes"] if s["slug"] in batch]})
-        shots_by_slug.update(part)
+
+    if workers <= 1:
+        for i in range(0, len(slugs), 8):
+            batch = slugs[i:i + 8]
+            if i:
+                note(f"Cinematographer: scenes {i + 1}-{i + len(batch)}")
+            shots_by_slug.update(_cine_batch(batch))
+    else:
+        # Smaller batches, all at once: a batch's answer is as long as its
+        # scenes, so splitting a 3-scene film three ways is the same tokens in
+        # a third of the time. Merged in scene order, and a batch that FAILED
+        # (rather than came back unreadable) fails the plan exactly as the
+        # sequential loop did — that is a provider down, not a bad answer.
+        size = min(8, max(1, math.ceil(len(slugs) / workers)))
+        batches = [slugs[i:i + size] for i in range(0, len(slugs), size)]
+        if len(batches) > 1:
+            note(f"Cinematographer: {len(slugs)} scene(s) in "
+                 f"{len(batches)} parallel batches")
+        for part, err in _gather([(lambda b=b: _cine_batch(b)) for b in batches],
+                                 workers):
+            if err is not None:
+                raise err
+            shots_by_slug.update(part)
 
     # ---- validate coverage; one batched re-ask, then mechanical floors ------
     issues = {}
@@ -3877,6 +4090,7 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     # fit mutated copies of the scene dicts; re-sum onto the real ones
     for s in story["scenes"]:
         s["duration_ms"] = sum(sh["duration_ms"] for sh in shots_by_slug[s["slug"]])
+    _draft("camera", shots_by_slug)
 
     # ---- the fight choreographer -------------------------------------------
     #
@@ -3889,36 +4103,37 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     # writer's own action prose in place, which is exactly what every episode
     # before this one rendered from. It does NOT touch durations, so it is
     # safe either side of fit_shot_durations.
-    _fights = fight_scenes(story)
-    if _fights:
-        note(f"Choreographer: {len(_fights)} action scene(s)")
-        try:
-            ftext = ask("choreographer", CHOREOGRAPHER_CONTRACT,
-                        choreographer_messages(story, shots_by_slug), 12000)
-            applied, skipped = apply_choreography(
-                story, shots_by_slug, json_repair(ftext))
-            note(f"Choreographer: {applied} shot(s) rewritten"
-                 + (f", {skipped} dropped" if skipped else ""))
-            # The check is the point, not the contract. A model agrees with
-            # "write consequences, never summarise" and then writes "they
-            # fight" — the same lesson dialogue style and camera monoculture
-            # already taught here. ONE batched re-ask, then the prose stands.
-            issues = fight_issues(story, shots_by_slug)
-            if issues:
-                note(f"Choreographer: re-asking ({len(issues)} issue(s))")
-                rtext = ask("choreographer", CHOREOGRAPHER_CONTRACT,
-                            choreographer_messages(story, shots_by_slug) + [
-                                {"role": "user", "content":
-                                 "Your previous pass has these problems. Fix "
-                                 "every one and return the SAME JSON shape:\n- "
-                                 + "\n- ".join(issues)}], 12000)
-                a2, s2 = apply_choreography(story, shots_by_slug,
-                                            json_repair(rtext))
-                left = fight_issues(story, shots_by_slug)
-                note(f"Choreographer: {a2} shot(s) revised, "
-                     f"{len(left)} issue(s) remaining")
-        except Exception as e:  # noqa: BLE001 — the writer's action prose stands
-            note(f"Choreographer: skipped ({str(e)[:60]})")
+    def _choreograph():
+        _fights = fight_scenes(story)
+        if _fights:
+            note(f"Choreographer: {len(_fights)} action scene(s)")
+            try:
+                ftext = ask("choreographer", CHOREOGRAPHER_CONTRACT,
+                            choreographer_messages(story, shots_by_slug), 12000)
+                applied, skipped = apply_choreography(
+                    story, shots_by_slug, json_repair(ftext))
+                note(f"Choreographer: {applied} shot(s) rewritten"
+                     + (f", {skipped} dropped" if skipped else ""))
+                # The check is the point, not the contract. A model agrees with
+                # "write consequences, never summarise" and then writes "they
+                # fight" — the same lesson dialogue style and camera monoculture
+                # already taught here. ONE batched re-ask, then the prose stands.
+                issues = fight_issues(story, shots_by_slug)
+                if issues:
+                    note(f"Choreographer: re-asking ({len(issues)} issue(s))")
+                    rtext = ask("choreographer", CHOREOGRAPHER_CONTRACT,
+                                choreographer_messages(story, shots_by_slug) + [
+                                    {"role": "user", "content":
+                                     "Your previous pass has these problems. Fix "
+                                     "every one and return the SAME JSON shape:\n- "
+                                     + "\n- ".join(issues)}], 12000)
+                    a2, s2 = apply_choreography(story, shots_by_slug,
+                                                json_repair(rtext))
+                    left = fight_issues(story, shots_by_slug)
+                    note(f"Choreographer: {a2} shot(s) revised, "
+                         f"{len(left)} issue(s) remaining")
+            except Exception as e:  # noqa: BLE001 — the writer's action prose stands
+                note(f"Choreographer: skipped ({str(e)[:60]})")
 
     # ---- the composer ------------------------------------------------------
     #
@@ -3928,7 +4143,11 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
     # and the dialogue polish — a failure leaves `story["score"]` unset and
     # the music job falls back to the writer's own one-line `music` field,
     # which is exactly what every score before this one was built from.
-    if want_score:
+    #
+    # It RETURNS the score rather than writing it, so it can run beside the
+    # choreographer: one reads scene purposes and lengths, the other
+    # rewrites shot action, and only this thread writes `story["score"]`.
+    def _compose():
         note("Composer: the score bible")
         try:
             stext = ask("composer", COMPOSER_CONTRACT,
@@ -3936,15 +4155,27 @@ def run_pipeline(*, brief_json, treatment, ask, note, target_ms,
                                           music_note=story.get("music")), 4000)
             score = normalize_score(json_repair(stext), story)
             if score.get("instruments") or score.get("idiom"):
-                story["score"] = score
                 silent = sum(1 for c in score["cues"] if c["intensity"] == 0)
                 note(f"Composer: {score.get('idiom') or 'score'} — "
                      f"{len(score.get('instruments') or [])} instrument(s), "
                      f"{len(score['cues'])} cue(s)"
                      + (f", {silent} silent" if silent else ""))
-            else:
-                note("Composer: skipped (no usable score returned)")
+                return score
+            note("Composer: skipped (no usable score returned)")
         except Exception as e:  # noqa: BLE001 — the writer's music note stands
             note(f"Composer: skipped ({str(e)[:60]})")
+        return None
+
+    if want_score and workers > 1 and fight_scenes(story):
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            scored = ex.submit(_compose)
+            _choreograph()
+            score = scored.result()
+    else:
+        _choreograph()
+        score = _compose() if want_score else None
+    if score:
+        story["score"] = score
+    _draft("planned", shots_by_slug)
 
     return story, shots_by_slug, editor_notes

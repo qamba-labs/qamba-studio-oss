@@ -12,29 +12,44 @@
 // by default and guesses not, and Apply writes the patched graph back. That is
 // the difference between a fixer and something that quietly edits your work:
 // the engine's own answer is worth defaulting to, a model's opinion is not.
+//
+// THE STATE IS A HOOK so the import report can lay the same proposals out in
+// its own two columns (the fixes on the left, Apply as the right column's
+// primary) without a second copy of the rules about defaults and counts.
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Loader2, Sparkles, Stethoscope, Wrench } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Loader2, Sparkles, Stethoscope, Wrench } from "lucide-react";
 
 import type { CustomWorkflow } from "../../lib/db/customWorkflows";
 import {
   aiFix, diagnose, saveRepairs, targetEngine, type Diagnosis,
 } from "../../lib/workflowFixer";
 import type { Repair } from "../../lib/workflowRepair";
+import "../../styles/qs-hub.css";
 
-const INK_MUTE = "#7d869a";
-const C_OK = "#6fd08c";
-const C_RISK = "#e8a13a";
-const C_BROKEN = "#e8734a";
-
-const CONF: Record<Repair["confidence"], { color: string; label: string; hint: string }> = {
-  exact: { color: C_OK, label: "exact", hint: "the engine's own answer — no judgement involved" },
-  likely: { color: C_RISK, label: "likely", hint: "a strong match, but still a judgement" },
-  guess: { color: INK_MUTE, label: "guess", hint: "offered for you to decide" },
+const CONF: Record<Repair["confidence"], { tone: string; label: string; hint: string }> = {
+  exact: { tone: "ok", label: "exact", hint: "the engine's own answer — no judgement involved" },
+  likely: { tone: "acc", label: "likely", hint: "a strong match, but still a judgement" },
+  guess: { tone: "", label: "guess", hint: "offered for you to decide" },
 };
 
-export default function WorkflowRepairPanel(
-  { w, onChange }: { w: CustomWorkflow; onChange: (next: CustomWorkflow) => void },
-) {
+export interface WorkflowRepair {
+  d: Diagnosis | null;
+  all: Repair[];
+  pick: Record<string, boolean>;
+  setPick: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  chosen: Repair[];
+  fixable: number;
+  busy: "scan" | "ai" | "apply" | null;
+  err: string | null;
+  note: string | null;
+  scan: () => Promise<void>;
+  askAi: () => Promise<void>;
+  apply: () => Promise<void>;
+}
+
+export function useWorkflowRepair(
+  w: CustomWorkflow, onChange: (next: CustomWorkflow) => void,
+): WorkflowRepair {
   const [d, setD] = useState<Diagnosis | null>(null);
   const [busy, setBusy] = useState<"scan" | "ai" | "apply" | null>(null);
   const [pick, setPick] = useState<Record<string, boolean>>({});
@@ -114,107 +129,111 @@ export default function WorkflowRepairPanel(
   };
 
   const fixable = all.filter((r) => r.patch).length;
+  return { d, all, pick, setPick, chosen, fixable, busy, err, note, scan, askAi, apply };
+}
 
+/** The proposals, one row each: a tick, what it does, how sure it is. */
+export function RepairRows({ rep, onlyPatches = false }: {
+  rep: WorkflowRepair;
+  /** leave out advice-only rows — the import report already lists the packs
+   *  and files they would repeat, with their own buttons */
+  onlyPatches?: boolean;
+}) {
+  const { d, pick, setPick, busy } = rep;
+  const all = onlyPatches ? rep.all.filter((r) => r.patch || r.ai) : rep.all;
   return (
-    <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-        <Wrench size={13} style={{ color: INK_MUTE }} />
-        <span style={{ fontSize: 13, fontWeight: 600 }}>Repair</span>
-        <div style={{ flex: 1 }} />
-        <button className="ws-actbtn" onClick={() => void scan()} disabled={!!busy}
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5 }}>
-          {busy === "scan" ? <Loader2 size={12} className="ws-spin" /> : <Stethoscope size={12} />}
-          Re-check
-        </button>
-      </div>
-
-      {busy === "scan" && !d && (
-        <p style={{ fontSize: 12, color: INK_MUTE, margin: 0 }}>Reading the graph…</p>
-      )}
-
-      {d && !all.length && (
-        <p style={{ fontSize: 12, color: C_OK, margin: 0, display: "flex", gap: 6 }}>
-          <Check size={13} /> Nothing to fix from here.
+    <div className="qh-fixlist">
+      {busy === "scan" && !d && <p className="qh-note">Reading the graph…</p>}
+      {d && !rep.all.length && (
+        <p className="qh-note ok" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <Check size={14} strokeWidth={1.75} /> Nothing to fix from here.
         </p>
       )}
-
       {all.map((r) => {
         const c = CONF[r.confidence];
         return (
-          <label key={r.id} style={{
-            display: "flex", gap: 9, alignItems: "flex-start", padding: "8px 0",
-            borderTop: "1px solid rgba(255,255,255,0.06)",
-            cursor: r.patch ? "pointer" : "default", opacity: r.patch ? 1 : 0.78,
-          }}>
-            <input type="checkbox" disabled={!r.patch} checked={!!pick[r.id]}
-                   onChange={(e) => setPick((p) => ({ ...p, [r.id]: e.target.checked }))}
-                   style={{ marginTop: 3, flex: "none" }} />
-            <span style={{ minWidth: 0, flex: 1 }}>
-              <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12.5 }}>{r.title}</span>
-                <span className="mono" title={c.hint} style={{
-                  fontSize: 10.5, padding: "1px 5px", borderRadius: 5, color: c.color,
-                  border: `1px solid ${c.color}55`,
-                }}>{c.label}</span>
+          <label key={r.id} className={"qh-fix" + (r.patch ? "" : " advice")}>
+            {/* No box on advice: a ticked, greyed checkbox beside something the
+                studio cannot apply reads as "this will happen". */}
+            {r.patch
+              ? <input type="checkbox" checked={!!pick[r.id]}
+                       onChange={(e) => setPick((p) => ({ ...p, [r.id]: e.target.checked }))} />
+              : <span className="nobox" aria-hidden="true" />}
+            <span className="b">
+              <span className="t1">
+                <span>{r.title}</span>
+                <span className={`qh-chip line ${c.tone}`} title={c.hint}>{c.label}</span>
                 {r.ai && (
-                  <span className="mono" title="written by a model, checked against the engine"
-                        style={{ fontSize: 10.5, padding: "1px 5px", borderRadius: 5,
-                                 color: "#a97bff", border: "1px solid #a97bff55",
-                                 display: "inline-flex", alignItems: "center", gap: 3 }}>
-                    <Sparkles size={8} /> AI
+                  <span className="qh-chip line" title="written by a model, checked against the engine">
+                    <Sparkles size={11} strokeWidth={1.75} /> AI
                   </span>
                 )}
-                {!r.patch && (
-                  <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>advice only</span>
-                )}
+                {!r.patch && <span className="qh-chip">advice only</span>}
               </span>
-              <span style={{ display: "block", fontSize: 11.5, color: INK_MUTE, marginTop: 2 }}>
-                {r.detail}
-              </span>
+              <span className="t2">{r.detail}</span>
               {r.action?.install && (
-                <a className="ws-actbtn" href={r.action.install.url} target="_blank" rel="noreferrer"
-                   style={{ display: "inline-flex", gap: 5, fontSize: 11, marginTop: 5 }}>
-                  {r.action.install.name}
+                <a className="qh-btn xs" href={r.action.install.url} target="_blank" rel="noreferrer"
+                   style={{ marginTop: 6, alignSelf: "flex-start" }}>
+                  <ExternalLink size={12} strokeWidth={1.75} /> {r.action.install.name}
                 </a>
               )}
             </span>
           </label>
         );
       })}
+    </div>
+  );
+}
 
-      <div style={{ display: "flex", gap: 7, marginTop: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <button className="ws-primary" disabled={!chosen.length || !!busy} onClick={() => void apply()}
-                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-          {busy === "apply" ? <Loader2 size={12} className="ws-spin" /> : <Check size={12} />}
-          Apply {chosen.length || ""}
+/** The actions under the rows: Apply, and the model's opinion when it can add
+ *  something arithmetic could not. */
+export function RepairActions({ rep, applyLabel }: { rep: WorkflowRepair; applyLabel?: string }) {
+  const { d, all, chosen, busy, fixable } = rep;
+  return (
+    <div className="qh-fixacts">
+      <button className="qh-btn pri" disabled={!chosen.length || !!busy} onClick={() => void rep.apply()}>
+        {busy === "apply" ? <Loader2 size={14} className="ns-spin" /> : <Check size={14} strokeWidth={1.75} />}
+        {applyLabel ?? `Apply ${chosen.length || ""}`}
+      </button>
+      {/* Offered only where a model could add something arithmetic could not,
+          and only with an engine to validate its answer against. A button
+          that spends money to restate what the engine already said is how a
+          fixer stops being trusted. */}
+      {d?.aiAvailable && (
+        <button className="qh-btn" disabled={!!busy} onClick={() => void rep.askAi()}>
+          {busy === "ai" ? <Loader2 size={14} className="ns-spin" /> : <Sparkles size={14} strokeWidth={1.75} />}
+          Ask AI about {d.faults.filter((f) => f.kind === "missing_class").length} unknown node(s)
         </button>
-        {/* Offered only where a model could add something arithmetic could not,
-            and only with an engine to validate its answer against. A button
-            that spends money to restate what the engine already said is how a
-            fixer stops being trusted. */}
-        {d?.aiAvailable && (
-          <button className="ws-actbtn" disabled={!!busy} onClick={() => void askAi()}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5 }}>
-            {busy === "ai" ? <Loader2 size={12} className="ws-spin" /> : <Sparkles size={12} />}
-            Ask AI about {d.faults.filter((f) => f.kind === "missing_class").length} unknown node(s)
-          </button>
-        )}
-        {d && fixable === 0 && all.length > 0 && (
-          <span style={{ fontSize: 11.5, color: INK_MUTE, display: "inline-flex", gap: 5 }}>
-            <AlertTriangle size={12} style={{ color: C_RISK }} />
-            Nothing here can be changed from the studio — these need ComfyUI or an install.
-          </span>
-        )}
-      </div>
-
-      {note && <p style={{ fontSize: 11.5, color: INK_MUTE, margin: "8px 0 0" }}>{note}</p>}
-      {err && (
-        <div style={{
-          marginTop: 8, fontSize: 11.5, padding: "7px 9px", borderRadius: 9,
-          color: "#f0b9a4", background: "rgba(232,115,74,0.09)",
-          border: `1px solid ${C_BROKEN}44`,
-        }}>{err}</div>
       )}
+      {d && fixable === 0 && all.length > 0 && (
+        <span className="qh-note" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+          <AlertTriangle size={13} strokeWidth={1.75} style={{ color: "var(--acc)" }} />
+          Nothing here can be changed from the studio. These need ComfyUI or an install.
+        </span>
+      )}
+    </div>
+  );
+}
+
+export default function WorkflowRepairPanel(
+  { w, onChange }: { w: CustomWorkflow; onChange: (next: CustomWorkflow) => void },
+) {
+  const rep = useWorkflowRepair(w, onChange);
+  return (
+    <div className="ws-card qh qh-repair">
+      <div className="qh-repairhead">
+        <Wrench size={15} strokeWidth={1.75} />
+        <h3 className="qh-h3">Repair</h3>
+        <span style={{ flex: 1 }} />
+        <button className="qh-btn sm" onClick={() => void rep.scan()} disabled={!!rep.busy}>
+          {rep.busy === "scan" ? <Loader2 size={14} className="ns-spin" /> : <Stethoscope size={14} strokeWidth={1.75} />}
+          Re-check
+        </button>
+      </div>
+      <RepairRows rep={rep} />
+      <RepairActions rep={rep} />
+      {rep.note && <p className="qh-note">{rep.note}</p>}
+      {rep.err && <div className="qh-err"><AlertTriangle size={14} />{rep.err}</div>}
     </div>
   );
 }

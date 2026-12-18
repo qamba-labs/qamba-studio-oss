@@ -26,7 +26,7 @@ function swatch(label: string, w: number, h: number, hue: number): string {
   g.fillStyle = `hsl(${hue} 55% 62%)`;
   g.beginPath(); g.arc(c.width / 2, c.height * 0.38, Math.min(c.width, c.height) * 0.18, 0, Math.PI * 2); g.fill();
   g.fillRect(c.width * 0.33, c.height * 0.56, c.width * 0.34, c.height * 0.38);
-  g.fillStyle = "#fff"; g.font = `${Math.max(8, c.width / 9)}px sans-serif`;
+  g.fillStyle = "rgba(255,255,255,.9)"; g.font = `${Math.max(8, c.width / 9)}px sans-serif`;
   g.fillText(label, 4, c.height - 5);
   return c.toDataURL("image/png");
 }
@@ -42,9 +42,10 @@ export default function RefModsDemo() {
   const urls = useMemo(() => Object.fromEntries(SHEETS.map(([id, role, w, h, hue]) =>
     [`refs/demo/${id}.png`, swatch(role, w, h, hue)])), []);
   const [mods, setMods] = useState<RefModule[]>(fixture === "empty" || fixture === "running" || fixture === "failed" ? [] : [{
-    name: "qamba/demo0000/mira-vale", label: "Mira Vale", asset_id: "mf", b2_key: "refmods/demo/mira.safetensors",
+    name: "qamba/demo0000/mira-vale", label: "Mira Vale, full identity", asset_id: "mf", b2_key: "refmods/demo/mira.safetensors",
     mode: "full", tokens: 2016, frames: 3, bytes: 612 * 1024, seconds: 41,
-    preview_key: "refs/demo/f.png", created_at: "2026-09-23T15:00:00Z", active: false, strength: 1,
+    preview_key: "refs/demo/f.png", created_at: "2026-09-23T15:00:00Z", active: fixture === "on", strength: 1,
+    sources: ["f", "b", "o"], ref_resolution: 1024,
   }]);
   const [queued, setQueued] = useState<string | null>(null);
   const entry = {
@@ -62,18 +63,18 @@ export default function RefModsDemo() {
       ? [{ id: "j0", status: "error", error_msg: "the reference-module node pack is not installed on this engine (MiniMaxH3RefModExtract) — infra/install_custom_nodes.sh installs it pinned", payload: { entry_id: "demo-entry" } }]
       : [];
   return (
-    <div style={{ padding: 24, maxWidth: 720, margin: "0 auto" }}>
-      <div className="mono" style={{ fontSize: 11, color: "#7d869a", marginBottom: 8 }}>
+    <div style={{ padding: 24, maxWidth: 420, margin: "0 auto" }}>
+      <div className="mono" style={{ fontSize: 11, color: "var(--ink3)", marginBottom: 12 }}>
         /ui/refmods · fixture={fixture} · nothing here queues or writes
       </div>
-      <BibleRefMods entry={entry} links={links} assets={assets} onChanged={() => {}}
+      <BibleRefMods entry={entry} links={links} assets={assets} onChanged={() => {}} heading
         seams={{
           urlOf: (k) => urls[k] ?? "",
           jobs,
           enqueue: (async (j: { payload?: unknown }) => { setQueued(JSON.stringify(j.payload)); return {} as never; }) as never,
           saveDoc: async (doc) => setMods(((doc.refmods as RefModule[]) ?? [])),
         }} />
-      {queued && <pre className="mono" data-testid="queued" style={{ fontSize: 10.5, color: "#8fc2ff", whiteSpace: "pre-wrap" }}>would queue: {queued}</pre>}
+      {queued && <pre className="mono" data-testid="queued" style={{ fontSize: 11, color: "var(--ink)", whiteSpace: "pre-wrap" }}>would queue: {queued}</pre>}
     </div>
   );
 }

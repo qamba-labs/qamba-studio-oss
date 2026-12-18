@@ -19,7 +19,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Plus, X } from "lucide-react";
 import Dropdown from "./Dropdown";
-import TieredModelMenu, { qualityTiers, type Quality } from "./TieredModelMenu";
+import TieredModelMenu, { ModelTile, qualityTiers, type Quality } from "./TieredModelMenu";
+import "../../styles/qs-tools.css";
 import type { LoraPick } from "../../lib/projectSettings";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
@@ -197,22 +198,62 @@ export function LoraStack({
   const set = (key: string, patch: Partial<LoraPick>) =>
     onChange(picks.map((p) => (p.key === key ? { ...p, ...patch } : p)));
 
+  // Board "EditAdvanced": "Style add-ons (LoRAs)" with Add at the right, one
+  // row per adapter — name, a 4px fader (filled to the value, 14px knob), the
+  // number. The add menu is the same Dropdown every picker uses; its trigger
+  // is the header's Add rather than a full-width button.
+  const addMenu = unused.length > 0 && picks.length < max;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 7 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-        <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".1em",
-                                        textTransform: "uppercase", color: "#7d869a" }}>
-          LoRAs
-        </span>
-        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
-          {picks.length}/{max}
-        </span>
+    <div className="qs-lora">
+      <div className="qs-lorahead">
+        <span className="t">Style add-ons (LoRAs)</span>
+        <span className="num c">{picks.length} of {max}</span>
         <span style={{ flex: 1 }} />
         {picks.length > 0 && (
-          <button type="button" className="ws-microbtn ghost" onClick={() => onChange([])}
-                  style={{ height: 20, fontSize: 10.5, padding: "0 7px" }}>
-            clear
+          <button type="button" className="qs-loratext" onClick={() => onChange([])}
+                  title="Remove every add-on">
+            Clear
           </button>
+        )}
+        {addMenu && (
+          <Dropdown width={300} align="right"
+            trigger={({ toggle }) => (
+              <button type="button" className="qs-loratext" onClick={toggle}
+                      aria-label="Add a LoRA">
+                <Plus size={13} />Add
+              </button>
+            )}>
+            {(close) => (
+              <>
+                <div className="ws-menu-label">Installed for {model?.display_name ?? "this model"}</div>
+                {unused.map((l) => (
+                  // title carries the untruncated guidance — the row clamps it
+                  // to two lines so a twelve-adapter list stays scannable.
+                  <button type="button" key={l.key} className="ws-menu-row ws-lorapick"
+                          title={[l.hint, l.partial && `Partial: ${l.partial}`]
+                            .filter(Boolean).join("\n\n") || l.label}
+                          onClick={() => {
+                            close();
+                            onChange([...picks, { key: l.key, strength: l.strength ?? 1 }]);
+                          }}>
+                    <span className="top">
+                      <span className="nm">{l.label}</span>
+                      {/* a non-default starting strength is a decision the
+                          author made for you; say so up front */}
+                      {l.strength != null && l.strength !== 1 && (
+                        <span className="str num">{l.strength}</span>
+                      )}
+                      {l.trigger && <span className="trig">{l.trigger}</span>}
+                      {/* the render logs `ERROR lora …` and still succeeds —
+                          without this the log reads like a broken job */}
+                      {l.partial && <span className="part">Partial</span>}
+                    </span>
+                    {l.hint && <span className="hint">{l.hint}</span>}
+                  </button>
+                ))}
+              </>
+            )}
+          </Dropdown>
         )}
       </div>
 
@@ -226,10 +267,13 @@ export function LoraStack({
         const tailValue = p.stage2 ?? Math.round(p.strength * SPLIT_TAIL_SCALE * 100) / 100;
         return (
           <React.Fragment key={p.key}>
-            <div className="ws-lorarow">
+            <div className="ws-lorarow qs-lorarow">
               <span className="k" title={def?.hint}>{def?.label ?? p.key}</span>
               <span className="lb">
                 <input type="range" min={0.1} max={MAX_STRENGTH} step={0.05} value={p.strength}
+                       className="qs-fader"
+                       style={{ "--pct": `${trackPct(p.strength)}%` } as React.CSSProperties}
+                       aria-label={`${def?.label ?? p.key} strength`}
                        title={`${def?.label ?? p.key} strength`
                          + (range ? ` · the author suggests ${range.min}–${range.max}` : "")}
                        onChange={(e) => set(p.key, { strength: +e.target.value })} />
@@ -242,83 +286,43 @@ export function LoraStack({
                   </span>
                 )}
               </span>
-              <span className={"mono v" + (out ? " out" : "")}
+              <span className={"num v" + (out ? " out" : "")}
                     title={out ? `outside the author's ${range!.min}–${range!.max}` : undefined}>
                 {p.strength.toFixed(2)}
               </span>
-              <button type="button" className="ws-microbtn sq" title="Remove this LoRA"
+              <button type="button" className="qs-ico sm" title="Remove this LoRA"
+                      aria-label={`Remove ${def?.label ?? p.key}`}
                       onClick={() => onChange(picks.filter((x) => x.key !== p.key))}>
-                <X size={10} />
+                <X size={13} />
               </button>
             </div>
             {/* The split pass's TAIL: this adapter's strength over the low
                 sigmas, where a motion adapter smears detail if left strong.
-                "auto" is the recipe's one factor for every adapter. */}
+                "Auto" is the recipe's one factor for every adapter. */}
             {tail && (
-              <div className="ws-loratail">
-                <span className="k2">tail</span>
+              <div className="ws-loratail qs-loratail">
+                <span className="k2">Tail</span>
                 <input type="range" min={0} max={MAX_STRENGTH} step={0.05} value={tailValue}
+                       className="qs-fader"
+                       style={{ "--pct": `${Math.max(0, Math.min(100, (tailValue / MAX_STRENGTH) * 100))}%` } as React.CSSProperties}
+                       aria-label={`${def?.label ?? p.key} tail strength`}
                        title={`${def?.label ?? p.key} strength in the split pass's low-sigma tail`}
                        onChange={(e) => set(p.key, { stage2: +e.target.value })} />
-                <span className="mono v">{tailValue.toFixed(2)}</span>
+                <span className="num v">{tailValue.toFixed(2)}</span>
                 {p.stage2 != null ? (
-                  <button type="button" className="ws-microbtn ghost"
+                  <button type="button" className="qs-loratext"
                           title={`back to the recipe: ${SPLIT_TAIL_SCALE}× the strength above`}
-                          onClick={() => set(p.key, { stage2: undefined })}
-                          style={{ height: 18, fontSize: 10.5, padding: "0 5px" }}>
-                    auto
+                          onClick={() => set(p.key, { stage2: undefined })}>
+                    Auto
                   </button>
                 ) : (
-                  <span className="mono auto" title={`${SPLIT_TAIL_SCALE}× the strength above`}>auto</span>
+                  <span className="auto" title={`${SPLIT_TAIL_SCALE}× the strength above`}>Auto</span>
                 )}
               </div>
             )}
           </React.Fragment>
         );
       })}
-
-      {unused.length > 0 && picks.length < max && (
-        <Dropdown width={286}
-          trigger={({ toggle }) => (
-            <button type="button" className="ws-microbtn" onClick={toggle}
-                    style={{ width: "100%", justifyContent: "center", gap: 6,
-                             height: compact ? 24 : 26, fontSize: 11 }}>
-              <Plus size={11} />add a LoRA
-            </button>
-          )}>
-          {(close) => (
-            <>
-              <div className="ws-menu-label">Installed for {model?.display_name ?? "this model"}</div>
-              {unused.map((l) => (
-                // title carries the untruncated guidance — the row clamps it to
-                // two lines so a twelve-adapter list stays scannable.
-                <button type="button" key={l.key} className="ws-menu-row ws-lorapick"
-                        title={[l.hint, l.partial && `Partial: ${l.partial}`]
-                          .filter(Boolean).join("\n\n") || l.label}
-                        onClick={() => {
-                          close();
-                          onChange([...picks, { key: l.key, strength: l.strength ?? 1 }]);
-                        }}>
-                  <span className="top">
-                    <span className="nm">{l.label}</span>
-                    {/* a non-default starting strength is a decision the author
-                        made for you (UltraReal's 1.2 on turbo); say so up front
-                        rather than leaving it to be discovered on the slider */}
-                    {l.strength != null && l.strength !== 1 && (
-                      <span className="str">×{l.strength}</span>
-                    )}
-                    {l.trigger && <span className="trig">{l.trigger}</span>}
-                    {/* the render will log `ERROR lora …` and still succeed —
-                        without this the log reads like a broken job */}
-                    {l.partial && <span className="part">partial</span>}
-                  </span>
-                  {l.hint && <span className="hint">{l.hint}</span>}
-                </button>
-              ))}
-            </>
-          )}
-        </Dropdown>
-      )}
 
       <TriggerNote defs={picks.map((p) => byKey.get(p.key)).filter((d): d is LoraDef => !!d?.trigger)} />
     </div>
@@ -336,18 +340,18 @@ export function LoraStack({
 function TriggerNote({ defs }: { defs: LoraDef[] }) {
   const placed = defs.filter((d) => d.triggerPlaced !== false);
   const manual = defs.filter((d) => d.triggerPlaced === false);
-  const style: React.CSSProperties = { fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" };
+  const style: React.CSSProperties = { fontSize: 12, lineHeight: 1.45, color: "var(--ink3)" };
   const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
   return (
     <>
       {placed.length > 0 && (
-        <div className="mono" style={style}>
+        <div className="qs-loranote" style={style}>
           Trigger word{one(placed.length, "", "s")} {placed.map((d) => d.trigger).join(", ")}
           {" "}— added to the prompt for you if yours doesn't have {one(placed.length, "it", "them")}.
         </div>
       )}
       {manual.length > 0 && (
-        <div className="mono" style={{ ...style, color: "#9aa4b6" }}>
+        <div className="qs-loranote" style={{ ...style, color: "var(--ink2)" }}>
           Say {manual.map((d) => `"${d.trigger}"`).join(", ")} in your prompt — a downloaded
           LoRA gets the prompt exactly as written, so nothing adds {one(manual.length, "it", "them")} for you.
         </div>
@@ -384,20 +388,22 @@ export default function ImageModelPicker({
     <>
       <Dropdown width={width}
         trigger={({ toggle }) => (
-          <button type="button" className="ws-ghost" onClick={toggle} title="Image model for this generation"
-                  style={{ height: compact ? 30 : 36, width: "100%",
-                           justifyContent: "space-between", padding: "0 11px",
-                           fontSize: compact ? 11.5 : undefined }}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          // Board "Pickers": the maker's logo, the model, a chevron — on a
+          // 34px raise chip, full width where it sits in a settings column.
+          <button type="button" className={"qs-ptrigger block" + (compact ? " compact" : "")}
+                  onClick={toggle} title="Image model for this generation"
+                  aria-haspopup="listbox">
+            {model && <ModelTile m={model} size={16} />}
+            <span className="v">
               {model?.display_name ?? value ?? "…"}
               {onQuality && quality && qualityTiers(model).length > 0 && (
-                <span style={{ color: "#ffb454" }}> · {quality[0].toUpperCase() + quality.slice(1)}</span>
+                <span style={{ color: "var(--ink3)" }}> · {quality[0].toUpperCase() + quality.slice(1)}</span>
               )}
               {picks.length > 0 && (
-                <span className="mono" style={{ color: "#c97aff" }}> · {picks.length} LoRA{picks.length === 1 ? "" : "s"}</span>
+                <span style={{ color: "var(--ink3)" }}> · {picks.length} LoRA{picks.length === 1 ? "" : "s"}</span>
               )}
             </span>
-            <ChevronDown size={12} style={{ flex: "none" }} />
+            <ChevronDown size={14} style={{ color: "var(--ink2)" }} />
           </button>
         )}>
         {(close) => (
@@ -406,7 +412,7 @@ export default function ImageModelPicker({
                 a hosted row reads as hosted on every surface. */}
             <TieredModelMenu models={models} value={value} close={close} onPick={onPick}
                              quality={quality} onQuality={onQuality} />
-            <div className="ws-menu-empty" style={{ fontSize: 10.5 }}>
+            <div className="ws-menu-empty" style={{ fontSize: 11 }}>
               Default comes from Style &amp; models; picking here is for this shot only.
             </div>
           </>

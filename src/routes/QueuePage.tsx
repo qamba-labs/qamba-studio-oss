@@ -3,14 +3,15 @@ import { Loader2, X } from "lucide-react";
 import V2Shell from "../design/V2Shell";
 import { useLiveQuery } from "../hooks/useLiveQuery";
 import { useJobCancel } from "../hooks/useJobCancel";
+import { useIsAdmin } from "../lib/auth";
 import { loadRecentJobs } from "../lib/db/jobs";
 import { supabase } from "../lib/supabase";
 import type { GenerationBlock, Job } from "../lib/db/types";
 import { fmtRemaining } from "../lib/etaModel";
 
 const BLOCK_COLORS: Record<string, string> = {
-  planned: "#7d869a", queued: "#8b93a7", generating: "#e8c268",
-  generated: "#6fd08c", failed: "#e46e6e", stale: "#c98fe8",
+  planned: "#9A9EA7", queued: "#9A9EA7", generating: "#F2C14E",
+  generated: "#7FD1A0", failed: "#E57F70", stale: "#D2D0C8",
 };
 
 /** Chip strip of every block in the storyboards the active jobs touch — the
@@ -92,8 +93,8 @@ function ago(iso: string): string {
   return `${Math.round(s / 3600)}h ago`;
 }
 
-function JobRow({ job, onCancel, cancelling }: {
-  job: Job; onCancel: (id: string) => void; cancelling: boolean;
+function JobRow({ job, onCancel, cancelling, isAdmin }: {
+  job: Job; onCancel: (id: string) => void; cancelling: boolean; isAdmin: boolean;
 }) {
   const live = job.status === "running" || job.status === "queued";
   const payloadLabel = (job.payload as { label?: string } | null)?.label;
@@ -101,7 +102,7 @@ function JobRow({ job, onCancel, cancelling }: {
   const pct = Math.round((job.status === "done" ? 1 : job.progress) * 100);
   const sub = [
     job.model_id ?? job.status === "error" ? null : null,
-    job.status === "error" ? (job.error_msg ?? "failed") : job.progress_note,
+    job.status === "error" ? (isAdmin ? (job.error_msg ?? "failed") : "Error — try again") : job.progress_note,
     job.status === "queued" && job.depends_on.length ? `waits on ${job.depends_on.length} job(s)` : null,
   ]
     .filter(Boolean)
@@ -147,6 +148,7 @@ function JobRow({ job, onCancel, cancelling }: {
 }
 
 export default function QueuePage() {
+  const isAdmin = useIsAdmin();
   const { data } = useLiveQuery(() => loadRecentJobs(80), ["jobs"], []);
   const { cancel, cancelling } = useJobCancel();
   const jobs = data ?? [];
@@ -166,14 +168,14 @@ export default function QueuePage() {
       <BlockDag jobs={active} />
       {active.length === 0 && <div className="v2-empty">Nothing queued — the studio cloud stops itself when idle.</div>}
       {active.map((j) => (
-        <JobRow key={j.id} job={j} onCancel={cancel} cancelling={cancelling(j)} />
+        <JobRow key={j.id} job={j} onCancel={cancel} cancelling={cancelling(j)} isAdmin={isAdmin} />
       ))}
       <div className="v2-section">
         <span className="label">History</span>
       </div>
       {history.length === 0 && <div className="v2-empty">No finished jobs yet.</div>}
       {history.map((j) => (
-        <JobRow key={j.id} job={j} onCancel={cancel} cancelling={cancelling(j)} />
+        <JobRow key={j.id} job={j} onCancel={cancel} cancelling={cancelling(j)} isAdmin={isAdmin} />
       ))}
     </V2Shell>
   );

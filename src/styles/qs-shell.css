@@ -1,0 +1,188 @@
+/* The redesign's shell: Chat mode, Edit mode and plain pages, plus the
+   ambient picture behind them. Every selector is anchored on `.qs-app` (two
+   classes or more) so it wins over workspace.css's single-class rules in any
+   stylesheet load order — the tie that flattened buttons under the dev server
+   (CLAUDE.md, "THE WORKSPACE BUTTON RESET"). */
+
+.ws.qs-app { background: var(--bg); }
+.qs-app .qs-amb {
+  position: absolute; z-index: -1; left: -8%; top: -8%; width: 116%; height: 116%;
+  object-fit: cover; filter: blur(70px) saturate(1.9); opacity: 0.34; pointer-events: none;
+  animation: qs-ambin 600ms var(--ease-out) both;
+}
+@keyframes qs-ambin { from { opacity: 0; } to { opacity: 0.34; } }
+@media (prefers-reduced-transparency: reduce) { .qs-app .qs-amb { display: none; } }
+.qs-app > .ws-body { position: relative; }
+.qs-app .ws-main.qs-page { padding: 28px 32px 40px; }
+.qs-app .qs-loading { display: flex; align-items: center; justify-content: center; gap: 9px; flex: 1; color: var(--ink3); }
+
+/* ── Chat mode ──────────────────────────────────────────────────────────── */
+.qs-app.qs-chat .qs-pane {
+  flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column;
+  background: var(--panel);
+}
+.qs-app .qs-panetabs {
+  min-height: 48px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  padding: 8px 20px 8px 24px; border-bottom: 1px solid var(--line);
+}
+.qs-app .qs-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.qs-app .qs-tabs button {
+  height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; color: var(--ink2);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qs-app .qs-tabs button:hover { color: var(--ink); background: var(--raise); }
+.qs-app .qs-tabs button.on { background: var(--raise); color: var(--ink); font-weight: 500; }
+.qs-app .qs-spacer { flex: 1; }
+.qs-app .qs-paneacts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink3); }
+.qs-app .qs-paneacts .num { font-variant-numeric: tabular-nums; }
+.qs-app .qs-paneacts.inline { margin-bottom: 8px; }
+.qs-app .ws-main.qs-panemain { padding: 22px 28px 28px; gap: 30px; }
+
+/* Watch the cut */
+.qs-app .qs-watch { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.qs-app .qs-watch-stagewrap { flex: 1; min-height: 0; display: grid; place-items: center; }
+.qs-app .qs-watch-stage {
+  width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000;
+}
+.qs-app .qs-watch-empty { max-width: 420px; text-align: center; display: flex; flex-direction: column; gap: 8px; color: var(--ink3); font-size: 14px; }
+.qs-app .qs-watch-empty p { margin: 0; font-family: var(--font-serif); font-size: 24px; color: var(--ink); }
+.qs-app .qs-watch-bar { flex: none; display: flex; align-items: center; gap: 14px; height: 52px; }
+.qs-app .qs-watch-play {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  background: #F3F2EE; color: #141517; flex: none;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.qs-app .qs-watch-play:active { transform: scale(0.95); }
+.qs-app .qs-watch-play:disabled { opacity: 0.4; }
+.qs-app .qs-watch-tc { font-size: 13px; flex: none; }
+.qs-app .qs-watch-tc .d { color: var(--ink3); }
+.qs-app .qs-watch-scrub { flex: 1; min-width: 80px; height: 24px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+.qs-app .qs-watch-scrub .track { position: relative; height: 4px; flex: 1; border-radius: 2px; background: var(--raise2); overflow: hidden; }
+.qs-app .qs-watch-scrub .fill { position: absolute; inset: 0; background: var(--acc); transform-origin: left; transform: scaleX(0); }
+.qs-app .qs-watch-name { font-size: 13px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+
+/* ── Edit mode ──────────────────────────────────────────────────────────── */
+.qs-app.qs-edit .ws-main.qs-editmain { padding: 0; gap: 0; }
+
+/* Top bar: Export */
+
+/* ── Top bar (TopBar.tsx) ───────────────────────────────────────────────── */
+.ws .ws-top.qs-top {
+  height: 52px; gap: 12px; padding: 0 16px 0 max(16px, var(--titlebar-inset));
+  background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--line);
+}
+.ws .qs-top .qs-top-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 0; }
+.ws .qs-top .qs-top-right { flex: 1 1 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-left: 0; }
+.ws .qs-top .ws-mark img { height: 22px; width: auto; }
+.ws .qs-top .qs-phone-back {
+  display: none; align-items: center; justify-content: center;
+  width: 34px; height: 34px; margin-left: -6px; border-radius: 9px; color: var(--ink);
+  flex: none;
+}
+.ws .qs-top .qs-phone-back:hover { background: var(--raise); }
+.ws .qs-top .qs-wordmark { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.ws .qs-top .qs-slash { color: var(--ink3); }
+.ws .qs-top .qs-crumb {
+  display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0;
+  color: var(--ink2); font-size: 14px; min-width: 0; max-width: 260px;
+  transition: color var(--dur-fast) ease;
+}
+.ws .qs-top .qs-crumb.strong { color: var(--ink); font-weight: 500; }
+.ws .qs-top .qs-crumb .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws .qs-top .qs-crumb:hover { color: var(--ink); }
+.ws .qs-top .qs-crumb.strong:hover { color: var(--ink2); }
+.ws .qs-kind { font-size: 12px; color: var(--ink3); flex: 0 0 auto; }
+.ws .qs-top .qs-mode { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--raise); flex: 0 0 auto; }
+.ws .qs-top .qs-mode button {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 14px 0 10px;
+  border-radius: 8px; color: var(--ink2); font-size: 13px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.ws .qs-top .qs-mode button:hover { color: var(--ink); }
+.ws .qs-top .qs-mode button.on { background: var(--seg); color: var(--ink); font-weight: 500; }
+.ws .qs-top .qs-chip {
+  display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px;
+  border-radius: 8px; background: var(--raise); border: 0; color: var(--ink);
+  font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-fast) ease;
+}
+.ws .qs-top .qs-chip:hover, .ws .qs-top .qs-chip.on { background: var(--raise2); }
+.ws .qs-top .qs-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+.ws .qs-top .qs-chip .dot.live { background: var(--acc); }
+.ws .qs-top .qs-export {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 14px; border-radius: 9px; background: var(--btn); color: var(--on-btn);
+  font-size: 13px; font-weight: 500; transition: background-color var(--dur-fast) ease, transform 120ms var(--ease-out);
+}
+.ws .qs-top .qs-export:hover { background: #fff; }
+.ws .qs-top .qs-export:active { transform: scale(.97); }
+/* The settings button and its menu (StudioMenu.tsx). */
+.ws .qs-top .qs-setbtn { width: 32px; height: 32px; border-radius: 9px; color: var(--ink2); flex: none; }
+.ws .qs-top .qs-setbtn:hover, .ws .qs-top .qs-setbtn.on { background: var(--raise); color: var(--ink); }
+.ws .qs-top .ws-menu.qs-setmenu { width: 248px; left: auto; right: 0; }
+.ws .qs-setmenu .ws-menu-row { gap: 10px; }
+.ws .qs-setmenu .ws-menu-row svg { color: var(--ink3); flex: none; }
+.ws .qs-setlook { display: flex; flex-direction: column; gap: 10px; padding: 2px 8px 8px; }
+.ws .qs-setlook .ws-menu-label { padding-left: 0; padding-right: 0; }
+.ws .qs-setlook .qs-seg > button { flex: 1; }
+.ws .qs-setaccents { display: flex; gap: 10px; }
+.ws .qs-setaccents button {
+  width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #15130d;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.ws .qs-setaccents button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink2); }
+@media (max-width: 1100px) { .ws .qs-top .qs-chip .lbl { display: none; } }
+
+/* ── Phone (≤720px) ─────────────────────────────────────────────────────── */
+/* Declared AFTER the desktop top-bar rules so equal-specificity overrides win. */
+.qs-app .qs-phonenav { display: none; }
+@media (max-width: 720px) {
+  .qs-app .qs-phonenav {
+    flex: none; display: flex; padding: 6px 6px calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line); background: var(--tint);
+    backdrop-filter: blur(28px) saturate(1.7); -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  }
+  .qs-app .qs-phonenav button {
+    flex: 1; min-width: 0; height: 44px; border-radius: 10px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 3px; font-size: 12px; color: var(--ink3);
+  }
+  .qs-app .qs-phonenav button.on { color: var(--ink); font-weight: 500; background: var(--raise); }
+  /* Edit mode uses `<` in the top bar to exit, giving PhoneEditBar the bottom edge. */
+  .qs-app.qs-edit .qs-phonenav { display: none; }
+  /* Chat mode: one column at a time. */
+  .qs-app.qs-chat.qs-phone-chat .qs-pane { display: none; }
+  .qs-app.qs-chat:not(.qs-phone-chat) > .ws-body > .ws-dock { display: none; }
+  .qs-app.qs-chat > .ws-body > .ws-dock { flex: 1 1 auto; max-width: none; width: auto; border-right: 0; }
+  .qs-app .qs-panetabs .qs-tabs { display: none; }
+  .qs-app .qs-panetabs { padding: 8px 14px; min-height: 44px; }
+  .qs-app .ws-main.qs-panemain { padding: 14px; gap: 18px; }
+  /* Phone header (design: PhoneChat / PhoneEdit / PhoneNew).
+     Chat/Storyboard/Cast/Library: logo + episode crumb | activity chip + settings.
+     Edit: `<` back + episode crumb | Export.
+     Home: logo + Qamba Studio | settings. */
+  .ws.qs-app .ws-top.qs-top { height: 48px; min-height: 48px; flex-wrap: nowrap; padding: 0 12px; gap: 8px; }
+  .ws.qs-app .qs-top :is(button, a) { min-width: 0; min-height: 32px; }
+  .ws.qs-app .qs-top .qs-mode,
+  .ws.qs-app .qs-top .ws-rolechip { display: none; }
+  .ws.qs-app.qs-page .qs-top .qs-chip { display: none; }
+  .ws.qs-app:not(.qs-edit) .qs-top .qs-export { display: none; }
+  .ws.qs-app.qs-edit .qs-top .qs-chip,
+  .ws.qs-app.qs-edit .qs-top .qs-setbtn,
+  .ws.qs-app.qs-edit .qs-top .ws-mark { display: none; }
+  .ws.qs-app.qs-edit .qs-top .qs-phone-back { display: inline-flex; }
+  .ws.qs-app .qs-top .qs-top-left.qs-has-ep .qs-projcrumb,
+  .ws.qs-app .qs-top .qs-top-left.qs-has-ep .qs-slash { display: none; }
+  .ws.qs-app .qs-top .qs-top-left { width: auto; flex: 1 1 auto; min-width: 0; gap: 8px; overflow: hidden; }
+  .ws.qs-app .qs-top .qs-top-right { width: auto; flex: none; gap: 8px; overflow: visible; }
+  .ws.qs-app .qs-top .qs-crumb { max-width: 100%; font-size: 15px; }
+}
+
+/* The episode tab row's step numbers (ChatPaneTabs): the same notation the
+   guide heads its page with. */
+.qs-app .qs-tabs button { display: inline-flex; align-items: center; gap: 7px; }
+.qs-app .qs-tabs .qs-tabn {
+  width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center;
+  font-size: 11px; font-weight: 600; background: var(--raise2); color: var(--ink2); flex: none;
+}
+.qs-app .qs-tabs button.on .qs-tabn { background: var(--acc); color: var(--acc-ink); }

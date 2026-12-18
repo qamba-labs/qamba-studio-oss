@@ -1,0 +1,93 @@
+/* The episode render, block by block (EpisodeRenderList) and as one line in
+   Chat and Edit modes (RenderProgressStrip). `er-` prefixed: legacy.css owns
+   bare .bar/.row/.dot at global scope. */
+
+.er-list-wrap { display: flex; flex-direction: column; gap: 12px; }
+.er-count { margin: 0; color: var(--ink); font-size: 13px; }
+.er-status { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 13px; margin: 0; }
+.er-error, .er-notice.bad { color: var(--bad); font-size: 13px; }
+.er-notice { margin: 0; color: var(--ink2); font-size: 12.5px; }
+
+.er-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.er-row {
+  display: grid; grid-template-columns: 168px 1fr; gap: 14px; align-items: start;
+  padding: 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.er-row.running { border-color: color-mix(in srgb, var(--st-generating) 45%, var(--line)); }
+.er-row.failed { border-color: color-mix(in srgb, var(--st-failed) 45%, var(--line)); }
+
+.er-media { width: 168px; min-height: 40px; }
+.er-media video, .er-blank {
+  display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #0007; object-fit: cover;
+}
+.er-blank { display: grid; place-items: center; color: var(--ink3); }
+.er-media .ws-jobprev { width: 100%; max-width: 168px; }
+
+.er-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.er-head { display: flex; align-items: center; gap: 10px; }
+.er-head b { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+.er-dur { margin-left: auto; color: var(--ink3); font-size: 12px; }
+.er-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink2); }
+.er-state.running { color: var(--st-generating); }
+.er-state.queued { color: var(--st-queued); }
+.er-state.done { color: var(--st-generated); }
+.er-state.failed { color: var(--st-failed); }
+.er-state.canceled { color: var(--ink3); }
+.er-note { font-size: 12px; color: var(--ink3); }
+.er-err { font-size: 12px; color: var(--bad); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.er-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.er-acts .ws-microbtn { display: inline-flex; align-items: center; gap: 5px; }
+
+@media (max-width: 560px) {
+  .er-row { grid-template-columns: 1fr; }
+  .er-media { width: 100%; }
+  .er-media .ws-jobprev { max-width: none; }
+}
+
+/* ── the one-line strip ── */
+.er-strip {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  padding: 7px 14px; border: 0; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--st-generating) 7%, transparent);
+  color: var(--ink2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; flex: none;
+}
+.er-strip:hover { background: color-mix(in srgb, var(--st-generating) 12%, transparent); }
+.er-strip > svg { color: var(--st-generating); flex: none; }
+.er-strip-label { color: var(--ink); white-space: nowrap; }
+.er-strip-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.er-strip-bar { display: flex; gap: 2px; flex: 1; min-width: 40px; max-width: 320px; margin-left: auto; }
+.er-strip-bar i {
+  flex: 1; height: 6px; border-radius: 2px; background: var(--line2); position: relative; overflow: hidden;
+}
+.er-strip-bar i.done { background: var(--st-generated); }
+.er-strip-bar i.failed { background: var(--st-failed); }
+.er-strip-bar i.queued { background: color-mix(in srgb, var(--st-queued) 45%, var(--line2)); }
+.er-strip-bar i.running { background: color-mix(in srgb, var(--st-generating) 30%, var(--line2)); }
+.er-strip-bar i.running::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--st-generating);
+}
+.er-strip-go { color: var(--acc); white-space: nowrap; }
+@media (max-width: 760px) { .er-strip-bar { display: none; } }
+
+/* Chat mode's Render page: the list on its own, padded like the pane's other pages. */
+.er-page { padding: 18px 24px 32px; }
+.er-page .er-status { flex-wrap: wrap; }
+
+/* Blocks under the scene they start in. */
+.er-scene { display: flex; flex-direction: column; gap: 8px; }
+.er-scene + .er-scene { margin-top: 14px; }
+.er-scenehead { display: flex; align-items: baseline; gap: 10px; margin: 0; font-weight: 400; }
+.er-scenename { font-size: 17px; color: var(--ink); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.er-scenemeta { font-size: 12px; color: var(--ink3, var(--ink2)); flex-shrink: 0; white-space: nowrap; }
+.er-media video { cursor: pointer; }
+
+/* The references a block is staged with, under its title. */
+.er-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 0 2px; }
+.er-ref { height: 30px; max-width: 54px; border-radius: 4px; object-fit: cover;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.er-refchip { font-size: 11px; color: var(--ink2); padding: 2px 7px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.1); white-space: nowrap; max-width: 160px;
+  overflow: hidden; text-overflow: ellipsis; }

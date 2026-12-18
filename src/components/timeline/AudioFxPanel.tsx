@@ -25,11 +25,11 @@
 //    Web Audio needs a CORS-readable media host (see audioGraph.ts). The
 //    effects still reach the render either way.
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Power, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, Power, X } from "lucide-react";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import { usePlaybackStore } from "../../stores/usePlaybackStore";
 import {
-  FX_CATALOG, MAX_FX, defaultFx, fxDef, normalizeFx, type ClipFx, type EqBand, type FxParam,
+  FX_CATALOG, MAX_FX, defaultFx, describeFx, fxDef, normalizeFx, type ClipFx, type EqBand, type FxParam,
 } from "../../lib/audioFx";
 import { needsCorsProxy } from "../../lib/corsMedia";
 import {
@@ -254,42 +254,42 @@ export default function AudioFxPanel({ target }: { target: RackTarget }) {
   const peaks = waveClip ? asNumberList(asset?.meta?.peaks) : [];
   const noun = clip ? "clip" : "lane";
 
+  /** The add menu, at the foot of the rack as Edit mode draws it: a dashed
+   *  "Add an effect" under the last module, so the chain reads top to bottom
+   *  and the next one goes where it will run. */
+  const addMenu = chain.length < MAX_FX ? (
+    <Dropdown width={264} align="left" trigger={({ toggle }) => (
+      <button type="button" className="qs-addfx" onClick={toggle}
+              title={`Add an effect to this ${noun}'s chain`}>
+        <Plus size={15} aria-hidden /> Add an effect
+      </button>
+    )}>
+      {(close) => (
+        <>
+          {FX_CATALOG.map((def) => {
+            const had = chain.some((f) => f.id === def.id);
+            return (
+              <button key={def.id} className={"ws-menu-row" + (had ? " disabled" : "")}
+                      disabled={had}
+                      title={had ? `${def.label} is already on this ${noun}` : def.hint}
+                      onClick={() => { add(def.id); close(); }}>
+                <span className="ws-lorapick">
+                  <span className="nm">
+                    <b>{def.label}</b>
+                    {had && <i className="chip">on</i>}
+                  </span>
+                  <span className="hint">{def.hint}</span>
+                </span>
+              </button>
+            );
+          })}
+        </>
+      )}
+    </Dropdown>
+  ) : null;
+
   return (
-    <div className="ws-rack" data-keys="own">
-      <div className="ws-insp-sec">
-        <span>{clip ? "Audio effects" : "Lane effects"}</span>
-        <span style={{ flex: 1 }} />
-        {chain.length < MAX_FX && (
-          <Dropdown width={264} align="right" trigger={({ toggle }) => (
-            <button className="ws-microbtn" style={{ padding: "0 8px" }} onClick={toggle}
-                    title={`Add an effect to this ${noun}'s chain`}>
-              <Plus size={11} /> Add
-            </button>
-          )}>
-            {(close) => (
-              <>
-                {FX_CATALOG.map((def) => {
-                  const had = chain.some((f) => f.id === def.id);
-                  return (
-                    <button key={def.id} className={"ws-menu-row" + (had ? " disabled" : "")}
-                            disabled={had}
-                            title={had ? `${def.label} is already on this ${noun}` : def.hint}
-                            onClick={() => { add(def.id); close(); }}>
-                      <span className="ws-lorapick">
-                        <span className="nm">
-                          <b>{def.label}</b>
-                          {had && <i className="chip">on</i>}
-                        </span>
-                        <span className="hint">{def.hint}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </>
-            )}
-          </Dropdown>
-        )}
-      </div>
+    <div className="ws-rack qs-rack" data-keys="own">
 
       {/* the source: what is in it, and — when the chain is live — what is
           coming out of it. See waveClip for which rack gets a waveform: a
@@ -321,20 +321,23 @@ export default function AudioFxPanel({ target }: { target: RackTarget }) {
           const off = fx.enabled === false;
           return (
             <div key={`${fx.id}:${i}`} className={"ws-fxa" + (isOpen ? " on" : "") + (off ? " off" : "")}>
-              <div className="ws-fxa-head" onClick={() => setOpen(isOpen ? null : i)}>
-                <button className={"pwr" + (off ? "" : " lit")} title={off ? "Switch on" : "Bypass"}
+              <div className="ws-fxa-head" onClick={() => setOpen(isOpen ? null : i)}
+                   title={isOpen ? "Close its controls" : "Open its controls"}>
+                <button className={"pwr" + (off ? "" : " lit")} aria-pressed={!off}
+                        aria-label={`${off ? "Turn on" : "Turn off"} ${def.label}`}
+                        title={off ? "Switch on" : "Bypass"}
                         onClick={(e) => { e.stopPropagation(); power(i); }}>
-                  <Power size={11} />
+                  <Power size={13} />
                 </button>
                 <b>{def.label}</b>
-                <span className="idx mono">{i + 1}</span>
-                <span style={{ flex: 1 }} />
-                <button title="Earlier in the chain" disabled={i === 0}
-                        onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button>
-                <button title="Later in the chain" disabled={i === chain.length - 1}
-                        onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button>
-                <button title="Remove" onClick={(e) => { e.stopPropagation(); remove(i); }}>
-                  <X size={12} />
+                <span className="desc">{off ? `${describeFx(fx)}, off` : describeFx(fx)}</span>
+                <button aria-label={`Move ${def.label} up`} title="Earlier in the chain" disabled={i === 0}
+                        onClick={(e) => { e.stopPropagation(); move(i, -1); }}><ChevronUp size={15} /></button>
+                <button aria-label={`Move ${def.label} down`} title="Later in the chain" disabled={i === chain.length - 1}
+                        onClick={(e) => { e.stopPropagation(); move(i, 1); }}><ChevronDown size={15} /></button>
+                <button aria-label={`Remove ${def.label}`} title="Remove"
+                        onClick={(e) => { e.stopPropagation(); remove(i); }}>
+                  <X size={14} />
                 </button>
               </div>
               {isOpen && (
@@ -375,7 +378,7 @@ export default function AudioFxPanel({ target }: { target: RackTarget }) {
           );
         })}
       </div>
-
+      {addMenu}
     </div>
   );
 }

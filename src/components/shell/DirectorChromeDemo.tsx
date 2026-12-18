@@ -5,26 +5,32 @@
 // "colours, type sizes, spacing, radii and icon sizes are final and should be
 // matched" — is one only a picture can check. It reads no Supabase at all.
 //
-// It composes the SAME components and the SAME classes the dock does
-// (`DirectorChrome`, `.ws-tool-row`, `.ws-umsg`, `.ws-amsg`, `.ws-receipt`,
-// `.ws-composer`), so it cannot drift into being a second, prettier copy of
-// the design — which is the whole failure mode of a hand-built harness.
+// It composes the SAME components the dock does — the step bar, the real
+// transcript entry (`DirectorMsg`), the composer and the render popover — so
+// it cannot drift into being a second, prettier copy of the design, which is
+// the whole failure mode of a hand-built harness. `?popover=1` opens "How this
+// episode renders", `?dictate=1` shows the listening state.
 import React from "react";
-import {
-  Check, ChevronRight, History, Mic, Paperclip, Plus, Send, Sparkles,
-} from "lucide-react";
-import Dropdown from "../ui/Dropdown";
+import { History, SquarePen } from "lucide-react";
 import TieredModelMenu, { type Quality } from "../ui/TieredModelMenu";
-import BackendMenu, { backendShort, backendTierLabel } from "../ui/BackendMenu";
-import { tierOf } from "../../lib/localModels";
+import BackendMenu from "../ui/BackendMenu";
 import type { ModelCatalogRow } from "../../lib/db/types";
+import type { JobProgress } from "../../lib/db/jobs";
+import type { ChatAttachment } from "../../lib/director";
+import type { DialogueMode } from "../../lib/dialogueMode";
+import type { LoraPick } from "../../lib/projectSettings";
+import { brandForModel } from "../../lib/brands";
 import { DirectorMsg } from "./DirectorDock";
+import DirectorComposer from "./DirectorComposer";
+import DirectorRenderPopover, { shortModelName } from "./DirectorRenderPopover";
+import { StepBar, stepsFrom } from "./DirectorSteps";
 import { turnActions } from "../../lib/directorTurns";
 import { changesOf } from "../../lib/directorRevert";
 import RevertTurnDialog from "../modals/RevertTurnDialog";
-import { DockIconBtn, ErrorRow, LlmChip, ModelChip, StaleNotice } from "./DirectorChrome";
+import { ErrorRow, StaleNotice } from "./DirectorChrome";
 import StaleBlocksModal from "../modals/StaleBlocksModal";
 import type { BlockIndexRow, BlockPlanDetail } from "../../lib/db/director";
+import "../../styles/qs-director.css";
 
 /** Catalog-shaped fixtures spanning all three planes.
  *
@@ -112,139 +118,165 @@ const STALE_DETAIL = new Map<string, BlockPlanDetail>([
   }],
 ]);
 
-/** What the chip shows once the menu is shut. The dock trims the vendor
- *  prefix off the catalog's own name for the same reason: 176px of chip has
- *  to carry a label, a value and a caret. */
-const shortName = (m?: ModelCatalogRow) =>
-  (m?.display_name ?? "—").replace(/^MiniMax\s+/i, "").replace(/\s+image\b/i, "");
 
-const tierFor = (rows: ModelCatalogRow[], id: string) => {
-  const m = rows.find((r) => r.id === id);
-  return m ? tierOf(m) : null;
-};
+const row6 = { tokens_in: null, tokens_out: null, cost_usd: null, job_id: null, created_at: "", thread_id: "t", streaming: false };
 
-
-/** Two turns as `chat_messages` rows: what the user asked, and a reply that
- *  ran two tools, queued a render and carries the journal of what it wrote —
- *  which is what makes the Revert button appear. */
+/** The design's conversation (Chat board) plus the states the dock has to
+ *  draw that the board does not: a reply that wrote something (Revert under the question, Undo beside the result), and a
+ *  question nothing answered (Retry). */
 const DEMO_MESSAGES = [
   {
-    id: "u1", thread_id: "t", role: "user", streaming: false,
-    tokens_in: null, tokens_out: null, cost_usd: null, job_id: null, created_at: "",
-    content: [{ type: "text", text: "Change nothing else in block three." }],
+    ...row6, id: "u0", role: "user",
+    content: [{ type: "text", text: "The creature's lunge in Borrowed sky feels flat. Make it a low close-up, right up against the glass." }],
   },
   {
-    id: "a1", thread_id: "t", role: "assistant", streaming: false,
-    tokens_in: null, tokens_out: null, cost_usd: null, job_id: null, created_at: "",
+    ...row6, id: "a0", role: "assistant",
     content: [
       { type: "tool_use", name: "update_beat" },
-      { type: "tool_result", name: "update_beat", result: { beat_id: "bt-3" } },
-      { type: "tool_use", name: "rerender_block" },
-      { type: "tool_result", name: "rerender_block", result: { job_id: "43ac0d07-0000-4000-8000-000000000000" } },
+      { type: "tool_result", name: "update_beat", result: { beat_id: "bt-6" } },
+      { type: "tool_use", name: "redraw_panels" },
+      { type: "tool_result", name: "redraw_panels", result: {} },
+      { type: "text", text: "Done. Shot 6 is now a low-angle close-up: its fingers hit the pane exactly where Rei's face was, and the camera shakes on impact. I redrew the panel. The rendered take still shows the old framing." },
+      { type: "block_ref", block_id: "blk-6", idx: 5, label: "Borrowed sky, shot 6" },
       { type: "changes", ops: [
-        { op: "update", table: "beats", keys: ["action"], before: [{ id: "bt-3", action: "She turns." }] },
-        { op: "insert", table: "jobs", id: "43ac0d07-0000-4000-8000-000000000000" },
-        { op: "update", table: "generation_blocks", keys: ["status"], before: [{ id: "blk-3", status: "generated" }] },
+        { op: "update", table: "beats", keys: ["camera"], before: [{ id: "bt-6", camera: "a medium shot" }] },
       ] },
-      { type: "text", text: "Updated **b6** with the new sequence — replacement render queued from b5's final frame." },
+    ],
+  },
+  {
+    ...row6, id: "u1", role: "user",
+    content: [{ type: "text", text: "Good. Draft scenes 2 and 3 first." }],
+  },
+  {
+    ...row6, id: "a1", role: "assistant",
+    content: [
+      { type: "tool_use", name: "rerender_block" },
+      { type: "tool_result", name: "rerender_block", result: {
+        job_id: "43ac0d07-0000-4000-8000-000000000000", note: "queued — runs on this computer" } },
+      { type: "text", text: "While that runs: I checked every take in scene 1 and one needs your eye. In shot 4 the push-in on Rei's reflection stops short of the close-up we planned." },
+      { type: "tool_result", name: "propose_options", result: { choice: { options: [
+        { id: "o1", label: "Retake shot 4" },
+        { id: "o2", label: "Keep it" },
+        { id: "o3", label: "Play the take" },
+      ] } } },
+      { type: "changes", ops: [
+        { op: "insert", table: "jobs", id: "43ac0d07-0000-4000-8000-000000000000" },
+      ] },
     ],
   },
   // A turn nothing answered — the state a reload leaves behind, and the one
   // the per-message Retry exists for. Its pictures render from the row, which
   // is the same fact that makes the turn re-runnable.
   {
-    id: "u2", thread_id: "t", role: "user", streaming: false,
-    tokens_in: null, tokens_out: null, cost_usd: null, job_id: null, created_at: "",
+    ...row6, id: "u2", role: "user",
     content: [
-      { type: "text", text: "regenerate this block, it should be a continuation of the previous one." },
-      { type: "asset_ref", asset_id: "as-1", b2_key: "demo/portal.png", media: "image", label: "portal" },
-      { type: "asset_ref", asset_id: "as-2", b2_key: "demo/impact.png", media: "image", label: "impact" },
+      { type: "text", text: "Regenerate this block, it should be a continuation of the previous one." },
+      { type: "block_ref", block_id: "blk-6", idx: 5, label: "b6" },
     ],
   },
 ] as const;
 
 const DEMO_TURNS = turnActions(DEMO_MESSAGES as never, changesOf);
 
+/** A picture for the fixture block — drawn, not fetched: this screen reads no
+ *  Supabase and no bucket. */
+const PANEL = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f5d4a"/><stop offset=".55" stop-color="#9cc6c9"/><stop offset="1" stop-color="#e9d9b8"/></linearGradient></defs><rect width="160" height="90" fill="url(#g)"/><circle cx="80" cy="48" r="20" fill="#1a1c22" opacity=".85"/><rect x="0" y="0" width="160" height="90" fill="none" stroke="#000" stroke-opacity=".25" stroke-width="6"/></svg>`)}`;
+const BLOCK_THUMBS = new Map([["blk-6", { url: PANEL, kind: "image" }]]);
+const DEMO_BLOCKS = new Map<string, BlockIndexRow>([["blk-6", {
+  id: "blk-6", idx: 5, t_start_ms: 0, t_end_ms: 6000, status: "stale",
+  scene_id: "sc-1", scene_label: "S1 Borrowed sky", chain_from_block_id: null,
+}]]);
+const DEMO_JOBS = new Map<string, JobProgress>([["43ac0d07-0000-4000-8000-000000000000", {
+  id: "43ac0d07-0000-4000-8000-000000000000", kind: "master_pass", status: "running",
+  progress: 0.23, progress_note: "3 of 13 drafts done", error_msg: null, cancel_requested: false,
+  payload: { label: "Drafting scenes 2 and 3" },
+}]]);
+
+const STEPS = stepsFrom({ brief: true, bible: 4, beats: 72, blocks: 13, rendered: 3, finished: false });
+
 export default function DirectorChromeDemo() {
+  const q = new URLSearchParams(window.location.search);
   /** the journal of the reply whose Revert was pressed, while its dialog is up */
   const [revertOps, setRevertOps] = React.useState<Record<string, unknown>[] | null>(null);
   const [retried, setRetried] = React.useState(0);
-  const [stale, setStale] = React.useState(3);
+  const [stale, setStale] = React.useState(0);
   const [review, setReview] = React.useState(false);
   const [video, setVideo] = React.useState("h3-turbo-local");
   const [image, setImage] = React.useState("h3-image-turbo-local");
   const [quality, setQuality] = React.useState<Quality>("low");
-  // A backend ID now, not a display name — the real menu picks by id and
-  // `backendLabel` is what turns it back into words for the chip.
+  // A backend ID, not a display name — the real menu picks by id.
   const [llm, setLlm] = React.useState("claude-api");
-  const [draft, setDraft] = React.useState("");
-  // The same grow-with-content the dock does. Worth reproducing rather than
-  // leaving to the dock: the two-row composer exists FOR the paragraph-length
-  // brief, and a harness that only ever shows one line cannot show why.
+  const [dialogue, setDialogue] = React.useState<DialogueMode>("locked_fx");
+  const [loras, setLoras] = React.useState<LoraPick[]>([]);
+  const dictate = q.has("dictate");
+  const [draft, setDraft] = React.useState(dictate ? "Slow the creature down when it turns, and hold on Rei a beat longer" : "");
+  const [attachments, setAttachments] = React.useState<ChatAttachment[]>([
+    { kind: "block", id: "blk-6", idx: 5, label: "Borrowed sky, shot 6" } as ChatAttachment,
+  ]);
+  const [popOpen, setPopOpen] = React.useState(q.has("popover"));
+  const [listening, setListening] = React.useState(dictate);
+  const pillRef = React.useRef<HTMLButtonElement>(null);
+  const barsRef = React.useRef<HTMLSpanElement>(null);
+  // The same grow-with-content the dock does: a paragraph-length brief is
+  // what the composer exists for, and a harness of one line cannot show it.
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   React.useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "0px";
-    el.style.height = `${Math.min(184, Math.max(20, el.scrollHeight))}px`;
-  }, [draft]);
+    el.style.height = `${Math.min(184, Math.max(34, el.scrollHeight))}px`;
+  }, [draft, listening]);
+  const videoObj = VIDEO_MODELS.find((m) => m.id === video);
+  const imageObj = IMAGE_MODELS.find((m) => m.id === image);
+  const wide = (q.get("w") ? Number(q.get("w")) : 520);
   return (
-    <div style={{ padding: 28, display: "flex", gap: 24, alignItems: "flex-start" }}>
-      {/* The rail's own frame. Width is pinned to the handoff's 380px design
-          width rather than inherited, so the harness shows the same panel on
-          any window — the dock itself narrows to 320px under 1440px, which is
-          the app's layout speaking and not the design. */}
-      <aside className="ws-dock" style={{ width: 380, height: 560, borderRadius: 8, overflow: "hidden" }}>
-        <div className="ws-dock-head">
-          <div className="ws-dock-id">
-            <span className="ws-avatar"><Sparkles size={17} /></span>
-            <div className="ws-dock-who">
-              <div className="ws-dock-t">Creative Director</div>
-              <div className="ws-dock-s">Rooftop pass · RAG on</div>
-            </div>
-            <DockIconBtn title="New chat"><Plus size={15} /></DockIconBtn>
-            <DockIconBtn title="History"><History size={15} /></DockIconBtn>
-            <DockIconBtn title="Collapse the director"><ChevronRight size={15} /></DockIconBtn>
-          </div>
-          <div className="ws-dock-models">
-            <Dropdown width={310} align="left"
-              trigger={({ toggle }) => <ModelChip kind="video" onClick={toggle}
-                            value={shortName(VIDEO_MODELS.find((m) => m.id === video))}
-                            tier={tierFor(VIDEO_MODELS, video)} />}>
-              {(close) => (
-                <TieredModelMenu models={VIDEO_MODELS} value={video} close={close}
-                                 onPick={setVideo} />
-              )}
-            </Dropdown>
-            <Dropdown width={310} align="right"
-              trigger={({ toggle }) => <ModelChip kind="image" onClick={toggle}
-                            value={shortName(IMAGE_MODELS.find((m) => m.id === image))}
-                            tier={tierFor(IMAGE_MODELS, image)} />}>
-              {(close) => (
-                <TieredModelMenu models={IMAGE_MODELS} value={image} close={close}
-                                 onPick={setImage} quality={quality} onQuality={setQuality} />
-              )}
-            </Dropdown>
-          </div>
-        </div>
+    <div style={{ padding: 24, display: "flex", gap: 24, alignItems: "flex-start", minHeight: "100vh",
+                  background: "var(--bg)", color: "var(--ink)" }}>
+      {/* The column at the design's own size: Chat mode's 520px left column
+          under the 52px top bar of a 900px window. */}
+      <aside className="ws-dock qs-dock qs-dock-col" aria-label="Conversation with the director"
+             style={{ width: wide, flex: "none", maxWidth: wide, height: 848, borderRadius: 8, overflow: "hidden" }}>
+        <StepBar data={STEPS} onStep={(id) => { if (id === "render") setPopOpen(true); }}
+                 extra={(
+                   <>
+                     <button type="button" className="qs-dk-ico" title="Chat history" aria-label="Chat history">
+                       <History size={16} strokeWidth={1.5} />
+                     </button>
+                     <button type="button" className="qs-dk-ico" title="New chat" aria-label="New chat">
+                       <SquarePen size={16} strokeWidth={1.5} />
+                     </button>
+                   </>
+                 )} />
 
-        <div className="ws-thread ns-scroll">
+        <div className="qs-dk-thread ns-scroll">
+          <button type="button" className="qs-dk-more">Show the brief, cast and storyboard conversation</button>
           {/* THE REAL TRANSCRIPT ENTRY over fixture rows, not markup that
-              looks like one: the per-reply actions (copy, and revert on a
-              turn that wrote something) are part of the component, and a
-              hand-built .ws-amsg would go on showing a transcript with no
-              actions on the one screen meant for reviewing this chrome. */}
+              looks like one: the per-message actions are part of the
+              component, and a hand-built copy would go on showing a
+              transcript without them. */}
           {DEMO_MESSAGES.map((m, i) => (
-            <DirectorMsg key={m.id} m={m}
-                         // Revert/Edit sit under the USER message since COSTU-47,
-                         // and only appear with the turn the dock computes.
+            <DirectorMsg key={m.id} m={m as never}
                          turn={DEMO_TURNS.get(m.id)}
                          onEdit={m.role === "user" ? () => {} : undefined}
                          onOpenAsset={() => {}} onOpenBlock={() => {}} onPickChoice={() => {}}
+                         jobs={DEMO_JOBS} onCancelJob={() => {}} blocks={DEMO_BLOCKS}
+                         blockThumbs={BLOCK_THUMBS} onRetakeBlock={() => {}}
+                         onUndo={m.id === "a0" ? () => setRevertOps([]) : undefined}
                          onRevert={setRevertOps}
                          onRetry={i === DEMO_MESSAGES.length - 1
                            ? () => setRetried((n) => n + 1) : undefined} />
           ))}
+          {/* The failure state, with the one thing that gets the turn back. */}
+          {q.has("error") && (
+            <ErrorRow message="Rate limited — try again in a moment."
+                      onRetry={() => setRetried((n) => n + 1)} />
+          )}
+          {retried > 0 && (
+            <div className="qs-dk-notice info" role="status">
+              <span>Retried {retried}x — the dock re-runs the held turn here.</span>
+            </div>
+          )}
         </div>
         {revertOps && (
           <RevertTurnDialog ops={revertOps} threadId={null} messageId="a1" isLast
@@ -253,19 +285,7 @@ export default function DirectorChromeDemo() {
                             onDone={() => setRevertOps(null)} />
         )}
 
-        {/* The failure state, with the one thing that gets the turn back. The
-            words and the pictures are held, so this is a click rather than
-            retyping the brief and finding the reference again. */}
-        <ErrorRow message="rate limited — try again in a moment"
-                  onRetry={() => setRetried((n) => n + 1)} />
-        {retried > 0 && (
-          <div className="ws-tool-row" style={{ color: "#8fc2ff" }}>
-            retried {retried}x — the dock re-runs the held turn here
-          </div>
-        )}
-
         <StaleNotice count={stale} seconds={23} onReview={() => setReview(true)} />
-
         {review && (
           <StaleBlocksModal
             blocks={STALE_BLOCKS.slice(0, Math.max(1, stale))}
@@ -279,38 +299,50 @@ export default function DirectorChromeDemo() {
           />
         )}
 
-        <div className="ws-composer">
-          <textarea ref={inputRef} rows={1} className="ws-compose-in ns-scroll" value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder="Direct me…  (⇧↵ for a new line · drop or paste media)" />
-          <div className="row">
-            <button className="ws-cbtn" title="Attach"><Paperclip size={14} /></button>
-            <Dropdown width={360} align="left"
-              trigger={({ toggle }) => (
-                <LlmChip model={backendShort(llm)} level={backendTierLabel(llm)} onClick={toggle} />
-              )}>
-              {/* THE REAL MENU, not a stub of it. The two model pickers above
-                  have always been the real `TieredModelMenu`, and this one was
-                  four hardcoded names — so the harness went on showing a flat
-                  list of model names for a picker that had grown tiers, blocked
-                  states and a keys button, and the one screen meant for
-                  reviewing this chrome was the last place to see it. */}
-              {(close) => <BackendMenu value={llm} onPick={setLlm} close={close} />}
-            </Dropdown>
-            <span className="sp" />
-            <button className="ws-cbtn mic" title="Push-to-talk"><Mic size={14} /></button>
-            <button className="ws-cbtn send" disabled={!draft.trim()} title="Send"><Send size={14} /></button>
-          </div>
-        </div>
+        <DirectorComposer
+          enabled phone={false}
+          draft={draft} onDraft={setDraft} inputRef={inputRef}
+          onPasteFiles={() => {}} onSend={() => setDraft("")} canSend={!!draft.trim()}
+          attachments={attachments}
+          onRemove={(a) => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
+          uploading={null} onPickLibrary={() => {}} onUploadFile={() => {}}
+          listening={listening} interim={dictate ? "before the" : ""}
+          micLabel="MacBook Air microphone" elapsed={7} barsRef={barsRef}
+          onToggleMic={() => setListening((l) => !l)}
+          pillRef={pillRef} pillBrand={videoObj ? brandForModel(videoObj) : null}
+          pillName={shortModelName(videoObj?.display_name, "H3")}
+          pillTitle="How this episode renders"
+          popOpen={popOpen} onTogglePop={() => setPopOpen((o) => !o)}
+          arrived={false} dragOver={false}
+          popover={(
+            <DirectorRenderPopover
+              open={popOpen} onClose={() => setPopOpen(false)} triggerRef={pillRef}
+              phone={false} desktop projectId={null}
+              videoModels={VIDEO_MODELS} videoModel={videoObj} imageModel={imageObj}
+              videoValue={video} imageValue={image}
+              videoMenu={(models, done) => (
+                <TieredModelMenu models={models} value={video} close={done} onPick={setVideo} />
+              )}
+              imageMenu={(done) => (
+                <TieredModelMenu models={IMAGE_MODELS} value={image} close={done} onPick={setImage}
+                                 quality={quality} onQuality={setQuality} />
+              )}
+              backend={llm}
+              // THE REAL MENU, not a stub of it: the harness has to show the
+              // picker the dock offers, tiers and blocked states included.
+              backendMenu={(done) => <BackendMenu value={llm} onPick={setLlm} close={done} />}
+              dialogueMode={dialogue} onDialogueMode={setDialogue}
+              videoLoras={loras} onVideoLoras={setLoras}
+              aspect="16:9" onOpenSettings={() => {}} onOpenWorkflows={() => {}}
+            />
+          )} />
       </aside>
 
-      <div style={{ font: "12px/1.7 ui-monospace, Menlo, monospace", color: "#8892a6", maxWidth: 320 }}>
+      <div style={{ font: "13px/1.6 var(--font-ui)", color: "var(--ink3)", maxWidth: 320 }}>
         <p style={{ marginTop: 0 }}>
-          Creative Director panel — design handoff option 2b, at the 380px design width.
-        </p>
-        <p>
-          Render models (video, image) at the top; the LLM that answers the message at the
-          bottom, next to the message.
+          The director column at the design's 520px. <code>?popover=1</code> opens "How this
+          episode renders", <code>?dictate=1</code> shows dictation, <code>?error=1</code> a failed
+          turn, <code>?approval=job|short|chat</code> an approval, <code>?w=380</code> the drawer's width.
         </p>
         <p>
           <button className="ws-microbtn" onClick={() => setStale((n) => (n ? 0 : 3))}>
@@ -322,8 +354,7 @@ export default function DirectorChromeDemo() {
               hides itself at zero. It stays reviewable here because the
               component is still wired and one flag brings it back. */}
           <span style={{ opacity: 0.7 }}>
-            — off in the app while <code>STALE_UI</code> is false; kept here so the
-            component stays reviewable
+            — off in the app while <code>STALE_UI</code> is false
           </span>
         </p>
       </div>

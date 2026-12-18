@@ -33,18 +33,20 @@ import { loadCatalog } from "../../lib/catalog";
 import { openExternal } from "../../lib/desktop";
 import type { ModelCatalogRow } from "../../lib/db/types";
 
-const INK = "#c7cddb";
-const MUTE = "#7d869a";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const BAD = "#e8734a";
-const ACCENT = "#5aa2ff";
+const INK = "var(--ink2)";
+const MUTE = "var(--ink3)";
+const OK = "var(--ok)";
+const WARN = "var(--acc-t)";
+const BAD = "var(--bad)";
+const ACCENT = "var(--acc-t)";
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      fontSize: 12, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      color: tone,
+      background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+      border: `1px solid color-mix(in srgb, ${tone} 28%, transparent)`,
     }}>{children}</span>
   );
 }
@@ -105,10 +107,10 @@ function ProviderCard({ p, onChanged }: {
   return (
     <div className="ws-card" style={{ padding: "10px 12px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>{p.label}</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: INK }}>{p.label}</span>
         {stored?.present && <Pill tone={OK}><Check size={9} /> key stored</Pill>}
         {stored?.present && stored.tail && (
-          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+          <span className="mono" style={{ fontSize: 12, color: MUTE }}>
             ····{stored.tail}{stored.set_at ? ` · ${when(stored.set_at)}` : ""}
           </span>
         )}
@@ -118,9 +120,9 @@ function ProviderCard({ p, onChanged }: {
         {p.unlocks.map((u) => <Pill key={u} tone={MUTE}>{UNLOCK_LABEL[u]}</Pill>)}
       </div>
 
-      <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
+      <p style={{ fontSize: 12, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
         {p.blurb}{" "}
-        <button className="ws-link" style={{ color: ACCENT }}
+        <button className="qh-link" style={{ color: ACCENT }}
                 onClick={() => void openExternal(p.keysUrl)}>
           get a key <ExternalLink size={9} />
         </button>
@@ -128,7 +130,7 @@ function ProviderCard({ p, onChanged }: {
 
       {stored?.orphaned && (
         <div style={{ display: "flex", gap: 7, alignItems: "flex-start", marginBottom: 8,
-                      fontSize: 11, color: WARN, lineHeight: 1.5 }}>
+                      fontSize: 12, color: WARN, lineHeight: 1.5 }}>
           <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
           {/* Reported rather than silently repaired: clearing the record would
               erase the only evidence a key used to be here. */}
@@ -142,8 +144,8 @@ function ProviderCard({ p, onChanged }: {
       <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
         <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
           <input
-            className="ws-input"
-            style={{ width: "100%", height: 36, fontFamily: "var(--mono, monospace)", fontSize: 11.5,
+            className="qh-input"
+            style={{ width: "100%", height: 36, fontFamily: "var(--font-mono)", fontSize: 13,
                      padding: "0 34px 0 11px", boxSizing: "border-box" }}
             type={show ? "text" : "password"}
             autoComplete="off" spellCheck={false}
@@ -152,7 +154,7 @@ function ProviderCard({ p, onChanged }: {
             onChange={(e) => { setDraft(e.target.value); setMsg(null); }}
             onKeyDown={(e) => { if (e.key === "Enter" && draft.trim() && !busy) void save(); }}
           />
-          <button type="button" className="ws-link"
+          <button type="button" className="qh-link"
                   aria-label={show ? "Hide key" : "Show key"}
                   title={show ? "Hide" : "Show what you typed"}
                   style={{ position: "absolute", right: 4, top: "50%", width: 26, height: 26,
@@ -162,7 +164,7 @@ function ProviderCard({ p, onChanged }: {
             {show ? <EyeOff size={13} /> : <Eye size={13} />}
           </button>
         </div>
-        <button type="button" className="ws-btn primary h36"
+        <button type="button" className="qh-btn pri"
                 disabled={!draft.trim() || !!busy} onClick={() => void save()}>
           {busy === "save"
             ? <><Loader2 size={13} className="ns-spin" /> Saving…</>
@@ -170,7 +172,7 @@ function ProviderCard({ p, onChanged }: {
         </button>
         {stored?.present && (
           <>
-            <button type="button" className="ws-btn h36" disabled={!!busy}
+            <button type="button" className="ws-btn qh-btn" disabled={!!busy}
                     title="Ask the provider whether this key still works. Costs nothing."
                     onClick={() => void run("verify", async () => {
                       const v = await verifyKey(p.id);
@@ -179,7 +181,7 @@ function ProviderCard({ p, onChanged }: {
                     })}>
               {busy === "verify" ? <><Loader2 size={13} className="ns-spin" /> Checking…</> : "Check"}
             </button>
-            <button type="button" className="ws-btn icon danger h36" disabled={!!busy}
+            <button type="button" className="qh-btn bad qh-ico" disabled={!!busy}
                     aria-label={`Remove the ${p.label} key`}
                     title={`Remove the ${p.label} key`}
                     onClick={() => void run("remove", async () => {
@@ -192,10 +194,10 @@ function ProviderCard({ p, onChanged }: {
       </div>
 
       {warn && (
-        <div style={{ fontSize: 10.5, color: WARN, marginTop: 6, lineHeight: 1.5 }}>{warn}</div>
+        <div style={{ fontSize: 12, color: WARN, marginTop: 6, lineHeight: 1.5 }}>{warn}</div>
       )}
       {msg && (
-        <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 12, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
           {msg.text}
         </div>
       )}
@@ -248,7 +250,7 @@ function AddFalModel({ onAdd, existing }: {
 
   if (!open) {
     return (
-      <button type="button" className="ws-btn" style={{ alignSelf: "flex-start" }} onClick={() => setOpen(true)}>
+      <button type="button" className="qh-btn" style={{ alignSelf: "flex-start" }} onClick={() => setOpen(true)}>
         <Plus size={13} /> Add a fal model
       </button>
     );
@@ -259,36 +261,36 @@ function AddFalModel({ onAdd, existing }: {
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: INK }}>Add a fal model</span>
         <div style={{ flex: 1 }} />
-        <button className="ws-link" style={{ color: MUTE }} onClick={() => setOpen(false)}>
+        <button className="qh-link" style={{ color: MUTE }} onClick={() => setOpen(false)}>
           <X size={12} />
         </button>
       </div>
-      <p style={{ fontSize: 10.5, color: MUTE, margin: 0, lineHeight: 1.55 }}>
+      <p style={{ fontSize: 12, color: MUTE, margin: 0, lineHeight: 1.55 }}>
         Paste the endpoint id from the model&rsquo;s page on fal.ai — the part after
         <span className="mono"> fal.run/</span>, e.g. <span className="mono">fal-ai/flux/dev</span>.
         There are thousands and they change weekly, so this list is yours rather than ours.
       </p>
-      <input className="ws-input" placeholder="fal-ai/flux/dev" value={endpoint}
+      <input className="qh-input" placeholder="fal-ai/flux/dev" value={endpoint}
              spellCheck={false} autoComplete="off"
-             style={{ fontFamily: "var(--mono, monospace)", fontSize: 11.5 }}
+             style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}
              onChange={(e) => setEndpoint(e.target.value)} />
-      {bad && <div style={{ fontSize: 10.5, color: WARN, lineHeight: 1.5 }}>{bad}</div>}
+      {bad && <div style={{ fontSize: 12, color: WARN, lineHeight: 1.5 }}>{bad}</div>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <input className="ws-input" placeholder="Name it (optional)" value={label}
-               style={{ flex: "1 1 160px", fontSize: 11.5 }}
+        <input className="qh-input" placeholder="Name it (optional)" value={label}
+               style={{ flex: "1 1 160px", fontSize: 13 }}
                onChange={(e) => setLabel(e.target.value)} />
-        <select className="ws-input" value={kind} style={{ fontSize: 11.5 }}
+        <select className="qh-input" value={kind} style={{ fontSize: 13 }}
                 onChange={(e) => setKind(e.target.value as "image" | "video")}>
           <option value="image">Image</option>
           <option value="video">Video</option>
         </select>
-        <input className="ws-input" value={usd} inputMode="decimal"
-               style={{ width: 130, fontSize: 11.5 }}
+        <input className="qh-input" value={usd} inputMode="decimal"
+               style={{ width: 130, fontSize: 13 }}
                placeholder={kind === "video" ? "rate / second — optional" : "rate / image — optional"}
                onChange={(e) => setUsd(e.target.value)} />
       </div>
       <div style={{ display: "flex", gap: 6 }}>
-        <button type="button" className="ws-btn primary" disabled={!!bad || !endpoint.trim()} onClick={add}>
+        <button type="button" className="qh-btn pri" disabled={!!bad || !endpoint.trim()} onClick={add}>
           <Plus size={13} /> Add model
         </button>
       </div>
@@ -312,14 +314,14 @@ function ModelList({ catalog }: { catalog: ModelCatalogRow[] }) {
     <div>
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
         <span style={{ fontSize: 13, fontWeight: 600 }}>In your pickers</span>
-        <span style={{ fontSize: 11.5, color: MUTE }}>
+        <span style={{ fontSize: 13, color: MUTE }}>
           untick anything you do not want to see
         </span>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 8 }}>
         {offerings.length === 0 && (
-          <p style={{ fontSize: 11, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
+          <p style={{ fontSize: 12, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
             Nothing yet — this build has no adapter for that provider&rsquo;s models.
             {keyed.has("fal") && " Add a fal endpoint below to start."}
           </p>
@@ -335,11 +337,11 @@ function ModelList({ catalog }: { catalog: ModelCatalogRow[] }) {
               <Pill tone={MUTE}>{row.kind}</Pill>
               {custom && <Pill tone={ACCENT}>yours</Pill>}
               <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+              <span className="mono" style={{ fontSize: 12, color: MUTE }}>
                 {(row.capabilities as { endpoint?: string }).endpoint ?? row.provider}
               </span>
               {custom && (
-                <button className="ws-link" title="Remove this model" style={{ color: MUTE }}
+                <button className="qh-link" title="Remove this model" style={{ color: MUTE }}
                         onClick={(e) => { e.preventDefault(); removeCustomModel(row.id); }}>
                   <Trash2 size={11} />
                 </button>
@@ -368,10 +370,10 @@ export default function ApiKeysSection() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div className="ws-card" style={{ fontSize: 11.5, color: INK, lineHeight: 1.6 }}>
+      <div className="ws-card" style={{ fontSize: 13, color: INK, lineHeight: 1.6 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
           <KeyRound size={13} style={{ color: ACCENT }} />
-          <span style={{ fontSize: 12.5, fontWeight: 600 }}>Your keys, on your machine</span>
+          <span style={{ fontSize: 13, fontWeight: 600 }}>Your keys, on your machine</span>
         </div>
         Keys go into this computer&rsquo;s keychain — macOS Keychain, Windows Credential
         Manager — and are never handed back to the app. Requests are made in the
@@ -388,7 +390,7 @@ export default function ApiKeysSection() {
 
       {loaded && keyed.size > 0 && <ModelList catalog={catalog} />}
 
-      <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
+      <p style={{ fontSize: 12, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
         A key here also decides which backends the director and the one-shot interview
         offer: an Anthropic, OpenAI or Google key runs those chats on this machine, as
         does the storyboard planner. With no key at all the director falls back to a

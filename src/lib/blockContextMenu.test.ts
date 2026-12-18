@@ -15,15 +15,15 @@ test("BlockContextMenu renders Assemble and Retake at the top of the menu option
   assert.match(src, /onRetake\?: \(\) => void;/);
 
   // Positioned right after header divider and before Compare takes
-  const dividerIdx = src.indexOf('<div className="menu-divider" />');
-  const assembleIdx = src.indexOf("<span>Assemble...</span>");
-  const retakeIdx = src.indexOf("<span>Retake...</span>");
-  const compareIdx = src.indexOf("<span>Compare takes...</span>");
+  const dividerIdx = src.indexOf('<span className="qs-msep"');
+  const assembleIdx = src.indexOf('"Assemble"');
+  const retakeIdx = src.indexOf('"Retake"');
+  const compareIdx = src.indexOf('"Compare takes"');
 
   assert.ok(dividerIdx > 0, "menu divider found");
-  assert.ok(assembleIdx > dividerIdx, "Assemble... is after the header divider");
-  assert.ok(retakeIdx > assembleIdx, "Retake... follows Assemble...");
-  assert.ok(compareIdx > retakeIdx, "Compare takes... is after Assemble and Retake");
+  assert.ok(assembleIdx > dividerIdx, "Assemble is after the header divider");
+  assert.ok(retakeIdx > assembleIdx, "Retake follows Assemble");
+  assert.ok(compareIdx > retakeIdx, "Compare takes is after Assemble and Retake");
 });
 
 test("WsTimeline wires onAssemble and onRetake to open takes and prompt modals", () => {

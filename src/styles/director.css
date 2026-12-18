@@ -3,15 +3,15 @@
 
 /* ------------------------------------------------------------ primitives -- */
 .dir-card {
-  background: var(--glass-soft, rgba(16, 20, 30, 0.6));
+  background: var(--glass-soft, rgba(31, 31, 33, 0.6));
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px;
   backdrop-filter: blur(8px);
 }
 .dir-cardlabel {
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em;
-  text-transform: uppercase; color: var(--mid); margin-bottom: 8px;
+  font-size: 12px; font-weight: 700; letter-spacing: 0;
+  text-transform: none; color: var(--mid); margin-bottom: 8px;
 }
 .dir-input {
   width: 100%; box-sizing: border-box;
@@ -38,7 +38,7 @@
   border-radius: 10px; padding: 8px 14px;
   font-size: 13px; font-weight: 600;
 }
-.dir-cta:hover { background: var(--blue); color: #0a0c12; }
+.dir-cta:hover { background: var(--blue); color: #121315; }
 .dir-cta:disabled { opacity: 0.45; pointer-events: none; }
 .dir-cta.big { padding: 12px 18px; font-size: 14px; justify-content: center; }
 .dir-ghost {
@@ -64,13 +64,13 @@
 .dir-tag.lock { background: var(--red-dim); }
 .dir-label {
   display: flex; align-items: center; gap: 6px;
-  font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--mid); margin: 10px 0 5px;
+  font-size: 12px; font-weight: 600; letter-spacing: 0;
+  text-transform: none; color: var(--mid); margin: 10px 0 5px;
 }
 .dir-check { display: flex; gap: 7px; align-items: center; font-size: 12px; color: var(--mid); }
 .dir-hint {
   display: flex; gap: 8px; align-items: center; margin-top: 12px;
-  font-size: 12px; color: var(--amber, #e8c268);
+  font-size: 12px; color: var(--amber, #F2C14E);
 }
 .dir-footnote {
   display: flex; gap: 6px; align-items: center; justify-content: center;
@@ -93,8 +93,8 @@
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--mid); cursor: pointer; padding: 0; transition: all 0.15s ease;
 }
-.projcard-action-btn:hover { background: rgba(90, 162, 255, 0.2); border-color: var(--blue); color: var(--blue); }
-.projcard-action-btn.delete:hover { background: rgba(235, 87, 87, 0.2); border-color: rgba(235, 87, 87, 0.5); color: #ff6b6b; }
+.projcard-action-btn:hover { background: rgba(255, 255, 255, 0.124); border-color: var(--blue); color: var(--blue); }
+.projcard-action-btn.delete:hover { background: rgba(240, 138, 123, 0.2); border-color: rgba(240, 138, 123, 0.5); color: #EE7C6C; }
 .projcard-sub { display: flex; gap: 6px; margin-top: 6px; }
 .projcard-log { color: var(--mid); font-size: 12px; margin-top: 7px; }
 .dir-newproj { display: flex; flex-direction: column; gap: 9px; }
@@ -118,11 +118,11 @@
 .blockchip.lg {
   width: 34px; height: 22px; border-radius: 6px;
   display: inline-flex; align-items: center; justify-content: center;
-  color: #0a0c12; font-size: 11px; font-weight: 700;
+  color: #121315; font-size: 11px; font-weight: 700;
 }
 .blockcell { position: relative; display: inline-flex; flex-direction: column; gap: 2px; align-items: center; }
 .blockprog { display: block; height: 3px; background: var(--blue); border-radius: 2px; align-self: flex-start; }
-.blockstale { font-size: 10.5px; color: #c98fe8; }
+.blockstale { font-size: 11px; color: #D2D0C8; }
 .blockretake {
   position: absolute; top: -6px; right: -6px;
   background: var(--surface); border: 1px solid var(--line) !important;
@@ -150,7 +150,7 @@
   border-radius: 14px; font-size: 13.5px; line-height: 1.55;
 }
 .chatmsg.user { margin-left: auto; background: var(--blue-dim); border: 1px solid var(--line2); }
-.chatmsg.assistant { background: var(--glass-soft, rgba(16, 20, 30, 0.6)); border: 1px solid var(--line); }
+.chatmsg.assistant { background: var(--glass-soft, rgba(31, 31, 33, 0.6)); border: 1px solid var(--line); }
 .chatmsg.error { background: var(--red-dim); border: 1px solid var(--red); font-size: 12px; }
 .chatmsg-text { white-space: pre-wrap; word-break: break-word; }
 /* an attached picture, read-only — this route has no modal layer to open into */
@@ -233,9 +233,9 @@
   opacity: 1;
 }
 .entrycard-del:hover {
-  background: rgba(235, 87, 87, 0.2);
-  border-color: rgba(235, 87, 87, 0.5);
-  color: #ff6b6b;
+  background: rgba(240, 138, 123, 0.2);
+  border-color: rgba(240, 138, 123, 0.5);
+  color: #EE7C6C;
 }
 .entrythumb {
   width: 58px; height: 58px; flex: none; border-radius: 10px;
@@ -255,7 +255,7 @@
 .refslot { position: relative; width: 74px; }
 .refslot img { width: 74px; height: 74px; object-fit: cover; border-radius: 9px; }
 .refrole {
-  position: absolute; left: 4px; bottom: 4px; font-size: 10.5px;
+  position: absolute; left: 4px; bottom: 4px; font-size: 11px;
   background: rgba(0, 0, 0, 0.65); border-radius: 5px; padding: 1px 5px;
 }
 .refdel {
@@ -273,9 +273,9 @@
 .revnote { font-size: 12px; color: var(--mid); margin-bottom: 5px; }
 .revdiff { font-size: 12px; display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
 .revdiff s { color: var(--red); opacity: 0.75; }
-.revdiff ins { color: #6fd08c; text-decoration: none; }
-.statuschip.draft { color: var(--amber, #e8c268); }
-.statuschip.confirmed { color: #6fd08c; }
+.revdiff ins { color: #7FD1A0; text-decoration: none; }
+.statuschip.draft { color: var(--amber, #F2C14E); }
+.statuschip.confirmed { color: #7FD1A0; }
 
 /* ---------------------------------------------------------------- mobile -- */
 @media (max-width: 720px) {

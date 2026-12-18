@@ -31,8 +31,8 @@ export default function OomDemo() {
                                       margin: 20, maxWidth: 380 }}>
       {JOBS.map(([name, j]) => (
         <div key={j.id} data-case={name}>
-          <div className="mono" style={{ fontSize: 10.5, color: "#7c8599" }}>{name}</div>
-          <div className="mono" style={{ fontSize: 10.5, color: "#ff8080", marginTop: 2 }}>
+          <div className="mono" style={{ fontSize: 11, color: "#9A9EA7" }}>{name}</div>
+          <div className="mono" style={{ fontSize: 11, color: "#F08A7B", marginTop: 2 }}>
             {(j.error_msg ?? "").slice(0, 70)}
           </div>
           <OomRemedies job={j} />

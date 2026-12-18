@@ -28,7 +28,7 @@ function Line({ hw, shape }: { hw: HardwareProfile; shape: (typeof SHAPES)[numbe
   return (
     <div data-machine={hw.gpus[0].name} data-verdict={pf?.check.verdict ?? "none"}
          style={{ display: "grid", gridTemplateColumns: "170px 1fr", gap: 10, alignItems: "baseline" }}>
-      <span className="mono" style={{ fontSize: 10.5, color: "#7c8599" }}>
+      <span className="mono" style={{ fontSize: 11, color: "#9A9EA7" }}>
         {hw.gpus[0].name} · {shape.width}×{shape.height}·{shape.frames}f
       </span>
       <div className={"gd-hint" + (warn ? " warn" : "")} style={{ textAlign: "left" }}>

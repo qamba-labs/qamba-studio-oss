@@ -107,3 +107,11 @@ test("the dialogue mode rides the block flags, RESOLVED, on both launch paths", 
   assert.match(SRC, /dialogueProvider, voicePlane, dialogueMode,\n\s*\}\)\)/);
   assert.match(SRC, /if \(s\.dialogueMode\) setDialogueMode\(/);
 });
+
+test("the director's starting pick is a row this build offers", () => {
+  // It was the hosted studio's GPT-6 Luna, an id no row here carries: the
+  // closed control named nothing and the first turn was refused.
+  assert.match(SRC, /const \[backend, setBackend\] = useState\("auto"\);/);
+  assert.doesNotMatch(SRC, /studio-gpt-/);
+  assert.match(SRC, /sendTurn\(undefined, false, pendingSeed, seedAttach\)/);
+});

@@ -98,9 +98,9 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
       title="Import lore document"
       context="chunked and indexed for retrieval — never rendered"
       footer={<>
-        <span className="sum" style={{ color: "#7d869a" }}>
-          {err ? <span style={{ color: "#ff8080" }}>{err}</span>
-               : done ? <span style={{ color: "#6fd08c" }}>{done}</span>
+        <span className="sum" style={{ color: "var(--ink3)" }}>
+          {err ? <span style={{ color: "var(--bad)" }}>{err}</span>
+               : done ? <span style={{ color: "var(--ok)" }}>{done}</span>
                : chunks.length
                  ? `${words.toLocaleString()} words · ${chunks.length} passage${chunks.length === 1 ? "" : "s"}`
                  : "Markdown or plain text — or paste anything"}
@@ -109,7 +109,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
           {done ? "Done" : "Cancel"}
         </button>
         <button className="ws-primary" disabled={busy || !text.trim()}
-                style={{ borderColor: "rgba(111,208,140,.5)", background: "rgba(111,208,140,.12)", color: "#6fd08c" }}
+                style={{ borderColor: "color-mix(in srgb, var(--ok) 50%, transparent)", background: "color-mix(in srgb, var(--ok) 12%, transparent)", color: "var(--ok)" }}
                 onClick={() => void run()}>
           {busy ? <Loader2 size={15} className="ns-spin" /> : <Check size={15} />}
           {busy ? "Importing…" : "Import"}
@@ -120,7 +120,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
         <div
           className="ws-dashbtn"
           style={{ minHeight: 92, flexDirection: "column", gap: 6, cursor: "pointer", padding: 16,
-                   ...(over ? { borderColor: "rgba(143,194,255,.6)", background: "rgba(143,194,255,.07)" } : {}) }}
+                   ...(over ? { borderColor: "var(--line-ctl)", background: "var(--raise)" } : {}) }}
           onClick={() => fileRef.current?.click()}
           onDragOver={(e) => { e.preventDefault(); setOver(true); }}
           onDragLeave={() => setOver(false)}
@@ -130,11 +130,11 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
             if (f) void take(f);
           }}
         >
-          <Upload size={18} style={{ color: "#8fc2ff" }} />
+          <Upload size={18} style={{ color: "var(--ink)" }} />
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             {filename ?? "Drop a .md or .txt file, or click to choose"}
           </span>
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
             {filename ? `${words.toLocaleString()} words read` : "for a PDF or Word file, paste the text below"}
           </span>
           <input ref={fileRef} type="file" accept={ACCEPT} hidden
@@ -173,7 +173,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
                             style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "7px 11px" }}
                             onClick={() => { close(); setEpisodeId(null); }}>
                       <span>The series</span>
-                      <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#7d869a",
+                      <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--ink3)",
                                      whiteSpace: "normal", textAlign: "left" }}>
                         Rules that hold in every episode. Facts from it are always in context.
                       </span>
@@ -183,7 +183,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
                               style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "7px 11px" }}
                               onClick={() => { close(); setEpisodeId(e.id); }}>
                         <span>{e.code || `Ep${e.idx + 1}`}</span>
-                        <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#7d869a",
+                        <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--ink3)",
                                        whiteSpace: "normal", textAlign: "left" }}>
                           {e.title || "facts start here unless you mark them otherwise"}
                         </span>
@@ -212,7 +212,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
                             style={{ flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "7px 11px" }}
                             onClick={() => { close(); setKind(k.id); }}>
                       <span>{k.label}</span>
-                      <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#7d869a",
+                      <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--ink3)",
                                      whiteSpace: "normal", textAlign: "left" }}>
                         {k.hint}
                       </span>
@@ -229,7 +229,7 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
             <span className="ws-mlabel">Text</span>
             <span style={{ flex: 1 }} />
             {chunks.length > 0 && (
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                 splits into {chunks.length} passage{chunks.length === 1 ? "" : "s"}
               </span>
             )}
@@ -243,11 +243,11 @@ export default function LoreImportModal({ projectId }: { projectId: string }) {
         {chunks.length > 0 && (
           <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>First passage, as it will be retrieved</span>
-            <div className="mono ns-scroll" style={{ fontSize: 11, lineHeight: 1.65, color: "#9aa4b6",
+            <div className="mono ns-scroll" style={{ fontSize: 11, lineHeight: 1.65, color: "var(--ink2)",
                                                      maxHeight: 120, overflowY: "auto", whiteSpace: "pre-wrap" }}>
               {chunks[0].slice(0, 700)}{chunks[0].length > 700 ? "…" : ""}
             </div>
-            <span style={{ fontSize: 11, lineHeight: 1.55, color: "#7d869a" }}>
+            <span style={{ fontSize: 11, lineHeight: 1.55, color: "var(--ink3)" }}>
               Passages are packed to about 1,100 characters on paragraph boundaries, and a
               heading always travels with the text beneath it — so a hit arrives knowing
               which section it came from.

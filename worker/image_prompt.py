@@ -375,6 +375,116 @@ def _cap(text, words=WORD_CAP):
     return (kept[:cut] if cut > len(kept) * 0.6 else kept).rstrip(" ,;")
 
 
+#: The label of a staged 3D blocking frame (`layout3d.py` lays the scene out, the browser renders it),
+#: and what a prompt says about it. It is the FIRST staged picture whenever it is staged. Twinned in
+#: src/lib/panelPrompt.ts and pinned by the panel golden fixture.
+BLOCKING_LABEL = "a rough 3D blocking render of this exact shot"
+BLOCKING_RULE = ("Copy from the blocking render only the camera (its position, height, angle, lens "
+                 "and framing) and where each person and object is and how they are posed. Copy "
+                 "nothing else from it: not its colours, clay bodies, simple shapes, textures or "
+                 "lighting. Draw the people, costumes, props and place from the other references "
+                 "and the words.")
+
+
+def _blocking_key(spec):
+    b = spec.get("blocking") if isinstance(spec, dict) else None
+    if not isinstance(b, dict):
+        return None
+    return _clean(str(b.get("key") or ""))
+
+
+def blocking_clause(spec):
+    """The sentences a prose prompt carries when a blocking frame is staged first, or ''. Pure."""
+    key = _blocking_key(spec)
+    if key is None:
+        return ""
+    return f"The first reference image is {BLOCKING_LABEL}. {BLOCKING_RULE}" + (f" {key}" if key else "")
+
+
+#: What a sentence-reading model is told when a blocking frame is staged first. The frame IS the
+#: camera here, so the prompt leads with it and states the shot in words afterwards, with no camera
+#: description of its own to argue with. Measured on the first live run (scene 1, 2026-12-16): the
+#: old order put "reposition the camera … a medium close-up, looking up" first and the frame rule
+#: last, capped the words at ~70, and H3-Image followed the words — 5 of 12 panels came out nearly
+#: the same with and without the frame, and the clay colours leaked into the costumes. Twinned in
+#: src/lib/panelPrompt.ts and pinned by the panel golden fixture.
+BLOCKED_USE = ("Use its camera exactly: the same position, height, angle, lens and framing. Put "
+               "each person where it shows them, facing and posed the way it shows them.")
+BLOCKED_SKIP = ("It is only a stand-in: copy nothing else from it, not its colours, clay bodies, "
+                "simple shapes, textures or lighting. Never draw a person in their clay colour; "
+                "dress and draw each one from their own description and character sheet.")
+BLOCKED_TIE = ("Where these words and {pic} disagree about the camera or about where someone is, "
+               "follow {pic}.")
+BLOCKED_KEEP = ("Keep each person's face and hair exactly as in their sheet, and their costume as "
+                "described here wherever the sheet does not show it, and keep the place's design "
+                "exactly as in its picture.")
+BLOCKED_ONE = ("One single frame: no split screen, no panels, no borders, no captions, no lettering "
+               "and no names written in the picture.")
+
+
+def _pic_label(family):
+    """How a prompt names its Nth staged picture: H3-Image's own grammar, else plain words."""
+    if family == "h3img":
+        return lambda n: f"<Picture {n}>"
+    return lambda n: f"image {n}"
+
+
+def _panel_blocked(spec, family=None):
+    """A panel for a sentence-reading model with a 3D blocking frame staged FIRST. Pure.
+
+    The frame decides the camera and the placement, so nothing here describes a camera; the words
+    carry what the frame cannot: the action, who each person is and what they wear, the place, the
+    light. No word cap: the families this reaches (H3-Image, GPT Image, Nano Banana) read long
+    instructions, and the cap is what cut "she lands hard on" mid-sentence."""
+    pic = _pic_label(family)
+    first = pic(1)
+    key = _blocking_key(spec) or ""
+    lead = f"{first[:1].upper()}{first[1:]} is {BLOCKING_LABEL}. {BLOCKED_USE}"
+    if key:
+        lead += f" {key}"
+    out = [f"{lead} {BLOCKED_SKIP} {BLOCKED_TIE.format(pic=first)}"]
+    action = (still_action(_clean(spec.get("action"))) or "the scene continues").rstrip(".")
+    out.append(f"The shot: {action}.")
+    for c in (spec.get("cast") or [])[:6]:
+        if not isinstance(c, dict):
+            continue
+        nm, ident = _clean(c.get("name")), _clean(c.get("identity"))
+        if nm and ident:
+            out.append(f"{nm}: {ident.rstrip('.')}.")
+    loc = spec.get("location") if isinstance(spec.get("location"), dict) else {}
+    place, place_desc = _clean(loc.get("name")), _clean(loc.get("identity"))
+    if place:
+        out.append(f"The place is {place}" + (f": {place_desc.rstrip('.')}" if place_desc else "") + ".")
+    tod = _clean(spec.get("time_of_day"))
+    if tod:
+        out.append(f"It is {tod}.")
+    labels = [_clean(str(r)) for r in (spec.get("refs") or []) if _clean(str(r))]
+    if labels and labels[0] == BLOCKING_LABEL:
+        labels = labels[1:]
+    if labels:
+        listed = "; ".join(f"{pic(i + 2)} is {lab}" for i, lab in enumerate(labels[:15]))
+        out.append(f"References: {listed}. {BLOCKED_KEEP}")
+    out.append(BLOCKED_ONE)
+    style = _clean(spec.get("style")) or "cinematic"
+    world = spec.get("world") if isinstance(spec.get("world"), dict) else {}
+    pal = _clean(world.get("palette"))
+    art = "an" if style[:1].lower() in "aeiou" else "a"
+    styled = (f"In the style of {art} {style} storyboard frame"
+              + (f", {_cap(pal, words=8)}" if pal else "") + ".")
+    if _style_leads(spec):
+        out.insert(0, styled)
+    else:
+        out.append(styled)
+    return " ".join(out)
+
+
+def _blocked_panel(spec, family):
+    """True when a panel prompt for this family is the blocking-first one."""
+    return (isinstance(spec, dict) and _clean(spec.get("kind")) == "panel"
+            and _blocking_key(spec) is not None and SHAPES.get(family or "") == "prose"
+            and family != "h3")
+
+
 def compose(spec, family=None):
     """compose_body, plus the one family-specific tail a model's reference
     format requires. Qwen Image 2.1 reads its references by POSITION as
@@ -382,6 +492,9 @@ def compose(spec, family=None):
     pictures the encoder has to guess the roles of — the drift H3 showed before
     its envelope named `<Picture N>`."""
     body = compose_body(spec, family)
+    if _blocked_panel(spec, family):
+        # The blocking-first panel names every staged picture itself.
+        return body
     if family == "qwen21":
         bind = _qwen21_bind(spec)
         if bind:
@@ -390,6 +503,8 @@ def compose(spec, family=None):
         bind = _picture_bind(spec)
         if bind:
             body = f"{body} {bind}"
+    elif _blocking_key(spec) is not None:
+        body = f"{body} {blocking_clause(spec)}"
     return body
 
 
@@ -402,6 +517,15 @@ def _picture_bind(spec):
     if not labels:
         return ""
     listed = "; ".join(f"<Picture {i + 1}> is {lab}" for i, lab in enumerate(labels[:16]))
+    key = _blocking_key(spec)
+    if key is not None:
+        # A staged blocking frame is <Picture 1>, and it is the one picture whose framing IS meant.
+        return (f"References: {listed}. Take the camera, the framing and where each person "
+                f"stands and how they are posed from <Picture 1>, and nothing else from it: not "
+                f"its colours, clay bodies, simple shapes, textures or lighting."
+                + (f" {key}" if key else "")
+                + " Keep each person's face, hair and wardrobe and each place's design exactly as "
+                  "in its picture.")
     return (f"References: {listed}. Keep each person's face, hair and wardrobe "
             f"and each place's design exactly as in its picture; take the "
             f"framing from this description, not from the pictures.")
@@ -1903,6 +2027,8 @@ def _panel_prompt(spec, shape="stack", family=None):
     # references that have to be told apart.
     if family == "h3":
         return _h3_panel(spec)
+    if _blocked_panel(spec, family):
+        return _panel_blocked(spec, family)
     if shape == "prose":
         return _panel_prose(spec)
     world = spec.get("world") if isinstance(spec.get("world"), dict) else {}

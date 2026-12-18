@@ -31,6 +31,7 @@ the memo on a plan that succeeds is one small write per stage call.
 """
 import hashlib
 import json
+import threading
 
 
 def entry_key(*parts):
@@ -53,6 +54,11 @@ class StageMemo:
         self._put, self._get, self._log = put, get, log
         self._on_first_save = on_first_save
         self.pending, self.hits, self.saved = [], 0, 0
+        # The planner runs independent stages at the same time (storyplan's
+        # `parallel`), so `remember` and `commit` arrive from several threads.
+        # Unguarded, two commits race on `pending` (one pops what the other
+        # just checked was there) and `on_first_save` can run twice.
+        self._lock = threading.RLock()
 
     def _path(self, key):
         return f"{self.prefix}/{key}.json"
@@ -73,17 +79,19 @@ class StageMemo:
     def remember(self, key, text):
         """Hold an answer until the pipeline has moved past it."""
         if isinstance(text, str) and text.strip():
-            self.pending.append((key, text))
+            with self._lock:
+                self.pending.append((key, text))
 
     def commit(self):
         """Save every held answer. Never raises: a memo that fails to write
         costs a retry some time, never the plan."""
-        while self.pending:
-            key, text = self.pending.pop(0)
-            try:
-                if self._on_first_save and not self.saved:
-                    self._on_first_save()
-                self._put(self._path(key), {"key": key, "text": text})
-                self.saved += 1
-            except Exception as e:  # noqa: BLE001
-                self._log(f"stage memo: {key[:10]} not saved ({e})")
+        with self._lock:
+            while self.pending:
+                key, text = self.pending.pop(0)
+                try:
+                    if self._on_first_save and not self.saved:
+                        self._on_first_save()
+                    self._put(self._path(key), {"key": key, "text": text})
+                    self.saved += 1
+                except Exception as e:  # noqa: BLE001
+                    self._log(f"stage memo: {key[:10]} not saved ({e})")

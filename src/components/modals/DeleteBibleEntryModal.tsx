@@ -48,7 +48,8 @@ export default function DeleteBibleEntryModal({
   return (
     <ModalShell
       width={460}
-      icon={<Trash2 size={16} style={{ color: "#ff6b6b" }} />}
+      tone="danger"
+      icon={<Trash2 size={16} />}
       title={`Delete ${kindName || "entry"}`}
       context="Permanent action"
       onClose={close}
@@ -60,9 +61,9 @@ export default function DeleteBibleEntryModal({
           <button
             className="ws-primary"
             style={{
-              borderColor: "rgba(235, 87, 87, 0.6)",
-              background: "rgba(235, 87, 87, 0.16)",
-              color: "#ff6b6b",
+              borderColor: "var(--bad)",
+              background: "rgba(240, 138, 123, 0.14)",
+              color: "var(--bad)",
             }}
             onClick={handleDelete}
             disabled={busy}
@@ -72,9 +73,9 @@ export default function DeleteBibleEntryModal({
         </>
       }
     >
-      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "16px 20px" }}>
-        <p style={{ fontSize: 13.5, color: "#c8cfdb", lineHeight: 1.6, margin: 0 }}>
-          Are you sure you want to delete <b style={{ color: "#fff" }}>“{name}”</b> from the story bible?
+      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <p style={{ fontSize: 13.5, color: "var(--ink2)", lineHeight: 1.6, margin: 0 }}>
+          Are you sure you want to delete <b style={{ color: "var(--ink)" }}>“{name}”</b> from the story bible?
           {isLore
             ? " All associated lore text and search embeddings will be permanently removed."
             : ` All attached reference sheets and slots for this ${kindName} will be permanently removed.`}
@@ -87,9 +88,9 @@ export default function DeleteBibleEntryModal({
             alignItems: "center",
             padding: "10px 12px",
             borderRadius: 12,
-            background: "rgba(235, 87, 87, 0.08)",
-            border: "1px solid rgba(235, 87, 87, 0.2)",
-            color: "#ff8e8e",
+            background: "rgba(240, 138, 123, 0.09)",
+            border: "1px solid rgba(240, 138, 123, 0.24)",
+            color: "var(--bad)",
             fontSize: 12.5,
           }}
         >
@@ -102,9 +103,9 @@ export default function DeleteBibleEntryModal({
             style={{
               padding: "9px 12px",
               borderRadius: 10,
-              background: "rgba(235, 87, 87, 0.15)",
-              border: "1px solid rgba(235, 87, 87, 0.3)",
-              color: "#ff8e8e",
+              background: "rgba(240, 138, 123, 0.14)",
+              border: "1px solid rgba(240, 138, 123, 0.3)",
+              color: "var(--bad)",
               fontSize: 12,
             }}
           >

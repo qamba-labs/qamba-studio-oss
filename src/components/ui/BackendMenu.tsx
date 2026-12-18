@@ -83,7 +83,7 @@ export default function BackendMenu({
           <span className="chip">{b.connection}</span>
           {b.flag && <span className="flag">{b.flag}</span>}
           {value === b.id && !blocked
-            && <Check size={13} style={{ color: "#58a6ff", flex: "none" }} />}
+            && <Check size={13} style={{ color: "var(--acc-t)", flex: "none" }} />}
         </span>
         <span className="hint">{blocked?.why || b.hint}</span>
       </button>

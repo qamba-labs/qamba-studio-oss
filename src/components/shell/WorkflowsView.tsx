@@ -22,6 +22,7 @@
 // It is React.lazy'd in Workspace, unlike its sibling views: the glob inlines
 // ~240KB of template JSON, which has no business in the main bundle for a tab
 // most accounts cannot see.
+import "../../styles/qs-hub.css";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, Check, Copy, ExternalLink, FileJson, Globe, Image, Layers, Minus,
@@ -100,10 +101,10 @@ const TIERS: TierChoice[] = [
   },
 ];
 
-const INK_MUTE = "#7d869a";
-const C_OK = "#6fd08c";
-const C_RISK = "#e8a13a";
-const C_BROKEN = "#e8734a";
+const INK_MUTE = "var(--ink3)";
+const C_OK = "var(--ok)";
+const C_RISK = "var(--acc-t)";
+const C_BROKEN = "var(--bad)";
 
 /** Raw text, not parsed JSON: post_rife.json is only valid JSON after its
  *  handler substitutes the `__HOLE__` markers, so the parser has to see the
@@ -123,9 +124,10 @@ function Badge({ color, children, title }: {
   color: string; children: React.ReactNode; title?: string;
 }) {
   return (
-    <span className="mono" title={title} style={{
-      fontSize: 10.5, padding: "2px 6px", borderRadius: 6, whiteSpace: "nowrap",
-      color, background: `${color}1a`, border: `1px solid ${color}3d`,
+    <span className="qh-wfbadge" title={title} style={{
+      color,
+      background: `color-mix(in srgb, ${color} 14%, transparent)`,
+      border: `1px solid color-mix(in srgb, ${color} 28%, transparent)`,
     }}>{children}</span>
   );
 }
@@ -140,7 +142,7 @@ function ContractLine({ row }: { row: ContractRow }) {
       <Icon size={13} style={{ color, flex: "none", marginTop: 2 }} />
       <div style={{ minWidth: 0 }}>
         <span style={{ fontSize: 12.5, fontWeight: 600 }}>{row.label}</span>
-        <span style={{ fontSize: 12, color: row.status === "risk" ? "#eaeef6" : INK_MUTE }}>
+        <span style={{ fontSize: 12, color: row.status === "risk" ? "var(--ink)" : INK_MUTE }}>
           {" — "}{row.detail}
         </span>
       </div>
@@ -174,26 +176,16 @@ function inputSummary(n: WorkflowNode): string {
 }
 
 const SideHead = ({ children }: { children: React.ReactNode }) => (
-  <div className="mono" style={{
-    fontSize: 10.5, color: INK_MUTE, padding: "12px 4px 6px", letterSpacing: "0.04em",
-  }}>{children}</div>
+  <div className="qh-wfhead">{children}</div>
 );
 
 function SideItem({ on, onClick, name, sub }: {
   on: boolean; onClick: () => void; name: string; sub: React.ReactNode;
 }) {
   return (
-    <button onClick={onClick} style={{
-      display: "block", width: "100%", textAlign: "left", padding: "7px 9px",
-      borderRadius: 10, marginBottom: 2,
-      background: on ? "rgba(90,162,255,0.13)" : "transparent",
-      color: on ? "#5aa2ff" : "#eaeef6",
-    }}>
-      <span className="mono" style={{
-        fontSize: 11.5, display: "block", overflow: "hidden",
-        textOverflow: "ellipsis", whiteSpace: "nowrap",
-      }}>{name}</span>
-      <span style={{ fontSize: 10.5, display: "block" }}>{sub}</span>
+    <button onClick={onClick} className={"qh-wfitem" + (on ? " on" : "")}>
+      <span className="qh-wfitem-n">{name}</span>
+      <span className="qh-wfitem-s">{sub}</span>
     </button>
   );
 }
@@ -259,9 +251,9 @@ function EditInComfyButton({ name, source }: {
       {(done || err) && (
         <div style={{
           marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10, width: "100%",
-          color: err ? "#f0b9a4" : "#c7cddb",
-          background: err ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+          color: err ? "var(--bad)" : "var(--body-dim)",
+          background: err ? "var(--red-dim)" : "var(--hover)",
+          border: `1px solid ${err ? "color-mix(in srgb, var(--bad) 28%, transparent)" : "var(--line)"}`,
         }}>
           {err ?? <>
             {done!.opened ? "Opened in ComfyUI as " : "Saved as "}
@@ -355,12 +347,12 @@ function MapReport({ prov }: { prov: MapProvenance }) {
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 12 }}>
           {sections.map(([section, items]) => (
             <div key={section}>
-              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
-                {section.toUpperCase()} · {items.length}
+              <div className="qh-wflabel">
+                {section} · {items.length}
               </div>
               {items.map((d) => (
                 <div key={d.key} style={{ display: "flex", gap: 8, padding: "2px 0", fontSize: 11.5 }}>
-                  <span className="mono" style={{ width: 176, flex: "none", color: "#eaeef6" }}>
+                  <span className="mono" style={{ width: 176, flex: "none", color: "var(--ink)" }}>
                     {d.key}
                   </span>
                   <span style={{ color: INK_MUTE, minWidth: 0 }}>{d.why}</span>
@@ -371,8 +363,8 @@ function MapReport({ prov }: { prov: MapProvenance }) {
 
           {prov.adaptersDropped.length > 0 && (
             <div>
-              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
-                ADAPTERS PRUNED — the file is not fetchable here, so the key is dropped
+              <div className="qh-wflabel">
+                Adapters pruned: the file is not fetchable here, so the key is dropped
                 rather than resolved to nothing
               </div>
               {prov.adaptersDropped.map((a) => (
@@ -390,12 +382,12 @@ function MapReport({ prov }: { prov: MapProvenance }) {
 
           {prov.strippedKeys.length > 0 && (
             <div>
-              <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 4 }}>
-                KEYS STRIPPED FROM EVERY ENTRY
+              <div className="qh-wflabel">
+                Keys stripped from every entry
               </div>
               {prov.strippedKeys.map((k) => (
                 <div key={k.key} style={{ display: "flex", gap: 8, padding: "2px 0", fontSize: 11.5 }}>
-                  <span className="mono" style={{ width: 176, flex: "none", color: "#eaeef6" }}>
+                  <span className="mono" style={{ width: 176, flex: "none", color: "var(--ink)" }}>
                     {k.key}
                   </span>
                   <span style={{ color: INK_MUTE, minWidth: 0 }}>{k.why}</span>
@@ -405,7 +397,7 @@ function MapReport({ prov }: { prov: MapProvenance }) {
           )}
 
           {prov.from && (
-            <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>
+            <div className="mono" style={{ fontSize: 11, color: INK_MUTE }}>
               derived from {prov.from}
             </div>
           )}
@@ -584,8 +576,8 @@ export function WorkflowsBody() {
   const lean = embed && !details;
 
   return (
-    <>
-      <div className="ws-viewhead">
+    <div className="qh qh-wf">
+      <div className="ws-viewhead qh-wfview">
         <span className="ws-h2">Workflows</span>
         <div className="ws-seg tiny" role="group" aria-label="render tier">
           {TIERS.map((t) => (
@@ -596,7 +588,7 @@ export function WorkflowsBody() {
             </button>
           ))}
         </div>
-        <span className="mono" style={{ fontSize: 11, color: INK_MUTE }}>
+        <span className="qh-wfmeta">
           {rows.length} templates · {live.length} in use on {choice.where}
           {trouble > 0 && <b style={{ color: C_BROKEN }}> · {trouble} broken</b>}
         </span>
@@ -608,7 +600,7 @@ export function WorkflowsBody() {
           <Globe size={12} />Import from Civitai
         </button>
         {tier === "full" ? (
-          <span className="mono" style={{ fontSize: 11, color: INK_MUTE }}
+          <span className="qh-wfmeta"
                 title="this tier describes a machine with every weight, not the one you are on">
             reference only
           </span>
@@ -619,7 +611,7 @@ export function WorkflowsBody() {
             <ExternalLink size={12} />Open ComfyUI
           </button>
         ) : (
-          <span className="mono" style={{ fontSize: 11, color: INK_MUTE }}
+          <span className="qh-wfmeta"
                 title={engine.desktop
                   ? "the engine window starts it, or link the ComfyUI you already run"
                   : "these graphs run in the desktop app, on your own engine"}>
@@ -629,17 +621,16 @@ export function WorkflowsBody() {
       </div>
 
       {!lean && (
-        <p style={{ fontSize: 12, color: INK_MUTE, margin: "2px 4px 10px", maxWidth: 780 }}>
+        <p className="qh-wfblurb">
           {choice.blurb}
         </p>
       )}
 
       {!lean && prov && <MapReport prov={prov} />}
 
-      <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
-        <aside className={embed ? "cfe-side ns-scroll" : undefined}
-               style={{ width: embed ? 232 : 258, flex: "none", position: "sticky", top: 0 }}>
-          <SideHead>IN USE · {live.length}</SideHead>
+      <div className="qh-wflayout">
+        <aside className={"qh-wfside" + (embed ? " cfe-side ns-scroll" : "")}>
+          <SideHead>In use · {live.length}</SideHead>
           {live.map((r) => (
             <SideItem key={r.parsed.name} on={selected?.parsed.name === r.parsed.name && !selFamily}
               onClick={() => pick(r.parsed.name)} name={r.parsed.name.replace(/\.json$/, "")}
@@ -653,7 +644,7 @@ export function WorkflowsBody() {
 
           {tier === "desktop" && (
             <>
-              <SideHead>LOCAL RECIPES · {recipes.length}</SideHead>
+              <SideHead>Local recipes · {recipes.length}</SideHead>
               {recipes.map((r) => (
                 <SideItem key={r.family} on={selRecipe?.family === r.family}
                   onClick={() => pick(`rec:${r.family}`)} name={r.family}
@@ -667,7 +658,7 @@ export function WorkflowsBody() {
             </>
           )}
 
-          {saved.length > 0 && <SideHead>IN COMFYUI · {saved.length}</SideHead>}
+          {saved.length > 0 && <SideHead>In ComfyUI · {saved.length}</SideHead>}
           {saved.map((w) => (
             <SideItem key={w.file} on={selSaved?.file === w.file}
               onClick={() => pick(`saved:${w.file}`)} name={w.file.replace(/\.json$/, "")}
@@ -676,7 +667,7 @@ export function WorkflowsBody() {
               </span>} />
           ))}
 
-          {custom.length > 0 && <SideHead>IMPORTED · {custom.length}</SideHead>}
+          {custom.length > 0 && <SideHead>Imported · {custom.length}</SideHead>}
           {custom.map((w) => (
             <SideItem key={w.id} on={selCustom?.id === w.id}
               onClick={() => pick(`cw:${w.id}`)} name={w.name}
@@ -690,7 +681,7 @@ export function WorkflowsBody() {
 
           {tier === "full" && (
             <>
-              <SideHead>IMAGE FAMILIES · NO TEMPLATE</SideHead>
+              <SideHead>Image families, no template</SideHead>
               {families.map((f) => (
                 <SideItem key={f.family} on={selFamily?.family === f.family}
                   onClick={() => pick(`img:${f.family}`)} name={f.family}
@@ -708,14 +699,14 @@ export function WorkflowsBody() {
           {dormant.length > 0 && (
             <button onClick={() => setShowDormant((v) => !v)}
               title="Templates nothing on this tier resolves or names"
-              style={{ display: "block", width: "100%", textAlign: "left", padding: "12px 4px 6px" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE, letterSpacing: "0.04em" }}>
-                NOT REACHABLE · {dormant.length} {showDormant ? "▾" : "▸"}
+              className="qh-wfdormant">
+              <span className="qh-wfheadtxt">
+                Not reachable · {dormant.length} {showDormant ? "▾" : "▸"}
               </span>
               {/* The count alone reads as a studio full of dead files. Most of
                   it is the other tier's, which is not a finding; the orphans
                   are, so they are the half that gets said out loud. */}
-              <span style={{ fontSize: 10.5, color: INK_MUTE, display: "block", marginTop: 2 }}>
+              <span className="qh-wfdormant-s">
                 {orphans > 0
                   ? <b style={{ color: C_RISK }}>{orphans} referenced by nothing</b>
                   : "all accounted for"}
@@ -774,13 +765,13 @@ export function WorkflowsBody() {
           ) : selRecipe ? (
             <LocalRecipeDetail row={selRecipe} onPick={pick} have={rows} />
           ) : selFamily ? (
-            <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+            <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <Image size={14} style={{ color: INK_MUTE }} />
-                <span className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>{selFamily.family}</span>
+                <span className="qh-wfname">{selFamily.family}</span>
                 <Badge color={INK_MUTE}>no template</Badge>
               </div>
-              <p style={{ fontSize: 12.5, color: "#c7cddb", margin: "0 0 10px", maxWidth: 640 }}>
+              <p style={{ fontSize: 12.5, color: "var(--body-dim)", margin: "0 0 10px", maxWidth: 640 }}>
                 Image jobs never load a JSON template. The graph is built in code from the
                 model&rsquo;s <span className="mono">family</span>, fitting node inputs to the schema the
                 engine reports and falling back to another family when a node is missing —
@@ -791,7 +782,7 @@ export function WorkflowsBody() {
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 {selFamily.models.map((m) => (
-                  <Badge key={m} color="#458de8">{m}</Badge>
+                  <Badge key={m} color="var(--acc-t)">{m}</Badge>
                 ))}
               </div>
             </div>
@@ -809,7 +800,7 @@ export function WorkflowsBody() {
           ) : null}
         </section>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -847,16 +838,16 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+      <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <Globe size={14} style={{ color: INK_MUTE }} />
-          <span className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>{w.name}</span>
+          <span className="qh-wfname">{w.name}</span>
           <Badge color={w.status === "ready" ? C_OK : w.status === "error" ? C_BROKEN : INK_MUTE}>
             {w.status}
           </Badge>
-          <Badge color="#aa5bde">{w.source}</Badge>
-          {w.base_model && <Badge color="#458de8">{w.base_model}</Badge>}
-          <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>
+          <Badge color="var(--ink2)">{w.source}</Badge>
+          {w.base_model && <Badge color="var(--acc-t)">{w.base_model}</Badge>}
+          <span className="qh-wfmeta">
             {nodes.length} nodes{w.ui_graph ? " · UI graph kept" : ""}
           </span>
           <div style={{ flex: 1 }} />
@@ -876,8 +867,8 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
         </div>
 
         <div style={{
-          marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10, color: "#c7cddb",
-          background: "rgba(255,255,255,0.035)", border: "1px solid rgba(255,255,255,0.07)",
+          marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10, color: "var(--body-dim)",
+          background: "var(--hover)", border: "1px solid var(--line)",
         }}>
           This graph runs: pick it in the composer&rsquo;s Workflow control and the render is
           driven by the slots below rather than by a model recipe, in the cloud or on
@@ -887,7 +878,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
         </div>
 
         <div style={{ marginTop: 12 }}>
-          <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>SLOTS</div>
+          <div className="qh-wflabel">Slots</div>
           {slotRow("Prompt", s.prompt)}
           {s.negative && slotRow("Negative", s.negative)}
           {slotRow("Seed", s.seed)}
@@ -926,7 +917,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
       <WorkflowRepairPanel w={row} onChange={setRow} />
 
       {(w.requirements?.classes?.length ?? 0) > 0 && (
-        <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+        <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Needs</div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 8 }}>
             {w.requirements.classes.map((c) => <Badge key={c} color={INK_MUTE}>{c}</Badge>)}
@@ -949,7 +940,7 @@ function ImportedDetail({ w, onDelete }: { w: CustomWorkflow; onDelete: () => vo
       )}
 
       {contract.length > 0 && (
-        <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+        <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
             What resolve() could set
           </div>
@@ -1010,16 +1001,16 @@ function SavedInComfyDetail({ w, onImported }: {
   };
 
   return (
-    <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+    <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <FileJson size={14} style={{ color: INK_MUTE }} />
-        <span className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>
+        <span className="qh-wfname">
           {w.file.replace(/\.json$/, "")}
         </span>
-        <Badge color={w.ours ? "#458de8" : "#aa5bde"}>
+        <Badge color={w.ours ? "var(--acc-t)" : "var(--ink2)"}>
           {w.ours ? "sent from here" : "made in ComfyUI"}
         </Badge>
-        <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>
+        <span className="qh-wfmeta">
           saved {ago(w.modified_ms)} · {(w.bytes / 1024).toFixed(1)}KB
         </span>
         <div style={{ flex: 1 }} />
@@ -1028,7 +1019,7 @@ function SavedInComfyDetail({ w, onImported }: {
         </button>
       </div>
 
-      <p style={{ fontSize: 12.5, color: "#c7cddb", margin: "10px 0 0", maxWidth: 680 }}>
+      <p style={{ fontSize: 12.5, color: "var(--body-dim)", margin: "10px 0 0", maxWidth: 680 }}>
         This is ComfyUI's copy, in its own workflows folder. Importing converts it to the
         API format the workers execute, tags the slots the studio writes into (prompt, seed,
         size, start frame, output) and files it under <b>Imported</b> — where it can be
@@ -1044,9 +1035,9 @@ function SavedInComfyDetail({ w, onImported }: {
       {(note || err) && (
         <div style={{
           marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10,
-          color: err ? "#f0b9a4" : "#c7cddb",
-          background: err ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-          border: `1px solid ${err ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+          color: err ? "var(--bad)" : "var(--body-dim)",
+          background: err ? "var(--red-dim)" : "var(--hover)",
+          border: `1px solid ${err ? "color-mix(in srgb, var(--bad) 28%, transparent)" : "var(--line)"}`,
         }}>{err ?? note}</div>
       )}
     </div>
@@ -1074,20 +1065,20 @@ function LocalRecipeDetail({ row, onPick, have }: {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+      <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <FileJson size={14} style={{ color: INK_MUTE }} />
-          <span className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>{row.family}</span>
+          <span className="qh-wfname">{row.family}</span>
           <Badge color={INK_MUTE}>built in code</Badge>
-          <Badge color="#aa5bde">{row.kind}</Badge>
+          <Badge color="var(--ink2)">{row.kind}</Badge>
           {row.installed > 0
             ? <Badge color={C_OK}>{row.installed} of {row.variants.length} on this machine</Badge>
             : <Badge color={INK_MUTE}>not downloaded</Badge>}
           <div style={{ flex: 1 }} />
-          <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>{row.license}</span>
+          <span className="qh-wfmeta">{row.license}</span>
         </div>
 
-        <p style={{ fontSize: 12.5, color: "#c7cddb", margin: "10px 0 0", maxWidth: 680 }}>
+        <p style={{ fontSize: 12.5, color: "var(--body-dim)", margin: "10px 0 0", maxWidth: 680 }}>
           {row.name} renders here with no template at all — the graph is built in code and
           submitted straight to your own ComfyUI, which is why the template list above does
           not mention it. Blocks are the other half: those go through the templates on the
@@ -1096,8 +1087,8 @@ function LocalRecipeDetail({ row, onPick, have }: {
 
         {row.portedFrom.length > 0 && (
           <div style={{ marginTop: 12 }}>
-            <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>
-              PORTED FROM
+            <div className="qh-wflabel">
+              Ported from
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {row.portedFrom.map((src) => {
@@ -1105,7 +1096,7 @@ function LocalRecipeDetail({ row, onPick, have }: {
                 const listed = file && have.some((r) => r.parsed.name === file);
                 return listed ? (
                   <button key={src} onClick={() => onPick(file!)} title="show this template">
-                    <Badge color="#458de8">{file}</Badge>
+                    <Badge color="var(--acc-t)">{file}</Badge>
                   </button>
                 ) : <Badge key={src} color={INK_MUTE}>{src}</Badge>;
               })}
@@ -1120,12 +1111,12 @@ function LocalRecipeDetail({ row, onPick, have }: {
         <div style={{ display: "flex", gap: 8, fontSize: 12, paddingTop: 3 }}>
           <span style={{ color: INK_MUTE, width: 96, flex: "none" }}>Modes</span>
           <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-            {row.modes.map((m) => <Badge key={m} color="#458de8">{m}</Badge>)}
+            {row.modes.map((m) => <Badge key={m} color="var(--acc-t)">{m}</Badge>)}
           </span>
         </div>
       </div>
 
-      <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+      <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>Variants</div>
         <p style={{ fontSize: 11.5, color: INK_MUTE, margin: "0 0 8px", maxWidth: 700 }}>
           What the engine window offers for this family. A variant's sampling is shown only
@@ -1190,19 +1181,19 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+      <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <Workflow size={14} style={{ color: INK_MUTE }} />
-          <span className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>{p.name}</span>
+          <span className="qh-wfname">{p.name}</span>
           <Badge color={HEALTH_COLOR[row.health]}>{HEALTH_LABEL[row.health]}</Badge>
           {p.format !== "api" && <Badge color={C_BROKEN}>{p.format} format</Badge>}
           {row.dialect && (
-            <Badge color="#aa5bde" title="how this template gets its parameters">
+            <Badge color="var(--ink2)" title="how this template gets its parameters">
               {row.dialect}
             </Badge>
           )}
           {p.format === "api" && (
-            <span className="mono" style={{ fontSize: 10.5, color: INK_MUTE }}>
+            <span className="qh-wfmeta">
               {p.nodes.length} nodes · {(p.bytes / 1024).toFixed(1)}KB
             </span>
           )}
@@ -1216,15 +1207,15 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
         {row.note && (
           <div style={{
             marginTop: 10, fontSize: 12, padding: "8px 10px", borderRadius: 10,
-            color: row.health === "broken" ? "#f0b9a4" : "#c7cddb",
-            background: row.health === "broken" ? "rgba(232,115,74,0.09)" : "rgba(255,255,255,0.035)",
-            border: `1px solid ${row.health === "broken" ? "rgba(232,115,74,0.28)" : "rgba(255,255,255,0.07)"}`,
+            color: row.health === "broken" ? "var(--bad)" : "var(--body-dim)",
+            background: row.health === "broken" ? "var(--red-dim)" : "var(--hover)",
+            border: `1px solid ${row.health === "broken" ? "color-mix(in srgb, var(--bad) 28%, transparent)" : "var(--line)"}`,
           }}>{row.note}</div>
         )}
 
         {/* Who runs it. This is the whole question the page exists to answer. */}
         <div style={{ marginTop: 12 }}>
-          <div className="mono" style={{ fontSize: 10.5, color: INK_MUTE, marginBottom: 6 }}>USED BY</div>
+          <div className="qh-wflabel">Used by</div>
           {row.uses.length === 0 && !row.handler && (
             <span style={{ fontSize: 12, color: INK_MUTE }}>
               nothing on this tier — no model and no handler names this file
@@ -1233,9 +1224,9 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
           {/* …but "nobody resolves it" is not "nobody uses it". The desktop's
               Wan renders through a TypeScript port of exactly this file. */}
           {portedInto && (
-            <div style={{ fontSize: 12, color: "#c7cddb", marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--body-dim)", marginTop: 6 }}>
               Ported into{" "}
-              {portedInto.map((f) => <Badge key={f} color="#458de8">{f}</Badge>)}
+              {portedInto.map((f) => <Badge key={f} color="var(--acc-t)">{f}</Badge>)}
               {" — "}<span style={{ color: INK_MUTE }}>
                 that graph is built in code for this machine&rsquo;s own renders, so this file is
                 its source rather than dead weight.
@@ -1246,7 +1237,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
             {row.uses.map((u) => {
               const picks = catalogByKey.get(u.model) ?? [];
               return (
-                <Badge key={`${u.model}/${u.mode}`} color="#458de8"
+                <Badge key={`${u.model}/${u.mode}`} color="var(--acc-t)"
                   title={[
                     u.checkpoint ? `checkpoint: ${u.checkpoint}` : null,
                     picks.length ? `picker: ${picks.map((c) => c.display_name).join(", ")}` : null,
@@ -1257,7 +1248,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
             })}
           </div>
           {row.handler && (
-            <div className="mono" style={{ fontSize: 11, color: "#c7cddb", marginTop: 6 }}>
+            <div className="mono" style={{ fontSize: 11, color: "var(--body-dim)", marginTop: 6 }}>
               {row.handler.where}
             </div>
           )}
@@ -1272,7 +1263,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
       </div>
 
       {contract.length > 0 && (
-        <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+        <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>
               {row.dialect === "resolve" ? "What resolve() can set"
@@ -1298,7 +1289,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
       )}
 
       {p.format === "api" && (
-        <div className="ws-card ns-l1" style={{ borderRadius: 18 }}>
+        <div className="ws-card ns-l1" style={{ borderRadius: 14 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>Graph</span>
             <div style={{ flex: 1 }} />
@@ -1309,7 +1300,7 @@ function TemplateDetail({ row, mm, tier, portedInto, catalogByKey, raw, showRaw,
           </div>
           {showRaw ? (
             <pre className="mono ns-scroll" style={{
-              fontSize: 10.5, lineHeight: 1.5, color: "#c7cddb", margin: 0,
+              fontSize: 11, lineHeight: 1.5, color: "var(--body-dim)", margin: 0,
               maxHeight: 460, overflow: "auto", whiteSpace: "pre",
             }}>{raw}</pre>
           ) : (

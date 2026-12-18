@@ -31,16 +31,16 @@ export default function NestedEntryDemo() {
     // A stand-in for the wizard's own frame, copied from WizardModal's outer
     // return: the same `.ws-scrim` (backdrop-filter, 34px padding) at the same
     // z, wrapping the same opaque non-.ns-l3 panel.
-    <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)", padding: 34 }}>
+    <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(16, 16, 18, 0.88)", padding: 34 }}>
       <div style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
                     flexDirection: "column", borderRadius: 26, overflow: "hidden",
-                    background: "rgba(13,17,25,.94)", border: "1px solid rgba(255,255,255,.1)" }}>
+                    background: "rgba(27, 27, 29, 0.94)", border: "1px solid rgba(255,255,255,.1)" }}>
         <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16,
                       padding: "15px 20px", borderBottom: "1px solid rgba(255,255,255,.07)" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
-            <Sparkles size={15} style={{ color: "#c97aff" }} />One-shot
+            <Sparkles size={15} style={{ color: "#D2D0C8" }} />One-shot
           </span>
-          <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 11, color: "#9A9EA7" }}>
             cast &amp; world — the wizard stays open behind
           </span>
         </div>
@@ -52,11 +52,11 @@ export default function NestedEntryDemo() {
                   style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
                            minHeight: 104, borderRadius: 18, cursor: "pointer",
                            border: "1px dashed #5aa2ff55", background: "#5aa2ff0a",
-                           color: "#5aa2ff", fontSize: 13, fontWeight: 600 }}>
+                           color: "#F2C14E", fontSize: 13, fontWeight: 600 }}>
             + Add character
           </button>
           <div className="mono" data-testid="closed-count"
-               style={{ gridColumn: "1 / -1", fontSize: 11, color: "#7d869a", marginTop: 8 }}>
+               style={{ gridColumn: "1 / -1", fontSize: 11, color: "#9A9EA7", marginTop: 8 }}>
             wizard still mounted · nested modal closed {closed}x
           </div>
         </div>

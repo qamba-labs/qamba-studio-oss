@@ -29,8 +29,8 @@ export type EditorTarget =
 type Msg = { qamba?: string; ev?: string; op?: string; id?: number; file?: string;
              graph?: unknown; message?: string };
 
-const INK_MUTE = "#7d869a";
-const INK_WARN = "#e6c07a";
+const INK_MUTE = "var(--ink3)";
+const INK_WARN = "var(--acc-t)";
 
 
 export default function ComfyEditor({ relay, target, onSaved, extra }: {

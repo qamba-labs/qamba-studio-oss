@@ -1,5 +1,5 @@
 {
-  "_source": "Atlas Cloud, read 2026-11-22: schemas from https://static.atlascloud.ai/model/schema/<endpoint>.json (scripts/atlas_snapshot.py); prices are each readme's SKU table (list) times the model list's price.discount from https://api.atlascloud.ai/api/v1/models, i.e. what Atlas bills (price.actual).",
+  "_source": "Atlas Cloud, read 2026-11-22: schemas from https://static.atlascloud.ai/model/schema/<endpoint>.json (scripts/atlas_snapshot.py); prices are each readme's SKU table (list) times the model list's price.discount from https://api.atlascloud.ai/api/v1/models, i.e. what Atlas bills (price.actual). Nano Banana 3 read 2026-12-13: Atlas holds an estimate (output tier + $0.015 thinking at the default level + prompt tokens) and settles on tokens used, so its tiers here are that estimate, not the $0.034 list tier.",
   "bytedance/seedream-v5.5/text-to-image": {
     "required": [
       "model",
@@ -153,7 +153,7 @@
     "discount_pct": 80,
     "usd_per_input_image": 0.0064
   },
-  "google/nano-banana-2.1/text-to-image": {
+  "google/nano-banana-3/text-to-image": {
     "required": [
       "model",
       "prompt"
@@ -190,7 +190,8 @@
         "enum": [
           "1k",
           "2k",
-          "4k"
+          "4k",
+          "8k"
         ]
       },
       "thinking_level": {
@@ -208,18 +209,13 @@
       "enable_image_search": {
         "type": "boolean"
       },
-      "top_p": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-      },
-      "temperature": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-      },
-      "seed": {
-        "type": "integer"
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
       },
       "enable_sync_mode": {
         "type": "boolean"
@@ -229,19 +225,23 @@
       }
     },
     "usd_by_resolution": {
-      "1k": 0.04,
-      "2k": 0.06,
-      "4k": 0.112
+      "1k": 0.05,
+      "2k": 0.066,
+      "4k": 0.129,
+      "8k": 0.356
     },
     "list": {
-      "1k": 0.05,
-      "2k": 0.075,
-      "4k": 0.14,
+      "1k": 0.034,
+      "2k": 0.05,
+      "4k": 0.113,
+      "8k": 0.34,
+      "thinking_default": 0.015,
+      "prompt_per_mtok": 1.5,
       "input_image": 0.00168
     },
-    "discount_pct": 80
+    "discount_pct": 100
   },
-  "google/nano-banana-2.1/edit": {
+  "google/nano-banana-3/edit": {
     "required": [
       "model",
       "prompt",
@@ -258,6 +258,9 @@
         "type": "array",
         "maxItems": 14,
         "minItems": 1
+      },
+      "mask_image": {
+        "type": "string"
       },
       "aspect_ratio": {
         "type": "string",
@@ -284,7 +287,8 @@
         "enum": [
           "1k",
           "2k",
-          "4k"
+          "4k",
+          "8k"
         ]
       },
       "thinking_level": {
@@ -302,6 +306,14 @@
       "enable_image_search": {
         "type": "boolean"
       },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
+      },
       "media_resolution": {
         "type": "string",
         "enum": [
@@ -311,19 +323,6 @@
           "high"
         ]
       },
-      "top_p": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-      },
-      "temperature": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-      },
-      "seed": {
-        "type": "integer"
-      },
       "enable_sync_mode": {
         "type": "boolean"
       },
@@ -332,18 +331,22 @@
       }
     },
     "usd_by_resolution": {
-      "1k": 0.04,
-      "2k": 0.06,
-      "4k": 0.112
+      "1k": 0.05,
+      "2k": 0.066,
+      "4k": 0.129,
+      "8k": 0.356
     },
     "list": {
-      "1k": 0.05,
-      "2k": 0.075,
-      "4k": 0.14,
+      "1k": 0.034,
+      "2k": 0.05,
+      "4k": 0.113,
+      "8k": 0.34,
+      "thinking_default": 0.015,
+      "prompt_per_mtok": 1.5,
       "input_image": 0.00168
     },
-    "discount_pct": 80,
-    "usd_per_input_image": 0.001344
+    "discount_pct": 100,
+    "usd_per_input_image": 0.00168
   },
   "kwaivgi/kling-image-v4.0/text-to-image": {
     "required": [

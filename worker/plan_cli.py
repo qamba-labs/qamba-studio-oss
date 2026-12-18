@@ -54,6 +54,8 @@ TASKS = {
     # specs and inserts image_gen rows, both of which a tier-1 plan does on
     # this machine today. No new capability, so no new requirement.
     "redraw_panels",
+    # One model call per scene that writes `scenes.meta.layout3d`. Nothing new.
+    "blocking_layout",
     "lore_update",
     "extract_lore",
     # "LOOK AT WHAT YOU JUST RENDERED" — `llm.vlm_query`, behind the director's

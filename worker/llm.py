@@ -23,6 +23,8 @@ Tasks (jobs.kind='llm_task', payload.task):
   redraw_panels    re-draw a scene's storyboard panels from the beats as they
                    stand now — the director chat's reach into the one
                    generator tier 1 and the browser button already share
+  blocking_layout  lay scenes out in 3D (layout3d.py) for the blocking frames the
+                   storyboard renders in the browser and panels then follow
 jobs.kind='embed'  rag_chunks embedding backfill
 
 Invariant #6: the LLM fills structured scenes/beats — it never emits the H3
@@ -33,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 
 import requests
@@ -113,6 +116,7 @@ PRICES = {
     # the director's tool loop cannot (see api/director/_backends.js).
     # GPT-6.2 Astra/Sol and GPT-6.1 Terra, OpenAI standard tier 2026-11-22
     # (short context, <=272K input).
+    "gpt-6.3-astra": (8.0, 40.0),   # OpenAI's model page, 2026-12-12
     "gpt-6.2-astra": (8.0, 40.0),
     "gpt-6.2-sol": (2.0, 10.0),
     "gpt-6.1-terra": (1.0, 5.0),
@@ -3376,7 +3380,202 @@ def _get_json(key):
             pass
 
 
-def plan_stage_memo(jid, payload, plan_fp):
+#: How many planner calls may be in flight at once (storyplan `parallel`).
+#: Independent stages run together — see storyplan's concurrency notes — and
+#: this is the ceiling on them, per plan. `payload.plan_parallel` or the
+#: worker's `PLAN_PARALLEL` overrides; 1 is the old one-at-a-time pipeline.
+PLAN_PARALLEL_DEFAULT = 4
+
+
+def plan_parallelism(payload=None, backend=None):
+    """The `parallel` a plan runs at. A local Ollama model is ONE model on one
+    GPU, so calls sent to it together only queue there: it stays sequential
+    unless asked otherwise."""
+    v = (payload or {}).get("plan_parallel")
+    if v in (None, ""):
+        v = os.environ.get("PLAN_PARALLEL")
+    if v in (None, ""):
+        v = 1 if str(backend or "").startswith("ollama") else PLAN_PARALLEL_DEFAULT
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        n = PLAN_PARALLEL_DEFAULT
+    return max(1, min(n, 8))
+
+
+def plan_timing_summary(timing, stages, total_ms):
+    """What a plan spent its time on, for the job's result and its log line.
+
+    `stages` is the per-stage token book (`meta["stages"]`), which carries each
+    stage's summed call time as `ms`; `timing["phases"]` is the non-LLM work
+    around it (context, bible rows, voice casting, line timing, reference
+    queueing); `timing["spans"]` is every call as [stage, started_ms, took_ms]
+    from the start of the plan, which is what shows calls overlapping. Summed
+    stage time exceeding the pipeline's wall time IS the parallelism. Pure."""
+    by_stage = {k: {"ms": int(v.get("ms") or 0), "calls": int(v.get("calls") or 0),
+                    "out": int(v.get("out") or 0)}
+                for k, v in (stages or {}).items()}
+    return {"total_ms": int(total_ms),
+            "phases": {k: int(v) for k, v in (timing.get("phases") or {}).items()},
+            "stages": by_stage,
+            "spans": [list(x) for x in (timing.get("spans") or [])][:200],
+            "parallel": timing.get("parallel")}
+
+
+def plan_timing_line(summary):
+    """One log line: the total, then where it went, longest first. Pure."""
+    s = lambda ms: f"{ms / 1000:.1f}s"  # noqa: E731
+    parts = sorted([(k, v["ms"]) for k, v in summary["stages"].items() if v["ms"]]
+                   + [(k, v) for k, v in summary["phases"].items()
+                      if v and k != "pipeline"],
+                   key=lambda kv: -kv[1])
+    return (f"plan timing: {s(summary['total_ms'])} total"
+            + (f", pipeline {s(summary['phases']['pipeline'])}"
+               if summary["phases"].get("pipeline") else "")
+            + f" (parallel {summary.get('parallel') or 1}) — "
+            + ", ".join(f"{k} {s(ms)}" for k, ms in parts[:14]))
+
+
+class VoicePrewarm:
+    """Records a plan's voices while the departments are still writing.
+
+    Voice casting and line timing used to run AFTER every LLM stage: one
+    designed clip per new character on the local engine, then one recording
+    per line to floor each shot at its real length — minutes of synthesis on a
+    long episode, on the plan's critical path. Both are cached forever by what
+    they are made from (`design_voice` by engine + name + description,
+    `_ensure_line_asset` by voice + words + direction), so they can be done
+    EARLY, on another thread, and the real passes later find them already
+    made. Nothing downstream changes: the casting loop and the measured-timing
+    pass run exactly as before and simply stop waiting.
+
+    * `designs(story)` starts once the cast is final (the "cast" draft):
+      a voice for every character in the story that is not already cast.
+    * `lines(story)` starts once the words are final (the "dialogue" draft):
+      every line, in the voice it will be cast in.
+
+    Local engines only — they cost nothing per clip. An ElevenLabs line is
+    billed, and an early recording of a line the cinematographer then delivers
+    differently would be paid for twice. Every failure is logged and dropped:
+    at worst the real pass records what this one did not."""
+
+    def __init__(self, project_id, bible, want_provider, cancel=None):
+        # A snapshot: the plan appends its new rows to `bible` while these
+        # threads read it, and only the rows that existed BEFORE the plan can
+        # already carry a voice.
+        self.project_id, self.bible = project_id, list(bible)
+        self.want, self.cancel = want_provider, cancel or (lambda: False)
+        self.provider = None
+        self.made = {}                       # story character name -> design
+        self._designs = self._lines = None
+
+    def _engine(self):
+        import dialogue_synth as DS
+        if self.provider is None:
+            prov, _ = DS.resolve_provider(self.want, log=lambda *_a: None)
+            self.provider = prov or ""
+        return DS, (self.provider if self.provider in DS.ENG.ENGINES else None)
+
+    def _row(self, c):
+        return _find_entry(self.bible, "character", c.get("name") or "",
+                           identity=c.get("identity_line"))
+
+    def designs(self, story):
+        if self._designs is None:
+            chars = [dict(c) for c in story.get("characters") or [] if c.get("name")]
+            self._designs = threading.Thread(target=self._design_all, args=(chars,),
+                                             name="plan-voice-designs", daemon=True)
+            self._designs.start()
+
+    def _design_all(self, chars):
+        try:
+            DS, eng = self._engine()
+            if not eng:
+                return
+            designer = eng if DS.ENG.can_design(eng) else DS.designer_for(eng)
+            if not designer:
+                return
+            n = 0
+            for c in chars:
+                if self.cancel():
+                    return
+                hit = self._row(c)
+                if hit and DS._voice_of_doc(hit.get("doc") or {}):
+                    continue                 # already cast: the loop skips it too
+                # The same three inputs `cast_local_voice` will read off the
+                # row: an existing row's own, or what the new row is written
+                # from (name, doc.voice, identity_line).
+                src = hit or {"name": c["name"][:80], "identity_line": c.get("identity_line"),
+                              "doc": {"voice": c.get("voice")}}
+                name = (src.get("name") or "").split(" — ")[0].strip() or "the character"
+                dv = DS.design_voice(name, (src.get("doc") or {}).get("voice"),
+                                     src.get("identity_line") or "", self.project_id,
+                                     engine=designer)
+                if designer != eng:
+                    dv = {**dv, "designed_on": designer}
+                self.made[c["name"]] = dv
+                n += 1
+            if n:
+                log(f"voice prewarm: {n} voice(s) designed on {designer} "
+                    f"while the plan was still writing")
+        except Exception as e:  # noqa: BLE001 — the casting loop does it properly
+            log(f"voice prewarm skipped: {e}")
+
+    def lines(self, story):
+        if self._lines is None:
+            snap = json.loads(json.dumps({"characters": story.get("characters") or [],
+                                          "scenes": story.get("scenes") or []}))
+            self._lines = threading.Thread(target=self._record_all, args=(snap,),
+                                           name="plan-voice-lines", daemon=True)
+            self._lines.start()
+
+    def _record_all(self, story):
+        try:
+            if self._designs is not None:
+                self._designs.join()
+            DS, eng = self._engine()
+            if not eng or not DS.enabled():
+                return
+            cast = []
+            for c in story["characters"]:
+                if not c.get("name"):
+                    continue
+                hit = self._row(c)
+                doc = dict((hit or {}).get("doc") or {})
+                if not DS._voice_of_doc(doc):
+                    dv = self.made.get(c["name"])
+                    if not dv:
+                        continue
+                    doc[f"{eng}_voice"] = dv
+                    doc["voice_provider"] = eng
+                cast.append({"id": (hit or {}).get("id") or f"prewarm:{c['name']}",
+                             "name": c["name"][:80], "kind": "character", "doc": doc})
+            n = 0
+            for sc in story["scenes"]:
+                for b in sc.get("beats") or []:
+                    if self.cancel():
+                        return
+                    if not b.get("dialogue"):
+                        continue
+                    items = DS.plan_lines([{"dialogue": b["dialogue"]}], cast)
+                    if items:
+                        DS.measure_lines(items, self.project_id)
+                        n += len(items)
+            if n:
+                log(f"voice prewarm: {n} line(s) recorded before the shots were planned")
+        except Exception as e:  # noqa: BLE001 — the timing pass records them itself
+            log(f"line prewarm skipped: {e}")
+
+    def wait_designs(self, timeout=600):
+        if self._designs is not None:
+            self._designs.join(timeout)
+
+    def wait_lines(self, timeout=900):
+        if self._lines is not None:
+            self._lines.join(timeout)
+
+
+def plan_stage_memo(jid, payload, plan_fp, lock=None):
     """This plan lineage's stage memo (LLM-7), and its pointer on the payload.
 
     A retry copies the payload (retryJob), so the pointer is how it finds the
@@ -3388,9 +3587,19 @@ def plan_stage_memo(jid, payload, plan_fp):
              and bool(ptr.get("prefix")))
     prefix = ptr["prefix"] if reuse else f"plans/checkpoints/{jid}/memo"
     payload["stage_memo"] = {"fingerprint": plan_fp, "prefix": prefix}
+    def first_save():
+        # `lock` is the plan's payload lock: the planner's stages run on
+        # several threads now, and two writers serialising one dict while the
+        # other adds a key is a "dictionary changed size" error in the middle
+        # of a paid run.
+        if lock is None:
+            sb.job_patch(jid, {"payload": payload})
+            return
+        with lock:
+            sb.job_patch(jid, {"payload": payload})
     return plan_memo.StageMemo(
         prefix, put=_put_json, get=_get_json, reuse=reuse, log=log,
-        on_first_save=lambda: sb.job_patch(jid, {"payload": payload}))
+        on_first_save=first_save)
 
 
 def _reused(meta, stage_id):
@@ -3418,6 +3627,34 @@ def plan_storyboard(job):
     backend = pick_backend(job, payload)
     target_ms = int(brief.get("duration_target_ms") or 60000)
 
+    # WHERE THE TIME GOES, measured rather than argued: every model call's
+    # wall time by stage (and as a span on the plan's clock, which is what
+    # shows calls overlapping), plus the non-LLM phases around them. Written
+    # to the job's result and its log; before this, only TOKENS were booked,
+    # and an 836-second plan could not say which part of it was slow.
+    t_plan0 = time.monotonic()
+    parallel = plan_parallelism(payload, backend)
+    timing = {"phases": {}, "spans": [], "parallel": parallel}
+
+    def since_start():
+        return int((time.monotonic() - t_plan0) * 1000)
+
+    def phase_done(name, t0):
+        timing["phases"][name] = (timing["phases"].get(name, 0)
+                                  + int((time.monotonic() - t0) * 1000))
+
+    # Stages run on several threads now (storyplan `parallel`): the token book
+    # and the payload — which the memo, the checkpoints and the draft all write
+    # whole — each get a lock.
+    tally_lock = threading.Lock()
+    payload_lock = threading.RLock()
+    # A retry copies the failed attempt's payload, draft board included; the
+    # board on screen should be this attempt's.
+    if payload.pop("draft", None) is not None:
+        with payload_lock:
+            sb.job_patch(jid, {"payload": payload})
+
+    t_ctx = time.monotonic()
     sb.job_progress(jid, 0.05, note="gathering context")
     bible = sb.get(f"bible_entries?project_id=eq.{project['id']}"
                    f"&select=id,kind,name,summary,identity_line,doc,status")
@@ -3559,6 +3796,7 @@ def plan_storyboard(job):
            if revision_note else {}),
     }, ensure_ascii=False, indent=1)
 
+    phase_done("context", t_ctx)
     cancel = lambda: sb.cancel_requested(jid)  # noqa: E731
     # `stages` is per-stage token accounting, and it exists to answer a
     # question that was previously argued rather than measured: WHERE do a
@@ -3629,11 +3867,13 @@ def plan_storyboard(job):
                                     (constraint or {}).get("level"))
         hit = memo.lookup(m_key)
         if hit is not None:
-            _reused(meta, stage_id)
+            with tally_lock:
+                _reused(meta, stage_id)
             sb.job_progress(jid, progress.get(stage_id),
                             note=f"{stage_id}: reusing the answer the failed attempt "
                                  f"paid for")
             return hit
+        t_call, started = time.monotonic(), since_start()
         text, calls = complete_stage(
             system_now,
             messages, backend=backend, max_tokens=max_tokens, cancel_check=cancel,
@@ -3643,10 +3883,16 @@ def plan_storyboard(job):
             # (LLM-1), and the stage's effort when one is configured (LLM-5).
             constraint=constraint,
             effort=stage_effort(stage_id, payload))
-        for m in calls:
-            meta.update(model=m["model"])
-            meta["cost_usd"] += m.get("cost_usd", 0)
-            _tally(meta, stage_id, m)
+        took = int((time.monotonic() - t_call) * 1000)
+        with tally_lock:
+            for m in calls:
+                meta.update(model=m["model"])
+                meta["cost_usd"] += m.get("cost_usd", 0)
+                _tally(meta, stage_id, m)
+            st = meta["stages"].setdefault(
+                stage_id, {"calls": 0, "in": 0, "out": 0, "cached": 0, "cost": 0.0})
+            st["ms"] = st.get("ms", 0) + took
+            timing["spans"].append([stage_id, started, took])
         # Only a usable answer is kept: an unreadable one degraded this
         # attempt, and a retry should ask again rather than degrade the same way.
         if readable_json(text):
@@ -3667,10 +3913,10 @@ def plan_storyboard(job):
     # already written its draft entries would change it and defeat the
     # resume in exactly the case it exists for.
     plan_fp = plan_fingerprint({k: v for k, v in payload.items()
-                                if k not in ("checkpoint", "result", "stage_memo")},
+                                if k not in ("checkpoint", "result", "stage_memo", "draft")},
                                backend)
     resume = load_plan_checkpoint(payload.get("checkpoint"), plan_fp)
-    memo = plan_stage_memo(jid, payload, plan_fp)
+    memo = plan_stage_memo(jid, payload, plan_fp, lock=payload_lock)
     resumed_notes = None
     if resume and resume[0] == "story":
         imported_story = resume[1]["story"]
@@ -3691,11 +3937,18 @@ def plan_storyboard(job):
             sb.job_progress(jid, 0.12, note="Writer: reusing the treatment the "
                                             "failed attempt paid for")
         else:
+            t_call, started = time.monotonic(), since_start()
             treatment, m1 = complete(
                 t_system, t_msgs,
                 backend=backend, max_tokens=4000, cancel_check=cancel,
                 model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
                 on_fallback=note_fallback, job=job)
+            took = int((time.monotonic() - t_call) * 1000)
+            meta["stages"].setdefault(
+                "treatment", {"calls": 0, "in": 0, "out": 0, "cached": 0, "cost": 0.0})
+            meta["stages"]["treatment"]["ms"] = (
+                meta["stages"]["treatment"].get("ms", 0) + took)
+            timing["spans"].append(["treatment", started, took])
             meta.update(model=m1["model"])
             meta["cost_usd"] += m1.get("cost_usd", 0)
             # The treatment does not go through `ask` (it has no output
@@ -3707,13 +3960,38 @@ def plan_storyboard(job):
     # ---- stages 1-3: writer → editor → cinematographer ----------------------
     def _checkpoint(stage_name, obj):
         memo.commit()
-        save_plan_checkpoint(jid, payload, stage_name, plan_fp, obj)
+        with payload_lock:
+            save_plan_checkpoint(jid, payload, stage_name, plan_fp, obj)
+
+    # THE BOARD WHILE IT IS WRITTEN. Each phase of the pipeline publishes the
+    # plan as it stands onto the job (`payload.draft`, storyplan.draft_outline),
+    # and the wizard draws it: the scenes, beats, cast and places exist from
+    # the writer on, and the later departments refine them rather than
+    # replacing them. The same phases start the voice prewarm.
+    prewarm = VoicePrewarm(project["id"], bible, payload.get("dialogue_provider"),
+                           cancel=cancel)
+    draft_progress = {"story": 0.22, "cast": 0.32, "dialogue": 0.42,
+                      "camera": 0.52, "planned": 0.56}
+
+    def publish_draft(phase, story_now, shots_now):
+        d = storyplan.draft_outline(story_now, shots_now, phase)
+        d["at_ms"] = since_start()
+        d["parallel"] = parallel
+        with payload_lock:
+            payload["draft"] = d
+            sb.job_patch(jid, {"payload": payload,
+                               "progress": draft_progress.get(phase, 0.2)})
+        if phase == "cast":
+            prewarm.designs(story_now)
+        elif phase == "dialogue":
+            prewarm.lines(story_now)
 
     if resume and resume[0] == "planned":
         data = resume[1]["story"]
         shots_by_slug = resume[1].get("shots_by_slug") or {}
         editor_notes = resume[1].get("editor_notes") or []
     else:
+        t_pipe = time.monotonic()
         data, shots_by_slug, editor_notes = storyplan.run_pipeline(
             brief_json=brief_json, treatment=treatment, ask=ask,
             note=lambda label: sb.job_progress(
@@ -3742,7 +4020,9 @@ def plan_storyboard(job):
             # it was imported.
             keep_dialogue=bool(resumed_notes is not None or (
                 imported_story is not None and payload.get("keep_dialogue", True))),
-            checkpoint=_checkpoint, resumed=resumed_notes is not None)
+            checkpoint=_checkpoint, resumed=resumed_notes is not None,
+            parallel=parallel, draft=publish_draft)
+        phase_done("pipeline", t_pipe)
         if resumed_notes is not None:
             editor_notes = resumed_notes
         try:
@@ -3753,6 +4033,7 @@ def plan_storyboard(job):
     world = data.get("world") or {}
 
     sb.job_progress(jid, 0.58, note="Continuity: writing storyboard")
+    t_bible = time.monotonic()
     # ---- bible entries -----------------------------------------------------
     #
     # Everything a plan invents starts as a DRAFT STAMPED WITH ITS SESSION, and
@@ -3809,6 +4090,8 @@ def plan_storyboard(job):
             new_entries.append(row)
             name_to_id[(kind, c["name"].lower())] = row["id"]
 
+    phase_done("bible", t_bible)
+    t_refs_user = time.monotonic()
     # ---- the user's own reference sheets ------------------------------------
     # Outside the `plan_refs` gate on purpose: attaching a picture the user
     # already handed over costs nothing, and it is the whole point of having
@@ -3826,6 +4109,11 @@ def plan_storyboard(job):
         log(f"user ref staging skipped: {e}")
         user_refs = {}
 
+    phase_done("user_refs", t_refs_user)
+    # Voices designed early (VoicePrewarm) are cache hits below; wait for them
+    # rather than design the same voice twice at once.
+    t_cast = time.monotonic()
+    prewarm.wait_designs()
     # ---- ElevenLabs voice casting, before any beat is written ---------------
     # A deterministic descriptor->voice table lookup per character (costs
     # nothing, cast even without the API key). It has to happen HERE, not in
@@ -3881,6 +4169,7 @@ def plan_storyboard(job):
                 f"writer's descriptions")
     except Exception as e:  # noqa: BLE001 — casting is an enrichment
         log(f"voice casting skipped: {e}")
+    phase_done("casting", t_cast)
 
     # ---- costume: outfit variants (same face and body, new wardrobe) --------
     # A variant is its own character entry so a scene can cast it; the face
@@ -3921,6 +4210,7 @@ def plan_storyboard(job):
     # It is not decoration: `assemble_cut` reads `score.cues` to build the
     # per-scene gain envelope it mixes the finished track under.
     score_plan = data.get("score") or {}
+    t_row = time.monotonic()
     story = insert_storyboard(ep_id, {
         "status": "approved" if tier == 1 else "review",
         "audio_asset_id": brief.get("audio_asset_id"),
@@ -3944,6 +4234,9 @@ def plan_storyboard(job):
     log(f"storyboard v{story.get('version')} for episode {ep_id}"
         + (f" (revision of {payload['revise_of']})" if payload.get("revise_of") else ""))
 
+    phase_done("storyboard_row", t_row)
+    t_measure = time.monotonic()
+    prewarm.wait_lines()
     # ---- measured dialogue timing: shots sized from the recorded lines ------
     # Every line is synthesized ONCE here (content-hash cached — the master
     # pass later stages these exact clips, so nothing is wasted) and each
@@ -4037,7 +4330,9 @@ def plan_storyboard(job):
                                         if pinned else ")"))
     except Exception as e:  # noqa: BLE001 — the heuristic floors still hold
         log(f"measured timing skipped: {e}")
+    phase_done("measure", t_measure)
 
+    t_rows = time.monotonic()
     scene_rows = []
     beat_rows_by_scene = {}
     for i, s in enumerate(data["scenes"]):
@@ -4116,6 +4411,8 @@ def plan_storyboard(job):
                                   "label": sh.get("beat_label")}}})
             beat_rows_by_scene.setdefault(scene["id"], []).append((brow, sh))
 
+    phase_done("rows", t_rows)
+    t_tail = time.monotonic()
     # WHERE THE TOKENS WENT, on the job's own log. The per-stage split is not
     # derivable afterwards from anything stored, and it is the input to every
     # decision about what to cache, what to batch and which model each stage
@@ -4759,10 +5056,15 @@ def plan_storyboard(job):
                 f"— storyboard awaits approval before launch")
 
     n_shots = sum(len(v) for v in shots_by_slug.values())
-    sb.job_patch(jid, {"payload": {**payload, "result": {
-        "storyboard_id": story["id"], "scenes": len(data["scenes"]),
-        "shots": n_shots, "editor_notes": len(editor_notes),
-        "new_entries": [e["id"] for e in new_entries], "ref_jobs": ref_jobs}}})
+    phase_done("refs", t_tail)
+    timings = plan_timing_summary(timing, meta.get("stages"), since_start())
+    log(plan_timing_line(timings))
+    with payload_lock:
+        sb.job_patch(jid, {"payload": {**payload, "result": {
+            "storyboard_id": story["id"], "scenes": len(data["scenes"]),
+            "shots": n_shots, "editor_notes": len(editor_notes),
+            "new_entries": [e["id"] for e in new_entries], "ref_jobs": ref_jobs,
+            "timings": timings}}})
     sb.job_done(jid)
     log(f"JOB DONE plan_storyboard -> storyboard {story['id']} "
         f"({len(data['scenes'])} scenes, {n_shots} shots, tier {tier}, {meta['backend']})")
@@ -5811,12 +6113,81 @@ def vlm_query(job):
     log(f"vlm_query: {out.get('confidence')} — {str(out.get('answer'))[:120]}")
 
 
+def blocking_layout(job):
+    """Lay out scenes in 3D for blocking frames (`layout3d.scene_layout`), stored on
+    `scenes.meta.layout3d`. The frames themselves are rendered in the browser from it.
+
+    Payload: `scene_ids` (uuids), optional `backend` / `llm_model` sent TOGETHER (see revise_block:
+    left None, each backend uses its own default). One model call per scene, one re-ask at most.
+    """
+    import layout3d as L3
+
+    jid = job["id"]
+    p = job.get("payload") or {}
+    scene_ids = [s for s in (p.get("scene_ids") or []) if s]
+    if not scene_ids:
+        raise LLMError("blocking_layout needs at least one scene")
+    backend = pick_backend(job, p)
+    cost = 0.0
+    done = []
+    for k, sid in enumerate(scene_ids):
+        if sb.cancel_requested(jid):
+            raise LLMError("cancelled")
+        rows = sb.get(f"scenes?id=eq.{sid}&select=id,slug,idx,meta,environment_id,cast_ids,storyboard_id")
+        if not rows:
+            raise LLMError(f"scene {sid} not found")
+        scene = rows[0]
+        beats = sb.get(f"beats?scene_id=eq.{sid}&select=id,idx,camera,action,dialogue,meta&order=idx")
+        if not beats:
+            log(f"blocking_layout {scene.get('slug')}: no shots, skipped")
+            continue
+        sb.job_progress(jid, (k + 0.1) / len(scene_ids),
+                        note=f"Laying out {scene.get('slug') or 'scene'} in 3D ({len(beats)} shots)")
+        location = None
+        if scene.get("environment_id"):
+            env = sb.get(f"bible_entries?id=eq.{scene['environment_id']}&select=id,name,identity_line,doc")
+            location = env[0] if env else None
+        cast_ids = [c for c in (scene.get("cast_ids") or []) if c]
+        cast_rows = sb.get(f"bible_entries?id=in.({','.join(cast_ids)})&select=id,name,identity_line,doc") if cast_ids else []
+        have = {(c.get("name") or "").lower() for c in cast_rows}
+        named = sorted({n for b in beats for n in ((b.get("meta") or {}).get("cast") or [])
+                        if isinstance(n, str) and n.lower() not in have})
+        if named and p.get("project_id"):
+            extra = sb.get(f"bible_entries?project_id=eq.{p['project_id']}&kind=eq.character"
+                           f"&select=id,name,identity_line,doc")
+            cast_rows += [e for e in extra if e.get("name") in named]
+
+        def ask(system, messages, _beats=len(beats)):
+            nonlocal cost
+            text, meta = complete(system, messages, backend=backend,
+                                  max_tokens=min(32000, 4000 + 900 * _beats), model=p.get("llm_model"),
+                                  cancel_check=lambda: sb.cancel_requested(jid), job=job)
+            cost += meta.get("cost_usd") or 0
+            return text
+
+        layout = L3.scene_layout(scene, beats, location, cast_rows, ask=ask, log=log)
+        fresh = (sb.get(f"scenes?id=eq.{sid}&select=meta") or [{}])[0].get("meta") or {}
+        layout["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        sb.patch(f"scenes?id=eq.{sid}", {"meta": {**fresh, "layout3d": layout}})
+        done.append({"scene_id": sid, "slug": scene.get("slug"), "shots": len(layout["shots"]),
+                     "filled": layout.get("filled") or [], "issues": layout.get("issues") or []})
+        log(f"blocking_layout {scene.get('slug')}: {len(layout['shots'])} shots, {len(layout['set'])} pieces"
+            + (f", filled {layout['filled']}" if layout.get("filled") else "")
+            + (f", {len(layout['issues'])} issue(s) left" if layout.get("issues") else ""))
+    if cost:
+        sb.record_cost(job, cost, "llm", provider=backend, note=f"blocking_layout {len(done)} scene(s)")
+    sb.job_patch(jid, {"payload": {**p, "result": {"scenes": done}}})
+    sb.job_done(jid)
+    log(f"JOB DONE blocking_layout: {len(done)} scene(s)")
+
+
 def handle_llm_task(job):
     task = (job.get("payload") or {}).get("task")
     fn = {"plan_storyboard": plan_storyboard, "lore_update": lore_update,
           "extract_lore": extract_lore,
           "chat": chat, "enhance_prompt": enhance_prompt,
           "revise_block": revise_block, "redraw_panels": redraw_panels,
+          "blocking_layout": blocking_layout,
           "vlm_query": vlm_query}.get(task)
     if fn is None:
         if task == "flf_prompt":

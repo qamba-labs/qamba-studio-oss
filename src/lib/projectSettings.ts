@@ -138,6 +138,11 @@ export interface GenDefaults {
 
 export interface ProjectSettings extends GenDefaults {
   director_backend?: string;
+  /** 3D blocking for storyboard panels (lib/blockingFlow.ts): lay each scene out in 3D, render a
+   *  frame per shot, and stage it first on every panel. OFF unless the project turns it on: it costs
+   *  a layout call per scene, and on scene 1 of the test project H3-Image followed the frames' camera
+   *  on only 3-4 of 12 panels (CLAUDE.md, "3D blocking for storyboard panels"). */
+  blocking_3d?: boolean;
 }
 
 export interface StylePreset {

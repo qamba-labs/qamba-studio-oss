@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHAT_MODELS } from "./byokChat.ts";
+import { CHAT_MODELS, toolTransport } from "./byokChat.ts";
 
 const src = readFileSync(new URL("./director.ts", import.meta.url), "utf8")
   .replace(/\r\n/g, "\n");
@@ -106,4 +106,13 @@ test("the shared menu decides blocked rows, and cannot forget the inputs", () =>
   assert.match(menu, /useIsAdmin\(\)/);
   assert.match(menu, /useByok\(\)/);
   assert.match(menu, /backendBlocked\(/);
+});
+
+test("a thread opened on a model that left the picker still routes its tools", () => {
+  // GPT-6.3 Astra replaced 6.2 in the picker on 2026-12-12; a stored
+  // `byok:openai:gpt-6.2-astra` still sends 6.2, whose tools chat completions
+  // refuses exactly as it refuses 6.3's.
+  assert.equal(toolTransport("gpt-6.3-astra"), "responses");
+  assert.equal(toolTransport("gpt-6.2-astra"), "responses");
+  assert.equal(toolTransport("gpt-6.2-sol"), "chat");
 });

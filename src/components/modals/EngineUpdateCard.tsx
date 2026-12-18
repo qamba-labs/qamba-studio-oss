@@ -11,7 +11,7 @@
 import { Loader2, RefreshCw, Undo2 } from "lucide-react";
 import type { EngineStatus } from "../../lib/desktop";
 
-const MUTE = "#8a93a6";
+const MUTE = "var(--ink3)";
 
 export default function EngineUpdateCard({ status, installing, onUpdate, onRollback }: {
   status: EngineStatus;
@@ -28,7 +28,7 @@ export default function EngineUpdateCard({ status, installing, onUpdate, onRollb
         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 3 }}>
           {pending ? "An engine update is available" : "The previous ComfyUI is kept"}
         </div>
-        <p style={{ fontSize: 12, margin: 0, lineHeight: 1.55, color: "var(--body-dim)", maxWidth: 560 }}>
+        <p style={{ fontSize: 12, margin: 0, lineHeight: 1.55, color: "var(--ink2)", maxWidth: 560 }}>
           {pending
             ? <>This engine is not at the revisions this build is tested with: {what.join(", ")}.
                Updating keeps your models, node packs, settings and outputs, and keeps the
@@ -37,21 +37,21 @@ export default function EngineUpdateCard({ status, installing, onUpdate, onRollb
                with your models and outputs, if the new one misbehaves.</>}
         </p>
         {status.running && (
-          <p className="mono" style={{ fontSize: 10.5, margin: "5px 0 0", color: MUTE }}>
+          <p className="mono" style={{ fontSize: 12, margin: "5px 0 0", color: MUTE }}>
             stop the engine first — its Python has these files open
           </p>
         )}
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch" }}>
         {pending && (
-          <button className="ws-primary" disabled={installing || status.running} onClick={onUpdate}>
+          <button className="qh-btn pri" disabled={installing || status.running} onClick={onUpdate}>
             {installing ? <Loader2 size={13} className="ns-spin" /> : <RefreshCw size={13} />}
             {installing ? "Updating…" : "Update"}
           </button>
         )}
         {status.core_prev && (
-          <button className="ws-ghost" disabled={installing || status.running}
-                  style={{ fontSize: 11.5, justifyContent: "center" }}
+          <button className="qh-btn" disabled={installing || status.running}
+                  style={{ fontSize: 13, justifyContent: "center" }}
                   title="Put the ComfyUI this engine had before its last update back"
                   onClick={() => void onRollback()}>
             <Undo2 size={12} /> Go back

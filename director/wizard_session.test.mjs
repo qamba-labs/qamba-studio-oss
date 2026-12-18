@@ -7,7 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
-  AUTO_IDS, castWorldContext, pickResumeSession, pickStillRefs, sessionStatus,
+  AUTO_IDS, castWorldContext, pickGuideSession, pickResumeSession, pickStillRefs, sessionStatus,
   sessionTitle, storyboardContext, wizardStateFrom, wizardStateTo,
 } from "./wizard_session.js";
 
@@ -236,4 +236,21 @@ test("the voice pick survives a draft, both halves of it", () => {
   assert.equal(empty.voicePlane, null);
   // A plane that is not one of the three is refused rather than carried.
   assert.equal(round({ voicePlane: "somewhere" }).voicePlane, null);
+});
+
+test("pickGuideSession: past the brief, a queued episode reopens; on the brief it does not", () => {
+  const queued = { id: "q", episode_id: "e1", wizard: { queued_at: "2026-12-16T20:44:29Z", plan_job_id: "p1", step: 4 }, brief: { logline: "x" }, turns: 4 };
+  const other = { id: "o", episode_id: "e2", wizard: { queued_at: "2026-12-16T19:00:00Z", plan_job_id: "p0" }, brief: { logline: "y" }, turns: 2 };
+  const draft = { id: "d", wizard: {}, brief: { logline: "z" }, turns: 1 };
+  // the reported case: the only session is queued, and Render landed on the Brief
+  assert.equal(pickGuideSession([queued], "render", "e1")?.id, "q");
+  assert.equal(pickGuideSession([queued], "storyboard", "e1")?.id, "q");
+  // the brief, or no step, keeps the old rule: start fresh rather than reopen
+  assert.equal(pickGuideSession([queued], "brief", "e1"), null);
+  assert.equal(pickGuideSession([queued], null, "e1"), null);
+  // another episode's queued session is not this one's
+  assert.equal(pickGuideSession([other, queued], "render", "e1")?.id, "q");
+  // an unplanned draft cannot open the Render step, so a planned session wins
+  assert.equal(pickGuideSession([draft, queued], "render", "e1")?.id, "q");
+  assert.equal(pickGuideSession([draft, queued], "brief", "e1")?.id, "d");
 });

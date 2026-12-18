@@ -26,7 +26,7 @@ function Ruler({ widthPx, pxPerMs }: { widthPx: number; pxPerMs: number }) {
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, widthPx, 26);
     // beat grid (faint)
-    ctx.fillStyle = "rgba(255,180,84,0.35)";
+    ctx.fillStyle = "rgba(242, 193, 78, 0.35)";
     for (const b of beats) {
       const x = b * pxPerMs;
       if (x > widthPx) break;
@@ -34,7 +34,7 @@ function Ruler({ widthPx, pxPerMs }: { widthPx: number; pxPerMs: number }) {
     }
     // second ticks
     const stepMs = pxPerMs > 0.15 ? 500 : pxPerMs > 0.04 ? 1000 : 5000;
-    ctx.fillStyle = "rgba(154,164,182,0.8)";
+    ctx.fillStyle = "rgba(189, 191, 198, 0.8)";
     ctx.font = "9.5px JetBrains Mono, monospace";
     for (let ms = 0; ms * pxPerMs < widthPx; ms += stepMs) {
       const x = ms * pxPerMs;

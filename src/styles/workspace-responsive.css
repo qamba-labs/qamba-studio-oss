@@ -21,7 +21,10 @@
   .ws .ws-body { position: relative; }
   /* Hidden surfaces leave the tab order and accessibility tree while the
      Director covers them. Their layout remains intact for collapse. */
-  .ws .ws-body:has(> .ws-dock:not(.closed)) > :not(.ws-dock) {
+  /* Edit mode only: Chat mode decides for itself which column a phone shows
+     (qs-shell.css, the bottom nav), and this would hide its pane even while
+     the dock is display:none. */
+  .ws.qs-edit .ws-body:has(> .ws-dock:not(.closed)) > :not(.ws-dock) {
     visibility: hidden;
   }
   .ws .ws-body > .ws-dock:not(.closed) {

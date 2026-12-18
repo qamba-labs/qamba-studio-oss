@@ -12,17 +12,19 @@
 // own rather than inheriting a sentence written for the other.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-export const INK = "#c7cddb";
-export const MUTE = "#7d869a";
-export const OK = "#6fd08c";
-export const WARN = "#e8a13a";
-export const ACCENT = "#5aa2ff";
+export const INK = "var(--ink2)";
+export const MUTE = "var(--ink3)";
+export const OK = "var(--ok)";
+export const WARN = "var(--acc-t)";
+export const ACCENT = "var(--acc)";
 
 export function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      fontSize: 11, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      color: tone,
+      background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+      border: `1px solid color-mix(in srgb, ${tone} 28%, transparent)`,
     }}>{children}</span>
   );
 }
@@ -31,7 +33,7 @@ export function Bar({ pct }: { pct: number }) {
   const indeterminate = pct < 0;
   return (
     <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "rgba(255,255,255,0.07)",
+      height: 4, borderRadius: 3, background: "var(--raise2)",
       overflow: "hidden",
     }}>
       <i style={{

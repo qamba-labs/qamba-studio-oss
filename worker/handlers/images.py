@@ -461,6 +461,29 @@ def _family(imodels, key):
     return (imodels.get(key) or {}).get("family") or key
 
 
+#: The families a 3D blocking frame is staged for: the ones MEASURED following one (scene 1 of the
+#: test project, twelve panels each: MiniMax H3-Image held every camera and placement; Nano Banana 3
+#: ten of twelve; GPT Image followed loosely). Elsewhere a frame of clay figures in image1 is untested
+#: and on a reference-dominated encoder (Krea 2's image1 carries the high token budget) it risks being
+#: copied as the look, so it is left out and the panel renders exactly as it did before.
+BLOCKING_FAMILIES = ("h3img", "openai", "google")
+_BLOCKING_HOSTED = re.compile(r"nano-banana|gpt-image")
+
+
+def _blocking_for(payload, fam, model):
+    """The payload's blocking frame ({asset_id, key}) when this job should stage it, else None."""
+    b = payload.get("blocking")
+    if not isinstance(b, dict) or not b.get("asset_id"):
+        return None
+    if (payload.get("mode") or "").lower() == "edit" or payload.get("h3_edit"):
+        return None            # an edit reworks its first picture; a blocking frame must not be it
+    cf = image_prompt.compose_family(fam, (_hosted_row(model) or {}).get("provider"))
+    if cf in BLOCKING_FAMILIES or _BLOCKING_HOSTED.search(str(model or "")):
+        return b
+    log(f"image_gen: {model} ({cf}) is not one of the families a blocking frame is staged for — left out")
+    return None
+
+
 def _hosted_row(model):
     """The catalog row when `model` names a HOSTED model, else None.
 
@@ -785,6 +808,11 @@ def handle_image_gen(job):
                       if m in imodels and not _unrunnable(imodels, m)), "gpt-image-1.5")
     wanted = model
     fam = _family(imodels, model)
+    # A 3D blocking frame (beats.meta.blocking, rendered in the browser) goes FIRST, for the families
+    # measured following one; anything else renders as it always did. See _blocking_for.
+    blocking = _blocking_for(payload, fam, model)
+    if blocking:
+        ref_ids = [blocking["asset_id"]] + [r for r in ref_ids if r != blocking["asset_id"]]
     has_refs = bool(ref_ids)
     # An EDIT reworks the first reference; r2i composes a new frame out of the
     # set. The two are different graphs on every family that can do both, so the
@@ -881,6 +909,9 @@ def handle_image_gen(job):
     spec = payload.get("prompt_spec")
     if isinstance(spec, dict) and spec:
         spec = finalize_spec(spec, payload.get("anchors"), anchor_roles, has_refs)
+        if blocking:
+            spec = {**spec, "blocking": {"key": str(blocking.get("key") or "")},
+                    "refs": [image_prompt.BLOCKING_LABEL] + list(spec.get("refs") or [])}
         # A HOSTED row composes for its PROVIDER, not for its catalog id —
         # see image_prompt.compose_family. `fam` itself is left alone: the
         # graph dispatch below is a chain of `fam == "..."` tests ending at
@@ -1315,16 +1346,23 @@ def handle_image_gen(job):
             # The ROW's adapter, by kind — not `PROVIDERS[provider]`, which
             # names ONE module per provider and so sent an Atlas image row to
             # the Atlas VIDEO adapter. Same resolver `providers.dispatch` uses.
-            from providers import _adapter
+            from providers import _adapter, _generate
             mod = importlib.import_module(
                 f"providers.{_adapter(hrow, hrow['provider'], 'image')}")
             log(f"image_gen HOSTED {model} ({hrow['provider']}): "
                 f"'{prompt[:50]}' {width}x{height} refs={len(urls)} q={quality}")
-            out = mod.generate({**job, "payload": {**payload, "prompt": prompt,
-                                                   "ref_urls": urls,
-                                                   "quality": quality,
-                                                   "width": width, "height": height}},
-                               hrow)
+            # THROUGH THE SUPPLIER CHAIN, not the row's adapter directly. An
+            # Atlas row that names the vendor's own row (`direct_first`) is
+            # tried on the vendor first when the worker has it switched on;
+            # calling the adapter here skipped that, so every sheet and panel
+            # on a Nano Banana row went to Atlas even with Google on, and
+            # failed with Atlas's 402 when its balance ran out (2026-12-16).
+            out, supplier = _generate(
+                {**job, "payload": {**payload, "prompt": prompt,
+                                    "ref_urls": urls,
+                                    "quality": quality,
+                                    "width": width, "height": height}},
+                hrow, hrow["provider"], mod, model)
             hosted_cost = out.get("cost_usd") or 0.0
             # WHICH hosted model actually drew this, and at what tier. `model`
             # alone is the catalog id, and the provider is free to resolve it
@@ -1333,7 +1371,10 @@ def handle_image_gen(job):
             # the question a comparison between models is entirely made of.
             hosted_meta = {k: v for k, v in (out.get("meta") or {}).items()
                            if k in ("hosted_model", "size", "image_size",
-                                    "aspect_ratio", "usage")}
+                                    "aspect_ratio", "usage", "served_as")}
+            # Who actually drew it: the vendor when the chain served the job
+            # there, else the row's own provider (Atlas for an Atlas row).
+            hosted_meta["supplier"] = supplier
             hosted_meta["quality"] = quality
             hosted_meta["cost_usd"] = hosted_cost
             # An adapter returns either a file it already wrote or a URL to

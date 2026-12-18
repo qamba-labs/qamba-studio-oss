@@ -1,9 +1,13 @@
-// L3 modal frame from the design file: blurred scrim, 28px-radius glass,
-// header (34px accent icon · title · mono context · close), optional footer
-// (mono summary left, actions right). Every workspace modal composes this.
+// The dialog frame from the redesign: an unblurred scrim, a glass2 dialog at
+// radius 22 that drops in from the top, a serif title with its context line
+// under it, a quiet 32px close, and an optional footer (summary left, actions
+// right). Every workspace modal composes this; qs-pages.css holds the look.
+// The `icon` prop is still taken (and still used for nothing visible) so the
+// forty dialogs that pass one keep compiling.
 import React, { useEffect, useId, useRef } from "react";
 import { Loader2, X } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
+import "../../styles/qs-pages.css";
 
 /** Open shells, innermost last. Escape and the Tab wrap belong to the top one
  *  only: a picker opened over the scene editor is a second shell, and one
@@ -35,7 +39,7 @@ export function ModalLoading({ label = "Loading…", minH = 180, error = null }:
   // forever and reads as a hang. Say what happened instead.
   if (error) {
     return (
-      <div className="ws-modalload" style={{ minHeight: minH, color: "#e46e6e" }}>
+      <div className="ws-modalload" style={{ minHeight: minH, color: "#E57F70" }}>
         <span>Couldn't load — {String(error.message ?? error).slice(0, 140)}</span>
       </div>
     );
@@ -66,7 +70,7 @@ export const Z_OVER_MODAL = 150;
 export default function ModalShell({
   icon, title, context, width, tall = false, maxH, z = Z_MODAL, tone = "accent",
   loading = false, loadingLabel, loadError = null,
-  children, footer, headActions, onClose,
+  children, footer, headActions, onClose, aside, className,
 }: {
   icon: React.ReactNode;
   title: React.ReactNode;
@@ -92,6 +96,11 @@ export default function ModalShell({
    *  (record status, dirty flag, lock, prev/next) rather than to a field. */
   headActions?: React.ReactNode;
   onClose?: () => void;
+  /** A left column the whole height of the dialog — settings and account put
+   *  their section nav here. The head, body and footer stay on the right. */
+  aside?: React.ReactNode;
+  /** Extra class on the dialog, for a dialog that styles its own body. */
+  className?: string;
 }) {
   const ws = useWorkspaceStore();
   const close = onClose ?? ws.closeModal;
@@ -155,12 +164,17 @@ export default function ModalShell({
   }, []);
 
   return (
-    <div className="ws-scrim" style={{ zIndex: z }}
+    <div className="ws-scrim qs-mscrim" style={{ zIndex: z }}
          onClick={(e) => e.target === e.currentTarget && close()}>
-      <div className="ws-modal ns-l3 ns-rise" ref={dialogRef}
+      <div className={"ws-modal ns-l3 ns-rise qs-modal" + (aside ? " qs-has-aside" : "") + (className ? ` ${className}` : "")}
+           ref={dialogRef}
            role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
            style={{ width: "100%", maxWidth: width, ...(tall ? { height: "100%" } : {}),
                     ...(maxH ? { maxHeight: maxH } : {}) }}>
+        {aside && <div className="qs-modal-aside">{aside}</div>}
+        {/* Only an aside gets a wrapper: other stylesheets reach a dialog's
+            body with `.ws-modal > …`, and a wrapper would break that. */}
+        <Main wrap={!!aside}>
         <div className="ws-modal-head">
           <span className={"ws-modal-ico" + (tone === "danger" ? " danger" : "")} aria-hidden="true">{icon}</span>
           <div className="ws-modal-titles">
@@ -172,9 +186,14 @@ export default function ModalShell({
         </div>
         {loading ? <ModalLoading label={loadingLabel} error={loadError} /> : children}
         {!loading && footer && <div className="ws-modal-foot">{footer}</div>}
+        </Main>
       </div>
     </div>
   );
+}
+
+function Main({ wrap, children }: { wrap: boolean; children: React.ReactNode }) {
+  return wrap ? <div className="qs-modal-main">{children}</div> : <>{children}</>;
 }
 
 /** Flat inner card (glass panels contain flat cards, never nested glass). */

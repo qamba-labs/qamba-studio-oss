@@ -22,6 +22,8 @@ import { loadBlockPlanDetail, type BlockIndexRow, type BlockPlanDetail } from ".
 import { queueStaleRerenders } from "../../lib/db/jobs";
 import { missingChainParents, selectedSeconds } from "../../lib/staleBlocks";
 import { blockRef } from "../../../director/refs.js";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
 
 const secs = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
 const clamp = (s: string, n = 150) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
@@ -108,38 +110,38 @@ export default function StaleBlocksModal({
     <ModalShell
       z={150} width={720} maxH={680}
       icon={<RefreshCw size={16} />}
-      title="Blocks that have drifted from the plan"
-      context={`${ordered.length} stale · ${picked.length} selected`}
+      title="Out of date"
+      context={`${ordered.length} block${ordered.length === 1 ? "" : "s"} no longer match the plan · ${picked.length} selected`}
       onClose={busy ? () => {} : onClose}
       footer={<>
-        <span className="sum">
+        <span className="sum num">
           {picked.length
-            ? `${picked.length} block${picked.length === 1 ? "" : "s"} · ~${Math.round(seconds)}s of footage`
-            : "nothing selected"}
+            ? `${picked.length} block${picked.length === 1 ? "" : "s"}, about ${Math.round(seconds)}s of footage`
+            : "Nothing selected"}
         </span>
-        <button className="ws-ghost" disabled={busy} onClick={onClose}>Close</button>
-        <button className="ws-primary" disabled={busy || !picked.length}
+        <button className="qs-btn" disabled={busy} onClick={onClose}>Close</button>
+        <button className="qs-btn primary" disabled={busy || !picked.length}
                 title={picked.length
                   ? `Re-render ${picked.length} block${picked.length === 1 ? "" : "s"}`
                   : "Check at least one block"}
                 onClick={() => void run()}>
-          {busy ? <Loader2 size={13} className="ns-spin" /> : <RefreshCw size={13} />}
+          {busy ? <Loader2 size={14} className="ns-spin" /> : <RefreshCw size={14} />}
           {busy ? "Queueing…" : `Regenerate ${picked.length || ""}`.trim()}
         </button>
       </>}
     >
-      <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#9aa4b6" }}>
+      <div className="ws-modal-body qsh-stale">
+        <p className="intro">
           A scene, a shot or a bible entry changed after these rendered. The takes
           on the timeline are still the takes that rendered — nothing is broken —
           they just no longer match what the storyboard says.
-        </div>
+        </p>
 
-        <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
-          <button className="ws-ghost" style={{ height: 27, fontSize: 11.5 }}
+        <div className="pr-row" style={{ gap: 8 }}>
+          <button className="qs-btn sm"
                   disabled={busy || picked.length === ordered.length}
                   onClick={() => setPicked(ordered.map((b) => b.id))}>Select all</button>
-          <button className="ws-ghost" style={{ height: 27, fontSize: 11.5 }}
+          <button className="qs-btn sm"
                   disabled={busy || !picked.length}
                   onClick={() => setPicked([])}>Clear</button>
         </div>
@@ -150,16 +152,16 @@ export default function StaleBlocksModal({
             be replaced. Named rather than force-included: a partial re-render
             is a legitimate thing to want. */}
         {!!gap.length && (
-          <div className="ws-stalegap">
-            <AlertTriangle size={13} style={{ flex: "0 0 auto", marginTop: 1 }} />
+          <div className="qsh-callout">
+            <AlertTriangle size={14} />
             <div style={{ flex: 1, minWidth: 0 }}>
               {gap.map((b) => blockRef(b.idx)).join(", ")}{" "}
-              {gap.length === 1 ? "is" : "are"} still stale and{" "}
+              {gap.length === 1 ? "is" : "are"} still out of date and{" "}
               {gap.length === 1 ? "is" : "are"} what your selection opens on — a chained
               block reuses its predecessor's final frame exactly, so it will
               continue from the take you are about to replace.
             </div>
-            <button className="ws-ghost" style={{ height: 27, fontSize: 11.5, flex: "0 0 auto" }}
+            <button className="qs-btn sm" style={{ flex: "none" }}
                     disabled={busy}
                     onClick={() => setPicked((cur) => [...new Set([...cur, ...gap.map((b) => b.id)])])}>
               Add {gap.length}
@@ -167,7 +169,7 @@ export default function StaleBlocksModal({
           </div>
         )}
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        <div className="qsh-list">
           {ordered.map((b) => {
             const on = picked.includes(b.id);
             const d = detail?.get(b.id);
@@ -176,19 +178,21 @@ export default function StaleBlocksModal({
             const scenes = (d?.scenes ?? []).map((s) => s.slug ?? `S${s.idx + 1}`).join(" + ");
             const lines = beats.reduce((t, x) => t + x.lines, 0);
             return (
-              <div key={b.id} className={"ws-stalerow" + (on ? " on" : "")}>
+              <div key={b.id} className={"qsh-srow" + (on ? " on" : "")}>
                 <label className="pick" title={on ? "Leave this one alone" : "Include this block"}>
                   <input type="checkbox" checked={on} disabled={busy}
+                         aria-label={`Include ${blockRef(b.idx)}`}
                          onChange={() => toggle(b.id)} />
-                  <span className="box">{on && <Check size={11} />}</span>
+                  <span className="box">{on && <Check size={13} strokeWidth={2.5} />}</span>
                 </label>
-                <button className="main" onClick={() => setExpanded(open ? null : b.id)}
+                <button className="main" aria-expanded={open}
+                        onClick={() => setExpanded(open ? null : b.id)}
                         title={beats.length ? "Show the shots in this block" : "No shots recorded on this block"}>
                   <span className="hd">
-                    <span className="mono rf">{blockRef(b.idx)}</span>
+                    <span className="rf">{blockRef(b.idx)}</span>
                     <span className="sc">{scenes || (detail ? "—" : "…")}</span>
                     <span style={{ flex: 1 }} />
-                    <span className="mono mt">
+                    <span className="mt">
                       {secs(b.t_end_ms - b.t_start_ms)}
                       {beats.length ? ` · ${beats.length} shot${beats.length === 1 ? "" : "s"}` : ""}
                       {lines ? ` · ${lines} line${lines === 1 ? "" : "s"}` : ""}
@@ -201,14 +205,14 @@ export default function StaleBlocksModal({
                     <span className="shots">
                       {beats.map((t, i) => (
                         <span key={t.id} className="shot">
-                          <span className="mono n">{i + 1}</span>
+                          <span className="n">{i + 1}</span>
                           <span className="tx">
                             {clamp(t.action || "—")}
                             {t.camera && <em>{clamp(t.camera, 70)}</em>}
                           </span>
                           {!!t.lines && (
-                            <span className="mono ln" title={`${t.lines} spoken line${t.lines === 1 ? "" : "s"}`}>
-                              {t.lines}L
+                            <span className="ln" title={`${t.lines} spoken line${t.lines === 1 ? "" : "s"}`}>
+                              {t.lines} line{t.lines === 1 ? "" : "s"}
                             </span>
                           )}
                         </span>
@@ -223,16 +227,18 @@ export default function StaleBlocksModal({
         </div>
 
         {error && (
-          <div className="ws-stalegap bad">
-            <AlertTriangle size={13} style={{ flex: "0 0 auto", marginTop: 1 }} />
+          <div className="qsh-callout bad" role="alert">
+            <AlertTriangle size={14} />
             <div style={{ flex: 1, minWidth: 0 }}>{error}</div>
           </div>
         )}
 
-        <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.6 }}>
-          <Film size={10} style={{ verticalAlign: -1, marginRight: 5 }} />
-          Each one queues a master pass at your own priority, ahead of the episode
-          queue, with its references recomputed against the current bible.
+        <div className="qs-cap" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+          <Film size={13} style={{ flex: "none", marginTop: 1 }} />
+          <span>
+            Each one queues a master pass at your own priority, ahead of the episode
+            queue, with its references recomputed against the current bible.
+          </span>
         </div>
       </div>
     </ModalShell>,

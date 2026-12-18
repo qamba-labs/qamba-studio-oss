@@ -1317,6 +1317,145 @@
         "plate": "master"
       },
       "prompt": "Reposition the camera inside this location and shoot a new setup: a wide view of the whole place, with the figures small in the frame, the camera is below the subject, looking up. The reference plate establishes what the place is made of, not where this camera stands. The location is Flooded Street, ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between. Villian Rei: Villian Rei phases through the spinning car. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "blocking frame with its colour key",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "blocking": {
+          "key": "In it the people are plain clay mannequins in a colour key: the blue figure is Villian Rei."
+        }
+      },
+      "prompt": "Image 1 is a rough 3D blocking render of this exact shot. Use its camera exactly: the same position, height, angle, lens and framing. Put each person where it shows them, facing and posed the way it shows them. In it the people are plain clay mannequins in a colour key: the blue figure is Villian Rei. It is only a stand-in: copy nothing else from it, not its colours, clay bodies, simple shapes, textures or lighting. Never draw a person in their clay colour; dress and draw each one from their own description and character sheet. Where these words and image 1 disagree about the camera or about where someone is, follow image 1. The shot: Villian Rei phases through the spinning car. Villian Rei: short black bob with a white streak, red jacket. The place is Flooded Street: ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. One single frame: no split screen, no panels, no borders, no captions, no lettering and no names written in the picture. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "blocking frame on google",
+      "family": "google",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a wide shot at low angle",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "blocking": {
+          "key": "It shows the place only; no people are in the shot."
+        }
+      },
+      "prompt": "Image 1 is a rough 3D blocking render of this exact shot. Use its camera exactly: the same position, height, angle, lens and framing. Put each person where it shows them, facing and posed the way it shows them. It shows the place only; no people are in the shot. It is only a stand-in: copy nothing else from it, not its colours, clay bodies, simple shapes, textures or lighting. Never draw a person in their clay colour; dress and draw each one from their own description and character sheet. Where these words and image 1 disagree about the camera or about where someone is, follow image 1. The shot: Villian Rei phases through the spinning car. Villian Rei: short black bob with a white streak, red jacket. The place is Flooded Street: ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. One single frame: no split screen, no panels, no borders, no captions, no lettering and no names written in the picture. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "blocking frame without a key",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "blocking": {
+          "key": ""
+        }
+      },
+      "prompt": "Image 1 is a rough 3D blocking render of this exact shot. Use its camera exactly: the same position, height, angle, lens and framing. Put each person where it shows them, facing and posed the way it shows them. It is only a stand-in: copy nothing else from it, not its colours, clay bodies, simple shapes, textures or lighting. Never draw a person in their clay colour; dress and draw each one from their own description and character sheet. Where these words and image 1 disagree about the camera or about where someone is, follow image 1. The shot: Villian Rei phases through the spinning car. Villian Rei: short black bob with a white streak, red jacket. The place is Flooded Street: ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. One single frame: no split screen, no panels, no borders, no captions, no lettering and no names written in the picture. In the style of an anime storyboard frame."
+    },
+    {
+      "name": "blocking frame names every staged picture",
+      "family": "openai",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei hauls Miko off her feet. She lands hard on the wet step.",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          },
+          {
+            "name": "Miko",
+            "identity": "cropped silver hair, grey coat"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "time_of_day": "night, heavy rain",
+        "world": {
+          "palette": "indigo and rose"
+        },
+        "plate": "alt_angle",
+        "refs": [
+          "a rough 3D blocking render of this exact shot",
+          "Villian Rei's character sheet",
+          "Miko's character sheet",
+          "the Flooded Street location"
+        ],
+        "blocking": {
+          "key": "In it the people are plain clay mannequins, told apart by colour and shape: the blue figure (a woman in a short jacket and trousers, with a bun) is Villian Rei."
+        }
+      },
+      "prompt": "Image 1 is a rough 3D blocking render of this exact shot. Use its camera exactly: the same position, height, angle, lens and framing. Put each person where it shows them, facing and posed the way it shows them. In it the people are plain clay mannequins, told apart by colour and shape: the blue figure (a woman in a short jacket and trousers, with a bun) is Villian Rei. It is only a stand-in: copy nothing else from it, not its colours, clay bodies, simple shapes, textures or lighting. Never draw a person in their clay colour; dress and draw each one from their own description and character sheet. Where these words and image 1 disagree about the camera or about where someone is, follow image 1. The shot: Villian Rei hauls Miko off her feet. She lands hard on the wet step. Villian Rei: short black bob with a white streak, red jacket. Miko: cropped silver hair, grey coat. The place is Flooded Street: ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. It is night, heavy rain. References: image 2 is Villian Rei's character sheet; image 3 is Miko's character sheet; image 4 is the Flooded Street location. Keep each person's face and hair exactly as in their sheet, and their costume as described here wherever the sheet does not show it, and keep the place's design exactly as in its picture. One single frame: no split screen, no panels, no borders, no captions, no lettering and no names written in the picture. In the style of an anime storyboard frame, indigo and rose."
+    },
+    {
+      "name": "blocking frame, refs without its own label, style first",
+      "family": "google",
+      "spec": {
+        "kind": "panel",
+        "style": "anime",
+        "camera": "a medium shot, holding still",
+        "action": "Villian Rei phases through the spinning car",
+        "cast": [
+          {
+            "name": "Villian Rei",
+            "identity": "short black bob with a white streak, red jacket"
+          }
+        ],
+        "location": {
+          "name": "Flooded Street",
+          "identity": "ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles"
+        },
+        "style_position": "lead",
+        "refs": [
+          "Villian Rei's character sheet"
+        ],
+        "blocking": {
+          "key": "k."
+        }
+      },
+      "prompt": "In the style of an anime storyboard frame. Image 1 is a rough 3D blocking render of this exact shot. Use its camera exactly: the same position, height, angle, lens and framing. Put each person where it shows them, facing and posed the way it shows them. k. It is only a stand-in: copy nothing else from it, not its colours, clay bodies, simple shapes, textures or lighting. Never draw a person in their clay colour; dress and draw each one from their own description and character sheet. Where these words and image 1 disagree about the camera or about where someone is, follow image 1. The shot: Villian Rei phases through the spinning car. Villian Rei: short black bob with a white streak, red jacket. The place is Flooded Street: ankle-deep black water under sodium light, shuttered storefronts either side, a tram line running down the middle and cables sagging overhead between leaning poles. References: image 2 is Villian Rei's character sheet. Keep each person's face and hair exactly as in their sheet, and their costume as described here wherever the sheet does not show it, and keep the place's design exactly as in its picture. One single frame: no split screen, no panels, no borders, no captions, no lettering and no names written in the picture."
     }
   ],
   "finalize": [

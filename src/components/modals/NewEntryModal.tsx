@@ -93,14 +93,14 @@ function LoreForm({
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>
             In one line
-            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginLeft: 8 }}>
+            <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", marginLeft: 8 }}>
               always in the director's context
             </span>
           </span>
           <input className="ws-input" value={summary} style={{ height: 42, fontSize: 14 }}
                  placeholder="Treaty that ended the ash wars — and the reason nobody speaks the old names aloud."
                  onChange={(e) => setSummary(e.target.value)} />
-          <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
+          <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--ink3)" }}>
             Every plan sees this line for every lore entry, so it has to carry the
             <i> consequence</i>, not the label. The full text below is read when it is
             relevant to the scene being written.
@@ -124,7 +124,7 @@ function LoreForm({
                       + "Markdown headings are respected when this is indexed: a retrieved passage "
                       + "arrives carrying the section it came from."}
                     onChange={(e) => setBody(e.target.value)} />
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
             {words.toLocaleString()} word{words === 1 ? "" : "s"}
             {chunks > 0 && ` · ${chunks} retrievable passage${chunks === 1 ? "" : "s"}`}
           </span>
@@ -134,24 +134,24 @@ function LoreForm({
       <div style={{ flex: "0 0 auto", width: 268, display: "flex", flexDirection: "column", gap: 14 }}>
         <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <span style={{ fontSize: 13, fontWeight: 600 }}>How lore reaches the render</span>
-          <div style={{ fontSize: 11.5, lineHeight: 1.65, color: "#9aa4b6" }}>
+          <div style={{ fontSize: 11.5, lineHeight: 1.65, color: "var(--ink2)" }}>
             Lore never becomes a picture. It reaches the work by being <i>read</i> —
             by the planner when it writes your scenes, and by the director in chat.
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 9, marginTop: 2 }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ok)", flex: "0 0 auto", marginTop: 2 }}>
                 ALWAYS
               </span>
-              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#9aa4b6" }}>
+              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--ink2)" }}>
                 the one-line summary, in every plan
               </span>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "0 0 auto", marginTop: 2 }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink)", flex: "0 0 auto", marginTop: 2 }}>
                 WHEN&nbsp;RELEVANT
               </span>
-              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#9aa4b6" }}>
+              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--ink2)" }}>
                 the body, retrieved a passage at a time
               </span>
             </div>
@@ -161,7 +161,7 @@ function LoreForm({
         {body.trim().length >= LORE_INDEX_MIN_CHARS ? (
           <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>Indexing</span>
-            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#9aa4b6" }}>
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--ink2)" }}>
               Saving splits this into {chunks} passage{chunks === 1 ? "" : "s"} and queues them for
               indexing in the studio cloud. Until that job runs they are stored but not yet
               searchable — the summary line still travels either way.
@@ -170,14 +170,14 @@ function LoreForm({
         ) : body.trim() ? (
           <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 600 }}>Read in full</span>
-            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "#9aa4b6" }}>
+            <div style={{ fontSize: 11.5, lineHeight: 1.6, color: "var(--ink2)" }}>
               Short enough that the planner reads all of it in every plan, so it is not
               indexed separately — nothing to wait for.
             </div>
           </div>
         ) : null}
 
-        <div style={{ fontSize: 11, lineHeight: 1.6, color: "#7d869a" }}>
+        <div style={{ fontSize: 11, lineHeight: 1.6, color: "var(--ink3)" }}>
           Importing a longer document — a whole world bible, a script — is better done from
           the Lore tab's document shelf, which keeps it as one searchable document instead
           of one entry.
@@ -403,14 +403,14 @@ export default function NewEntryModal({
       title="New bible entry"
       context="saved as draft until you confirm"
       footer={<>
-        <span className="sum" style={{ color: "#7d869a" }}>
-          {err ? <span style={{ color: "#ff8080" }}>{err}</span>
+        <span className="sum" style={{ color: "var(--ink3)" }}>
+          {err ? <span style={{ color: "var(--bad)" }}>{err}</span>
                : isLore ? "Lore is read by the director and the planner — it is never rendered"
                : "Confirming bumps the bible version and marks affected blocks stale"}
         </span>
         <button className="ws-ghost" disabled={busy} onClick={() => void save(false)}>Save draft</button>
         <button className="ws-primary" disabled={busy}
-                style={{ borderColor: "rgba(111,208,140,.5)", background: "rgba(111,208,140,.12)", color: "#6fd08c" }}
+                style={{ borderColor: "color-mix(in srgb, var(--ok) 50%, transparent)", background: "color-mix(in srgb, var(--ok) 12%, transparent)", color: "var(--ok)" }}
                 onClick={() => void save(true)}>
           {busy ? <Loader2 size={15} className="ns-spin" /> : <Check size={15} />}Confirm entry
         </button>
@@ -441,8 +441,8 @@ export default function NewEntryModal({
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Identity line</span>
                 <span style={{ flex: 1 }} />
-                <button className="ws-pill" style={{ height: 28, borderColor: "rgba(201,122,255,.4)",
-                                                     background: "rgba(201,122,255,.1)", color: "#c97aff" }}
+                <button className="ws-pill" style={{ height: 28, borderColor: "var(--line2)",
+                                                     background: "var(--raise)", color: "var(--ink2)" }}
                         onClick={() => ask(
                           `Draft an identity line for a new ${kind} named "${name || "(unnamed)"}": one sentence, 6–8 concrete visual attributes, repeatable verbatim. ${bio ? `Context: ${bio}` : ""}`)}>
                   <Sparkles size={12} />Draft it
@@ -454,7 +454,7 @@ export default function NewEntryModal({
                           ? "Ward archivist, late twenties, shaved temples with a long black fringe, grey eyes, wire earpiece always in the right ear, ink-stained fingers, oversized cardigan over a uniform shirt."
                           : "One sentence of concrete, repeatable visual attributes."}
                         onChange={(e) => setLine(e.target.value)} />
-              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "#7d869a" }}>
+              <span style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--ink3)" }}>
                 Six to eight concrete visual attributes. This exact sentence is repeated verbatim in
                 every compiled prompt — it <i>is</i> the {kind}.
               </span>
@@ -476,16 +476,16 @@ export default function NewEntryModal({
                   <div key={s} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <label style={{ aspectRatio: "1", borderRadius: 16, overflow: "hidden", cursor: "pointer",
                                     ...(slotUrls[i]
-                                      ? { background: "#0b0e14", border: "1px solid rgba(255,255,255,.08)" }
-                                      : { border: "1px dashed rgba(255,255,255,.15)", background: "rgba(255,255,255,.02)",
-                                          display: "grid", placeItems: "center", color: "#7d869a" }) }}>
+                                      ? { background: "var(--bg)", border: "1px solid var(--line)" }
+                                      : { border: "1px dashed var(--line2)", background: "var(--hover)",
+                                          display: "grid", placeItems: "center", color: "var(--ink3)" }) }}>
                       {slotUrls[i]
                         ? <img src={slotUrls[i]!} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         : <Upload size={16} />}
                       <input type="file" accept="image/*" hidden
                              onChange={(e) => e.target.files?.[0] && void uploadSlot(i, e.target.files[0])} />
                     </label>
-                    <span className="mono" style={{ fontSize: 11, fontWeight: 500, color: "#7d869a", textAlign: "center" }}>
+                    <span className="mono" style={{ fontSize: 11, fontWeight: 500, color: "var(--ink3)", textAlign: "center" }}>
                       {slotLabel(s)}
                     </span>
                   </div>
@@ -501,7 +501,7 @@ export default function NewEntryModal({
                 <span style={{ fontSize: 13, fontWeight: 600 }}>Voice</span>
                 <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
                   <span className="ws-pill" title="Voice timbre ref rides H3's audio ref slots"
-                        style={{ borderColor: "rgba(90,162,255,.4)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" }}>
+                        style={{ borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", background: "var(--raise)", color: "var(--ink)" }}>
                     H3 · timbre ref
                   </span>
                   <span className="ws-pill" title="TTS wiring point — deferred" style={{ opacity: 0.55 }}>TTS · soon</span>

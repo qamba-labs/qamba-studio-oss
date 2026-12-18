@@ -3,8 +3,8 @@
 // components so neither imports the other (they used to, and a shared const
 // is not worth a circular import).
 export const ST: Record<string, string> = {
-  planned: "#7d869a", queued: "#8b93a7", generating: "#e8c268",
-  generated: "#6fd08c", failed: "#e46e6e", stale: "#c98fe8",
+  planned: "#9A9EA7", queued: "#9A9EA7", generating: "#F2C14E",
+  generated: "#7FD1A0", failed: "#E57F70", stale: "#D2D0C8",
 };
 
 export const KIND: Record<string, string> = {

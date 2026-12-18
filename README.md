@@ -8,26 +8,25 @@ key you pasted in yourself.
 
 There is no account, no server, no sign-in, and nothing to subscribe to.
 
-![Qamba Studio: the timeline, with the director editing a shot from chat](docs/screenshots/timeline.jpg)
+![Qamba Studio in Edit mode: the storyboard, the player, a shot's details, the director and the timeline](docs/screenshots/timeline.jpg)
 
 **[Watch the 68-second demo](https://qambastudio.com/#demo)**
 
 | | |
 | --- | --- |
-| ![Storyboard view with shots, camera lines and panels](docs/screenshots/storyboard.jpg) | ![Story bible with character reference sheets](docs/screenshots/bible.jpg) |
-| **Storyboard.** Each shot has a size, a camera move, the action, the sound and a panel. | **Story bible.** Characters, outfits, locations and props, with the reference sheets every render is anchored on. |
+| ![Chat mode: the director on the left, the storyboard's panels scene by scene on the right](docs/screenshots/storyboard.jpg) | ![Cast and world: a character's description, voice, reference sheets and outfits](docs/screenshots/bible.jpg) |
+| **Storyboard.** Every scene's shots as panels, next to the director. Open a shot for its size, camera move, action and sound. | **Cast and world.** Characters, outfits, locations and props, with the reference sheets every render is anchored on. |
 
-![One-shot planner on the cast and world step](docs/screenshots/one-shot.jpg)
+![One-shot on its second step, cast and world, with the director beside it](docs/screenshots/one-shot.jpg)
 
 **One-shot.** From a brief to an episode in four steps: the brief, cast and
 world, the storyboard, then models and render. The director sits beside every
 step.
 
-> The screenshots and the demo were recorded in the hosted Qamba Studio, which
-> shares this build's editor, storyboard, bible and planner. What you will not
-> see here is the cloud part of them: the `cloud` status chip, the studio's own
-> models in the pickers, and accounts. In this build the director runs on Ollama
-> or on your own API key.
+> The screenshots show this build, with an episode that was made in the hosted
+> Qamba Studio. The demo video was recorded in the hosted one, so it shows parts
+> you will not find here: the studio's own cloud and accounts. In this build the
+> director runs on Ollama or on your own API key.
 
 ---
 

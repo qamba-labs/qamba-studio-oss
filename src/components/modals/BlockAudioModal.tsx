@@ -356,7 +356,7 @@ export default function BlockAudioModal({
                   </Dropdown>
                 </div>
                 {blocked && (
-                  <p className="ba-hint" style={{ color: "#ffb454" }}>
+                  <p className="ba-hint" style={{ color: "#F2C14E" }}>
                     {blocked.why}.
                   </p>
                 )}
@@ -404,8 +404,8 @@ export default function BlockAudioModal({
                             onClick={() => setActivate(v)}
                             style={{ flex: 1, justifyContent: "center",
                               ...(activate === v ? {
-                                borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
-                                background: "rgba(90,162,255,.10)" } : {}) }}>
+                                borderColor: "rgba(242, 193, 78, 0.55)", color: "#F3F2EE",
+                                background: "rgba(255, 255, 255, 0.062)" } : {}) }}>
                       {t}
                     </button>
                   ))}
@@ -415,7 +415,7 @@ export default function BlockAudioModal({
 
           {note && (
             <div className="mono" style={{ fontSize: 12,
-              color: note.startsWith("Couldn't") ? "#ff8a8a" : "#8fc2ff" }}>{note}</div>
+              color: note.startsWith("Couldn't") ? "#F08A7B" : "#F3F2EE" }}>{note}</div>
           )}
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>

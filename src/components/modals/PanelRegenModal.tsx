@@ -63,6 +63,15 @@ import {
   refCapacity, seedForRound, type PanelMode, type SeedMode,
 } from "../../lib/panelRetake";
 import type { Asset, Beat, ModelCatalogRow } from "../../lib/db/types";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
+
+/** A tile sized to the RENDER: its aspect rides in as `--ar`. */
+const arStyle = (a?: Asset | null): React.CSSProperties | undefined =>
+  (a?.width && a?.height
+    ? ({ "--ar": `${a.width} / ${a.height}` } as React.CSSProperties) : undefined);
+/** Sentence case for copy that lives lowercase in the shared module. */
+const cap1 = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 
 /** How many rolls one press queues. 1 replaces the panel; the rest are offers.
  *  Capped at the worker's own `PANEL_ALTS_KEPT`, so a single round can never
@@ -305,22 +314,17 @@ export default function PanelRegenModal({
     <div key={`${a?.id ?? "src"}-${i}`} className="pr-ref">
       <div className={"sq" + (opts?.locked ? " chain" : "")}>
         {a ? <img src={assetUrl(a) ?? undefined} alt="" />
-           : <span style={{ position: "absolute", inset: 0, display: "grid",
-                            placeItems: "center", color: "#3d4658" }}>
-               <ImagePlus size={18} /></span>}
-        {opts?.locked && <span className="pr-chainbadge">SOURCE</span>}
+           : <span className="qsh-empty"><ImagePlus size={18} /></span>}
+        {opts?.locked && <span className="pr-chainbadge"><Lock size={11} />Source</span>}
         {!opts?.locked && (
-          <button className="ws-microbtn sq danger del" title="Remove this reference"
+          <button className="del" title="Remove this reference" aria-label={`Remove reference ${i + 1}`}
                   onClick={() => removeRef(i)}>
-            <Trash2 size={11} />
+            <Trash2 size={13} />
           </button>
         )}
       </div>
-      <span className={"pr-role" + (opts?.locked ? " chain" : "")}
-            style={{ cursor: "default", justifyContent: "center" }}
-            title={opts?.locked ?? name}>
-        <span>{i + 1} · {name}</span>
-      </span>
+      <span className="pr-name" title={opts?.locked ?? name}>{name}</span>
+      <span className="pr-cap num">Picture {i + 1}{opts?.locked ? " · being edited" : ""}</span>
     </div>
   );
 
@@ -341,15 +345,13 @@ export default function PanelRegenModal({
         <span className="pr-grow" />
         <span className="pr-aibadge"
               title="This text is sent to the model as written. Nothing recomposes it — which is why the edit takes effect.">
-          <Sparkles size={11} />sent verbatim
+          <Sparkles size={12} />Sent as written
         </span>
       </div>
       <textarea ref={textRef} rows={editing ? 4 : 9}
-                className={"pr-ta ns-scroll" + (editing ? " live" : "")}
-                value={text} placeholder={copy.placeholder}
-                onChange={(e) => setText(e.target.value)}
-                style={editing ? undefined
-                  : { fontSize: 12.5, lineHeight: 1.65, fontFamily: "var(--font-mono)" }} />
+                className={"pr-ta ns-scroll" + (editing ? " live" : " qsh-code")}
+                value={text} placeholder={copy.placeholder} aria-label={copy.fieldLabel}
+                onChange={(e) => setText(e.target.value)} />
       <div className="pr-chips">
         {copy.chips.map((c) => (
           // Chips APPEND; they never replace what is there.
@@ -365,15 +367,14 @@ export default function PanelRegenModal({
 
   const refsBlock = (
     // ── references ────────────────────────────────────────────────────
-    <div className="ws-card" key="refs" style={{ padding: 14, display: "flex",
-                                      flexDirection: "column", gap: 12 }}>
+    <div className="ws-card" key="refs">
       <div className="pr-row" style={{ flexWrap: "wrap" }}>
         <span className="pr-st">{copy.refsLabel}</span>
-        <span className="pr-meta" style={{ color: overRefs ? "#ff8080" : undefined }}>
-          {shownRefs.length + (editing ? 1 : 0)}/{maxRefs}
+        <span className="pr-meta num" style={{ color: overRefs ? "var(--bad)" : undefined }}>
+          {shownRefs.length + (editing ? 1 : 0)} of {maxRefs}
         </span>
         <span className="pr-grow" />
-        <span className="pr-meta">{copy.refsHint}</span>
+        <span className="pr-meta">{cap1(copy.refsHint)}.</span>
       </div>
       {/* Fixed 88px tiles rather than the shared `.pr-refs` 4-up 1fr grid: a
           picture-editing modal's own references are supporting material, not
@@ -381,20 +382,20 @@ export default function PanelRegenModal({
           modal's width 1fr tiles ran noticeably larger than anywhere else
           they're used. `.pr-add` already carries `aspect-ratio: 1`, so it
           matches the smaller column without its own override. */}
-      <div className="pr-refs" style={{ gridTemplateColumns: "repeat(auto-fill, 88px)" }}>
+      <div className="pr-refs qsh-small">
         {/* On an edit the source is reference 1 and cannot be removed — the
             worker reworks `ref_names[0]`, so the numbering here has to be the
             numbering the render gets. */}
-        {editing && refTile(asset, "this panel", 0,
+        {editing && refTile(asset, "This panel", 0,
                             { locked: "The picture being edited." })}
         {shownRefs.map((r, i) => refTile(r.asset, r.label, editing ? i + 1 : i))}
         <button className="pr-add" onClick={() => setPicking(true)}>
-          <ImagePlus size={16} /> add
+          <ImagePlus size={16} /> Add
         </button>
       </div>
       {!editing && !refs.length && (
         <span className="pr-meta">
-          none — the panel will be drawn from the prompt alone, which is how faces drift
+          None — the panel will be drawn from the prompt alone, which is how faces drift.
         </span>
       )}
     </div>
@@ -407,20 +408,19 @@ export default function PanelRegenModal({
       context={`${label ?? "panel"} · ${modelName} · ${width}×${height}`}
       onClose={onClose}
       footer={<>
-        <span className="sum">
+        <span className="sum qsh-sum num">
           {footerSummary({ mode: liveMode, refCount: shownRefs.length, rolls, seedMode,
                            seed: seedMode === "hold" ? (seed ?? heldSeed(asset.meta)) : seed,
                            width, height, denoise: editing ? denoise : undefined })}
         </span>
         {note && (
-          <span className="mono" style={{ fontSize: 12, color: note.bad ? "#ff8080" : "#6fd08c",
-                                          maxWidth: 340, textAlign: "right", lineHeight: 1.4 }}>
+          <span className={"qsh-receipt" + (note.bad ? " bad" : "")} role="status">
             {note.text}
           </span>
         )}
         <span style={{ flex: 1 }} />
-        <button className="ws-ghost" onClick={onClose}>Cancel</button>
-        <button className="ws-primary glow" disabled={busy || !!blocked}
+        <button className="qs-btn" onClick={onClose}>Cancel</button>
+        <button className="qs-btn primary" disabled={busy || !!blocked}
                 title={blocked || undefined} onClick={() => void queue()}>
           {editing ? <Layers size={14} /> : <Wand2 size={14} />} {copy.primary(rolls)}
         </button>
@@ -440,11 +440,8 @@ export default function PanelRegenModal({
                       ? "A new roll of this shot — your prompt, a fresh seed."
                       : "Hold this picture and change only what you name. The seed stays put.")}
                     onClick={() => pickMode(m)}>
-              <i>{m === "redraw" ? <RefreshCw size={15} /> : <Layers size={15} />}</i>
-              <span>
-                <b>{COPY[m].tab}</b>
-                <em>{why && m === "edit" ? "this model can't rework a picture" : COPY[m].tabSub}</em>
-              </span>
+              <b>{m === "redraw" ? <RefreshCw size={14} /> : <Layers size={14} />}{COPY[m].tab}</b>
+              <em>{why && m === "edit" ? "This model can't rework a picture" : cap1(COPY[m].tabSub)}</em>
             </button>
           );
         })}
@@ -467,8 +464,7 @@ export default function PanelRegenModal({
               or square asset, which is exactly the case object-fit:contain
               is still there to protect. */}
           <div style={{ width: "100%", aspectRatio: `${width} / ${height}`, maxHeight: 400,
-                        borderRadius: 14, overflow: "hidden",
-                        border: "1px solid rgba(255,255,255,.08)", background: "#000",
+                        borderRadius: 10, overflow: "hidden", background: "var(--bg)",
                         display: "grid", placeItems: "center", flex: "none" }}>
             <img src={assetUrl(asset) ?? undefined} alt=""
                  style={{ width: "100%", height: "100%", objectFit: "contain" }} />
@@ -502,9 +498,9 @@ export default function PanelRegenModal({
             <span className="pr-st">Render</span>
             <Dropdown width={296}
               trigger={({ toggle }) => (
-                <button className="pr-sel" onClick={toggle}>
+                <button className="pr-sel" onClick={toggle} aria-label={`Model: ${modelName}`}>
                   <span>{modelName}</span>
-                  <ChevronDown size={13} style={{ flex: "none" }} />
+                  <ChevronDown size={14} />
                 </button>
               )}>
               {(close) => (
@@ -530,23 +526,23 @@ export default function PanelRegenModal({
                           title={seedMode === "roll"
                             ? "A fresh seed is written on queue — a genuinely different roll."
                             : "The panel's own seed is held, so only your changes move."}>
-                    {seedMode === "roll" ? <RefreshCw size={12} /> : <Lock size={12} />}
-                    {seedMode === "roll" ? "new seed"
-                      : `seed ${seed ?? heldSeed(asset.meta) ?? "—"}`}
+                    {seedMode === "roll" ? <RefreshCw size={14} /> : <Lock size={14} />}
+                    {seedMode === "roll" ? "New seed"
+                      : `Seed ${seed ?? heldSeed(asset.meta) ?? "—"}`}
                   </button>
                 )}>
                 {(close) => (
                   <>
-                    <div className="ws-menu-label">seed</div>
+                    <div className="ws-menu-label">Seed</div>
                     <button className={"ws-menu-row" + (seedMode === "roll" ? " on" : "")}
                             onClick={() => { close(); setSeedMode("roll"); setSeed(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5 }}>Roll a new one</span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 13 }}>Roll a new one</span>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--ink3)", lineHeight: 1.45 }}>
                           A genuinely different picture. Written on queue.
                         </span>
                       </span>
-                      {seedMode === "roll" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "roll" && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                     </button>
                     <button className={"ws-menu-row" + (seedMode === "hold" ? " on" : "")}
                             disabled={!canHold}
@@ -555,25 +551,25 @@ export default function PanelRegenModal({
                               : "This picture didn't record a seed, so there is no roll to resume."}
                             onClick={() => { close(); setSeedMode("hold"); setSeed(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: "block", fontSize: 12.5 }}>
+                        <span style={{ display: "block", fontSize: 13 }}>
                           Hold this panel's{canHold ? ` (${heldSeed(asset.meta)})` : ""}
                         </span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 12, color: "var(--ink3)", lineHeight: 1.45 }}>
                           Same roll — only your changes move.
                         </span>
                       </span>
-                      {seedMode === "hold" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "hold" && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
                     </button>
-                    <div className="ws-menu-label">or type one</div>
+                    <div className="ws-menu-label">Or type one</div>
                     <div style={{ padding: "0 8px 8px" }}>
-                      <input className="ws-input mono" type="number" value={seed ?? ""}
+                      <input className="ws-input num" type="number" value={seed ?? ""} aria-label="Seed"
                              onChange={(e) => {
                                const v = e.target.value === "" ? null
                                  : Math.abs(Math.trunc(+e.target.value));
                                setSeed(v);
                                setSeedMode("hold");
                              }}
-                             style={{ height: 32, padding: "0 10px", fontSize: 12.5 }} />
+                             style={{ height: 32, padding: "0 10px", fontSize: 13 }} />
                     </div>
                   </>
                 )}
@@ -583,12 +579,11 @@ export default function PanelRegenModal({
             {/* ── rolls ───────────────────────────────────────────────────
                 The one control that decides where the pictures LAND, so it
                 says so rather than being labelled with a bare number. */}
-            <div className="pr-row" style={{ gap: 8 }}>
-              <span className="pr-meta" style={{ flex: 1 }}>rolls</span>
-              <div className="ws-seg">
+            <div className="pr-row" style={{ gap: 10 }}>
+              <span style={{ flex: "none", fontSize: 13, color: "var(--ink2)" }}>Rolls</span>
+              <div className="qs-seg sm" role="group" aria-label="How many rolls" style={{ flex: 1 }}>
                 {ROLLS.map((n) => (
-                  <button key={n} className={"mono" + (rolls === n ? " on" : "")}
-                          style={{ fontSize: 11, padding: "0 10px" }}
+                  <button key={n} className={"num" + (rolls === n ? " on" : "")} aria-pressed={rolls === n}
                           title={n === 1
                             ? "One picture, and it replaces this shot's panel."
                             : `${n} pictures, side by side under the panel to choose from.`}
@@ -596,7 +591,7 @@ export default function PanelRegenModal({
                 ))}
               </div>
             </div>
-            <div className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
+            <div className="pr-meta">
               {rolls > 1
                 ? `${rolls} rolls land as alternates — nothing is replaced until you promote one.`
                 : "One roll replaces this shot's panel when it lands. The one it"
@@ -605,23 +600,23 @@ export default function PanelRegenModal({
 
             {editing && (
               <>
+                <div className="pr-sep" />
                 <div className="pr-row" style={{ gap: 8 }}>
-                  <span className="pr-meta" style={{ flex: 1 }}>how much may change</span>
-                  <span className="mono" style={{ fontSize: 11, color: "#8fc2ff" }}>
-                    {Math.round(denoise * 100)}%
-                  </span>
+                  <span style={{ flex: 1, fontSize: 13, color: "var(--ink2)" }}>How much may change</span>
+                  <span className="qsh-num">{Math.round(denoise * 100)}%</span>
                 </div>
                 <input type="range" min={0.15} max={0.9} step={0.05} value={denoise}
+                       className="qsh-range" aria-label="How much may change"
                        onChange={(e) => setDenoise(+e.target.value)} />
-                <div className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
+                <div className="pr-meta">
                   How far the sampler is allowed from this picture. Low keeps the
                   frame and reworks detail; high starts inventing composition.
                 </div>
               </>
             )}
 
-            <div className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
-              {width}×{height} · the panel's own size
+            <div className="pr-meta num">
+              {width} by {height}, the panel's own size
               {(model?.family ?? "") === "minimax-h3"
                 ? " · H3 snaps to its nearest native frame" : ""}
             </div>
@@ -630,33 +625,33 @@ export default function PanelRegenModal({
           {/* ── the roll so far ─────────────────────────────────────────── */}
           <div className="ws-card" style={{ flex: "0 0 auto" }}>
             <div className="pr-row" style={{ gap: 8 }}>
-              <span className="pr-st">Rolls</span>
+              <span className="pr-st">Roll history</span>
               <span className="pr-grow" />
-              <span className="pr-meta">{data?.alts.length ?? 0} other
+              <span className="pr-meta num">{data?.alts.length ?? 0} other
                 {(data?.alts.length ?? 0) === 1 ? "" : "s"} on file</span>
             </div>
             <div className="pr-takes">
               {[...(data?.alts ?? [])].reverse().map((a) => {
                 const isPanel = a.id === data?.panelId;
                 return (
-                  <button key={a.id} className={isPanel ? "active" : undefined}
+                  <button key={a.id} className={isPanel ? "active" : undefined} style={arStyle(a)}
                           title={isPanel ? "This is the shot's panel."
                             : "Make this the shot's panel — no render, it already exists."}
                           onClick={() => !isPanel && void promote(a.id)}>
                     <img src={assetUrl(a) ?? undefined} alt="" />
-                    {isPanel && <span className="pr-tlbl">PANEL</span>}
+                    {isPanel && <span className="pr-tlbl">The panel</span>}
                   </button>
                 );
               })}
               {!data?.alts.length && (
-                <span className="pr-meta" style={{ gridColumn: "1 / -1" }}>
+                <span className="pr-meta qsh-takeempty">
                   Nothing else on file yet — every roll this shot has had collects
                   here, whether it replaced the panel or was rolled beside it.
                 </span>
               )}
             </div>
             {data?.hasUserStill && (
-              <span className="pr-meta" style={{ fontSize: 10.5, lineHeight: 1.6 }}>
+              <span className="pr-meta">
                 This beat has a still you designated, which outranks every panel.
                 Promoting changes what RENDERS, not what the strip shows.
               </span>

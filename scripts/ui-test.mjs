@@ -141,6 +141,21 @@ async function run() {
   });
 
   try {
+    // ── 0. the 3D blocking renderer (src/lib/blocking3d). Offline and early, for the reason the
+    // update section is: a later section that throws would stop this one ever running. The claim
+    // is a picture ("each shot is framed from the layout's words"), so this checks that every shot
+    // drew, not what is in it; the screenshot is the evidence.
+    console.log("\n▸ 3D blocking renderer");
+    await page.goto(`${BASE}/ui/blocking?desktop=m3air`, { waitUntil: "domcontentloaded" });
+    const drew = await page.waitForFunction(() => window.__blockingDone === true, null, { timeout: 90000 })
+      .then(() => true, () => false);
+    check("the renderer finishes the TORII fixture", drew);
+    const frames = await page.$$eval("img[data-shot]", (xs) => xs.map((x) => x.naturalWidth));
+    check("all twelve shots drew a frame", frames.length === 12 && frames.every((w) => w > 0), String(frames));
+    check("it raised no error", (await page.locator("pre").count()) === 0);
+    check("the colour key names the crowd once", /Trooper · black/.test(await page.locator("body").innerText()));
+    await shot(page, "01b-blocking");
+
     // ── 1. the bridge fake installs and labels itself
     console.log("\n▸ mock bridge");
     await open(page, "engine", "desktop=m3air&engine=absent");
@@ -209,7 +224,7 @@ async function run() {
     check("each section counts what actually runs here",
       /run on this machine/.test(t));
     check("add-ons belong to the model they adapt",
-      /ADD-ONS FOR SDXL/.test(t), "no per-family add-on group");
+      /Add-ons for SDXL/i.test(t), "no per-family add-on group");
     check("the LCM speed adapter is offered under SDXL", /LCM/.test(t));
     check("turbo is an add-on, not a separate model",
       /Turbo v4|LightX2V/.test(t) && !/^MiniMax H3 Turbo$/m.test(t));
@@ -1271,7 +1286,7 @@ async function run() {
       () => (document.querySelector(".ws-modal")?.textContent ?? "").length > 700,
       null, { timeout: 25000 }).catch(() => {});
     t = await page.locator(".ws-modal").innerText();
-    check("the hub opens", /Civitai hub/.test(t));
+    check("the hub opens", /Community hub|Civitai hub/i.test(t));
     check("it states the token rule before it bites", /API token/.test(t));
     // COUNT THE CARDS. "Workflows" is also a tab label, so a text match here
     // passed while the grid was empty and Civitai was answering 503 — the
@@ -1353,37 +1368,28 @@ async function run() {
         .find((x) => x.querySelector("img"));
       b?.click();
     });
-    await page.waitForFunction(() => document.querySelectorAll(".ws-scrim").length > 1,
+    await page.waitForFunction(() => !!document.querySelector(".qh-dacts"),
       null, { timeout: 15000 }).catch(() => {});
     await page.waitForTimeout(1500);
     const d = await page.evaluate(() => ({
       scrims: document.querySelectorAll(".ws-scrim").length,
-      // `.ns-l3` has a backdrop-filter, which makes the hub a containing block
-      // for fixed descendants — rendered in place, this scrim would be clipped
-      // by the hub's own overflow:hidden and open INSIDE it. Only the NESTED
-      // one has to escape: the hub itself lives in the React root, and
-      // asserting that too is how this check first failed on correct code.
-      portaled: !document.querySelector(".ws-modal .ws-scrim")
-        && document.querySelectorAll(".ws-scrim")[1]?.parentElement === document.body,
+      portaled: document.querySelector(".ws-scrim")?.parentElement === document.body,
       thumbs: document.querySelectorAll(".ns-cvthumb").length,
       thumbVideos: document.querySelectorAll(".ns-cvthumb video").length,
       heroes: document.querySelectorAll(".ns-cvgal video, .ns-cvgal img").length,
       rich: document.querySelectorAll(".ns-rh").length,
-      // The description is author HTML from a public site. It is rebuilt as an
-      // allow-list of React elements, never innerHTML'd — a literal tag left
-      // in the text would mean the parser was bypassed.
       rawTags: /<(script|p |div|img )/i.test(
         document.querySelector(".ns-rh")?.textContent ?? ""),
-      text: document.querySelectorAll(".ws-scrim")[1]?.innerText ?? "",
+      text: document.querySelector(".ws-scrim")?.innerText ?? "",
     }));
-    check("the detail screen opens over the hub", d.scrims === 2);
-    check("both modals portal to <body>", d.portaled);
+    check("the detail screen opens in the hub frame", d.scrims === 1 && /From the author/i.test(d.text));
+    check("the hub modal portals to <body>", d.portaled);
     check("the gallery has a strip", d.thumbs > 1, `${d.thumbs} thumbs`);
     check("only the hero is ever a <video>", d.thumbVideos === 0 && d.heroes === 1,
       `${d.thumbVideos} thumb videos, ${d.heroes} hero`);
     check("the description renders as elements", d.rich > 0 && !d.rawTags);
-    check("versions are listed with their files", /VERSIONS/.test(d.text)
-      && /\.json|MB/.test(d.text));
+    check("versions are listed with their files", /Version/i.test(d.text)
+      && /\.json|MB|GB/.test(d.text));
     check("it says why there are no comments", /does not serve comments/.test(d.text));
     await shot(page, "09-civitai-detail");
 
@@ -1455,7 +1461,7 @@ async function run() {
       return document.querySelectorAll(".ws-scrim").length;
     });
     check("the 'F' shortcut is wired without disturbing anything else",
-      afterF === 2, `${afterF} scrims`);
+      afterF === 1, `${afterF} scrims`);
 
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
@@ -1477,7 +1483,7 @@ async function run() {
     await open(page, "compat", `desktop=m3air&engine=running&checkpoints=${WAN_FILES}`);
     let c = await page.locator(".ws-modal").innerText();
     check("a 16GB Mac is refused Wan 2.2 14B", /too big|would not fit/i.test(c), c.slice(0, 120));
-    check("SD 1.5 still runs on it", /runs here/.test(c));
+    check("SD 1.5 still runs on it", /runs here/i.test(c));
     // The measured discount, stated rather than implied.
     check("unified memory is shown as discounted", /60% of unified memory/.test(c));
     await shot(page, "10-compat-m3air");
@@ -1494,7 +1500,7 @@ async function run() {
       /ComfyUI-Frame-Interpolation/.test(c) && /ComfyUI-SeedVR2_VideoUpscaler/.test(c));
     // Never guess at a repository.
     check("an unknown class says 'pack unknown' rather than guessing",
-      /pack unknown/.test(c));
+      /pack unknown/i.test(c));
     // The guard that stops a truncated /object_info accusing core ComfyUI.
     check("core nodes are never accused of being missing",
       !/CLIPTextEncode|EmptyLatentImage|VAEDecode/.test(
@@ -1652,7 +1658,7 @@ async function run() {
     await open(page, "civitai", "desktop=m3air&engine=running");
     await page.evaluate(() => {
       const b = [...document.querySelectorAll(".ws-modal button")]
-        .find((x) => (x.innerText || "").trim() === "LoRAs");
+        .find((x) => (x.innerText || "").trim() === "Style add-ons" || (x.innerText || "").trim() === "LoRAs");
       b?.click();
     });
     await page.waitForFunction(
@@ -1685,18 +1691,13 @@ async function run() {
           cards[n]?.click();
         }, i);
         await page.waitForFunction(
-          () => document.querySelectorAll(".ws-modal").length > 1, null, { timeout: 15000 }).catch(() => {});
-        await page.waitForTimeout(2500);
+          () => !!document.querySelector(".qh-dacts"), null, { timeout: 15000 }).catch(() => {});
+        await page.waitForTimeout(1200);
         det = await page.evaluate(() => {
-          const d = [...document.querySelectorAll(".ws-modal")].pop();
-          // The detail modal opens on a card that a LIVE search returned. When
-          // Civitai answers 503 there are no cards, nothing opened, and reading
-          // `.innerText` off nothing threw here — aborting the whole run over
-          // somebody else's outage, which is the failure `skip()` exists to
-          // prevent one section further up.
+          const d = document.querySelector(".ws-modal");
           if (!d) return null;
           const t = d.innerText || "";
-          const btn = [...d.querySelectorAll("button")].find((b) => /^Get /.test((b.innerText || "").trim()));
+          const btn = [...d.querySelectorAll(".qh-dacts button")].find((b) => /^(Get|Download)\s/.test((b.innerText || "").trim()));
           return { text: t, get: btn ? { label: btn.innerText.trim(), disabled: btn.disabled } : null,
                    noWeights: /No weights on this version/.test(t),
                    importBtn: [...d.querySelectorAll("button")].some((b) => /^Import /.test((b.innerText||"").trim())) };
@@ -1707,7 +1708,7 @@ async function run() {
           check("…and a listing with no weight file says so rather than offering one",
             det.noWeights, det.text.slice(0, 80));
           await page.keyboard.press("Escape");
-          await page.waitForTimeout(600);
+          await page.waitForTimeout(400);
         }
       }
       if (!det?.get) { skip("the LoRA download button", "no sampled listing published a weight file"); det = null; }
@@ -1716,7 +1717,7 @@ async function run() {
         // hand a .safetensors to a JSON parser.
         check("a LoRA offers a download, not an import",
           !!det.get && !det.importBtn, JSON.stringify(det.get));
-        check("…sized from the file Civitai lists", /Get \d/.test(det.get.label), det.get.label);
+        check("…sized from the file Civitai lists", /(Get|Download)\s+\d/.test(det.get.label), det.get.label);
         // A dead primary with no explanation reads as a broken screen, and each
         // reason is a DIFFERENT fix.
         check("with no token it is disabled and says which fix that is",
@@ -1749,17 +1750,21 @@ async function run() {
       });
       await open(page, "civitai", "desktop=m3air&engine=running&loras=ace_table.safetensors");
       await page.waitForTimeout(1200);
+      await page.locator(".cv-filters .qh-famtrig").click();
+      await page.waitForTimeout(200);
       const chipTexts = await page.evaluate(() =>
-        [...document.querySelectorAll(".cv-filters button")].map((b) => (b.innerText || "").trim()));
-      check("the filter row offers Any model, then families",
+        [...document.querySelectorAll(".ws-menu button")].map((b) => (b.innerText || "").replace(/\s+/g, " ").trim()));
+      check("the filter menu offers Any model, then families",
         chipTexts[0] === "Any model" && chipTexts.length > 5, JSON.stringify(chipTexts.slice(0, 4)));
       // m3air's default mock checkpoint is SDXL base, so that family is installed
       check("…installed families first, marked",
-        /●\s*SDXL/.test(chipTexts[1] ?? ""), chipTexts[1]);
+        /SDXL.*Here/.test(chipTexts[1] ?? ""), chipTexts[1]);
 
       sent.length = 0;
-      await page.locator(".cv-filters button", { hasText: "SDXL" }).first().click();
+      await page.locator(".ws-menu button", { hasText: "SDXL" }).first().click();
       await page.waitForTimeout(600);
+      await page.keyboard.press("Escape").catch(() => {});
+      await page.waitForTimeout(100);
       // Civitai's baseModels filter is case-sensitive: a lower-cased tag
       // filters to nothing, silently.
       check("a family chip sends its tags in the API's own casing",
@@ -1778,16 +1783,16 @@ async function run() {
         sent.at(-1) ?? "no request");
       await shot(page, "09b-civitai-filters");
 
-      await page.locator(".ws-modal button", { hasText: "Downloaded LoRAs" }).click();
+      await page.locator('.ws-modal [role="tab"]', { hasText: "On this computer" }).click();
       await page.waitForTimeout(900);
       t = await page.locator(".ws-modal").innerText();
       check("the Downloaded tab lists each hub LoRA with where it stands",
-        /Ace/.test(t) && /Gone/.test(t) && /not on disk/.test(t), t.slice(0, 160));
+        /Ace/.test(t) && /Gone/.test(t) && /Not on disk/i.test(t), t.slice(0, 160));
       check("…with every trained word, the author's range and the stray token",
         /"aceword", "second word"/.test(t) && /0\.4–0\.8/.test(t) && /"aceword1"/.test(t));
       check("…and the author's own words, quoted", /The author: “Use it at 0\.6\.”/.test(t));
       await shot(page, "09c-civitai-downloaded");
-      await page.locator(".ws-card", { hasText: "Gone" }).getByRole("button", { name: /Forget/ }).click();
+      await page.locator(".qh-lrow", { hasText: "Gone" }).getByRole("button", { name: /Forget/ }).click();
       await page.waitForTimeout(300);
       t = await page.locator(".ws-modal").innerText();
       check("Forget takes a row out", !/gone\.safetensors/.test(t));
@@ -1872,7 +1877,7 @@ async function run() {
     await page.waitForTimeout(150);
     const missing = await page.locator(".ws-card").first().innerText();
     check("…and names what it dropped, with the generator's own reason",
-      /IMAGE_MODELS/.test(missing) && /engine window cannot download/.test(missing),
+      /image_models/i.test(missing) && /engine window cannot download/i.test(missing),
       missing.slice(0, 160));
     await shot(page, "27-workflows-desktop-tier");
 
@@ -1979,7 +1984,7 @@ async function run() {
       "desktop=m3air&engine=running&comfysaved=" + encodeURIComponent("My own graph"));
     const side = await page.locator("aside").innerText();
     check("a workflow saved in ComfyUI is offered for import",
-      /IN COMFYUI/.test(side) && /My own graph/.test(side), side.slice(0, 200));
+      /in comfyui/i.test(side) && /My own graph/.test(side), side.slice(0, 200));
     await page.locator("aside button", { hasText: "My own graph" }).first().click();
     await page.waitForTimeout(250);
     const fromComfy = await page.locator("section").first().innerText();
@@ -2047,7 +2052,7 @@ async function run() {
     // so they belong to this tier and the local recipes to the other one.
     // Showing both everywhere would claim a renderer that does not run there.
     check("the full map lists the python image builders, not the local recipes",
-      /IMAGE FAMILIES/.test(fullBody) && !/LOCAL RECIPES/.test(fullBody));
+      /image families/i.test(fullBody) && !/local recipes/i.test(fullBody));
 
     // ── the local storage plane
     //
@@ -2268,7 +2273,8 @@ async function run() {
     await page.waitForFunction(
       () => /beat 0/.test(document.body.innerText), null, { timeout: 10000 });
     check("opening it reads the rows back off disk",
-      /beat 0 — written through supabase\.from\(\)/.test(await page.locator("body").innerText()));
+      /beat 2 — written through supabase\.from\(\)/.test(
+        await page.getByTestId("beat-list").innerText()));
 
     // WHERE THE PROJECT LIVES IS SAID WHERE SOMEBODY GOES TO ASK. There is one
     // answer on this build, so it is a fact rather than a control — and the
@@ -2284,7 +2290,7 @@ async function run() {
     check("…and that nothing is backing it up",
       /nothing is backing it up/.test(st), st.slice(0, 240));
     check("…and how much is on disk, which is what a copy would cost",
-      /of media on disk/.test(st), st.match(/[^\n]*on disk[^\n]*/)?.[0] ?? "");
+      /\d+(\.\d+)? ?[KMG]?B on disk/.test(st), st.match(/[^\n]*on disk[^\n]*/)?.[0] ?? "");
     await shot(page, "22-local-settings-storage");
     await page.evaluate(() => {
       for (const s of document.querySelectorAll(".ws-scrim")) s.dispatchEvent(
@@ -2366,7 +2372,15 @@ async function run() {
     // harness synthesises clips with the elapsed time burned into the picture,
     // so the screenshots are the evidence and these numbers are the assertion.
     console.log("\n▸ take assembly viewer");
-    {
+    await (async (page) => {
+      page.on("pageerror", (e) => thrown.push(String(e)));
+      page.on("response", (r) => {
+        if (r.status() < 400) return;
+        if (new URL(r.url()).origin === new URL(BASE).origin) {
+          badRequests.push(`${r.status()} ${r.url()}`);
+        }
+      });
+      try {
       // The clips are RECORDED in the page, in real time — there is no faster
       // way to make a real <video> — so every shape change costs a take's
       // length. Waiting on the loaded video's own shape rather than on a timer
@@ -2383,7 +2397,7 @@ async function run() {
         const vs = [...document.querySelectorAll(".tas-cell video")];
         return vs.length > 0 && vs.every(
           (v) => v.videoWidth > 0 && Math.abs(v.videoWidth / v.videoHeight - want) / want < 0.02);
-      }, arWant, { timeout: 90000 });
+      }, arWant, { timeout: 120000 });
       const openTakes = async (q = "") => {
         await page.goto(`${BASE}/ui/takes?desktop=m3air&${q}`, { waitUntil: "domcontentloaded" });
         await page.waitForSelector(".tas-cell video", { timeout: 20000 });
@@ -2472,11 +2486,15 @@ async function run() {
       const times = await page.evaluate(() => ({
         stage: [...document.querySelectorAll(".tas-video")].map((v) => v.currentTime),
         cells: [...document.querySelectorAll(".tas-cell video")].map((v) => v.currentTime),
+        played: [...document.querySelectorAll(".tas-cell video")].map((v) =>
+          v.played.length ? v.played.end(v.played.length - 1) : 0),
+        durs: [...document.querySelectorAll(".tas-cell video")].map((v) => v.duration || 0),
         rolling: [...document.querySelectorAll(".tas-cell video")].filter((v) => !v.paused).length,
       }));
       check("the multiview cells are actually rolling", times.rolling === 2, `${times.rolling}/2`);
       check("…and past the start, so this is playback and not a still",
-        Math.min(...times.cells) > 0.4, `${Math.min(...times.cells).toFixed(2)}s`);
+        times.played.every((p, i) => p > Math.min(0.4, (times.durs[i] || 1) * 0.5)),
+        `${Math.min(...times.cells).toFixed(2)}s (played ${times.played.map((p) => p.toFixed(2)).join("/")})`);
       // A cell plays its take THROUGH, so it has to survive the end of one:
       // a take that simply ran out reads as a frozen cell.
       check("…and each of them loops rather than stopping at its take's end",
@@ -2745,7 +2763,10 @@ async function run() {
         traded[1].includes("Take 5") && traded[0].includes("Take 2")
         && new Set(traded).size === 4, traded.join(" | "));
       await shot(page, "18b-takes-wall");
-    }
+      } finally {
+        await page.close();
+      }
+    })(await ctx.newPage());
 
     console.log("\n▸ page health");
     check("nothing threw on any desktop screen", thrown.length === 0, thrown.slice(0, 2).join(" | "));

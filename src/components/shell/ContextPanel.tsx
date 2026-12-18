@@ -63,7 +63,7 @@ import { fmtRemaining } from "../../lib/etaModel";
 export { ST };
 
 /** Status as a WORD beside its dot — colour alone is not a status (COSTU-53). */
-const STATUS_WORD: Record<string, string> = {
+export const STATUS_WORD: Record<string, string> = {
   planned: "Planned", queued: "Queued", generating: "Rendering",
   generated: "Generated", failed: "Failed", stale: "Out of date",
 };
@@ -73,13 +73,13 @@ const ASPECTS = ["16:9", "9:16", "1:1", "4:3"];
 /** One clickable + draggable media row: thumb, name, meta, actions. */
 /** A thumbnail <img> that says "not reachable" in the app's own terms when
  *  the file is not there, instead of the browser's broken-image glyph. */
-function ThumbImg({ src }: { src: string | null | undefined }) {
+export function ThumbImg({ src }: { src: string | null | undefined }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [src]);
   if (!src || failed) {
     return (
       <i title="This file could not be loaded"
-         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)" }}>
         <ImageOff size={12} />
       </i>
     );
@@ -114,7 +114,7 @@ function MediaRow({
          title={onDragStart ? "Drag onto a timeline lane (A1–A3 for audio), or drop into the generate dock" : undefined}>
       <span className="th">
         {tk === "audio"
-          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)" }}>
               {playing ? <Square size={10} /> : <Play size={10} />}
             </i>
           : tk === "still"
@@ -130,7 +130,7 @@ function MediaRow({
                      }} />
           : tk === "picture"
             ? <ThumbImg src={url} />
-            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)" }}>
                 <FileText size={12} />
               </i>}
       </span>
@@ -150,7 +150,7 @@ function MediaRow({
 }
 
 /** Tiny inline audio player: one preview at a time, across the panel. */
-function useAudioPreview() {
+export function useAudioPreview() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const toggle = (a: Asset) => {
@@ -166,7 +166,7 @@ function useAudioPreview() {
   return { playingId, toggle };
 }
 
-const dragData = (e: React.DragEvent, asset: Asset) => {
+export const dragData = (e: React.DragEvent, asset: Asset) => {
   e.dataTransfer.setData("application/x-qamba-asset", asset.id);
   e.dataTransfer.effectAllowed = "copy";
 };
@@ -199,10 +199,10 @@ interface ShotHover {
  *  neither; `select=*` was the slowest query of every run, ~800 ms at the
  *  origin. `params` stays — `blockKind` reads it. */
 const SHOT_BLOCK_COLS = "id,storyboard_id,idx,status,t_start_ms,t_end_ms,mode,active_take_id,params";
-type ShotBlockRow = Pick<GenerationBlock,
+export type ShotBlockRow = Pick<GenerationBlock,
   "id" | "storyboard_id" | "idx" | "status" | "t_start_ms" | "t_end_ms" | "mode" | "active_take_id" | "params">;
 
-interface ShotsData {
+export interface ShotsData {
   blocks: ShotBlockRow[];
   takeById: Map<string, BlockTake>;
   /** The takes of blocks with NO active take, one per block — see shotsRail. */
@@ -213,14 +213,14 @@ interface ShotsData {
 /** `select cols where column in (ids)`, in URL-sized runs. A run that fails
  *  contributes nothing rather than failing the panel: the rail draws what it
  *  can, as it always has. */
-async function selectIn<T>(table: string, column: string, ids: string[], cols = "*"): Promise<T[]> {
+export async function selectIn<T>(table: string, column: string, ids: string[], cols = "*"): Promise<T[]> {
   if (!ids.length) return [];
   const res = await Promise.all(
     chunkIds(ids).map((chunk) => supabase.from(table).select(cols).in(column, chunk)));
   return res.flatMap((r) => ((r.data ?? []) as unknown as T[]));
 }
 
-async function loadShots(episodeId: string): Promise<ShotsData> {
+export async function loadShots(episodeId: string): Promise<ShotsData> {
   const { data: sbs } = await supabase.from("storyboards").select("id")
     .eq("episode_id", episodeId).order("created_at", { ascending: false }).limit(1);
   const sbId = (sbs as { id: string }[] | null)?.[0]?.id;
@@ -244,13 +244,13 @@ async function loadShots(episodeId: string): Promise<ShotsData> {
   return { blocks, takeById, takeByBlockId, assetById: new Map(assets.map((a) => [a.id, a])) };
 }
 
-interface CastData {
+export interface CastData {
   entries: BibleEntry[];
   links: { entry_id: string; asset_id: string; role: string }[];
   assetById: Map<string, Asset>;
 }
 
-async function loadCast(projectId: string): Promise<CastData> {
+export async function loadCast(projectId: string): Promise<CastData> {
   const { data: rows } = await supabase.from("bible_entries").select("*")
     .eq("project_id", projectId).order("kind").order("name");
   const entries = (rows ?? []) as BibleEntry[];
@@ -265,7 +265,7 @@ async function loadCast(projectId: string): Promise<CastData> {
 /** Every kind the audio studio renders — its result rows resolve a job's output
  *  through the asset map, so a kind missing here shows as a permanently
  *  "queued" row long after the render finished. */
-const AUDIO_OUTPUT_KINDS = new Set(["tts", "sfx_gen", "music_gen"]);
+export const AUDIO_OUTPUT_KINDS = new Set(["tts", "sfx_gen", "music_gen"]);
 
 export default function ContextPanel({ episode, projectId }: { episode: Episode | null; projectId: string }) {
   const ws = useWorkspaceStore();
@@ -487,13 +487,13 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     number. */}
                 {shots ? (
                   <>
-                    <span style={{ fontSize: 12.5, color: "#9aa4b6" }}>
+                    <span style={{ fontSize: 12.5, color: "var(--ink2)" }}>
                       {blocks.length} blocks · {(totalMs / 1000).toFixed(1)}s
                     </span>
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#6fd08c" }}>{kept} kept</span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--ok)" }}>{kept} kept</span>
                   </>
                 ) : (
-                  <span style={{ fontSize: 12.5, color: "#9aa4b6" }} role="status">
+                  <span style={{ fontSize: 12.5, color: "var(--ink2)" }} role="status">
                     {shotsErr ? "Shots unavailable" : "Loading shots…"}
                   </span>
                 )}
@@ -506,7 +506,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     : jobFor(b.id)?.status === "queued" ? "queued"
                     : displayBlockStatus(b.status, !!b.active_take_id);
                   return <span key={b.id} title={`${blockRef(b.idx)} · ${STATUS_WORD[st] ?? st}`}
-                               style={{ background: ST[st] ?? "#7d869a" }} />;
+                               style={{ background: ST[st] ?? "var(--ink3)" }} />;
                 })}
               </div>
             </div>
@@ -615,7 +615,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                       <span className="sr-txt" style={{ flex: 1, minWidth: 0 }}>
                         {/* "Extension 19", "Chain 17", "Block 20": the same noun
                             the lane and the director use. */}
-                        <span className="nm" style={st === "planned" ? { color: "#9aa4b6" } : undefined}>
+                        <span className="nm" style={st === "planned" ? { color: "var(--ink2)" } : undefined}>
                           {blockLabel(blockKind(b), b.idx)}
                         </span>
                         <span className="mt">
@@ -629,7 +629,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                           <span className={"sr-st st-" + st}>
                             {st === "generating"
                               ? <Loader2 size={10} className="ns-spin" aria-hidden="true" />
-                              : <i aria-hidden="true" style={{ background: ST[st] ?? "#7d869a" }} />}
+                              : <i aria-hidden="true" style={{ background: ST[st] ?? "var(--ink3)" }} />}
                             {stWord}
                           </span>
                         </span>
@@ -786,7 +786,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                 </button>
               </div>
               {addErr && (
-                <div className="mono" style={{ margin: "0 4px", fontSize: 10.5, color: "#ff8080", lineHeight: 1.5 }}>
+                <div className="mono" style={{ margin: "0 4px", fontSize: 11, color: "var(--bad)", lineHeight: 1.5 }}>
                   {addErr}
                 </div>
               )}
@@ -807,7 +807,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     </span>
                   );
                 })}
-                {!cast.length && <span style={{ fontSize: 12, color: "#7d869a" }}>No cast yet.</span>}
+                {!cast.length && <span style={{ fontSize: 12, color: "var(--ink3)" }}>No cast yet.</span>}
               </div>
             </div>
 
@@ -948,18 +948,18 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                 )}
                 {isVid && (
                   <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
+                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#F3F2EE" }} />
                   </div>
                 )}
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(19, 19, 21, 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 11, fontWeight: 600, color: "#F3F2EE" }}>
                   {shotHover.label}{isVid ? " · scrub to preview" : ""}
                 </span>
               </div>
               <div style={{ padding: 11, display: "flex", gap: 7 }}>
-                <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid rgba(90,162,255,.45)",
-                                 background: "rgba(90,162,255,.11)", color: "#5aa2ff",
+                <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid color-mix(in srgb, var(--acc) 45%, transparent)",
+                                 background: "var(--raise)", color: "var(--acc-t)",
                                  fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -968,8 +968,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   Open takes
                 </button>
                 <button title="Prompt & references"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--line)",
+                                 background: "var(--hover)", color: "var(--ink2)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -978,8 +978,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   <Wand2 size={14} />
                 </button>
                 <button title="Choose take from library"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--line)",
+                                 background: "var(--hover)", color: "var(--ink2)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -1099,11 +1099,11 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
             <div className="ws-jobhead">
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="k" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "#e8c268" }} />}
+                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "var(--acc-t)" }} />}
                 {jobLabel(j)}
                 <span className="m">{j.model_id ?? ""}</span>
               </div>
-              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "#ff8080" : undefined }}>
+              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "var(--bad)" : undefined }}>
                 {stopping ? "cancelling…"
                   : j.status === "error" ? (j.error_msg ?? "failed").slice(0, 70)
                   : j.status === "running" ? (j.progress_note ?? `${pctv}%`)
@@ -1124,7 +1124,7 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
                         : "Retry — requeues this job and anything that failed with it"}
                       onClick={() => void retry(j)}>
                 {retrying(j.id) ? <Loader2 size={11} className="ns-spin" />
-                  : retriedCount(j.id) ? <Check size={11} style={{ color: "#6fd08c" }} />
+                  : retriedCount(j.id) ? <Check size={11} style={{ color: "var(--ok)" }} />
                   : <RotateCcw size={11} />}
               </button>
             )}
@@ -1186,7 +1186,7 @@ function ModelPickerDropdown({
           <span className="ws-model-select-title">
             {current?.display_name ?? value}
             {lorasCount > 0 && (
-              <span style={{ color: "#c97aff", marginLeft: 6, fontSize: 10.5 }}>
+              <span style={{ color: "var(--ink2)", marginLeft: 6, fontSize: 11 }}>
                 · {lorasCount} LoRA{lorasCount === 1 ? "" : "s"}
               </span>
             )}
@@ -1195,7 +1195,7 @@ function ModelPickerDropdown({
             size={13}
             style={{
               flex: "none",
-              color: "#7d869a",
+              color: "var(--ink3)",
               transform: open ? "rotate(180deg)" : "rotate(0deg)",
               transition: "transform 0.15s ease",
             }}
@@ -1522,7 +1522,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
 
 /* -------------------------------------------------------------- library --- */
 
-function MediaBin({ assets, libraryHref, playingId, toggle, onDrag, onOpen }: {
+export function MediaBin({ assets, libraryHref, playingId, toggle, onDrag, onOpen }: {
   assets: Asset[];
   libraryHref: string;
   playingId: string | null;

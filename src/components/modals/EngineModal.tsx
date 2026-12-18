@@ -22,9 +22,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Boxes, Check, ChevronDown, Cpu, Download, ExternalLink, Film, FolderOpen, HardDrive, Loader2,
-  Mic, Play, Plug, KeyRound, RotateCcw, Square, Terminal, Trash2, TriangleAlert, X, Zap,
+  Laptop, Mic, Play, Plug, KeyRound, RotateCcw, Square, Terminal, Trash2, TriangleAlert, X, Zap,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
+import "../../styles/qs-hub.css";
+import BrandIcon from "../ui/BrandIcon";
+import { brandForModel } from "../../lib/brands";
 import OllamaSection from "./OllamaSection";
 import BreezeSection from "./BreezeSection";
 import QwenSection from "./QwenSection";
@@ -56,13 +59,13 @@ import {
 // Shared tokens (src/styles/tokens.css), not local hex values — the design
 // contract's rule. `tint` makes the translucent fills and borders from the
 // same token rather than appending a hex alpha, which a `var()` cannot take.
-const INK = "var(--body-dim)";
-const MUTE = "var(--low)";
-const OK = "var(--st-generated)";
-const WARN = "var(--amber)";
-const BAD = "var(--red)";
-const ACCENT = "var(--blue)";
-const HI = "var(--hi)";
+const INK = "var(--ink2)";
+const MUTE = "var(--ink3)";
+const OK = "var(--ok)";
+const WARN = "var(--acc)";
+const BAD = "var(--bad)";
+const ACCENT = "var(--acc)";
+const HI = "var(--ink)";
 const tint = (tone: string, pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
 
 interface Progress { step: number; label: string; pct: number; detail: string }
@@ -84,16 +87,16 @@ interface DlProgress { id: string; received: number; total: number; done: boolea
 type Tab = "engine" | "models" | "llm" | "speech" | "keys";
 
 const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = [
-  { id: "engine", label: "Engine", icon: <Boxes size={12} />,
-    note: "ComfyUI on this machine" },
-  { id: "models", label: "Models", icon: <HardDrive size={12} />,
-    note: "weights to render with" },
-  { id: "llm", label: "Local LLM", icon: <Cpu size={12} />,
-    note: "an uncensored director, offline" },
-  { id: "speech", label: "Speech", icon: <Mic size={12} />,
-    note: "a voice engine on this machine" },
-  { id: "keys", label: "API keys", icon: <KeyRound size={12} />,
-    note: "hosted models on your own keys" },
+  { id: "engine", label: "Engine", icon: <Boxes size={15} strokeWidth={1.5} />,
+    note: "Local engine — its own Python and ComfyUI, on this computer" },
+  { id: "models", label: "Models", icon: <HardDrive size={15} strokeWidth={1.5} />,
+    note: "Weights this computer renders with" },
+  { id: "llm", label: "Local LLM", icon: <Cpu size={15} strokeWidth={1.5} />,
+    note: "A director that plans and chats offline" },
+  { id: "speech", label: "Speech", icon: <Mic size={15} strokeWidth={1.5} />,
+    note: "Voice engines on this computer" },
+  { id: "keys", label: "API keys", icon: <KeyRound size={15} strokeWidth={1.5} />,
+    note: "Hosted models, billed to your own keys" },
 ];
 
 /** Module-level rather than a store: it is one enum, read and written by one
@@ -126,7 +129,7 @@ function Tabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
   }, [tab]);
 
   return (
-    <div ref={listRef} role="tablist" aria-label="Local engine" className="en-tabs"
+    <div ref={listRef} role="tablist" aria-label="This computer" aria-orientation="vertical" className="qh-etabs"
          onKeyDown={rovingKeys(TABS.map((t) => t.id), tab, onPick)}>
       {TABS.map((t) => {
         const on = t.id === tab;
@@ -134,7 +137,7 @@ function Tabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
           <button key={t.id} type="button" id={`en-tab-${t.id}`} role="tab"
                   aria-selected={on} title={t.note}
                   data-rove tabIndex={on ? 0 : -1}
-                  className="en-tab"
+                  className="qh-etab"
                   onClick={() => onPick(t.id)}>
             {t.icon}<span>{t.label}</span>
           </button>
@@ -155,32 +158,23 @@ const STEPS = [
 function Bar({ pct, tone = ACCENT }: { pct: number; tone?: string }) {
   const indeterminate = pct < 0;
   return (
-    <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "var(--line)",
-      overflow: "hidden", position: "relative",
-    }}>
-      <div style={{
-        height: "100%", borderRadius: 3, background: tone,
+    <div className="ns-dlbar qh-ebar" role="progressbar" aria-label="Download progress"
+         aria-valuemin={0} aria-valuemax={100}
+         aria-valuenow={indeterminate ? undefined : Math.round(Math.min(1, Math.max(0, pct)) * 100)}>
+      <div className={indeterminate ? "ind" : undefined} style={{
+        background: tone,
         width: indeterminate ? "35%" : `${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%`,
-        transition: indeterminate ? undefined : "width .25s ease",
-        animation: indeterminate ? "ns-slide 1.4s ease-in-out infinite" : undefined,
-        opacity: indeterminate ? 0.75 : 1,
       }} />
     </div>
   );
 }
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
-  return (
-    <span className="mono" style={{
-      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: tint(tone, 10), border: `1px solid ${tint(tone, 24)}`,
-    }}>{children}</span>
-  );
+  return <span className="qh-chip" style={{ color: tone }}>{children}</span>;
 }
 
 const PRECISION_TONE: Record<string, string> = {
-  fp16: ACCENT, fp8: ACCENT, int8: ACCENT, gguf: "var(--purple)",
+  fp16: ACCENT, fp8: ACCENT, int8: ACCENT, gguf: "var(--ink2)",
 };
 
 /** One variant: the row you actually choose. Deliberately dense — the whole
@@ -221,51 +215,19 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
   // 32GB Mac only if the 6GB beside it is counted somewhere else.
   const ramOk = ramNeedGb(v, host) <= ramGb;
   return (
-    // WRAPS below ~560px. The columns have fixed minimums (they are compared
-    // down the list), and without wrapping a phone-width window squeezed the
-    // note column to zero and the row grew hundreds of pixels tall.
-    <div style={{
-      display: "flex", gap: "6px 10px", alignItems: "center", padding: "8px 10px",
-      flexWrap: "wrap", borderRadius: 9, opacity: ok ? 1 : 0.55,
-      background: state === "installed" ? tint(OK, 7) : tint(HI, 2),
-      border: `1px solid ${state === "installed" ? tint(OK, 22) : tint(HI, 5)}`,
-    }}>
-      <div style={{ minWidth: 132, flex: "0 0 auto", display: "flex", gap: 6, alignItems: "center" }}>
-        <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>{v.label}</span>
-        {v.precision === "gguf" && (
-          <span className="mono" title="Quantised — the installer adds the loader it needs"
-                style={{
-                  fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
-                  color: PRECISION_TONE.gguf, background: tint(PRECISION_TONE.gguf, 10),
-                  border: `1px solid ${tint(PRECISION_TONE.gguf, 24)}`,
-                }}>GGUF</span>
-        )}
-      </div>
-      <span className="mono" style={{ fontSize: 11, color: MUTE, minWidth: 96, flex: "0 0 auto" }}>
-        {remaining < size && state !== "installed"
-          ? <>{fmtSize(remaining)}<span style={{ opacity: 0.55 }}> of {fmtSize(size)}</span></>
-          : fmtSize(size)}
-      </span>
-      <span className="mono" style={{
-        fontSize: 11, minWidth: 58, flex: "0 0 auto", color: vramOk ? OK : WARN,
-      }} title={v.ram_gb
-        ? `${v.vram_gb}GB VRAM · ${v.ram_gb}GB system RAM, both measured`
-        : `${v.vram_gb}GB VRAM`}>~{v.vram_gb}GB</span>
-      {v.ram_gb != null && (
-        <span className="mono"
-              title={host?.unified
-                ? `system RAM this rung was measured needing beside a separate card — here it `
-                  + `shares one pool with the GPU, so it wants ~${ramNeedGb(v, host)}GB of it`
-                : "system RAM this rung was measured needing"}
-              style={{
-                fontSize: 11, minWidth: 62, flex: "0 0 auto",
-                color: ramOk ? MUTE : WARN,
-              }}>{v.ram_gb}GB RAM</span>
-      )}
-      <span style={{ flex: "1 1 200px", minWidth: 0, fontSize: 11, color: ok ? MUTE : WARN }}>
-        {state === "downloading"
-          ? <span className="mono">{detail ?? "starting…"}</span>
-          : partialMb > 0
+    // Setup's row: name and what it is on the left, the size, then one action.
+    // WRAPS on a phone — the size and the action drop under the name.
+    <div className={"qh-erow" + (ok ? "" : " off")} data-state={state}>
+      <span className="b">
+        <span className="t1">
+          {v.label}
+          {v.precision === "gguf" && (
+            <span className="qh-chip" title="Quantised — the installer adds the loader it needs">GGUF</span>
+          )}
+          {v.tag && ok && state !== "downloading" && <span className="qh-chip ok">{v.tag}</span>}
+        </span>
+        <span className="t2" style={{ color: ok ? undefined : WARN }}>
+          {partialMb > 0 && state !== "downloading"
             // A stopped download is otherwise indistinguishable from one never
             // started — the whole row reads "Get 10.4 GB" with no sign that a
             // gigabyte of it is already on disk.
@@ -273,36 +235,46 @@ function VariantRow({ v, size, remaining, partialMb = 0, state, pct, detail,
                 {fmtSize(partialMb)} already fetched — picks up where it stopped
               </span>
             : note ?? v.quality}
-        {v.tag && ok && state !== "downloading" && (
-          <span className="mono" style={{
-            marginLeft: 6, fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
-            color: OK, background: tint(OK, 10), border: `1px solid ${tint(OK, 24)}`,
-          }}>{v.tag}</span>
-        )}
-        {state === "downloading" && <div style={{ marginTop: 4 }}><Bar pct={pct} /></div>}
+        </span>
       </span>
-      <div style={{ flex: "0 0 auto" }}>
-        {state === "installed" ? (
-          <span style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, color: OK }}>
-            <Check size={12} /> installed
-          </span>
-        ) : state === "downloading" ? (
-          <button className="ws-actbtn" style={{ fontSize: 11, padding: "4px 9px" }}
-                  disabled={!onCancel} onClick={onCancel}
-                  aria-label={`Stop downloading ${v.label}`}
-                  title="Stop — what has arrived is kept, and Resume continues from it">
-            <Square size={10} /> Stop
-          </button>
-        ) : (
-          <button className="ws-actbtn" style={{ fontSize: 11, padding: "4px 9px" }}
-                  disabled={disabled || !ok}
-                  aria-expanded={asking}
-                  title={!ok ? note ?? "" : ""}
-                  onClick={onGet}>
-            <Download size={11} /> {partialMb > 0 ? "Resume" : "Get"}
-          </button>
+      <span className="qh-emem num" title={v.ram_gb
+        ? `${v.vram_gb}GB VRAM · ${v.ram_gb}GB system RAM, both measured`
+        : `${v.vram_gb}GB VRAM`}>
+        <span style={{ color: vramOk ? undefined : WARN }}>~{v.vram_gb}GB</span>
+        {v.ram_gb != null && (
+          <span title={host?.unified
+                  ? `system RAM this rung was measured needing beside a separate card — here it `
+                    + `shares one pool with the GPU, so it wants ~${ramNeedGb(v, host)}GB of it`
+                  : "system RAM this rung was measured needing"}
+                style={{ color: ramOk ? undefined : WARN }}> · {v.ram_gb}GB RAM</span>
         )}
-      </div>
+      </span>
+      <span className="qh-esize num">
+        {remaining < size && state !== "installed"
+          ? <>{fmtSize(remaining)}<span style={{ opacity: 0.55 }}> of {fmtSize(size)}</span></>
+          : fmtSize(size)}
+      </span>
+      {state === "installed" ? (
+        <span className="qh-edone"><Check size={14} strokeWidth={2} /> installed</span>
+      ) : state === "downloading" ? (
+        <span className="qh-eprog">
+          <span className="l num">
+            <span>{detail ?? "starting…"}</span>
+            <button className="qh-link" disabled={!onCancel} onClick={onCancel}
+                    aria-label={`Stop downloading ${v.label}`}
+                    title="Stop — what has arrived is kept, and Resume continues from it">Stop</button>
+          </span>
+          <Bar pct={pct} />
+        </span>
+      ) : (
+        <button className="qh-btn sm qh-get"
+                disabled={disabled || !ok}
+                aria-expanded={asking}
+                title={!ok ? note ?? "" : ""}
+                onClick={onGet}>
+          <Download size={14} strokeWidth={1.75} /> {partialMb > 0 ? "Resume" : "Get"}
+        </button>
+      )}
     </div>
   );
 }
@@ -329,59 +301,36 @@ function AddonRow({ a, state, pct, detail, disabled, note, partialMb = 0, onGet,
 }) {
   const mb = a.files.reduce((n, f) => n + f.size_mb, 0);
   return (
-    <div style={{
-      display: "flex", gap: 9, alignItems: "flex-start", padding: "7px 9px",
-      borderRadius: 8,
-      background: state === "installed" ? tint(OK, 6) : tint(HI, 2),
-      border: `1px solid ${state === "installed"
-        ? tint(OK, 20) : tint(HI, 5)}`,
-    }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          {a.kind && (
-            <span className="mono" style={{
-              fontSize: 10.5, padding: "1px 5px", borderRadius: 4,
-              color: KIND_TONE[a.kind] ?? MUTE, background: tint(KIND_TONE[a.kind] ?? MUTE, 10),
-              border: `1px solid ${tint(KIND_TONE[a.kind] ?? MUTE, 24)}`,
-            }}>{a.kind}</span>
-          )}
-          <span style={{ fontSize: 11.5, fontWeight: 600 }}>{a.name}</span>
-          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{fmtSize(mb)}</span>
-          {a.tag && <Pill tone={OK}>{a.tag}</Pill>}
-        </div>
-        <p style={{ fontSize: 11, color: MUTE, margin: "3px 0 0", lineHeight: 1.45 }}>{a.blurb}</p>
-        {a.recipe && (
-          <span className="mono" style={{ fontSize: 10.5, color: MUTE, display: "block", marginTop: 2 }}>
-            {a.recipe}
+    <div className="qh-erow" data-state={state}>
+      <span className="b">
+        <span className="t1">
+          {a.name}
+          {a.kind && <span className="qh-chip" style={{ color: KIND_TONE[a.kind] ?? MUTE }}>{a.kind}</span>}
+          {a.tag && <span className="qh-chip ok">{a.tag}</span>}
+        </span>
+        <span className="t2">{a.blurb}{a.recipe ? ` ${a.recipe}.` : ""}</span>
+        {note && <span className="t2" style={{ color: WARN }}>{note}</span>}
+      </span>
+      <span className="qh-esize num">{fmtSize(mb)}</span>
+      {state === "installed" ? (
+        <span className="qh-edone"><Check size={14} strokeWidth={2} /> installed</span>
+      ) : state === "downloading" ? (
+        <span className="qh-eprog">
+          <span className="l num">
+            <span>{detail ?? "starting…"}</span>
+            <button className="qh-link" disabled={!onCancel} onClick={onCancel}
+                    aria-label={`Stop downloading ${a.name}`}
+                    title="Stop — what has arrived is kept, and Get resumes from it">Stop</button>
           </span>
-        )}
-        {note && <span style={{ fontSize: 10.5, color: WARN, display: "block", marginTop: 3 }}>{note}</span>}
-        {state === "downloading" && (
-          <div style={{ marginTop: 5 }}>
-            <Bar pct={pct} />
-            <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{detail ?? "starting…"}</span>
-          </div>
-        )}
-      </div>
-      <div style={{ flex: "none", paddingTop: 2 }}>
-        {state === "installed" ? (
-          <span style={{ display: "inline-flex", gap: 4, alignItems: "center", fontSize: 10.5, color: OK }}>
-            <Check size={11} /> installed
-          </span>
-        ) : state === "downloading" ? (
-          <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
-                  disabled={!onCancel} onClick={onCancel} aria-label={`Stop downloading ${a.name}`}
-                  title="Stop — what has arrived is kept, and Get resumes from it">
-            <Square size={9} /> Stop
-          </button>
-        ) : (
-          <button className="ws-actbtn" style={{ fontSize: 10.5, padding: "3px 8px" }}
-                  disabled={disabled} onClick={onGet}
-                  title={partialMb > 0 ? `${fmtSize(partialMb)} already fetched` : ""}>
-            <Download size={10} /> {partialMb > 0 ? "Resume" : "Get"}
-          </button>
-        )}
-      </div>
+          <Bar pct={pct} />
+        </span>
+      ) : (
+        <button className="qh-btn sm qh-get"
+                disabled={disabled} onClick={onGet}
+                title={partialMb > 0 ? `${fmtSize(partialMb)} already fetched` : ""}>
+          <Download size={14} strokeWidth={1.75} /> {partialMb > 0 ? "Resume" : "Get"}
+        </button>
+      )}
     </div>
   );
 }
@@ -409,7 +358,7 @@ function ConfirmFetch({ what, needMb, freeMb, afterMb, diskWhy, license, license
            background: tint(ACCENT, 6), border: `1px solid ${tint(ACCENT, 25)}`,
            display: "flex", flexDirection: "column", gap: 7,
          }}>
-      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 11.5 }}>
+      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13 }}>
         <span><span style={{ color: MUTE }}>{resuming ? "To finish " : "To download "}</span>
           <span className="mono">{fmtSize(needMb)}</span>
           <span style={{ color: MUTE }}> · {fileCount} {fileCount === 1 ? "file" : "files"}</span></span>
@@ -422,28 +371,28 @@ function ConfirmFetch({ what, needMb, freeMb, afterMb, diskWhy, license, license
         {license && (
           <span><span style={{ color: MUTE }}>Licence </span>
             {licenseUrl
-              ? <button type="button" className="ws-link mono"
+              ? <button type="button" className="qh-link"
                         onClick={() => { void openExternal(licenseUrl); }}
-                        style={{ fontSize: 11, textDecoration: "underline dotted" }}>{license}</button>
-              : <span className="mono" style={{ fontSize: 11 }}>{license}</span>}</span>
+                        style={{ fontSize: 12, textDecoration: "underline dotted" }}>{license}</button>
+              : <span className="mono" style={{ fontSize: 12 }}>{license}</span>}</span>
         )}
       </div>
       {diskWhy && (
-        <span style={{ fontSize: 11, color: WARN, display: "flex", gap: 6, alignItems: "flex-start" }}>
+        <span style={{ fontSize: 12, color: WARN, display: "flex", gap: 6, alignItems: "flex-start" }}>
           <TriangleAlert size={12} style={{ flex: "none", marginTop: 1 }} /> Not enough room — {diskWhy}.
         </span>
       )}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <span style={{ fontSize: 10.5, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
+        <span style={{ fontSize: 12, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
           You can stop at any time — what has arrived is kept and Resume continues from it.
         </span>
-        <button className="ws-ghost" style={{ fontSize: 11, whiteSpace: "nowrap" }}
+        <button className="qh-btn sm"
                 onClick={onCancel}>Not now</button>
         {/* ws-actbtn, not ws-primary: the design contract allows one primary
             per surface, and this panel sits on a surface whose primary is the
             engine's own (Install / Start). Focus lands here on open, so Enter
             confirms without it needing the loudest colour. */}
-        <button ref={go} className="ws-actbtn" style={{ fontSize: 11, whiteSpace: "nowrap" }}
+        <button ref={go} className="qh-btn sm" style={{ fontSize: 12, whiteSpace: "nowrap" }}
                 disabled={!!diskWhy}
                 onClick={onGo}>
           <Download size={11} /> {resuming ? "Resume" : "Download"} {fmtSize(needMb)}
@@ -468,18 +417,18 @@ function FetchFailure({ raw, onRetry, onDismiss }: {
     }}>
       <TriangleAlert size={13} style={{ color: BAD, flex: "none", marginTop: 1 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 11.5, fontWeight: 600, color: BAD }}>{f.headline}</div>
-        <div style={{ fontSize: 11, color: INK, marginTop: 2 }}>{f.action}</div>
-        <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 3, wordBreak: "break-word" }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: BAD }}>{f.headline}</div>
+        <div style={{ fontSize: 12, color: INK, marginTop: 2 }}>{f.action}</div>
+        <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 3, wordBreak: "break-word" }}>
           {raw}
         </div>
       </div>
       {f.retry && onRetry && (
-        <button className="ws-actbtn" style={{ fontSize: 11 }} onClick={onRetry}>
+        <button className="qh-btn sm" onClick={onRetry}>
           <RotateCcw size={11} /> Retry
         </button>
       )}
-      <button className="ws-link" aria-label="Dismiss" onClick={onDismiss}
+      <button className="qh-link" aria-label="Dismiss" onClick={onDismiss}
               style={{ color: MUTE, padding: 2 }}><X size={13} /></button>
     </div>
   );
@@ -786,7 +735,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
     return (
       <ModalShell icon={<Boxes size={15} />} title="Local engine" width={560} onClose={ws.closeModal}>
         <div className="ws-modal-body">
-          <div className="ws-card" style={{ fontSize: 12.5, color: INK, lineHeight: 1.6 }}>
+          <div className="ws-card" style={{ fontSize: 13, color: INK, lineHeight: 1.6 }}>
             A local engine only exists in the desktop app — a browser tab cannot start a
             process or write weights to disk. Here, renders queue as jobs for the
             studio cloud.
@@ -938,7 +887,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             onDismiss={() => setRowErr((m) => { const n = { ...m }; delete n[key]; return n; })} />
         )}
         {rowNote[key] && !(key in dl) && !rowErr[key] && (
-          <span role="status" style={{ fontSize: 10.5, color: MUTE, margin: "0 0 2px 10px" }}>
+          <span role="status" style={{ fontSize: 12, color: MUTE, margin: "0 0 2px 10px" }}>
             {rowNote[key]}
           </span>
         )}
@@ -952,11 +901,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
     return current ? dlFile[current.filename] : dl[key] ?? -1;
   };
 
-  return (
-    <ModalShell
-      icon={<Boxes size={15} />}
-      title="Local engine"
-      context={status?.installed
+  const stateLine = (
+status?.installed
         ? live ? `running · ComfyUI ${comfy?.version ?? ""} on :${status.port}`
           : status.running ? "starting…" : "installed · stopped"
         // NOT INSTALLED IS NOT THE SAME AS NOTHING WORKS. With a linked
@@ -964,73 +910,39 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         // would have installed is missing — and a bare "not installed" over a
         // working Models tab reads as a broken app.
         : status?.models_linked ? "not installed · using your own ComfyUI"
-        : "not installed"}
-      width={780}
-      tall
-      onClose={ws.closeModal}
-      footer={
-        // WRAPS, scoped to this modal: the shared `.ws-modal-foot` is a single
-        // non-wrapping row (ModalShell / workspace.css are not this lane's to
-        // change), and at ~390px Run setup / Open ComfyUI / Log / Stop ran off
-        // its right edge. The path truncates first; the actions wrap onto a
-        // second line rather than off the screen.
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8,
-                      flex: 1, minWidth: 0 }}>
-          <span className="mono" title={status?.root ?? ""}
-                style={{ fontSize: 11, color: MUTE, minWidth: 0, flex: "0 1 auto",
-                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {status?.root ?? ""}
+        : "not installed"
+  );
+  const TITLE: Record<Tab, string> = {
+    engine: "Qamba engine", models: "Models", llm: "Local director", speech: "Speech", keys: "Your API keys",
+  };
+  const gpu0 = hw?.gpus?.[0];
+  return (
+    <ModalShell icon={null} title="This computer" width={980} tall onClose={ws.closeModal}>
+      <div className="qh qh-dlg qh-eng">
+      <nav className="qh-enav" aria-label="This computer">
+        <div className="qh-ewho">
+          <span className="ico" aria-hidden="true"><Laptop size={16} strokeWidth={1.5} /></span>
+          <span className="b">
+            <span className="t1">This computer</span>
+            <span className="t2">{gpu0 ? gpu0.name : "Reading the machine…"}</span>
           </span>
-          {/* The welcome wizard runs once and then never again, which leaves no
-              way back to it — and re-reading the hardware is exactly what you
-              want after adding a GPU, or when deciding whether to bother. */}
-          <button className="ws-actbtn" style={{ fontSize: 11 }}
-                  title="Re-read this machine and choose how to render again"
-                  onClick={() => { clearSetup(); ws.openModal({ kind: "firstRun" }); }}>
-            Run setup again
-          </button>
-          <div style={{ flex: 1 }} />
-          {live && (
-            <button className="ws-actbtn" onClick={() => void openComfy()}
-                    title="Open ComfyUI's own editor"
-                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ExternalLink size={12} />Open ComfyUI
-            </button>
-          )}
-          {status?.installed && (
-            <button className="ws-actbtn" onClick={() => setShowLog((v) => !v)}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Terminal size={12} />{showLog ? "Hide log" : "Log"}
-            </button>
-          )}
-          {/* Three states, not two. An engine answering on :8188 that WE did not
-              start is the common case for anyone who already runs ComfyUI —
-              offering Stop would kill a process we do not own, and offering
-              Start would fail on a port already in use. So it says so. */}
-          {status?.installed && (
-            status.running
-              ? <button className="ws-actbtn" disabled={starting} onClick={() => void power(false)}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  {starting ? <Loader2 size={12} className="ns-spin" /> : <Square size={12} />} Stop
-                </button>
-              : live
-              ? <span className="mono" style={{ fontSize: 11, color: MUTE }}
-                      title="Another ComfyUI is already using this port — Qamba Studio did not start it, so it is not ours to stop">
-                  already running · started outside the app
-                </span>
-              : <button className="ws-primary" disabled={starting || !anyCheckpoint}
-                        title={anyCheckpoint ? "" : "Add a model first — there is nothing to render with"}
-                        onClick={() => void power(true)}>
-                  {starting ? <Loader2 size={13} className="ns-spin" /> : <Play size={13} />} Start engine
-                </button>
-          )}
         </div>
-      }
-    >
-      <Tabs tab={tab} onPick={setTab} />
+        <Tabs tab={tab} onPick={setTab} />
+        <span className="qh-grow" />
+        <span className="qh-enavnote">{stateLine}</span>
+      </nav>
+      <section className="qh-epane">
+      <header className="qh-ehead">
+        <div className="qh-grow">
+          <h2 className="qh-etitle">{TITLE[tab]}</h2>
+          <span className="qh-esub">{TABS.find((t) => t.id === tab)?.note}</span>
+        </div>
+        <button className="qh-close sm" aria-label="Close" title="Close (Esc)" onClick={ws.closeModal}>
+          <X size={16} strokeWidth={1.75} />
+        </button>
+      </header>
       <div ref={bodyRef} role="tabpanel" aria-labelledby={`en-tab-${tab}`}
-           className="ws-modal-body ns-scroll"
-           style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+           className="ws-modal-body ns-scroll qh-ebody">
 
         {err && (
           <div className="ws-card" style={{
@@ -1047,7 +959,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               <span style={{ whiteSpace: "pre-wrap" }}>{err}</span>
             </div>
             {failedInstall && !installing && (
-              <button className="ws-actbtn" style={{ fontSize: 11, flex: "none" }}
+              <button className="qh-btn sm" style={{ flex: "none" }}
                       onClick={() => void install(failedInstall)}>
                 <RotateCcw size={11} /> Retry
               </button>
@@ -1062,12 +974,12 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             <Cpu size={13} style={{ color: MUTE }} />
             {gpu ? gpu.name : hw?.cpu ?? "…"}
           </span>
-          <span className="mono" style={{ fontSize: 11, color: MUTE }}>
+          <span className="mono" style={{ fontSize: 12, color: MUTE }}>
             {gpu?.unified
               ? `${(gpu.vram_mb / 1024).toFixed(0)}GB unified · ~${budgetGb.toFixed(0)}GB usable`
               : gpu ? `${(gpu.vram_mb / 1024).toFixed(0)}GB VRAM` : "no GPU"}
           </span>
-          <span style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 11, color: MUTE }}>
+          <span style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: MUTE }}>
             <HardDrive size={12} />{hw ? `${(hw.free_disk_mb / 1024).toFixed(0)}GB free` : ""}
           </span>
           <div style={{ flex: 1 }} />
@@ -1102,7 +1014,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                 <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>
                   Install a private render engine
                 </div>
-                <p style={{ fontSize: 12.5, color: INK, margin: 0, lineHeight: 1.55, maxWidth: 560 }}>
+                <p style={{ fontSize: 13, color: INK, margin: 0, lineHeight: 1.55, maxWidth: 560 }}>
                   A self-contained ComfyUI with its own Python, packages and models folder.
                   Nothing on your system is modified and no terminal is involved. About 2GB
                   before you add any weights.
@@ -1111,7 +1023,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                     PyTorch alone is most of the 2GB, and a disk that runs out
                     there leaves a half-built environment to retry into. */}
                 {hw && hw.free_disk_mb > 0 && (
-                  <p className="mono" style={{ fontSize: 10.5, margin: "5px 0 0",
+                  <p className="mono" style={{ fontSize: 12, margin: "5px 0 0",
                     color: hw.free_disk_mb < 4096 ? WARN : MUTE }}>
                     {fmtSize(hw.free_disk_mb)} free on this disk
                     {hw.free_disk_mb < 4096 ? " — tight for a 2GB install; free some space first" : ""}
@@ -1119,7 +1031,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                 )}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "stretch" }}>
-                <button className="ws-primary" disabled={installing} onClick={() => void install()}>
+                <button className="qh-btn pri" disabled={installing} onClick={() => void install()}>
                   {installing ? <Loader2 size={13} className="ns-spin" /> : <Download size={13} />}
                   {installing ? "Installing…" : "Install"}
                 </button>
@@ -1134,8 +1046,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                     on a machine that already has one — quoting 110MB and then
                     downloading 25 would be the wrong direction to be wrong
                     in. */}
-                <button className="ws-ghost" disabled={installing}
-                        style={{ fontSize: 11.5, justifyContent: "center" }}
+                <button className="qh-btn" disabled={installing}
+                        style={{ fontSize: 13, justifyContent: "center" }}
                         title={"The Python the planner runs on, plus ffmpeg — no ComfyUI, "
                                + "no PyTorch"}
                         onClick={() => void install("utilities")}>
@@ -1152,7 +1064,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   <div key={s.n} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                     <span style={{
                       width: 18, height: 18, borderRadius: 999, flex: "none", marginTop: 1,
-                      display: "grid", placeItems: "center", fontSize: 10.5,
+                      display: "grid", placeItems: "center", fontSize: 12,
                       color: done ? OK : active ? ACCENT : MUTE,
                       background: done ? tint(OK, 12) : active ? tint(ACCENT, 12) : tint(HI, 5),
                       border: `1px solid ${done ? tint(OK, 35) : active ? tint(ACCENT, 35) : tint(HI, 9)}`,
@@ -1160,13 +1072,13 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                       {done ? <Check size={11} /> : s.n}
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12.5, color: active ? HI : done ? INK : MUTE }}>
+                      <div style={{ fontSize: 13, color: active ? HI : done ? INK : MUTE }}>
                         {active && prog ? prog.label : s.label}
                         {active && prog?.detail && (
-                          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}> · {prog.detail}</span>
+                          <span className="mono" style={{ fontSize: 12, color: MUTE }}> · {prog.detail}</span>
                         )}
                       </div>
-                      {!active && <div style={{ fontSize: 11, color: MUTE }}>{s.note}</div>}
+                      {!active && <div style={{ fontSize: 12, color: MUTE }}>{s.note}</div>}
                       {active && <div style={{ marginTop: 5 }}><Bar pct={prog?.pct ?? -1} /></div>}
                     </div>
                   </div>
@@ -1178,11 +1090,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           <div className="ws-card" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <Plug size={14} style={{ color: live ? OK : MUTE }} />
             <div style={{ flex: 1, minWidth: 200 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
                 Engine installed
-                {comfy?.version && <span className="mono" style={{ fontSize: 10.5, color: MUTE }}> · ComfyUI {comfy.version}</span>}
+                {comfy?.version && <span className="mono" style={{ fontSize: 12, color: MUTE }}> · ComfyUI {comfy.version}</span>}
               </div>
-              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+              <span className="mono" style={{ fontSize: 12, color: MUTE }}>
                 {comfy?.reachable
                   ? [comfy.device, comfy.vram_total_mb && `${(comfy.vram_total_mb / 1024).toFixed(0)}GB`,
                      comfy.python && `python ${comfy.python}`].filter(Boolean).join(" · ")
@@ -1202,12 +1114,12 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           <div className="ws-card" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
             <Film size={14} style={{ color: WARN, flex: "none" }} />
             <div style={{ flex: 1, minWidth: 220 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600 }}>ffmpeg is missing</div>
-              <span style={{ fontSize: 11, color: MUTE }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>ffmpeg is missing</div>
+              <span style={{ fontSize: 12, color: MUTE }}>
                 Timeline renders, episode cuts and audio effects all need it. About 90MB.
               </span>
             </div>
-            <button className="ws-actbtn" disabled={installing} onClick={() => void install("utilities")}>
+            <button className="qh-btn sm" disabled={installing} onClick={() => void install("utilities")}>
               {installing ? <Loader2 size={12} className="ns-spin" /> : <Download size={12} />}
               {installing ? "Installing…" : "Get ffmpeg"}
             </button>
@@ -1239,36 +1151,36 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               {linkedDir ? "Downloads land in your own ComfyUI" : "Downloads land in this app's engine"}
             </span>
             <div style={{ flex: 1 }} />
-            <button className="ws-actbtn" disabled={linkBusy}
+            <button className="qh-btn sm" disabled={linkBusy}
                     onClick={() => { setLinkErr(null); setLinkOpen(!linkOpen); }}>
               {linkedDir ? "Change" : "Use my own ComfyUI"}
             </button>
             {linkedDir && (
-              <button className="ws-actbtn" disabled={linkBusy} onClick={() => void link(null)}>
+              <button className="qh-btn sm" disabled={linkBusy} onClick={() => void link(null)}>
                 Use this app's
               </button>
             )}
           </div>
-          <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 6, wordBreak: "break-all" }}>
+          <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 6, wordBreak: "break-all" }}>
             {status?.models_dir ?? ""}/models
           </div>
           {/* NOT INSTALLED, STILL USABLE — said here because the header's
               "not installed" is about the engine we would have built and
               reads, next to a working catalogue, as if nothing works. */}
           {linkedDir && !status?.installed && (
-            <p style={{ fontSize: 10.5, color: MUTE, margin: "6px 0 0", lineHeight: 1.5 }}>
+            <p style={{ fontSize: 12, color: MUTE, margin: "6px 0 0", lineHeight: 1.5 }}>
               Downloads work without an engine of ours. Starting and stopping stay yours.
             </p>
           )}
           {linkOpen && (
             <div style={{ marginTop: 8 }}>
-              <input className="ws-input mono" style={{ width: "100%", fontSize: 11 }}
+              <input className="qh-input mono" style={{ width: "100%", fontSize: 12 }}
                      placeholder="/Users/you/ComfyUI"
                      value={linkPath} disabled={linkBusy}
                      onChange={(e) => setLinkPath(e.target.value)}
                      onKeyDown={(e) => { if (e.key === "Enter") void link(linkPath); }} />
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
-                <span style={{ fontSize: 10.5, color: MUTE }}>
+                <span style={{ fontSize: 12, color: MUTE }}>
                   The ComfyUI folder itself — the one with <span className="mono">main.py</span> and{" "}
                   <span className="mono">models/</span> in it.
                 </span>
@@ -1277,16 +1189,16 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                     ONE, so both are offered rather than the dialog replacing
                     the input: a path can be pasted from a terminal, and a
                     picker cannot reach a directory the file dialog hides. */}
-                <button className="ws-actbtn" disabled={linkBusy} onClick={() => void browse()}>
+                <button className="qh-btn sm" disabled={linkBusy} onClick={() => void browse()}>
                   <FolderOpen size={11} /> Browse…
                 </button>
-                <button className="ws-primary" disabled={linkBusy || !linkPath.trim()}
+                <button className="qh-btn pri" disabled={linkBusy || !linkPath.trim()}
                         onClick={() => void link(linkPath)}>
                   {linkBusy ? "Checking…" : "Use it"}
                 </button>
               </div>
               {linkErr && (
-                <p style={{ fontSize: 11, color: WARN, margin: "6px 0 0", lineHeight: 1.45 }}>
+                <p style={{ fontSize: 12, color: WARN, margin: "6px 0 0", lineHeight: 1.45 }}>
                   {linkErr}
                 </p>
               )}
@@ -1304,7 +1216,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             is checkable rather than taken on trust. */}
         <div className="ws-card" style={{ padding: "10px 12px", display: "flex", gap: 10,
                                           alignItems: "center", flexWrap: "wrap" }}>
-          <span className="mono" style={{ fontSize: 10.5, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
+          <span className="mono" style={{ fontSize: 12, color: MUTE, flex: "1 1 220px", minWidth: 0 }}>
             {hw
               ? [gpu ? `~${budgetGb.toFixed(0)}GB for models${gpu.unified ? " (unified)" : ""}`
                      : "no GPU found",
@@ -1325,13 +1237,13 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               return (
                 <button key={f.id} role="radio" aria-checked={on} data-rove
                         tabIndex={on ? 0 : -1} onClick={() => setFilter(f.id)}
-                        className="ws-link"
+                        className="qh-link"
                         style={{
-                          fontSize: 11, padding: "0 10px", minHeight: 26, borderRadius: 6,
+                          fontSize: 12, padding: "0 10px", minHeight: 26, borderRadius: 6,
                           color: on ? INK : MUTE, fontWeight: on ? 600 : 500,
                           background: on ? tint(HI, 8) : "transparent",
                         }}>
-                  {f.label} <span className="mono" style={{ fontSize: 10.5, opacity: 0.7 }}>
+                  {f.label} <span className="mono" style={{ fontSize: 12, opacity: 0.7 }}>
                     {counts[f.id]}</span>
                 </button>
               );
@@ -1351,13 +1263,13 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             {filter === "installed"
               ? <>Nothing is installed yet. {counts.fits > counts.installed
                   ? <>There {counts.fits === 1 ? "is" : "are"} {counts.fits} that fit this machine —{" "}
-                      <button className="ws-link" style={{ color: ACCENT }}
+                      <button className="qh-link" style={{ color: ACCENT }}
                               onClick={() => setFilter("fits")}>see them</button>.</>
                   : null}</>
               : filter === "incompatible"
               ? <>Every model in the catalogue fits this machine.</>
               : <>Nothing in the catalogue fits this machine as it is.{" "}
-                  <button className="ws-link" style={{ color: ACCENT }}
+                  <button className="qh-link" style={{ color: ACCENT }}
                           onClick={() => setFilter("incompatible")}>See why for each</button>
                   , or render in the studio cloud instead.</>}
           </div>
@@ -1378,9 +1290,9 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
             <div key={media}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
                 <span style={{ fontSize: 13, fontWeight: 600 }}>{title}</span>
-                <span style={{ fontSize: 11.5, color: MUTE }}>{sub}</span>
+                <span style={{ fontSize: 13, color: MUTE }}>{sub}</span>
                 <div style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10.5, color: runnable ? MUTE : WARN }}>
+                <span className="mono" style={{ fontSize: 12, color: runnable ? MUTE : WARN }}>
                   {hwKnown ? `${runnable} of ${every.length} run on this machine` : "reading this machine…"}
                 </span>
               </div>
@@ -1390,15 +1302,17 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   const best = bestVariant(fam, budgetGb, ramGb, host);
                   const sharedLeft = fam.shared.filter((f) => !installed.has(f.filename));
                   return (
-                    <div key={fam.id} className="ws-card" style={{ padding: "11px 12px" }}>
-                      <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{fam.name}</span>
+                    <div key={fam.id} className="ws-card qh-efam">
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <span className="qh-etile" aria-hidden="true">
+                          {(() => { const br = brandForModel({ family: fam.id }); return br
+                            ? <BrandIcon brand={br} size={18} />
+                            : <HardDrive size={15} strokeWidth={1.5} />; })()}
+                        </span>
+                        <span style={{ fontSize: 14, fontWeight: 500 }}>{fam.name}</span>
                         {/* The family's standing, in words as well as colour —
                             the filter above sorts by exactly this. */}
                         <Pill tone={STATE_LABEL[famState(fam)].tone}>
-                          <span aria-hidden style={{ display: "inline-block", width: 6, height: 6,
-                            borderRadius: 3, marginRight: 5, verticalAlign: 1,
-                            background: STATE_LABEL[famState(fam)].tone }} />
                           {STATE_LABEL[famState(fam)].text}
                         </Pill>
                         {/* Rendered from the FLAG, not from `tag` — the flag is
@@ -1426,22 +1340,19 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                             recognise. Not a link for families that ask nothing. */}
                         {fam.licenseUrl ? (
                           <button
-                            type="button" className="mono"
+                            type="button" className="qh-link"
                             onClick={() => { void openExternal(fam.licenseUrl!); }}
-                            style={{ fontSize: 10.5, color: MUTE, background: "none",
-                              border: 0, padding: 0, cursor: "pointer",
-                              textDecoration: "underline dotted" }}
                             title="Read the licence these weights are distributed under"
                           >{fam.license}</button>
                         ) : (
-                          <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{fam.license}</span>
+                          <span className="mono" style={{ fontSize: 12, color: MUTE }}>{fam.license}</span>
                         )}
                       </div>
-                      <p style={{ fontSize: 11.5, color: MUTE, margin: "5px 0 0", lineHeight: 1.5 }}>
+                      <p style={{ fontSize: 13, color: MUTE, margin: "6px 0 0", lineHeight: 1.5 }}>
                         {fam.blurb}
                       </p>
                       {fam.recipe && (
-                        <span className="mono" style={{ fontSize: 10.5, color: MUTE, display: "block", marginTop: 3 }}>
+                        <span className="mono" style={{ fontSize: 12, color: MUTE, display: "block", marginTop: 3 }}>
                           {fam.recipe}
                         </span>
                       )}
@@ -1482,12 +1393,12 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         // what the Get button beside it is for.
                         if (!v || v.mark !== "blocked") return null;
                         return (
-                          <p style={{ fontSize: 11, color: WARN, margin: "5px 0 0", lineHeight: 1.45 }}>
+                          <p style={{ fontSize: 12, color: WARN, margin: "5px 0 0", lineHeight: 1.45 }}>
                             Downloaded, not runnable yet — {v.why}.
                           </p>
                         );
                       })() : !localRecipe(fam.id) && (
-                        <p style={{ fontSize: 11, color: WARN, margin: "5px 0 0", lineHeight: 1.45 }}>
+                        <p style={{ fontSize: 12, color: WARN, margin: "5px 0 0", lineHeight: 1.45 }}>
                           Download only — this app can't run {fam.name} on this machine yet.
                         </p>
                       )}
@@ -1495,7 +1406,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                           listed — H3 renders stills as well as video, which is
                           invisible if it only ever appears under "Video". */}
                       {fam.also && (
-                        <p style={{ fontSize: 11, color: OK, margin: "5px 0 0", lineHeight: 1.45 }}>
+                        <p style={{ fontSize: 12, color: OK, margin: "5px 0 0", lineHeight: 1.45 }}>
                           Also: {fam.also}
                         </p>
                       )}
@@ -1504,7 +1415,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                           they are charged once — repeating them on every variant
                           row would imply five copies of a 6.4GB text encoder. */}
                       {fam.shared.length > 0 && (
-                        <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 7 }}>
+                        <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 7 }}>
                           {/* Each row's size ALREADY includes these — saying
                               "+6.5 GB shared" next to a 9.7 GB row read as if
                               you paid both. */}
@@ -1527,7 +1438,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         return (
                           <div key={f.filename} style={{ marginTop: 7 }}>
                             <div className="mono" style={{
-                              fontSize: 10.5, color: ACCENT, display: "flex", gap: 6,
+                              fontSize: 12, color: ACCENT, display: "flex", gap: 6,
                               alignItems: "center", marginBottom: 3,
                             }}>
                               <Loader2 size={10} className="ns-spin" />
@@ -1590,8 +1501,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         })}
                         {(hidden > 0 || showAllOf[fam.id]) && hwKnown
                           && (filter === "fits" || filter === "installed") && (
-                          <button className="ws-link" aria-expanded={!!showAllOf[fam.id]}
-                                  style={{ fontSize: 10.5, color: MUTE, alignSelf: "flex-start",
+                          <button className="qh-link" aria-expanded={!!showAllOf[fam.id]}
+                                  style={{ fontSize: 12, color: MUTE, alignSelf: "flex-start",
                                            padding: "2px 4px" }}
                                   onClick={() => setShowAllOf((m) => ({ ...m, [fam.id]: !m[fam.id] }))}>
                             <ChevronDown size={11} style={{
@@ -1626,8 +1537,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         if (!shown.length) return null;
                         return (
                           <div style={{ marginTop: 9 }}>
-                            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginBottom: 5 }}>
-                              ADD-ONS FOR {fam.name.toUpperCase()}
+                            <div className="qh-lbl" style={{ marginBottom: 2 }}>
+                              Add-ons for {fam.name}
                             </div>
                             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                               {shown.map((a: FamilyAddon) => (
@@ -1670,7 +1581,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
             <Zap size={12} style={{ color: MUTE }} />
             <span style={{ fontSize: 13, fontWeight: 600 }}>Post-process</span>
-            <span style={{ fontSize: 11.5, color: MUTE }}>
+            <span style={{ fontSize: 13, color: MUTE }}>
               tools that run after a render, on whatever produced it
             </span>
           </div>
@@ -1700,7 +1611,7 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               </React.Fragment>
             ))}
           </div>
-          <p style={{ fontSize: 10.5, color: MUTE, margin: "7px 2px 0", lineHeight: 1.5 }}>
+          <p style={{ fontSize: 12, color: MUTE, margin: "7px 2px 0", lineHeight: 1.5 }}>
             Frame interpolation and the face detailer fetch their own weights on first
             use, so there is nothing to install for them here.
           </p>
@@ -1724,18 +1635,73 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         {showLog && tab === "engine" && (
           <div className="ws-card">
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-              <span className="ws-mlabel">ENGINE LOG</span>
+              <span className="qh-h3">Engine log</span>
               <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
+              <span className="mono" style={{ fontSize: 12, color: MUTE }}>
                 {status?.running ? "a cold start takes a minute or two" : "from your own ComfyUI"}
               </span>
             </div>
             <pre className="mono ns-scroll" style={{
-              fontSize: 10.5, lineHeight: 1.5, color: INK, margin: 0,
+              fontSize: 12, lineHeight: 1.5, color: INK, margin: 0,
               maxHeight: 200, overflow: "auto", whiteSpace: "pre-wrap",
             }}>{log || "…"}</pre>
           </div>
         )}
+      </div>
+      <footer className="qh-efoot">
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8,
+                      flex: 1, minWidth: 0 }}>
+          <span className="mono" title={status?.root ?? ""}
+                style={{ fontSize: 12, color: MUTE, minWidth: 0, flex: "0 1 auto",
+                         overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {status?.root ?? ""}
+          </span>
+          {/* The welcome wizard runs once and then never again, which leaves no
+              way back to it — and re-reading the hardware is exactly what you
+              want after adding a GPU, or when deciding whether to bother. */}
+          <button className="qh-btn sm"
+                  title="Re-read this machine and choose how to render again"
+                  onClick={() => { clearSetup(); ws.openModal({ kind: "firstRun" }); }}>
+            Run setup again
+          </button>
+          <div style={{ flex: 1 }} />
+          {live && (
+            <button className="qh-btn sm" onClick={() => void openComfy()}
+                    title="Open ComfyUI's own editor"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ExternalLink size={12} />Open ComfyUI
+            </button>
+          )}
+          {status?.installed && (
+            <button className="qh-btn sm" onClick={() => setShowLog((v) => !v)}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Terminal size={12} />{showLog ? "Hide log" : "Log"}
+            </button>
+          )}
+          {/* Three states, not two. An engine answering on :8188 that WE did not
+              start is the common case for anyone who already runs ComfyUI —
+              offering Stop would kill a process we do not own, and offering
+              Start would fail on a port already in use. So it says so. */}
+          {status?.installed && (
+            status.running
+              ? <button className="qh-btn sm" disabled={starting} onClick={() => void power(false)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {starting ? <Loader2 size={12} className="ns-spin" /> : <Square size={12} />} Stop
+                </button>
+              : live
+              ? <span className="mono" style={{ fontSize: 12, color: MUTE }}
+                      title="Another ComfyUI is already using this port — Qamba Studio did not start it, so it is not ours to stop">
+                  already running · started outside the app
+                </span>
+              : <button className="qh-btn pri" disabled={starting || !anyCheckpoint}
+                        title={anyCheckpoint ? "" : "Add a model first — there is nothing to render with"}
+                        onClick={() => void power(true)}>
+                  {starting ? <Loader2 size={13} className="ns-spin" /> : <Play size={13} />} Start engine
+                </button>
+          )}
+        </div>
+      </footer>
+      </section>
       </div>
     </ModalShell>
   );

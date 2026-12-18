@@ -224,7 +224,7 @@ export default function WorkspaceDemo() {
             </div>
             {grab && (
               <div data-t="grabbed" style={{ display: "flex", gap: 10, alignItems: "center",
-                                             padding: "8px 12px", fontSize: 11.5, color: "#e8c268" }}>
+                                             padding: "8px 12px", fontSize: 11.5, color: "#F2C14E" }}>
                 {grab.url && <img src={grab.url} alt="" style={{ height: 84, borderRadius: 8 }} />}
                 <span className="mono">{grab.note}</span>
               </div>

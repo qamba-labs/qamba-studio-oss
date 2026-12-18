@@ -1,18 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  AlertTriangle, Check, ChevronDown, ChevronRight, Copy, Film, History, Image as ImageIcon,
-  Loader2, MessageSquare, Mic, Music, Paperclip, Pencil, Plus, RotateCcw, Send, Sparkles,
-  Trash2, Upload, X,
+  AlertTriangle, Check, Copy, Film, History, Loader2,
+  Music, Pencil, Play, Plus, RotateCcw, RotateCw, Sparkles, SquarePen, Trash2, Undo2, X,
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
-import TieredModelMenu, { TierIcon, type Quality } from "../ui/TieredModelMenu";
+import { type Quality } from "../ui/TieredModelMenu";
+import TieredModelMenu from "../ui/TieredModelMenu";
 import BackendMenu from "../ui/BackendMenu";
+import BrandIcon from "../ui/BrandIcon";
+import { brandForModel } from "../../lib/brands";
 import { useLocalEngine, type LocalEngine } from "../../hooks/useLocalEngine";
-import { TIER_META, TIER_ORDER, tierOf, type ModelTier } from "../../lib/localModels";
-import { useIsAdmin } from "../../lib/auth";
 import { useByok } from "../../hooks/useByok";
 import { useMarkedCatalog } from "../../hooks/useSheetModels";
-import { DockIconBtn, ErrorRow, LlmChip, ModelChip, StaleNotice } from "./DirectorChrome";
+import { ErrorRow, StaleNotice } from "./DirectorChrome";
+import { StepBar, useEpisodeSteps, type StepId } from "./DirectorSteps";
+import { guideHref } from "../../lib/guide";
+import DirectorRenderPopover, { shortModelName } from "./DirectorRenderPopover";
+import DirectorComposer from "./DirectorComposer";
 import { STALE_UI } from "../../lib/staleBlocks";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useTimelineStore } from "../../stores/useTimelineStore";
@@ -20,20 +25,22 @@ import { usePlaybackStore } from "../../stores/usePlaybackStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import {
   deleteThread, loadBlockIndex, loadMessages, loadThreadSummaries, prepareRetry, renameThread,
-  type BlockIndexRow, type ThreadSummary,
+  truncateThreadFrom, type BlockIndexRow, type ThreadSummary,
 } from "../../lib/db/director";
 import {
-  DIRECTOR_BACKENDS, availableBackends, backendLabel, backendModelName,
+  DIRECTOR_BACKENDS, backendLabel, backendModelName,
   describeDirectorError,
-  backendBlocked, queueLocalDirectorTurn,
+  queueLocalBriefTurn, queueLocalDirectorTurn,
   type ChatAttachment, type DirectorEvent,
 } from "../../lib/director";
 import { buildChatContext } from "../../lib/directorContext";
 import { loadAssetsByIds, registerAsset } from "../../lib/db/assets";
 import { probedUploadMeta } from "../../lib/mediaProbe";
-import { enqueueJob } from "../../lib/db/jobs";
+import { cancelJob, enqueueJob, loadJobsByIds, type JobProgress } from "../../lib/db/jobs";
+import { jobLabel } from "../../lib/jobMeta";
 import StaleBlocksModal from "../modals/StaleBlocksModal";
 import RevertTurnDialog from "../modals/RevertTurnDialog";
+import AssetPickerModal from "../modals/AssetPickerModal";
 import { changesOf } from "../../lib/directorRevert";
 import { turnActions, type TurnActions } from "../../lib/directorTurns";
 import { turnFromRow, unansweredTurnId } from "../../lib/directorRetry";
@@ -44,20 +51,18 @@ import { clipboardMediaFiles } from "../../lib/clipboardMedia";
 import { Markdown } from "../../lib/markdown";
 import { ago } from "../../lib/time";
 import { loadCatalog } from "../../lib/catalog";
-import { resolveDefaults, saveProjectSettings, setAppDefaults, type ProjectSettings } from "../../lib/projectSettings";
+import { isDesktop } from "../../lib/desktop";
+import { resolveDefaults, saveProjectSettings, setAppDefaults, type LoraPick, type ProjectSettings } from "../../lib/projectSettings";
+import type { DialogueMode } from "../../lib/dialogueMode";
 import { getChatDraft, setChatDraft, clearChatDraft } from "../../lib/draftStore";
 import type { Asset, ChatMessage, Episode, ModelCatalogRow, Project } from "../../lib/db/types";
 import { blockRef } from "../../../director/refs.js";
+import "../../styles/qs-director.css";
 
-const shortModelName = (name?: string | null, fallback = "Auto") => {
-  if (!name) return fallback;
-  return name
-    .replace(/^MiniMax\s+/i, "")
-    .replace(/\s+14B$/i, "")
-    .replace(/\s+dev$/i, "")
-    .replace(/\s+bf16$/i, "")
-    .replace(/\s+fp8.*$/i, "");
-};
+/** A catalog id read as a name when the catalog has not loaded the row:
+ *  "h3-turbo-local" -> "H3 turbo". */
+const prettyId = (id?: string | null) =>
+  (id ?? "").replace(/-local$/, "").replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 const threadName = (t: ThreadSummary | null | undefined) =>
   t?.title?.trim() || t?.preview?.slice(0, 48) || "Untitled chat";
@@ -85,9 +90,8 @@ interface Block {
     error?: string;
     choice?: { question?: string; options?: ChoiceOption[] };
     assets?: Asset[];
-    /** paid work the pod's Director proposed instead of queueing (COSTU-28/58) */
-    needs_approval?: boolean;
-    proposal?: unknown;
+    /** what a queueing tool said about where its job runs */
+    note?: string;
   };
   /** asset_ref */
   asset_id?: string;
@@ -118,8 +122,8 @@ function AssetChip({
   const url = b2Key ? mediaUrl(b2Key) : null;
   const kind = media ?? "image";
   return (
-    <button className="ws-attach-thumb" style={{ width: size, height: size }}
-            title={label ?? undefined}
+    <button type="button" className="qs-dk-thumb" style={{ width: size, height: size }}
+            title={label ?? undefined} aria-label={label ? `Open ${label}` : "Open this file"}
             disabled={!assetId || !onOpen}
             onClick={() => assetId && onOpen?.(assetId)}>
       {/* A poster frame would need a canvas read, and the bucket sends no
@@ -127,8 +131,8 @@ function AssetChip({
           that cannot decode one cheaply. */}
       {kind === "image" || kind === "frame"
         ? <img src={url ?? undefined} alt={label ?? ""} loading="lazy" />
-        : kind === "audio" ? <Music size={16} />
-        : <Film size={16} />}
+        : kind === "audio" ? <Music size={16} strokeWidth={1.5} />
+        : <Film size={16} strokeWidth={1.5} />}
     </button>
   );
 }
@@ -142,12 +146,12 @@ function CopyBtn({ text }: { text: string }) {
     return () => clearTimeout(t);
   }, [done]);
   return (
-    <button type="button" className={"ws-msg-act" + (done ? " ok" : "")}
+    <button type="button" className={"qs-dk-act" + (done ? " ok" : "")}
             title="Copy this reply"
             onClick={() => {
               void navigator.clipboard?.writeText(text).then(() => setDone(true)).catch(() => {});
             }}>
-      {done ? <Check size={11} /> : <Copy size={11} />}
+      {done ? <Check size={13} strokeWidth={1.75} /> : <Copy size={13} strokeWidth={1.5} />}
       {done ? "Copied" : "Copy"}
     </button>
   );
@@ -158,7 +162,199 @@ function CopyBtn({ text }: { text: string }) {
  *  (copy, revert) can be looked at without a session. */
 export function DirectorMsg(props: Parameters<typeof Msg>[0]) { return <Msg {...props} />; }
 
-function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onEdit, turn }: {
+/** A tool name as words: `rerender_block` -> "Rerender block". */
+const toolWords = (n?: string) => {
+  const s = String(n ?? "tool").replace(/_/g, " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : "Tool";
+};
+
+/** What the tools a reply ran did, as one quiet line instead of a row per
+ *  call: the result is in the prose and the cards beside it, and a stack of
+ *  monospace receipts is the thing that stopped anyone reading them. A
+ *  failure keeps its own line, in the error colour. */
+function ToolLine({ tools }: { tools: { name?: string; err: boolean }[] }) {
+  const ok = tools.filter((t) => !t.err);
+  const bad = tools.filter((t) => t.err);
+  return (
+    <>
+      {ok.length > 0 && (
+        <div className="qs-dk-tools" title={ok.map((t) => t.name).join(", ")}>
+          <Check size={14} strokeWidth={1.75} aria-hidden className="ok" />
+          <span>{ok.map((t) => toolWords(t.name)).join(" · ")}</span>
+        </div>
+      )}
+      {bad.map((t, i) => (
+        <div key={i} className="qs-dk-tools bad" role="status">
+          <X size={14} strokeWidth={1.75} aria-hidden />
+          <span>{toolWords(t.name)} did not work</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+const JOB_STATE: Record<string, string> = {
+  queued: "Queued", running: "Working", done: "Done", error: "Did not finish", canceled: "Canceled",
+};
+
+/** Work a reply queued, as the design's progress card: what it is, how far
+ *  along, and the one thing you can do about it while it runs. Read live off
+ *  the job row (the dock queries every job the transcript names at once). */
+/** A verb the design draws an icon for (Chat board: Retake, Keep, Play).
+ *  Anything else is a word on its own — never an invented pictogram. */
+function choiceIcon(label: string): React.ReactNode {
+  const l = label.trim().toLowerCase();
+  if (/^(retake|re-?render|regenerate|redo|redraw|try again)\b/.test(l)) return <RotateCw size={14} strokeWidth={1.5} aria-hidden />;
+  if (/^(keep|approve|accept|use it|yes)\b/.test(l)) return <Check size={14} strokeWidth={1.5} aria-hidden />;
+  if (/^(play|watch|preview)\b/.test(l)) return <Play size={14} strokeWidth={0} fill="currentColor" aria-hidden />;
+  return null;
+}
+
+function JobCard({ id, job, note, onCancel, onOpenBlock }: {
+  id: string;
+  job: JobProgress | undefined;
+  note?: string;
+  onCancel?: (id: string) => Promise<void> | void;
+  onOpenBlock?: (blockId: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const status = job?.status ?? "queued";
+  const active = status === "queued" || status === "running";
+  const pct = status === "done" ? 1 : Math.max(0, Math.min(1, Number(job?.progress ?? 0)));
+  const blockId = (job?.payload as { block_id?: string } | null)?.block_id;
+  const title = job ? jobLabel(job) : "Queued work";
+  return (
+    <div className={"qs-dk-card qs-dk-job " + status} role="group" aria-label={`${title}: ${JOB_STATE[status] ?? status}`}>
+      <div className="hd">
+        <span className="qs-dk-jt">{title}</span>
+        {active && onCancel && !job?.cancel_requested && (
+          <button type="button" className="qs-dk-btn xs" disabled={busy}
+                  title="Stop this job. Anything already finished is kept."
+                  onClick={async () => { setBusy(true); try { await onCancel(id); } finally { setBusy(false); } }}>
+            {busy ? <Loader2 size={13} className="ns-spin" aria-hidden /> : <X size={14} strokeWidth={1.5} aria-hidden />}
+            Cancel
+          </button>
+        )}
+        {status === "done" && blockId && onOpenBlock && (
+          <button type="button" className="qs-dk-btn xs" onClick={() => onOpenBlock(blockId)}>
+            Open takes
+          </button>
+        )}
+      </div>
+      {status !== "canceled" && (
+        <div className="qs-dk-bar" role="progressbar" aria-label="Progress"
+             aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct * 100)}>
+          <i style={{ transform: `scaleX(${pct})` }} />
+        </div>
+      )}
+      <div className="qs-dk-jmeta num">
+        {job?.cancel_requested && active ? <span>Stopping…</span>
+          : status === "running" ? (
+            <>
+              <span>{job?.progress_note || JOB_STATE.running}</span>
+              <span>{Math.round(pct * 100)}% done</span>
+            </>
+          )
+          : <span className={status === "error" ? "bad" : status === "done" ? "ok" : undefined}>
+              {JOB_STATE[status] ?? status}
+            </span>}
+      </div>
+      {status === "error" && job?.error_msg && <p className="note bad">{job.error_msg}</p>}
+      {note && status !== "error" && <p className="note">{note.replace(/^queued — /, "").replace(/^./, (c) => c.toUpperCase())}</p>}
+    </div>
+  );
+}
+
+/** The take a block plays, for its result card. Cached for the session: the
+ *  same block is named in several turns. */
+const thumbCache = new Map<string, { b2_key: string; kind: string } | null>();
+const thumbFlight = new Map<string, Promise<void>>();
+function useBlockThumb(blockId: string | undefined) {
+  const [v, setV] = useState(() => (blockId ? thumbCache.get(blockId) : undefined));
+  useEffect(() => {
+    if (!blockId) return;
+    if (thumbCache.has(blockId)) { setV(thumbCache.get(blockId)); return; }
+    let live = true;
+    let p = thumbFlight.get(blockId);
+    if (!p) {
+      p = (async () => {
+        const { data: blk } = await supabase.from("generation_blocks")
+          .select("active_take_id").eq("id", blockId).maybeSingle();
+        const takeId = (blk as { active_take_id: string | null } | null)?.active_take_id;
+        if (!takeId) { thumbCache.set(blockId, null); return; }
+        const { data: take } = await supabase.from("block_takes")
+          .select("asset_id").eq("id", takeId).maybeSingle();
+        const assetId = (take as { asset_id: string | null } | null)?.asset_id;
+        const rows = assetId ? await loadAssetsByIds([assetId]) : null;
+        const a = assetId ? rows?.get(assetId) : null;
+        thumbCache.set(blockId, a ? { b2_key: a.b2_key, kind: a.kind } : null);
+      })().catch(() => { thumbCache.set(blockId, null); }).finally(() => thumbFlight.delete(blockId));
+      thumbFlight.set(blockId, p);
+    }
+    void p.then(() => { if (live) setV(thumbCache.get(blockId) ?? null); });
+    return () => { live = false; };
+  }, [blockId]);
+  return v;
+}
+
+const BLOCK_STATUS: Record<string, string> = {
+  generated: "Rendered", stale: "Take is out of date", generating: "Rendering",
+  queued: "Queued to render", planned: "Not rendered yet", failed: "The render did not finish",
+};
+
+/** A block a reply pointed at: the design's action/result card — the take,
+ *  where it stands, and the two things you would do next. */
+function BlockCard({ b, row, onOpen, onRetake, onUndo, preset }: {
+  b: Block;
+  row?: BlockIndexRow;
+  onOpen: (id: string) => void;
+  onRetake?: (id: string) => void;
+  onUndo?: () => void;
+  /** a picture to show instead of looking the take up (the harness) */
+  preset?: { url: string; kind: string } | null;
+}) {
+  const looked = useBlockThumb(preset === undefined ? b.block_id : undefined);
+  const thumb = preset === undefined
+    ? (looked ? { url: mediaUrl(looked.b2_key) ?? null, kind: looked.kind } : null)
+    : preset;
+  const url = thumb?.url ?? null;
+  const idx = b.idx ?? row?.idx;
+  const scene = row?.scene_label?.replace(/^S\d+\s*/, "");
+  // A label the reply wrote is the whole name; one built from the index
+  // carries the scene, the way the storyboard names a shot.
+  const name = b.label
+    ?? (idx != null ? (scene ? `${scene}, block ${idx + 1}` : `Block ${idx + 1}`) : "Block");
+  return (
+    <div className="qs-dk-result">
+      <button type="button" className="th" onClick={() => b.block_id && onOpen(b.block_id)}
+              title="Open this block's takes" aria-label={`Open the takes of ${name}`}>
+        {url && thumb?.kind !== "image" && thumb?.kind !== "frame"
+          ? <video src={url} muted preload="metadata" playsInline />
+          : url ? <img src={url} alt="" loading="lazy" />
+          : <Film size={18} strokeWidth={1.5} aria-hidden />}
+      </button>
+      <div className="tx">
+        <span className="a">{name}</span>
+        <span className="b">{row ? BLOCK_STATUS[row.status] ?? row.status : "Open it to see its takes"}</span>
+      </div>
+      {onRetake && b.block_id && (
+        <button type="button" className="qs-dk-btn sm" title="Open the retake settings for this block"
+                onClick={() => onRetake(b.block_id!)}>
+          <RotateCw size={14} strokeWidth={1.5} aria-hidden />Re-render
+        </button>
+      )}
+      {onUndo && (
+        <button type="button" className="qs-dk-btn sq" title="Undo what this reply changed"
+                aria-label="Undo what this reply changed" onClick={onUndo}>
+          <Undo2 size={14} strokeWidth={1.5} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onEdit, turn,
+  jobs, onCancelJob, blocks, onRetakeBlock, onUndo, blockThumbs }: {
   m: ChatMessage;
   /** USER messages only: put this message back in the composer to edit and
    *  send again (COSTU-47). Nothing already done is undone by it. */
@@ -175,166 +371,203 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onE
   /** Offered on a USER message nothing has answered — a turn whose failure
    *  the tab has forgotten, which is every failure after a reload. */
   onRetry?: () => void;
+  /** live rows for the jobs this transcript queued, by id */
+  jobs?: Map<string, JobProgress>;
+  onCancelJob?: (id: string) => Promise<void> | void;
+  /** the open episode's blocks, by id, for a block card's status line */
+  blocks?: Map<string, BlockIndexRow>;
+  onRetakeBlock?: (id: string) => void;
+  /** ASSISTANT messages only: the reply's own undo — the same revert the
+   *  question above it offers, beside the result it would put back. */
+  onUndo?: () => void;
+  /** the harness's pictures for its fixture blocks, so it never queries */
+  blockThumbs?: Map<string, { url: string; kind: string } | null>;
 }) {
-  const blocks = (Array.isArray(m.content) ? m.content : []) as Block[];
-  const refs = blocks.filter((b) => isAssetRef(b) || isBlockRef(b));
+  const content = (Array.isArray(m.content) ? m.content : []) as Block[];
+  const refs = content.filter((b) => isAssetRef(b) || isBlockRef(b));
 
   if (m.role === "user") {
-    const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    const text = content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
     // Every user message carries the same three buttons, so each names the
     // message it acts on — "Edit this message" said nothing about WHICH to a
     // screen reader walking the transcript.
     const excerpt = text.trim().replace(/\s+/g, " ");
     const about = excerpt ? `“${excerpt.length > 48 ? `${excerpt.slice(0, 47)}…` : excerpt}”` : "your message";
     return (
-      <>
-      <div className="ws-umsg">
-        {text}
-        {/* What was attached rides WITH the words, so a reloaded transcript
-            still shows what the turn was about. */}
-        {!!refs.length && (
-          <div className="ws-attach-row in-msg">
-            {refs.map((b, i) => (isAssetRef(b) ? (
-              <AssetChip key={i} assetId={b.asset_id} b2Key={b.b2_key} media={b.media}
-                         label={b.label} onOpen={onOpenAsset} size={40} />
-            ) : (
-              <button key={i} className="ws-blockchip" title={b.label ?? "Open takes"}
-                      onClick={() => b.block_id && onOpenBlock(b.block_id)}>
-                <Film size={11} />{b.label ?? (b.idx != null ? blockRef(b.idx) : "block")}
+      <div className="qs-dk-msg u">
+        <div className="qs-dk-ubub">
+          {text && <span className="tx">{text}</span>}
+          {/* What was attached rides WITH the words, so a reloaded transcript
+              still shows what the turn was about. */}
+          {!!refs.length && (
+            <div className="qs-dk-uatt">
+              {refs.map((b, i) => (isAssetRef(b) ? (
+                <AssetChip key={i} assetId={b.asset_id} b2Key={b.b2_key} media={b.media}
+                           label={b.label} onOpen={onOpenAsset} size={44} />
+              ) : (
+                <button key={i} type="button" className="qs-dk-blockchip" title={b.label ?? "Open takes"}
+                        onClick={() => b.block_id && onOpenBlock(b.block_id)}>
+                  <Film size={14} strokeWidth={1.5} aria-hidden />{b.label ?? (b.idx != null ? blockRef(b.idx) : "block")}
+                </button>
+              )))}
+            </div>
+          )}
+        </div>
+        {/* NOTHING ANSWERED THIS. The turn is persisted — both transports write
+            this row before they stream, which is why its pictures are still
+            here — so a failure the tab has forgotten (a reload, another
+            machine) is still one click from running again. */}
+        {(onRetry || onEdit || (turn?.ops && onRevert)) && (
+          <div className="qs-dk-acts end" role="group" aria-label="Message actions">
+            {onRetry && (
+              <button type="button" className="qs-dk-act" onClick={onRetry}
+                      aria-label={`Retry ${about}`}
+                      title="Nothing answered this — ask again with the same words and pictures">
+                <RotateCcw size={13} strokeWidth={1.5} aria-hidden /> Retry
               </button>
-            )))}
+            )}
+            {onEdit && (
+              <button type="button" className="qs-dk-act" onClick={onEdit}
+                      aria-label={`Edit ${about}`}
+                      title="Put this message back in the composer to change and send again. Nothing already done is undone.">
+                <Pencil size={13} strokeWidth={1.5} aria-hidden /> Edit
+              </button>
+            )}
+            {turn?.ops && onRevert && (
+              <button type="button" className="qs-dk-act danger"
+                      aria-label={`Revert the changes ${about} led to`}
+                      title={turn.isLast
+                        ? "Put back everything the reply changed, and return this message to the composer"
+                        : "Put back everything the reply changed. Later messages stay in the conversation."}
+                      onClick={() => onRevert(turn.ops!)}>
+                <Undo2 size={13} strokeWidth={1.5} aria-hidden /> Revert
+              </button>
+            )}
           </div>
         )}
       </div>
-      {/* NOTHING ANSWERED THIS. The turn is persisted — both transports write
-          this row before they stream, which is why its pictures are still
-          here — so a failure the tab has forgotten (a reload, another
-          machine) is still one click from running again. */}
-      {(onRetry || onEdit || (turn?.ops && onRevert)) && (
-        <div className="ws-msg-acts end" role="group" aria-label="Message actions">
-          {onRetry && (
-            <button type="button" className="ws-msg-act" onClick={onRetry}
-                    aria-label={`Retry ${about}`}
-                    title="Nothing answered this — ask again with the same words and pictures">
-              <RotateCcw size={11} aria-hidden /> Retry
-            </button>
-          )}
-          {onEdit && (
-            <button type="button" className="ws-msg-act" onClick={onEdit}
-                    aria-label={`Edit ${about}`}
-                    title="Put this message back in the composer to change and send again. Nothing already done is undone.">
-              <Pencil size={11} aria-hidden /> Edit
-            </button>
-          )}
-          {turn?.ops && onRevert && (
-            <button type="button" className="ws-msg-act danger"
-                    aria-label={`Revert the changes ${about} led to`}
-                    title={turn.isLast
-                      ? "Put back everything the reply changed, and return this message to the composer"
-                      : "Put back everything the reply changed. Later messages stay in the conversation."}
-                    onClick={() => onRevert(turn.ops!)}>
-              <RotateCcw size={11} aria-hidden /> Revert
+    );
+  }
+
+  // A reply, in reading order. Tool calls between two visible pieces collapse
+  // into one quiet line; everything that carries a result is a card.
+  const out: React.ReactNode[] = [];
+  let tools: { name?: string; err: boolean }[] = [];
+  const flush = (k: string) => {
+    if (tools.length) out.push(<ToolLine key={`tl-${k}`} tools={tools} />);
+    tools = [];
+  };
+  let undoShown = false;
+  content.forEach((b, i) => {
+    if (b.type === "text" && b.text?.trim()) {
+      flush(String(i));
+      out.push(
+        <div key={i} className="qs-dk-prose">
+          <Markdown text={b.text}
+                    asset={(id, alt) => <AssetById id={id} alt={alt} onOpen={onOpenAsset} />} />
+        </div>,
+      );
+      return;
+    }
+    if (isAssetRef(b)) {
+      flush(String(i));
+      out.push(
+        <div key={i} className="qs-dk-thumbs">
+          <AssetChip assetId={b.asset_id} b2Key={b.b2_key} media={b.media}
+                     label={b.label} onOpen={onOpenAsset} size={72} />
+        </div>,
+      );
+      return;
+    }
+    if (isBlockRef(b)) {
+      flush(String(i));
+      const undo = !undoShown ? onUndo : undefined;
+      if (undo) undoShown = true;
+      out.push(<BlockCard key={i} b={b} row={b.block_id ? blocks?.get(b.block_id) : undefined}
+                          onOpen={onOpenBlock} onRetake={onRetakeBlock} onUndo={undo}
+                          preset={blockThumbs && b.block_id ? blockThumbs.get(b.block_id) ?? null : undefined} />);
+      return;
+    }
+    if (b.type === "tool_use") { tools.push({ name: b.name, err: false }); return; }
+    if (b.type === "tool_result") {
+      if (b.result?.error) {
+        const hit = [...tools].reverse().find((t) => t.name === b.name && !t.err);
+        if (hit) hit.err = true; else tools.push({ name: b.name, err: true });
+        return;
+      }
+      // A question with its own answers attached. Clicking one posts the
+      // pick as an ordinary user turn, so both backends see it in history.
+      const choice = b.result?.choice;
+      if (choice?.options?.length) {
+        flush(String(i));
+        const q = choice.question ?? "";
+        out.push(
+          <div key={i} className="qs-dk-choice">
+            {q && <p className="qs-dk-prose q">{q}</p>}
+            <div className="opts" role="group" aria-label={q || "Choose one"}>
+              {choice.options.map((o, k) => (
+                <button key={o.id} type="button" className={"qs-dk-btn" + (k === 0 ? " primary" : "")}
+                        title={[o.detail, o.tool ? `runs ${o.tool}` : ""].filter(Boolean).join(" · ") || undefined}
+                        onClick={() => onPickChoice(o, q)}>
+                  {o.detail ? null : choiceIcon(o.label)}
+                  <span className="qs-dk-ot">{o.label}</span>
+                  {o.detail && <span className="d">{o.detail}</span>}
+                </button>
+              ))}
+            </div>
+          </div>,
+        );
+        return;
+      }
+      // search_assets and friends hand back whole asset rows. They were
+      // being thrown away, so "find me the rooftop plates" answered with a
+      // count and nothing to look at.
+      const found = b.result?.assets;
+      if (Array.isArray(found) && found.length) {
+        flush(String(i));
+        out.push(
+          <div key={i} className="qs-dk-thumbs">
+            {found.slice(0, 12).map((a) => (
+              <AssetChip key={a.id} assetId={a.id} b2Key={a.b2_key}
+                         media={a.kind} label={a.b2_key?.split("/").pop()}
+                         onOpen={onOpenAsset} size={56} />
+            ))}
+            {found.length > 12 && <span className="more num">+{found.length - 12}</span>}
+          </div>,
+        );
+        return;
+      }
+      if (b.result?.job_id) {
+        flush(String(i));
+        out.push(<JobCard key={i} id={b.result.job_id} job={jobs?.get(b.result.job_id)}
+                          note={b.result.note} onCancel={onCancelJob} onOpenBlock={onOpenBlock} />);
+      }
+    }
+  });
+  flush("end");
+
+  const prose = content.filter((b) => b.type === "text" && b.text?.trim())
+    .map((b) => b.text!.trim()).join("\n\n");
+  return (
+    <div className="qs-dk-msg a">
+      {out}
+      {m.streaming && <Loader2 size={14} className="ns-spin qs-dk-spin" aria-label="Still writing" />}
+      {/* Copy always; Undo where the reply wrote something. The journal rides
+          on the message, so a turn made in another tab or by the pod's own
+          director is revertable here too — and the full Revert, with what it
+          will put back, is under the message that asked (COSTU-47). */}
+      {!m.streaming && (prose || (onUndo && !undoShown)) && (
+        <div className="qs-dk-acts">
+          {prose && <CopyBtn text={prose} />}
+          {onUndo && !undoShown && (
+            <button type="button" className="qs-dk-act" onClick={onUndo}
+                    title="Put back everything this reply changed">
+              <Undo2 size={13} strokeWidth={1.5} aria-hidden /> Undo
             </button>
           )}
         </div>
       )}
-      </>
-    );
-  }
-  return (
-    <>
-      {blocks.map((b, i) => {
-        if (b.type === "text" && b.text?.trim()) {
-          return (
-            <div key={i} className="ws-amsg">
-              <Markdown text={b.text}
-                        asset={(id, alt) => <AssetById id={id} alt={alt} onOpen={onOpenAsset} />} />
-            </div>
-          );
-        }
-        if (isAssetRef(b)) {
-          return (
-            <div key={i} className="ws-attach-row">
-              <AssetChip assetId={b.asset_id} b2Key={b.b2_key} media={b.media}
-                         label={b.label} onOpen={onOpenAsset} size={64} />
-            </div>
-          );
-        }
-        if (isBlockRef(b)) {
-          return (
-            <button key={i} className="ws-blockchip" title="Open this block's takes"
-                    onClick={() => b.block_id && onOpenBlock(b.block_id)}>
-              <Film size={11} />{b.label ?? (b.idx != null ? blockRef(b.idx) : "block")}
-            </button>
-          );
-        }
-        if (b.type === "tool_use") {
-          return <div key={i} className="ws-tool-row"><Check size={12} style={{ color: "#6fd08c" }} /> {b.name}</div>;
-        }
-        if (b.type === "tool_result") {
-          if (b.result?.error) {
-            return <div key={i} className="ws-tool-row"><X size={12} style={{ color: "#ff8080" }} /> {b.name}</div>;
-          }
-          // A question with its own answers attached. Clicking one posts the
-          // pick as an ordinary user turn, so both backends see it in history.
-          const choice = b.result?.choice;
-          if (choice?.options?.length) {
-            const q = choice.question ?? "";
-            return (
-              <div key={i} className="ws-choice">
-                {q && <div className="q">{q}</div>}
-                {choice.options.map((o) => (
-                  <button key={o.id} className="ws-choice-opt"
-                          title={o.tool ? `runs ${o.tool}` : undefined}
-                          onClick={() => onPickChoice(o, q)}>
-                    <span className="t">{o.label}</span>
-                    {o.detail && <span className="d">{o.detail}</span>}
-                  </button>
-                ))}
-              </div>
-            );
-          }
-          // search_assets and friends hand back whole asset rows. They were
-          // being thrown away, so "find me the rooftop plates" answered with a
-          // count and nothing to look at.
-          const found = b.result?.assets;
-          if (Array.isArray(found) && found.length) {
-            return (
-              <div key={i} className="ws-attach-row">
-                {found.slice(0, 12).map((a) => (
-                  <AssetChip key={a.id} assetId={a.id} b2Key={a.b2_key}
-                             media={a.kind} label={a.b2_key?.split("/").pop()}
-                             onOpen={onOpenAsset} size={46} />
-                ))}
-                {found.length > 12 && (
-                  <span className="ws-attach-more mono">+{found.length - 12}</span>
-                )}
-              </div>
-            );
-          }
-          if (b.result?.job_id) {
-            return <div key={i} className="ws-receipt">queued · job {b.result.job_id.slice(0, 8)}</div>;
-          }
-        }
-        return null;
-      })}
-      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
-      {/* Copy always; Revert only where the turn wrote something. The
-          journal rides on the message, so a turn made in another tab or by
-          the pod's own director is revertable here too. */}
-      {!m.streaming && (() => {
-        const prose = blocks.filter((b) => b.type === "text" && b.text?.trim())
-          .map((b) => b.text!.trim()).join("\n\n");
-        // Revert moved UNDER THE USER'S MESSAGE (COSTU-47): the reply
-        // keeps Copy only, and a note that the change can be undone there.
-        if (!prose) return null;
-        return (
-          <div className="ws-msg-acts">
-            <CopyBtn text={prose} />
-          </div>
-        );
-      })()}
-    </>
+    </div>
   );
 }
 
@@ -386,12 +619,12 @@ function EngineNote({ engine }: { engine: LocalEngine }) {
   return (
     <>
       {engine.blocked.map((b) => (
-        <div key={b.name} className="ws-menu-empty" style={{ fontSize: 10.5 }}>
+        <div key={b.name} className="ws-menu-empty" style={{ fontSize: 12 }}>
           {b.name} is on disk but {b.why}.
         </div>
       ))}
       {!engine.rows.length && (
-        <div className="ws-menu-empty" style={{ fontSize: 10.5 }}>
+        <div className="ws-menu-empty" style={{ fontSize: 12 }}>
           {engine.status?.installed || engine.status?.models_linked
             ? "No local models yet — download one in the engine window."
             : "No local engine installed yet."}
@@ -416,16 +649,95 @@ const mediaOf = (k: Asset["kind"]): ChatAttachment["media"] =>
 
 interface SpeechRecognitionLike {
   lang: string; continuous: boolean; interimResults: boolean;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>>; resultIndex: number }) => void) | null;
+  onresult: ((ev: {
+    results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>;
+    resultIndex: number;
+  }) => void) | null;
   onend: (() => void) | null;
+  onerror?: ((ev: { error?: string }) => void) | null;
   start(): void; stop(): void;
 }
 
+/** True on a phone-width window — the render popover becomes a bottom sheet
+ *  and the composer tightens (PhoneChat / PhonePicker). */
+function usePhone(): boolean {
+  const q = "(max-width: 720px)";
+  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia?.(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(q);
+    if (!mq) return;
+    const f = () => setOn(mq.matches);
+    f();
+    mq.addEventListener?.("change", f);
+    return () => mq.removeEventListener?.("change", f);
+  }, []);
+  return !!on;
+}
+
+/** The level meter and the label of the microphone being listened to, while
+ *  dictation runs. A second capture of the same microphone, so the bars move
+ *  with the voice; if the browser will not give one, the bars idle instead and
+ *  dictation itself is unaffected. */
+function useMicLevels(on: boolean, bars: React.RefObject<HTMLSpanElement | null>) {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let raf = 0;
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
+    let dead = false;
+    (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (dead) { stream.getTracks().forEach((t) => t.stop()); return; }
+        setLabel(stream.getAudioTracks()[0]?.label?.replace(/\s*\(.*?\)\s*$/, "") || null);
+        ctx = new AudioContext();
+        const an = ctx.createAnalyser();
+        an.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(an);
+        const buf = new Uint8Array(an.fftSize);
+        const hist = new Array(9).fill(0);
+        let last = 0;
+        const tick = (now: number) => {
+          raf = requestAnimationFrame(tick);
+          if (now - last < 66) return;            // ~15 updates a second is plenty
+          last = now;
+          an.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+          const lvl = Math.min(1, Math.sqrt(sum / buf.length) * 5);
+          hist.shift(); hist.push(lvl);
+          const el = bars.current;
+          if (!el) return;
+          el.classList.remove("idle");
+          Array.from(el.children).forEach((c, i) => {
+            (c as HTMLElement).style.transform = `scaleY(${0.25 + hist[i] * 0.75})`;
+          });
+        };
+        raf = requestAnimationFrame(tick);
+      } catch {
+        // No second capture (permissions, an embedded webview): the bars idle.
+      }
+    })();
+    return () => {
+      dead = true;
+      cancelAnimationFrame(raf);
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx?.close().catch(() => {});
+      setLabel(null);
+    };
+  }, [on, bars]);
+  return label;
+}
+
 export default function DirectorDock({
-  project, episode,
+  project, episode, variant = "drawer",
 }: {
   project: Project | null;
   episode: Episode | null;
+  /** `column`: Chat mode's whole left column. `drawer`: Edit mode's panel,
+   *  called up from the top bar. */
+  variant?: "column" | "drawer";
 }) {
   const ws = useWorkspaceStore();
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -447,7 +759,6 @@ export default function DirectorDock({
   }, [draft, project?.id, threadId]);
 
   const [backend, setBackend] = useState(DIRECTOR_BACKENDS[0].id);
-  const isAdmin = useIsAdmin();
   const { keyed: byokKeys } = useByok();
   /** The session lapsed mid-turn. Named for what it now is — there is no key
    *  to supply any more, so the panel offers the two things that can help:
@@ -471,6 +782,10 @@ export default function DirectorDock({
   const [fresh, setFresh] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  /** When editing a sent message, stores its id so sending rewinds the thread
+   *  back to that message (`truncateThreadFrom`) instead of appending below it. */
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const preEditDraftRef = useRef<{ text: string; attachments: ChatAttachment[] } | null>(null);
   const [listening, setListening] = useState(false);
   /** What the next turn carries besides words. Cleared once the turn lands,
    *  never on an error — a rejected studio key must not also eat the pictures
@@ -485,20 +800,53 @@ export default function DirectorDock({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const nav = useNavigate();
+  const phone = usePhone();
+  const desktop = isDesktop();
+  /** "How this episode renders", behind the composer's model pill. */
+  const [popOpen, setPopOpen] = useState(false);
+  const pillRef = useRef<HTMLButtonElement>(null);
+  /** The library picker behind the composer's "+". */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  /** Dictation: the words not yet final (shown greyed, never sent on their
+   *  own), when it started, and the meter's bars. */
+  const [interim, setInterim] = useState("");
+  const [listenStart, setListenStart] = useState(0);
+  const [, setTick] = useState(0);
+  const barsRef = useRef<HTMLSpanElement>(null);
+  const micLabel = useMicLevels(listening, barsRef);
+  useEffect(() => {
+    if (!listening) return;
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [listening]);
+  // Stop listening if the dock goes away mid-sentence.
+  useEffect(() => () => { recRef.current?.stop(); }, []);
+  /** Something arrived from elsewhere in the app (askDirector / shelfChat):
+   *  the composer says so for a moment, so a draft that appeared under the
+   *  cursor is not mistaken for one that was always there. */
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    if (!arrived) return;
+    const t = setTimeout(() => setArrived(0), 1400);
+    return () => clearTimeout(t);
+  }, [arrived]);
+  /** A long conversation opens on its end; the rest is one click away. */
+  const [showAll, setShowAll] = useState(false);
 
   const { data: catalog } = useLiveQuery(() => loadCatalog(), [], []);
   /** What THIS machine can render, as catalog-shaped rows. The same source the
    *  library's generate dock reads, so both pickers offer the same three
-   *  planes — a flat catalog list could not say whether a pick costs GPU time
-   *  on the shared pod, nothing at all here, or money per render at a
-   *  provider, and this one named the provider and stopped. */
+   *  places — a flat catalog list could not say whether a pick costs nothing
+   *  at all here or money per render at a provider, and this one named the
+   *  provider and stopped. */
   const engine = useLocalEngine();
   /** …AND THE ROWS A KEY OF YOURS RE-ENABLES, which these chips did not carry.
    *  They write `settings.image_model` / `video_model` — the very fields
    *  project settings and the new-project form write, and both of those offer
    *  the byok plane — so a model picked there on your own key came back here
-   *  filed under STUDIO CLOUD, which a member reads as "coming soon" and
-   *  cannot pick: the picker calling your own working model unavailable. */
+   *  as one nobody has a key for: the picker calling your own working model
+   *  unavailable. */
   const marked = useMarkedCatalog(catalog);
 
   const videoModels = useMemo(() => {
@@ -557,10 +905,29 @@ export default function DirectorDock({
    *  it (`qualityTiers` answers for OpenAI's rows), which is why the video
    *  chip's menu is given no knob rather than an inert one. */
   const onSelectImageQuality = async (q: Quality) => {
+    setLocalImageQuality(q);
     setAppDefaults({ image_quality: q });
     if (project?.id) {
       await saveProjectSettings(project.id, { image_quality: q }).catch(console.error);
     }
+  };
+  const [localImageQuality, setLocalImageQuality] = useState<Quality | null>(null);
+
+  /** The video LoRA stack and the dialogue mode — PROJECT fields the settings
+   *  modal and the context panel already write; the render popover is a
+   *  third door to the same two. Shown optimistically, like the models. */
+  const [localVideoLoras, setLocalVideoLoras] = useState<LoraPick[] | null>(null);
+  const [localDialogue, setLocalDialogue] = useState<DialogueMode | null>(null);
+  useEffect(() => {
+    setLocalVideoLoras(null); setLocalDialogue(null); setLocalImageQuality(null);
+  }, [project?.id]);
+  const onVideoLoras = async (v: LoraPick[]) => {
+    setLocalVideoLoras(v);
+    if (project?.id) await saveProjectSettings(project.id, { video_loras: v }).catch(console.error);
+  };
+  const onDialogueMode = async (m: DialogueMode) => {
+    setLocalDialogue(m);
+    if (project?.id) await saveProjectSettings(project.id, { dialogue_mode: m }).catch(console.error);
   };
 
   // Project switches are handled by remounting this whole component (see the
@@ -573,7 +940,13 @@ export default function DirectorDock({
     () => (project ? loadThreadSummaries(project.id) : Promise.resolve([] as ThreadSummary[])),
     ["chat_threads", "chat_messages"], [project?.id]);
   useEffect(() => {
-    if (!threadId && !fresh && threads?.length) setThreadId(threads[0].id);
+    if (!threadId && !fresh && threads?.length) {
+      // Never auto-open a One-shot Brief thread as the main Director chat:
+      // doing so sends Director turns (with plan_storyboard and without
+      // note_brief) into the wizard's Brief conversation.
+      const pick = threads.find((t) => t.kind !== "wizard");
+      if (pick) setThreadId(pick.id);
+    }
   }, [threads, threadId, fresh]);
   const { data: messages, reload } = useLiveQuery(
     () => (threadId ? loadMessages(threadId) : Promise.resolve([] as ChatMessage[])),
@@ -595,22 +968,29 @@ export default function DirectorDock({
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "0px";
-    el.style.height = `${Math.min(184, Math.max(20, el.scrollHeight))}px`;
-  }, [draft, ws.chatOpen]);
+    el.style.height = `${Math.min(184, Math.max(34, el.scrollHeight))}px`;
+  }, [draft, ws.chatOpen, listening]);
 
   const thread = threads?.find((t) => t.id === threadId) ?? null;
 
   const newChat = () => {
     setThreadId(null); setFresh(true); setDraft(getChatDraft(project?.id, null)); setErr(null);
+    setEditingMsgId(null); preEditDraftRef.current = null;
+    setShowAll(false);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   const openThread = (id: string) => {
     setThreadId(id); setFresh(false); setDraft(getChatDraft(project?.id, id)); setErr(null);
+    setEditingMsgId(null); preEditDraftRef.current = null;
+    setShowAll(false);
   };
   const removeThread = async (id: string) => {
     clearChatDraft(project?.id, id);
     await deleteThread(id).catch((e: Error) => setErr(e.message));
-    if (id === threadId) { setThreadId(null); setFresh(false); }
+    if (id === threadId) {
+      setThreadId(null); setFresh(false);
+      setEditingMsgId(null); preEditDraftRef.current = null;
+    }
     reloadThreads();
   };
   const commitRename = async (id: string) => {
@@ -625,6 +1005,13 @@ export default function DirectorDock({
     if (ws.dockDraft != null) {
       setDraft(ws.dockDraft);
       ws.set("dockDraft", null);
+      setArrived(Date.now());
+      requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws.dockDraft]);
@@ -717,6 +1104,7 @@ export default function DirectorDock({
     if (!ids.length) return;
     ws.clearChatShelf();
     void attachIds(ids);
+    setArrived(Date.now());
     requestAnimationFrame(() => inputRef.current?.focus());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws.chatShelf]);
@@ -834,16 +1222,28 @@ export default function DirectorDock({
    *  so Edit and Revert can sit under the words that asked (COSTU-47). */
   const turns = useMemo(() => turnActions(messages ?? [], changesOf), [messages]);
 
-  /** Edit a sent message: its words and pictures go back in the composer. An
-   *  unsent draft is KEPT above it rather than overwritten. */
+  /** Edit a sent message: load its words and pictures into the composer so
+   *  sending rewinds the conversation back to that message and replaces it. */
   const editFromRow = (m: ChatMessage) => {
     const t = turnFromRow(m.content);
-    const merged = draft.trim() ? `${draft.trimEnd()}\n\n${t.text}` : t.text;
-    setDraft(merged);
-    if (project) setChatDraft(project.id, threadId, merged);
-    setAttachments((prev) => [...prev, ...(t.attachments as ChatAttachment[])]);
-    setNotice("Message copied into the composer — change it and send.", "info");
+    if (!editingMsgId) preEditDraftRef.current = { text: draft, attachments };
+    setEditingMsgId(m.id);
+    setDraft(t.text);
+    if (project) setChatDraft(project.id, threadId, t.text);
+    setAttachments(t.attachments as ChatAttachment[]);
+    setErr(null);
     requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const cancelEdit = () => {
+    const prev = preEditDraftRef.current;
+    setEditingMsgId(null);
+    preEditDraftRef.current = null;
+    if (prev) {
+      setDraft(prev.text);
+      if (project) setChatDraft(project.id, threadId, prev.text);
+      setAttachments(prev.attachments);
+    }
   };
 
   /** A reverted turn's own message, handed back to be edited and sent again.
@@ -893,10 +1293,14 @@ export default function DirectorDock({
     if (!project || live) return;
     const held = opts.retry ? pendingRef.current : null;
     if (opts.retry && !held) return;
-    if (!held && !opts.text && !canSend) return;
+    if (!held && !opts.text && !canSend && !(listening && interim.trim())) return;
     // A turn can be pictures with no words ("what's wrong with this?"), so the
     // attachments count as content — but the wire still wants a sentence.
-    const typed = held?.text ?? opts.text ?? draft.trim();
+    // Pressing send mid-dictation sends what was heard, the words still being
+    // guessed included — and stops listening.
+    if (listening) recRef.current?.stop();
+    const spoken = listening && interim.trim() ? `${draft.trim()} ${interim.trim()}`.trim() : draft.trim();
+    const typed = held?.text ?? opts.text ?? spoken;
     const text = typed || (attachments.length ? "Take a look at this." : "");
     if (!text) return;
     const sending = held?.attachments ?? attachments;
@@ -911,6 +1315,19 @@ export default function DirectorDock({
       clearChatDraft(project.id, threadId);
     }
     setErr(null); setNotice(null); setLive({ text: "", tools: [] });
+    if (!held && !opts.text && editingMsgId && threadId) {
+      const editId = editingMsgId;
+      setEditingMsgId(null);
+      preEditDraftRef.current = null;
+      try {
+        await truncateThreadFrom(threadId, editId);
+        reloadRef.current();
+      } catch (e) {
+        setLive(null);
+        setErr(describeDirectorError(String((e as Error).message || e)));
+        return;
+      }
+    }
     // A RETRY ANSWERS THE MESSAGE THAT IS ALREADY THERE, and clears the failed
     // reply left in front of it — see `prepareRetry`, which is also what
     // decides whether this turn's row was ever written. Best effort: a
@@ -990,8 +1407,26 @@ export default function DirectorDock({
       // own key, or the Ollama on loopback — and refused with a reason when
       // neither can. The rows it writes are the same rows either way, which is
       // what makes the transcript below render without branching.
-      await queueLocalDirectorTurn({ ...req, project }, onEv,
-        pick ? { extraBlocks: [pick] } : {});
+      //
+      // If the user explicitly opened an unplanned One-shot Brief thread here,
+      // keep it on the Brief interview toolset (`note_brief`, not `plan_storyboard`)
+      // so the conversation still populates "Picked up so far" and never jumps
+      // straight to queueing a storyboard before they click "Plan storyboard".
+      const wiz = (thread?.wizard ?? null) as { step?: number; plan_job_id?: string | null;
+        experts?: string[]; length_s?: number } | null;
+      const isBriefInterview = thread?.kind === "wizard"
+        && !wiz?.plan_job_id
+        && Number(wiz?.step ?? 1) <= 1;
+      if (isBriefInterview) {
+        await queueLocalBriefTurn({
+          ...req, project,
+          ...(wiz?.experts ? { experts: wiz.experts } : {}),
+          ...(wiz?.length_s ? { length_s: wiz.length_s } : {}),
+        }, onEv);
+      } else {
+        await queueLocalDirectorTurn({ ...req, project }, onEv,
+          pick ? { extraBlocks: [pick] } : {});
+      }
       // Only once the turn is away, and only if it did not report an error on
       // the way: clearing regardless is what left a failed turn with its words
       // gone and its pictures gone, so the only way back was to type it again.
@@ -1031,172 +1466,269 @@ export default function DirectorDock({
     if (listening) { recRef.current?.stop(); return; }
     const w = window as unknown as Record<string, unknown>;
     const Ctor = (w.SpeechRecognition ?? w.webkitSpeechRecognition) as (new () => SpeechRecognitionLike) | undefined;
-    if (!Ctor) { setErr("Voice input needs Chrome or Edge"); return; }
+    if (!Ctor) { setErr("Dictation needs Chrome or Edge — this browser has no speech recognition."); return; }
     const rec = new Ctor();
     rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true;
+    // FINAL words join the draft once; the words still being guessed are held
+    // apart and shown greyed. Appending every interim result (what this did
+    // before) wrote each phrase into the box several times over.
+    const base = draft.trimEnd();
+    let finals = "";
     rec.onresult = (ev) => {
-      let t = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) t += ev.results[i][0].transcript;
-      setDraft((d) => (d ? d + " " : "") + t.trim());
+      let pending = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const t = r[0]?.transcript ?? "";
+        if (r.isFinal === false) pending += t;
+        else finals = [finals, t.trim()].filter(Boolean).join(" ");
+      }
+      setDraft([base, finals].filter(Boolean).join(base && finals ? " " : ""));
+      setInterim(pending.trim());
     };
-    rec.onend = () => setListening(false);
-    recRef.current = rec; rec.start(); setListening(true);
+    rec.onerror = (ev) => {
+      if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+        setErr("Dictation needs the microphone — allow it for this site and try again.");
+      }
+    };
+    rec.onend = () => {
+      setListening(false);
+      setInterim("");
+      requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    recRef.current = rec;
+    try {
+      rec.start();
+      setListening(true);
+      setListenStart(Date.now());
+    } catch (e) {
+      setErr(`Dictation could not start: ${String((e as Error).message ?? e).slice(0, 80)}`);
+    }
   };
 
-  if (!ws.chatOpen) {
-    return (
-      <aside className={"ws-dock closed" + (ws.dockLifted ? " lifted" : "")}>
-        <button className="ws-send" title="Open the director" onClick={() => ws.toggle("chatOpen")}>
-          <MessageSquare size={16} />
-        </button>
-        <span className="ws-vert">Director</span>
-      </aside>
-    );
-  }
+  /* ── live job rows ──────────────────────────────────────────────────────
+     Every job the transcript queued, in ONE query: a progress card per job
+     each running its own would refetch the whole table once per card on
+     every progress tick. The newest 24 are enough — older cards read their
+     last known state from the receipt. */
+  const jobIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of messages ?? []) {
+      for (const b of (Array.isArray(m.content) ? m.content : []) as Block[]) {
+        const id = b.type === "tool_result" ? b.result?.job_id : null;
+        if (id && !ids.includes(id)) ids.push(id);
+      }
+    }
+    return ids.slice(-24);
+  }, [messages]);
+  const jobKey = jobIds.join(",");
+  const { data: jobRows } = useLiveQuery(
+    () => (jobIds.length ? loadJobsByIds(jobIds) : Promise.resolve([] as JobProgress[])),
+    ["jobs"], [jobKey], 800);
+  const jobMap = useMemo(() => new Map((jobRows ?? []).map((j) => [j.id, j])), [jobRows]);
+  const blockMap = useMemo(() => new Map((blockIndex ?? []).map((b) => [b.id, b])), [blockIndex]);
+  const onCancelJob = async (id: string) => {
+    try { await cancelJob(id); } catch (e) { setErr(`Could not cancel: ${String((e as Error).message).slice(0, 90)}`); }
+  };
 
-  // A BYOK row is only offered where its key exists — picking one without a
-  // key would fail on the first turn naming a credential the picker never
-  // mentioned. `currentBackend` still resolves against the FULL list: a thread
-  // may have been started on a key that has since been removed, and showing
-  // its real name beats showing the first row's.
-  const backends = availableBackends(byokKeys, { admin: isAdmin });
+  /* ── live active plan_storyboard job ────────────────────────────────────
+     If the user closed One-shot while Storyboard planning is in flight, keep
+     a one-click banner visible at the top of the director column so they can
+     jump straight back into One-shot progress. */
+  const { data: activePlanJob } = useLiveQuery(
+    async () => {
+      if (!project?.id) return null;
+      const { data } = await supabase.from("jobs")
+        .select("id,status,payload")
+        .eq("project_id", project.id)
+        .eq("kind", "llm_task")
+        .in("status", ["queued", "running"])
+        .order("created_at", { ascending: false })
+        .limit(10);
+      return ((data ?? []) as { id: string; status: string; payload?: { task?: string } | null }[])
+        .find((j) => j.payload?.task === "plan_storyboard") ?? null;
+    },
+    ["jobs"], [project?.id], 1200,
+  );
+
+  /* ── the step bar ───────────────────────────────────────────────────────*/
+  const steps = useEpisodeSteps(project?.id, episode?.id, blockIndex, threads);
+  const base = project && episode ? `/project/${project.id}/ep/${episode.id}` : null;
+  const onStep = (id: StepId) => {
+    // Brief is the guide's own page (one-shot as a workspace route); Render
+    // without an episode to show has only the guide's step to offer.
+    if (id === "brief" || (id === "render" && !base)) {
+      if (project) nav(guideHref(project.id, episode?.id ?? null, id));
+      return;
+    }
+    if (!base) return;
+    nav(`${base}/${id === "cast" ? "bible" : id === "storyboard" ? "storyboard"
+      : id === "render" ? "render" : "watch"}`);
+  };
+
+  /** A reply's own undo: the revert its turn offers under the question,
+   *  keyed back from the reply. */
+  const undoFor = useMemo(() => {
+    const m = new Map<string, () => void>();
+    for (const t of turns.values()) {
+      if (t.ops && t.lastReplyId && !t.settling) {
+        const id = t.lastReplyId;
+        const ops = t.ops;
+        const isLast = t.isLast;
+        m.set(id, () => setReverting({ ops, messageId: id, isLast }));
+      }
+    }
+    return m;
+  }, [turns]);
+
+  if (variant === "drawer" && !ws.chatOpen) return null;
+
   const currentBackend = DIRECTOR_BACKENDS.find((b) => b.id === backend) ?? DIRECTOR_BACKENDS[0];
+  const all = messages ?? [];
+  const SHOWN = 40;
+  const hidden = showAll ? 0 : Math.max(0, all.length - SHOWN);
+  const visible = hidden ? all.slice(hidden) : all;
+  // The interview that wrote the brief, cast and storyboard lives in its own
+  // (wizard) thread. From any other thread it is one click away.
+  const wizardThread = (threads ?? []).find((t) => t.kind === "wizard" && t.id !== threadId);
+  const effVideoLoras = localVideoLoras ?? resolvedDefaults.video_loras;
+  const effDialogue = localDialogue ?? resolvedDefaults.dialogue_mode;
+  const effQuality = localImageQuality ?? resolvedDefaults.image_quality;
+  const videoBrand = selectedVideoObj ? brandForModel(selectedVideoObj) : null;
+  const elapsed = listening ? Math.max(0, Math.floor((Date.now() - listenStart) / 1000)) : 0;
+
+  const threadControls = (withNew: boolean) => (
+    <>
+      {project && (
+        <button type="button" className={"qs-dk-ico" + (activePlanJob ? " active" : "")}
+                title={activePlanJob
+                  ? "Storyboard is planning. Open One-shot to read the draft as it is written."
+                  : "Open One-shot: Brief, Cast and world, Storyboard, Render"}
+                aria-label={activePlanJob ? "Open One-shot (planning)" : "Open One-shot"}
+                onClick={() => nav(guideHref(project.id, episode?.id ?? null))}>
+          {activePlanJob
+            ? <Loader2 size={15} className="ns-spin" aria-hidden />
+            : <Sparkles size={15} strokeWidth={1.6} aria-hidden />}
+        </button>
+      )}
+      <Dropdown width={318} align="right" maxHeight={420}
+        trigger={({ toggle, open }) => (
+          <button type="button" className="qs-dk-ico" onClick={toggle} disabled={!project}
+                  aria-expanded={open} aria-haspopup="menu"
+                  title={`Chats · ${fresh || !thread ? "a new chat" : threadName(thread)} · ${threads?.length ?? 0} in this project`}
+                  aria-label="Chat history">
+            <History size={16} strokeWidth={1.5} />
+          </button>
+        )}>
+        {(close) => (
+          <>
+            <button className="ws-menu-row" onClick={() => { close(); newChat(); }}>
+              <Plus size={14} style={{ color: "var(--acc)", flex: "none" }} />
+              <span style={{ flex: 1, fontSize: 13 }}>New chat</span>
+            </button>
+            <div className="ws-menu-sep" />
+            <div className="ws-menu-label">Chats in this project · {threads?.length ?? 0}</div>
+            {(threads ?? []).map((t) => (
+              <div key={t.id} className={"ws-threadrow" + (t.id === threadId ? " on" : "")}>
+                {renaming === t.id ? (
+                  <input className="ws-input" autoFocus value={renameDraft}
+                         style={{ flex: 1, height: 30, fontSize: 13, padding: "0 9px" }}
+                         onChange={(e) => setRenameDraft(e.target.value)}
+                         onBlur={() => void commitRename(t.id)}
+                         onKeyDown={(e) => {
+                           e.stopPropagation();
+                           if (e.key === "Enter") void commitRename(t.id);
+                           if (e.key === "Escape") setRenaming(null);
+                         }} />
+                ) : (
+                  <>
+                    <button className="body" onClick={() => { close(); openThread(t.id); }}>
+                      <span className="t">{t.kind === "wizard" ? `Brief · ${threadName(t)}` : threadName(t)}</span>
+                      <span className="s num">
+                        {ago(t.updated_at)} · {t.turns} message{t.turns === 1 ? "" : "s"}
+                        {t.backend ? ` · ${backendModelName(t.backend)}` : ""}
+                      </span>
+                    </button>
+                    <button className="act" title="Rename" aria-label={`Rename ${threadName(t)}`}
+                            onClick={() => { setRenaming(t.id); setRenameDraft(threadName(t)); }}>
+                      <Pencil size={13} />
+                    </button>
+                    <button className="act danger" title="Delete this chat and its messages"
+                            aria-label={`Delete ${threadName(t)}`}
+                            onClick={() => void removeThread(t.id)}>
+                      <Trash2 size={13} />
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+            {threads && !threads.length && (
+              <div className="ws-menu-empty">No chats yet — the first message starts one.</div>
+            )}
+          </>
+        )}
+      </Dropdown>
+      {/* The column's step bar has room for one control, and the history
+          menu's first row is "New chat"; the drawer's header has room for
+          both. */}
+      {withNew && (
+        <button type="button" className="qs-dk-ico" title="New chat" aria-label="New chat"
+                disabled={!project} onClick={newChat}>
+          <SquarePen size={16} strokeWidth={1.5} />
+        </button>
+      )}
+    </>
+  );
 
   return (
-    <aside className={"ws-dock" + (ws.dockLifted ? " lifted" : "")}>
-      {/* HEADER — identity, then the two RENDER-model pickers.
-          The organising rule of the handoff: what the studio renders WITH is
-          decided at the top, and the LLM that answers this message is decided
-          at the bottom next to the message. Before it, all three pickers sat
-          in two bars here and nothing said which of them decided what. */}
-      <div className="ws-dock-head">
-        <div className="ws-dock-id">
-          <span className="ws-avatar"><Sparkles size={17} /></span>
-          <div className="ws-dock-who">
-            <div className="ws-dock-t">Creative Director</div>
-            {/* The handoff puts the agent's own state here. Ours carries the
-                THREAD, because the history bar that used to name it is now an
-                icon button — and "which conversation am I in" is the one fact
-                that would otherwise have no surface at all. */}
-            <div className="ws-dock-s" title={fresh || !thread ? "New chat" : threadName(thread)}>
-              {fresh || !thread ? "New chat" : threadName(thread)} · RAG on
-            </div>
+    <aside className={"ws-dock qs-dock " + (variant === "column" ? "qs-dock-col" : "qs-dock-drawer")
+                      + (ws.dockLifted ? " lifted" : "")}
+           aria-label="Conversation with the director">
+      {variant === "column" ? (
+        <StepBar data={steps} onStep={project ? onStep : undefined} extra={threadControls(false)} />
+      ) : (
+        <header className="qs-dk-head">
+          <div className="who">
+            <span className="qs-dk-ht">Director</span>
+            <span className="qs-dk-hs" title={fresh || !thread ? "New chat" : threadName(thread)}>
+              {fresh || !thread ? "New chat" : threadName(thread)}
+            </span>
           </div>
-          <DockIconBtn title="New chat" disabled={!project} onClick={newChat}>
-            <Plus size={15} />
-          </DockIconBtn>
-          <Dropdown width={318} align="right" maxHeight={420}
-            trigger={({ toggle }) => (
-              <DockIconBtn title={`History · ${threads?.length ?? 0} chat${threads?.length === 1 ? "" : "s"}`}
-                           disabled={!project} onClick={toggle}>
-                <History size={15} />
-              </DockIconBtn>
-            )}>
-            {(close) => (
-              <>
-                <button className="ws-menu-row" onClick={() => { close(); newChat(); }}>
-                  <Plus size={13} style={{ color: "#58a6ff", flex: "none" }} />
-                  <span style={{ flex: 1, fontSize: 12.5 }}>New chat</span>
-                </button>
-                <div className="ws-menu-sep" />
-                <div className="ws-menu-label">History · {threads?.length ?? 0}</div>
-                {(threads ?? []).map((t) => (
-                  <div key={t.id} className={"ws-threadrow" + (t.id === threadId ? " on" : "")}>
-                    {renaming === t.id ? (
-                      <input className="ws-input" autoFocus value={renameDraft}
-                             style={{ flex: 1, height: 28, fontSize: 12, padding: "0 9px" }}
-                             onChange={(e) => setRenameDraft(e.target.value)}
-                             onBlur={() => void commitRename(t.id)}
-                             onKeyDown={(e) => {
-                               e.stopPropagation();
-                               if (e.key === "Enter") void commitRename(t.id);
-                               if (e.key === "Escape") setRenaming(null);
-                             }} />
-                    ) : (
-                      <>
-                        <button className="body" onClick={() => { close(); openThread(t.id); }}>
-                          <span className="t">{threadName(t)}</span>
-                          <span className="mono s">
-                            {ago(t.updated_at)} · {t.turns} msg{t.turns === 1 ? "" : "s"}
-                            {t.backend ? ` · ${backendModelName(t.backend)}` : ""}
-                          </span>
-                        </button>
-                        <button className="act" title="Rename"
-                                onClick={() => { setRenaming(t.id); setRenameDraft(threadName(t)); }}>
-                          <Pencil size={11} />
-                        </button>
-                        <button className="act danger" title="Delete this chat and its messages"
-                                onClick={() => void removeThread(t.id)}>
-                          <Trash2 size={11} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ))}
-                {threads && !threads.length && (
-                  <div className="ws-menu-empty">No chats yet — the first message starts one.</div>
-                )}
-              </>
-            )}
-          </Dropdown>
-          {/* Not in the handoff — the prototype is a standalone card and has
-              no concept of the rail collapsing. The dock does, and this is
-              the only way back out of it. */}
-          <DockIconBtn title="Collapse the director" onClick={() => ws.toggle("chatOpen")}>
-            <ChevronRight size={15} />
-          </DockIconBtn>
-        </div>
+          {threadControls(true)}
+          <button type="button" className="qs-dk-ico" title="Close the director" aria-label="Close the director"
+                  onClick={() => ws.toggle("chatOpen")}>
+            <X size={16} strokeWidth={1.5} />
+          </button>
+        </header>
+      )}
 
-        <div className="ws-dock-models">
-          <Dropdown width={310} align="left"
-            trigger={({ toggle }) => (
-              <ModelChip kind="video" onClick={toggle}
-                         value={shortModelName(selectedVideoObj?.display_name ?? activeVideoModel, "H3 Turbo")}
-                         tier={selectedVideoObj ? tierOf(selectedVideoObj) : null}
-                         title={selectedVideoObj
-                           ? `Video model: ${selectedVideoObj.display_name} — runs on ${
-                               TIER_META[tierOf(selectedVideoObj)].where}`
-                           : `Video model: ${activeVideoModel}`} />
-            )}>
-            {(close) => (
-              <TieredModelMenu models={videoModels} value={activeVideoModel} close={close}
-                               onPick={(id) => void onSelectVideoModel(id)}>
-                <EngineNote engine={engine} />
-              </TieredModelMenu>
-            )}
-          </Dropdown>
+      {activePlanJob && project && (
+        <button type="button" className="qs-dk-planbar"
+                onClick={() => nav(guideHref(project.id, episode?.id ?? null))}>
+          <Loader2 size={14} className="ns-spin" aria-hidden />
+          <span className="tx">Storyboard is planning…</span>
+          <span className="cta">Read the draft</span>
+        </button>
+      )}
 
-          <Dropdown width={310} align="right"
-            trigger={({ toggle }) => (
-              <ModelChip kind="image" onClick={toggle}
-                         value={shortModelName(selectedImageObj?.display_name ?? activeImageModel, "Krea 2")}
-                         tier={selectedImageObj ? tierOf(selectedImageObj) : null}
-                         title={selectedImageObj
-                           ? `Image model: ${selectedImageObj.display_name} — runs on ${
-                               TIER_META[tierOf(selectedImageObj)].where}`
-                           : `Image model: ${activeImageModel}`} />
-            )}>
-            {(close) => (
-              <TieredModelMenu models={imageModels} value={activeImageModel} close={close}
-                               onPick={(id) => void onSelectImageModel(id)}
-                               quality={resolvedDefaults.image_quality}
-                               onQuality={(q) => void onSelectImageQuality(q)}>
-                <EngineNote engine={engine} />
-              </TieredModelMenu>
-            )}
-          </Dropdown>
-        </div>
-      </div>
-
-      <div className="ws-thread ns-scroll" ref={scrollRef}>
-        {!project && <div className="ws-amsg" style={{ color: "#7d869a" }}>Open a project to talk to the director.</div>}
-        {project && !messages?.length && !live && (
-          <div className="ws-amsg" style={{ color: "#8b93a7" }}>
-            Brief me like a director. I can plan storyboards, design VFX frames,
-            evolve the bible, and queue retakes or renders.
-          </div>
+      <div className="qs-dk-thread ns-scroll" ref={scrollRef}>
+        {hidden > 0 ? (
+          <button type="button" className="qs-dk-more" onClick={() => setShowAll(true)}>
+            Show {hidden} earlier message{hidden === 1 ? "" : "s"}
+          </button>
+        ) : wizardThread && (
+          <button type="button" className="qs-dk-more" onClick={() => openThread(wizardThread.id)}
+                  title="Open the one-shot interview this episode was planned in">
+            Show the brief, cast and storyboard conversation
+          </button>
         )}
-        {(messages ?? []).map((m) => {
+        {!project && <p className="qs-dk-prose dim">Open a project to talk to the director.</p>}
+        {project && !all.length && !live && (
+          <p className="qs-dk-prose dim">
+            Brief me like a director. I can plan storyboards, design VFX frames, evolve the
+            bible, and queue retakes or renders.
+          </p>
+        )}
+        {visible.map((m) => {
           const turn = m.role === "user" ? turns.get(m.id) : undefined;
           // Nothing is offered on a turn that is still being written: a
           // half-streamed reply's journal is not the whole of what it did.
@@ -1207,37 +1739,37 @@ export default function DirectorDock({
                  onOpenBlock={(blockId) => ws.openModal({ kind: "takes", blockId })}
                  onPickChoice={pickChoice}
                  turn={settled ? turn : undefined}
-                 onEdit={m.role === "user" && settled ? () => editFromRow(m) : undefined}
+                 onEdit={m.role === "user" && !live ? () => editFromRow(m) : undefined}
                  onRevert={!settled || !turn?.lastReplyId ? undefined
                    : (ops) => setReverting({ ops, messageId: turn.lastReplyId!, isLast: turn.isLast })}
-                 onRetry={m.id === unansweredId ? () => retryFromRow(m) : undefined} />
+                 onRetry={m.id === unansweredId ? () => retryFromRow(m) : undefined}
+                 jobs={jobMap} onCancelJob={onCancelJob} blocks={blockMap}
+                 onRetakeBlock={(blockId) => ws.openModal({ kind: "prompt", blockId })}
+                 onUndo={m.role !== "user" && !live ? undoFor.get(m.id) : undefined} />
           );
         })}
         {live && (
-          <>
+          <div className="qs-dk-msg a" aria-live="polite">
             {live.tools.map((t, i) => (
-              <div key={i} className={"ws-tool-row" + (t.status === "run" ? " run" : "")}>
-                {t.status === "run" ? <Loader2 size={12} className="ns-spin" />
-                  : t.status === "err" ? <X size={12} style={{ color: "#ff8080" }} />
-                  : <Check size={12} style={{ color: "#6fd08c" }} />}
-                {t.name}
+              <div key={i} className={"qs-dk-tools" + (t.status === "run" ? " run" : t.status === "err" ? " bad" : "")}>
+                {t.status === "run" ? <Loader2 size={14} className="ns-spin" aria-hidden />
+                  : t.status === "err" ? <X size={14} strokeWidth={1.75} aria-hidden />
+                  : <Check size={14} strokeWidth={1.75} aria-hidden className="ok" />}
+                <span>{t.name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}</span>
               </div>
             ))}
-            {live.text && <div className="ws-amsg"><Markdown text={live.text} /></div>}
-            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "#7d869a" }} />}
-          </>
+            {live.text && <div className="qs-dk-prose"><Markdown text={live.text} /></div>}
+            {!live.text && <Loader2 size={14} className="ns-spin qs-dk-spin" aria-label="Thinking" />}
+          </div>
         )}
         {notice && (
-          <div className="ws-tool-row" role="status"
-               style={{ color: notice.tone === "info" ? "var(--mid)" : "#e8c268" }}>
+          <div className={"qs-dk-notice " + notice.tone} role="status">
             {notice.tone === "info"
-              ? <Check size={12} aria-hidden style={{ color: "#6fd08c" }} />
-              : <AlertTriangle size={12} aria-hidden />}
-            {notice.text}
-            <button type="button" aria-label="Dismiss"
-                    style={{ marginLeft: "auto", color: "inherit", opacity: .75, cursor: "pointer" }}
-                    onClick={() => setNotice(null)}>
-              <X size={11} aria-hidden />
+              ? <Check size={14} strokeWidth={1.75} aria-hidden className="ok" />
+              : <AlertTriangle size={14} strokeWidth={1.5} aria-hidden />}
+            <span>{notice.text}</span>
+            <button type="button" aria-label="Dismiss" className="x" onClick={() => setNotice(null)}>
+              <X size={14} strokeWidth={1.5} aria-hidden />
             </button>
           </div>
         )}
@@ -1271,97 +1803,89 @@ export default function DirectorDock({
                           onRestore={restoreTurn}
                           onDone={() => { setReverting(null); reloadRef.current(); }} />
       )}
+      {pickerOpen && project && (
+        <AssetPickerModal projectId={project.id} title="Add a reference to this message"
+                          context="The director sees what you attach with your next message."
+                          multi kindFilter="all"
+                          used={new Set(attachments.filter((a) => a.kind === "asset").map((a) => a.id))}
+                          onPick={(picks) => { for (const p of picks) attach(p.asset); setArrived(Date.now()); }}
+                          onClose={() => { setPickerOpen(false); requestAnimationFrame(() => inputRef.current?.focus()); }} />
+      )}
+
+
+      {editingMsgId && (
+        <div className="qs-dk-notice info" role="status" style={{ margin: "0 16px 6px" }}>
+          <Pencil size={13} strokeWidth={1.6} aria-hidden />
+          <span>Editing message — sending will rewind the chat to here.</span>
+          <button type="button" className="x" onClick={cancelEdit}
+                  style={{ fontSize: 12, textDecoration: "underline", textUnderlineOffset: 3 }}>
+            Cancel
+          </button>
+        </div>
+      )}
 
       {/* Multi-line: a director's brief is a paragraph, and a single-line input
           hid everything but the tail of it while you were writing. Enter still
           sends (that is the muscle memory); Shift+Enter breaks the line. */}
-      <div className={"ws-composer" + (dragOver ? " over" : "")}
-           onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-           onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
-           onDrop={(e) => void onDrop(e)}>
-        {/* What this turn is carrying. Above the input rather than inside it,
-            so a long brief still scrolls past a fixed row of evidence. */}
-        {(!!attachments.length || uploading != null) && (
-          <div className="ws-attach-shelf ns-scroll">
-            {attachments.map((a) => (
-              <div key={`${a.kind}:${a.id}`}
-                   className={"ws-attach" + (a.kind === "block" ? " blk" : "")}
-                   title={a.label ?? a.id}>
-                {a.kind === "block"
-                  ? <span className="ws-attach-blk"><Film size={13} />{a.label ?? "block"}</span>
-                  : a.media === "image"
-                    ? <img src={a.b2_key ? mediaUrl(a.b2_key) ?? undefined : undefined} alt="" loading="lazy" />
-                    : <span className="ws-attach-icon">
-                        {a.media === "audio" ? <Music size={14} /> : <Film size={14} />}
-                      </span>}
-                <button className="x" title="Remove"
-                        onClick={() => setAttachments((cur) =>
-                          cur.filter((x) => !(x.kind === a.kind && x.id === a.id)))}>
-                  <X size={10} />
-                </button>
-              </div>
-            ))}
-            {uploading != null && (
-              <span className="ws-attach-up mono">{Math.round(uploading * 100)}%</span>
+      <DirectorComposer
+        enabled={!!project} phone={phone}
+        draft={draft} onDraft={setDraft} inputRef={inputRef}
+        onPasteFiles={(e) => {
+          const files = clipboardMediaFiles(e.clipboardData);
+          if (!files.length) return;   // ordinary text paste
+          e.preventDefault();
+          void onUpload(files);
+        }}
+        onSend={() => void send()}
+        canSend={canSend || (listening && !!(draft.trim() || interim.trim()))}
+        attachments={attachments}
+        onRemove={(a) => setAttachments((cur) => cur.filter((x) => !(x.kind === a.kind && x.id === a.id)))}
+        uploading={uploading}
+        onPickLibrary={() => setPickerOpen(true)}
+        onUploadFile={() => fileRef.current?.click()}
+        listening={listening} interim={interim} micLabel={micLabel} elapsed={elapsed}
+        barsRef={barsRef} onToggleMic={toggleMic}
+        pillRef={pillRef} pillBrand={videoBrand}
+        pillName={shortModelName(selectedVideoObj?.display_name ?? prettyId(activeVideoModel), "H3")}
+        pillTitle={`How this episode renders — video on ${selectedVideoObj?.display_name ?? activeVideoModel}, `
+          + `images on ${selectedImageObj?.display_name ?? activeImageModel}, director ${currentBackend.label}`}
+        popOpen={popOpen} onTogglePop={() => setPopOpen((o) => !o)}
+        arrived={!!arrived} dragOver={dragOver}
+        dropHandlers={{
+          onDragOver: (e) => { e.preventDefault(); setDragOver(true); },
+          onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); },
+          onDrop: (e) => void onDrop(e),
+        }}
+        popover={
+          <DirectorRenderPopover
+            open={popOpen} onClose={() => setPopOpen(false)} triggerRef={pillRef}
+            phone={phone} desktop={desktop} projectId={project?.id ?? null}
+            videoModels={videoModels}
+            videoModel={selectedVideoObj} imageModel={selectedImageObj}
+            videoValue={activeVideoModel} imageValue={activeImageModel}
+            videoMenu={(models, done) => (
+              <TieredModelMenu models={models} value={activeVideoModel}
+                               onPick={(id) => { void onSelectVideoModel(id); done(); }}>
+                <EngineNote engine={engine} />
+              </TieredModelMenu>
             )}
-          </div>
-        )}
-        {/* The words get the full width and no field border of their own —
-            the panel edge already carries one, and a rounded box inside a
-            rounded box is two frames around one sentence. */}
-        <textarea ref={inputRef} rows={1} className="ws-compose-in ns-scroll"
-                  placeholder={project
-                    ? "Direct me…  (⇧↵ for a new line · drop or paste media)"
-                    : "Open a project first"}
-                  value={draft} disabled={!project}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onPaste={(e) => {
-                    const files = clipboardMediaFiles(e.clipboardData);
-                    if (!files.length) return;   // ordinary text paste
-                    e.preventDefault();
-                    void onUpload(files);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
-                  }} />
-        <div className="row">
-          <button className="ws-cbtn" title="Attach an image, clip or audio file"
-                  aria-label="Attach an image, clip or audio file"
-                  disabled={!project} onClick={() => fileRef.current?.click()}>
-            {uploading != null ? <Loader2 size={14} className="ns-spin" /> : <Paperclip size={14} />}
-          </button>
-
-          {/* Which model answers THIS message — beside the message, not up in
-              the header with the checkpoints that render pictures. */}
-          <Dropdown width={360} align="left"
-            trigger={({ toggle }) => (
-              <LlmChip model={currentBackend.model} level={currentBackend.connection}
-                       title={currentBackend.label} onClick={toggle} />
-            )}>
-            {(close) => (
-              <>
-                <BackendMenu value={backend} onPick={setBackend} close={close} />
-              </>
+            imageMenu={(done) => (
+              <TieredModelMenu models={imageModels} value={activeImageModel}
+                               onPick={(id) => { void onSelectImageModel(id); done(); }}
+                               quality={effQuality}
+                               onQuality={(q) => void onSelectImageQuality(q)}>
+                <EngineNote engine={engine} />
+              </TieredModelMenu>
             )}
-          </Dropdown>
-
-          <span className="sp" />
-          <button className={"ws-cbtn mic" + (listening ? " on" : "")} onClick={toggleMic}
-                  title="Push-to-talk" aria-label="Push-to-talk"
-                  aria-pressed={listening}>
-            <Mic size={14} />
-          </button>
-          <button className="ws-cbtn send" disabled={!canSend} onClick={() => void send()}
-                  title="Send" aria-label="Send">
-            <Send size={14} />
-          </button>
-        </div>
-        {dragOver && (
-          <div className="ws-dropnote mono">
-            <Upload size={12} /> drop to attach — library cards, blocks, or files
-          </div>
-        )}
-      </div>
+            backend={backend}
+            backendMenu={(done) => <BackendMenu value={backend} onPick={setBackend} close={done} />}
+            dialogueMode={effDialogue} onDialogueMode={project ? (m) => void onDialogueMode(m) : null}
+            videoLoras={effVideoLoras} onVideoLoras={project ? (v) => void onVideoLoras(v) : null}
+            aspect={resolvedDefaults.aspect}
+            onOpenSettings={project ? () => ws.openModal({ kind: "projectSettings", projectId: project.id }) : undefined}
+            onOpenWorkflows={() => nav(base ? `${base}/workflows` : "/workflows")}
+          />
+        } />
 
       <input ref={fileRef} type="file" hidden multiple accept="image/*,video/*,audio/*"
              onChange={(e) => void onUpload(e.target.files)} />

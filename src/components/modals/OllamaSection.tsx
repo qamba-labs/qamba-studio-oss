@@ -27,17 +27,17 @@ import {
 } from "../../lib/ollamaLocal";
 import { openExternal } from "../../lib/desktop";
 
-const INK = "#c7cddb";
-const MUTE = "#7d869a";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const ACCENT = "#5aa2ff";
+const INK = "var(--ink2)";
+const MUTE = "var(--ink3)";
+const OK = "var(--ok)";
+const WARN = "var(--acc-t)";
+const ACCENT = "var(--acc)";
 
 function Bar({ pct }: { pct: number }) {
   const indeterminate = pct < 0;
   return (
     <div className="ns-dlbar" style={{
-      height: 4, borderRadius: 3, background: "rgba(255,255,255,0.07)",
+      height: 4, borderRadius: 3, background: "var(--raise2)",
       overflow: "hidden", position: "relative",
     }}>
       <div style={{
@@ -54,8 +54,10 @@ function Bar({ pct }: { pct: number }) {
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
   return (
     <span className="mono" style={{
-      fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      fontSize: 12, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
+      color: tone,
+      background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+      border: `1px solid color-mix(in srgb, ${tone} 28%, transparent)`,
     }}>{children}</span>
   );
 }
@@ -159,7 +161,7 @@ export default function OllamaSection() {
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
         <Brain size={12} style={{ color: MUTE }} />
         <span style={{ fontSize: 13, fontWeight: 600 }}>Uncensored director</span>
-        <span style={{ fontSize: 11.5, color: MUTE }}>
+        <span style={{ fontSize: 13, color: MUTE }}>
           a language model on this machine — prompt rewrites that never leave it
         </span>
       </div>
@@ -167,13 +169,13 @@ export default function OllamaSection() {
       {/* ── the daemon ────────────────────────────────────────────────── */}
       <div className="ws-card" style={{ marginBottom: 8 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Ollama</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: INK }}>Ollama</span>
           {running && status?.foreign && <Pill tone={ACCENT}>already running · started outside the app</Pill>}
           {running && status?.ours && <Pill tone={OK}>running</Pill>}
           {!running && installed && <Pill tone={MUTE}>installed, not running</Pill>}
           {!installed && <Pill tone={MUTE}>not installed</Pill>}
           {status?.version && (
-            <span className="mono" style={{ fontSize: 10.5, color: status.version_ok ? MUTE : WARN }}>
+            <span className="mono" style={{ fontSize: 12, color: status.version_ok ? MUTE : WARN }}>
               v{status.version}
             </span>
           )}
@@ -183,7 +185,7 @@ export default function OllamaSection() {
               Ollama down with it. */}
           {act.kind !== "none" && (
             <button type="button"
-                    className={"ws-btn" + (act.kind === "stop" ? "" : " primary")}
+                    className={"qh-btn sm" + (act.kind === "stop" ? "" : " pri")}
                     disabled={busy === "daemon"}
                     title={act.note ?? undefined}
                     onClick={() => void run("daemon", ACTIONS[act.kind].fn)}>
@@ -197,7 +199,7 @@ export default function OllamaSection() {
         {busy === "daemon" && prog[""] && (
           <div style={{ marginTop: 8 }}>
             <Bar pct={prog[""].pct} />
-            <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
+            <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 4 }}>
               {prog[""].label} {prog[""].detail}
             </div>
           </div>
@@ -206,7 +208,7 @@ export default function OllamaSection() {
         {daemonBlocked(status) && (
           <div style={{
             display: "flex", gap: 7, alignItems: "flex-start", marginTop: 8,
-            fontSize: 11, color: running && !status?.version_ok ? WARN : MUTE, lineHeight: 1.5,
+            fontSize: 12, color: running && !status?.version_ok ? WARN : MUTE, lineHeight: 1.5,
           }}>
             <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
             <span>{running && !status?.version_ok ? versionNote(status) : daemonBlocked(status)}</span>
@@ -218,7 +220,7 @@ export default function OllamaSection() {
         {offloadNote(status) && (
           <div style={{
             display: "flex", gap: 7, alignItems: "flex-start", marginTop: 8,
-            fontSize: 11, color: WARN, lineHeight: 1.5,
+            fontSize: 12, color: WARN, lineHeight: 1.5,
           }}>
             <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
             <span>{offloadNote(status)}</span>
@@ -229,9 +231,9 @@ export default function OllamaSection() {
             foreign-daemon case is the one where pressing it is not the whole
             fix. */}
         {act.note && (
-          <div style={{ fontSize: 10.5, color: MUTE, marginTop: 6, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 12, color: MUTE, marginTop: 6, lineHeight: 1.5 }}>
             {act.note}{" "}
-            <button className="ws-link" style={{ color: ACCENT }}
+            <button className="qh-link" style={{ color: ACCENT }}
                     onClick={() => void openExternal("https://ollama.com/download")}>
               update yours instead <ExternalLink size={9} />
             </button>
@@ -249,7 +251,7 @@ export default function OllamaSection() {
           return (
             <div key={m.name} className="ws-card" style={{ padding: "9px 11px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 12.5, color: INK, fontWeight: 600 }}>{m.label}</span>
+                <span style={{ fontSize: 13, color: INK, fontWeight: 600 }}>{m.label}</span>
                 <Pill tone={MUTE}>{fmtGb(m.size_mb)}</Pill>
                 <Pill tone={budgetGb > 0 && m.vram_gb > budgetGb ? WARN : MUTE}>
                   ~{m.vram_gb}GB to run
@@ -258,14 +260,14 @@ export default function OllamaSection() {
                 {have && <Pill tone={OK}><Check size={9} /> installed</Pill>}
                 <div style={{ flex: 1 }} />
                 {have ? (
-                  <button type="button" className="ws-btn icon danger"
+                  <button type="button" className="qh-btn sm bad qh-ico"
                           title="Remove this model" aria-label={`Remove ${m.label}`}
                           disabled={pulling}
                           onClick={() => void run(m.name, () => ollamaRemove(m.name))}>
                     <Trash2 size={13} />
                   </button>
                 ) : (
-                  <button type="button" className="ws-btn download"
+                  <button type="button" className="qh-btn sm"
                           disabled={!!blocked || pulling}
                           title={blocked ?? `Download ${m.name}`}
                           onClick={() => void run(m.name, () => ollamaPull(m.name))}>
@@ -276,14 +278,14 @@ export default function OllamaSection() {
                 )}
               </div>
 
-              <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 0", lineHeight: 1.55 }}>
+              <p style={{ fontSize: 12, color: MUTE, margin: "6px 0 0", lineHeight: 1.55 }}>
                 {m.blurb}
               </p>
 
               {pulling && p && (
                 <div style={{ marginTop: 7 }}>
                   <Bar pct={p.pct} />
-                  <div className="mono" style={{ fontSize: 10.5, color: MUTE, marginTop: 4 }}>
+                  <div className="mono" style={{ fontSize: 12, color: MUTE, marginTop: 4 }}>
                     {p.label} {p.detail}
                   </div>
                 </div>
@@ -292,7 +294,7 @@ export default function OllamaSection() {
               {/* Only the row-SPECIFIC reason renders here — the daemon's own
                   problems are stated once, on the card above. */}
               {fitBlocked(m, budgetGb) && !have && (
-                <div style={{ fontSize: 10.5, color: WARN, marginTop: 6, lineHeight: 1.5 }}>
+                <div style={{ fontSize: 12, color: WARN, marginTop: 6, lineHeight: 1.5 }}>
                   {fitBlocked(m, budgetGb)}
                 </div>
               )}
@@ -304,14 +306,14 @@ export default function OllamaSection() {
       {err && (
         <div style={{
           display: "flex", gap: 7, alignItems: "flex-start", marginTop: 8,
-          fontSize: 11, color: WARN, lineHeight: 1.5,
+          fontSize: 12, color: WARN, lineHeight: 1.5,
         }}>
           <TriangleAlert size={12} style={{ flex: "none", marginTop: 2 }} />
           <span>{err}</span>
         </div>
       )}
 
-      <p style={{ fontSize: 10.5, color: MUTE, margin: "7px 2px 0", lineHeight: 1.5 }}>
+      <p style={{ fontSize: 12, color: MUTE, margin: "7px 2px 0", lineHeight: 1.5 }}>
         Models live in Ollama&rsquo;s own store, so one pulled here is shared with any
         Ollama you already have. With one installed, the composer&rsquo;s <b>enhance</b>{" "}
         button rewrites prompts on this machine instead of waiting on the cloud.

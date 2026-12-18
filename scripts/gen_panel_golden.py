@@ -178,6 +178,23 @@ CASES = [
     # --- the other provider -------------------------------------------------
     ("google composes identically", "google", spec(plate="master",
                                                    camera="a wide shot at low angle")),
+
+    # --- a staged 3D blocking frame (layout3d.py + src/lib/blocking3d) -------
+    ("blocking frame with its colour key", "openai",
+     spec(blocking={"key": "In it the people are plain clay mannequins in a colour key: "
+                           "the blue figure is Villian Rei."})),
+    ("blocking frame on google", "google",
+     spec(camera="a wide shot at low angle", blocking={"key": "It shows the place only; no people are in the shot."})),
+    ("blocking frame without a key", "openai", spec(blocking={"key": ""})),
+    ("blocking frame names every staged picture", "openai",
+     spec(cast=[REI, MIKO], time_of_day="night, heavy rain", world={"palette": "indigo and rose"},
+          plate="alt_angle", action="Villian Rei hauls Miko off her feet. She lands hard on the wet step.",
+          refs=[IP.BLOCKING_LABEL, "Villian Rei's character sheet", "Miko's character sheet",
+                "the Flooded Street location"],
+          blocking={"key": "In it the people are plain clay mannequins, told apart by colour and shape: "
+                           "the blue figure (a woman in a short jacket and trousers, with a bun) is Villian Rei."})),
+    ("blocking frame, refs without its own label, style first", "google",
+     spec(style_position="lead", refs=["Villian Rei's character sheet"], blocking={"key": "k."})),
 ]
 
 

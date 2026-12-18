@@ -77,3 +77,16 @@ def test_the_result_is_moved_into_the_normal_tail():
     """Everything after the dispatch — B2 key, assets row, target attach — is
     shared, so the hosted branch has to land its file where the local ones do."""
     assert 'os.replace(out["local_path"], png)' in DISPATCH
+
+
+def test_a_hosted_image_goes_through_the_supplier_chain():
+    """Sheets, panels and every other image_gen on a hosted row must be able
+    to try the vendor first (an Atlas Nano Banana row names Google's). Calling
+    the row's adapter directly skipped that: with Google switched on, every
+    reference sheet still went to Atlas and failed on Atlas's 402 when its
+    balance ran out (2026-12-16)."""
+    assert "out, supplier = _generate(" in DISPATCH
+    assert "mod.generate(" not in DISPATCH, "the adapter is called only through the chain"
+    # …and the asset records who drew it.
+    assert 'hosted_meta["supplier"] = supplier' in DISPATCH
+    assert '"served_as"' in DISPATCH

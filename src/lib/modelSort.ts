@@ -93,7 +93,7 @@ export function parseVersionTuple(text: string): number[] {
 /** Within equal versions, flagship/pro variants sort ahead of lite/flash tiers. */
 function variantWeight(text: string): number {
   const s = text.toLowerCase();
-  if (/\bfable\b|\bastra\b|\bcarbon\b/.test(s)) return 5;
+  if (/\bfable\b|\bastra\b|\bcarbon\b|\bneon\b/.test(s)) return 5;
   if (/\bopus\b|\bpro\b/.test(s)) return 4;
   if (/\bpdd\b|\bxl\b/.test(s) && !/\bsft\b/.test(s)) return 3;
   if (/\bhydrogen\b|\bsonnet\b|\bsol\b|\bprime\b|\bmedium\b/.test(s)) return 2;

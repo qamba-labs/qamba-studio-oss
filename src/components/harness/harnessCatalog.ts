@@ -17,7 +17,7 @@ import type { ModelCatalogRow } from "../../lib/db/types";
 export const HOSTED_FIXTURE: ModelCatalogRow[] = ([
   ["gpt-image-2.6-sunburst", "openai", "GPT Image 2.6 Sunburst", "image", 0.06],
   ["gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", 0.06],
-  ["nano-banana-2.1", "google", "Nano Banana 2.1", "image", 0.0336],
+  ["nano-banana-3", "google", "Nano Banana 3", "image", 0.0336],
   ["nano-banana-pro", "google", "Nano Banana Pro", "image", 0.134],
   ["fal-h3-2k", "fal", "MiniMax H3 via fal · 2K", "video", 0.26],
 ] as const).map(([id, provider, display_name, kind, usd]) => ({

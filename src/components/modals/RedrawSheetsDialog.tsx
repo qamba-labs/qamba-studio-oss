@@ -74,7 +74,7 @@ export default function RedrawSheetsDialog({
             Anything already mid-draw is left alone rather than queued twice.
           </li>
         </ul>
-        <div className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+        <div className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
           {total} render{total === 1 ? "" : "s"} plus{" "}
           {characters + environments} take{characters + environments === 1 ? "" : "s"}.
         </div>

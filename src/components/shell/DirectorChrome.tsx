@@ -156,21 +156,30 @@ export function StaleNotice({
  * is a message alone.
  */
 export function ErrorRow({
-  message, onRetry, busy,
+  message, onRetry, onReset, resetLabel, busy,
 }: {
   message: string;
   onRetry?: () => void;
+  onReset?: () => void;
+  resetLabel?: string;
   busy?: boolean;
 }) {
   return (
-    <div className="ws-tool-row">
-      <X size={12} style={{ color: "#ff8080", flex: "none" }} />
-      <span style={{ flex: 1, minWidth: 0 }}>{message}</span>
-      {onRetry && (
-        <button type="button" className="ws-msg-act" disabled={busy}
+    <div className="qs-dk-notice bad" role="alert">
+      <X size={14} strokeWidth={1.75} aria-hidden />
+      <span>{message}</span>
+      {onReset && (
+        <button type="button" className="qs-dk-btn sm" disabled={busy}
+                title="Clear the stuck cloud call marker if the server already failed or expired it, then retry"
+                onClick={onReset}>
+          <RotateCcw size={14} strokeWidth={1.5} aria-hidden /> {resetLabel ?? "Clear & retry"}
+        </button>
+      )}
+      {onRetry && !onReset && (
+        <button type="button" className="qs-dk-btn sm" disabled={busy}
                 title="Run that turn again — the same words, pictures and screen"
                 onClick={onRetry}>
-          <RotateCcw size={11} /> Retry
+          <RotateCcw size={14} strokeWidth={1.5} aria-hidden /> Retry
         </button>
       )}
     </div>

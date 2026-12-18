@@ -3,7 +3,10 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { watchTitlebar } from "./lib/titlebar";
 import { CrashBoundary } from "./components/app/CrashScreen";
+import { initUserPrefs } from "./lib/userPrefs";
 import "./styles/tokens.css";
+
+initUserPrefs();
 
 const Workspace = React.lazy(() => import("./routes/Workspace"));
 const TimelineDemoLazy = React.lazy(() => import("./routes/TimelineDemoPage"));
@@ -28,6 +31,10 @@ const S = ({ children }: { children: React.ReactNode }) => (
 if (import.meta.env.DEV && new URLSearchParams(location.search).has("desktop")) {
   const { installDesktopMock } = await import("./lib/desktop.mock");
   installDesktopMock();
+}
+if (import.meta.env.DEV && new URLSearchParams(location.search).has("harness")) {
+  const { assertSafe } = await import("./components/harness/RedesignHarness");
+  assertSafe();
 }
 
 // Dev-only playback diagnostic (src/lib/playbackDiag.ts): media-element census,
@@ -91,9 +98,14 @@ void localPlaneReady.then(() => mount(
         <Route path="/project/:pid/ep/:eid/storyboard" element={<S><Workspace view="storyboard" /></S>} />
         <Route path="/project/:pid/ep/:eid/bible" element={<S><Workspace view="bible" /></S>} />
         <Route path="/project/:pid/ep/:eid/library" element={<S><Workspace view="library" /></S>} />
+        <Route path="/project/:pid/ep/:eid/watch" element={<S><Workspace view="watch" /></S>} />
+        <Route path="/project/:pid/ep/:eid/render" element={<S><Workspace view="render" /></S>} />
+        {/* The guided path: one-shot as workspace pages rather than a modal. */}
+        <Route path="/project/:pid/ep/:eid/guide/:step?" element={<S><Workspace view="guide" /></S>} />
+        <Route path="/project/:pid/guide/:step?" element={<S><Workspace view="guide" /></S>} />
         <Route path="/project/:pid/ep/:eid/workflows" element={<S><Workspace view="workflows" /></S>} />
         <Route path="/project/:pid/bible" element={<S><Workspace view="bible" /></S>} />
-        <Route path="/project/:pid" element={<S><Workspace view="timeline" /></S>} />
+        <Route path="/project/:pid" element={<S><Workspace view="home" /></S>} />
         {/* full-page chat + wizard remain available (the dock links here for long sessions) */}
         <Route path="/project/:pid/chat/:tid?" element={<S><ChatPageLazy /></S>} />
         <Route path="/project/:pid/wizard" element={<S><WizardPageLazy /></S>} />

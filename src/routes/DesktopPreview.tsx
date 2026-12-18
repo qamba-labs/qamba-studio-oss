@@ -41,14 +41,18 @@ const BibleVoiceDemo = React.lazy(() => import("../components/modals/BibleVoiceD
 const LocalPlaneDemo = React.lazy(() => import("../components/modals/LocalPlaneDemo"));
 const QueuePopover = React.lazy(() => import("../components/shell/QueuePopover"));
 const WorkflowRepairPanel = React.lazy(() => import("../components/shell/WorkflowRepairPanel"));
+const BlockingDemo = React.lazy(() => import("../components/modals/BlockingDemo"));
 // The UI redesign surfaces (COSTU-47..56), rendered against a seeded LOCAL
 // fixture project. See components/harness/RedesignHarness.tsx for what this can
 // and cannot stand in for. `?fixture=dense|empty|missing`.
 const RedesignHarness = () => import("../components/harness/RedesignHarness");
+const ShellHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ShellHarness })));
 const StoryboardHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.StoryboardHarness })));
 const SceneEditorHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.SceneEditorHarness })));
 const ContextPanelHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ContextPanelHarness })));
 const WizardHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.WizardHarness })));
+const GuideHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.GuideHarness })));
+const PlanDraftDemo = React.lazy(() => import("../components/shell/PlanDraftDemo"));
 const ProjectsHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ProjectsHarness })));
 const LibraryHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.LibraryHarness })));
 const BibleHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.BibleHarness })));
@@ -142,11 +146,17 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // and reading it back. It signs nothing in and reaches no network.
   local: () => <LocalPlaneDemo />,
   // UI redesign harness (DEV only, seeded local fixture project, nothing queued):
+  shell: () => <ShellHarness fixture={harnessFixture()} />,
   storyboard: () => <StoryboardHarness fixture={harnessFixture()} />,
   sceneeditor: () => <SceneEditorHarness fixture={harnessFixture()} />,
   settings: () => <ContextPanelHarness fixture={harnessFixture()} panel="models" />,
   shots: () => <ContextPanelHarness fixture={harnessFixture()} panel="shots" />,
   wizbrief: () => <WizardHarness fixture={harnessFixture()} />,
+  // One-shot as a workspace page (frame="page"): the step tabs, the guide
+  // strip, the step work. `?step=brief|cast|storyboard|render`.
+  guide: () => <GuideHarness fixture={harnessFixture()} />,
+  // The draft board a plan publishes while it is written. `?phase=`.
+  plandraft: () => <PlanDraftDemo />,
   renderstep: () => <RenderStepHarness fixture={harnessFixture()} />,
   projects: () => <ProjectsHarness fixture={harnessFixture()} />,
   library: () => <LibraryHarness fixture={harnessFixture()} />,
@@ -233,6 +243,9 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // The Faithful/Creative switch beside the enhance button (A11 Change 3), in
   // both bars it sits in. Its only risk is layout, which only a picture shows.
   writing: () => <WritingSwitchDemo />,
+  // The 3D blocking renderer over scene 1 of the test project, every shot at once. It renders
+  // locally and uploads nothing.
+  blocking: () => <BlockingDemo />,
 };
 
 /** A workflow broken three ways at once: a checkpoint that is not installed, a
@@ -290,7 +303,7 @@ export default function DesktopPreview() {
 
   if (!isDesktop()) {
     return (
-      <div style={{ padding: 28, color: "#c7cddb", font: "13px ui-monospace, Menlo, monospace" }}>
+      <div style={{ padding: 28, color: "#CFCFCB", font: "13px ui-monospace, Menlo, monospace" }}>
         This harness needs the mocked desktop bridge. Add <b>?desktop=m3air</b> to the URL
         (machines: m3air, m3max, rtx4090, rtx4070ti, headless; add
         <b> &amp;engine=installed</b> or <b>&amp;engine=running</b>).
@@ -299,7 +312,7 @@ export default function DesktopPreview() {
   }
   if (!render) {
     return (
-      <div style={{ padding: 28, color: "#c7cddb", font: "13px ui-monospace, Menlo, monospace" }}>
+      <div style={{ padding: 28, color: "#CFCFCB", font: "13px ui-monospace, Menlo, monospace" }}>
         Unknown screen. Try {Object.keys(SCREENS).map((s) => `/ui/${s}`).join(", ")}.
       </div>
     );

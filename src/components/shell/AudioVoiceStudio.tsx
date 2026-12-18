@@ -252,8 +252,11 @@ function PlayBtn({ on, busy, onClick, disabled }: {
  *  which is what makes a second take a small edit rather than a retype.
  */
 function AudioRow({
-  asset, job, playing, onPlay, onDrag, onOpen, onLane, onReuse, defaultLane,
+  asset, job, playing, onPlay, onDrag, onOpen, onLane, onReuse, defaultLane, placeAt,
 }: {
+  /** Set when the studio is the timeline's "Add sound": the row's lane button
+   *  becomes Place, which puts the sound at the playhead. */
+  placeAt?: number | null;
   asset?: Asset;
   job?: Job;
   playing: boolean;
@@ -316,11 +319,18 @@ function AudioRow({
                 <ChevronDown size={11} style={{ transform: open ? "rotate(180deg)" : undefined }} />
               </button>
             )}
-            <button className={`av-mini lane ${defaultLane.toLowerCase()}`}
-                    title={`Send to timeline lane ${defaultLane}`}
-                    onClick={() => onLane(asset, defaultLane)}>
-              {defaultLane}
-            </button>
+            {placeAt != null ? (
+              <button className="av-place" title={`Put it on the timeline at the playhead, on ${defaultLane}`}
+                      onClick={() => onLane(asset, defaultLane)}>
+                Place
+              </button>
+            ) : (
+              <button className={`av-mini lane ${defaultLane.toLowerCase()}`}
+                      title={`Send to timeline lane ${defaultLane}`}
+                      onClick={() => onLane(asset, defaultLane)}>
+                {defaultLane}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -366,8 +376,12 @@ function AudioRow({
 
 export function AudioVoiceStudio({
   projectId, say, jobs, assetById, cast, catalog, recentAssets,
-  playingId, toggle, onDrag, onOpen, llmBackend,
+  playingId, toggle, onDrag, onOpen, llmBackend, placeAt = null, initialTab,
 }: {
+  /** The timeline's "Add sound": a finished row's lane button becomes Place,
+   *  which inserts it at this time rather than at the end of its lane. */
+  placeAt?: number | null;
+  initialTab?: Tab;
   projectId: string;
   say: (msg: string, bad?: boolean) => void;
   /** every recent job — this panel picks out its own three kinds */
@@ -382,7 +396,7 @@ export function AudioVoiceStudio({
   onOpen: (id: string) => void;
   llmBackend: string;
 }) {
-  const [tab, setTab] = useState<Tab>("voice");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "voice");
 
   // ── voice
   const [line, setLine] = useState("");
@@ -651,8 +665,12 @@ export function AudioVoiceStudio({
     const endMs = st.clips
       .filter((c) => c.track_id === track.id)
       .reduce((m, c) => Math.max(m, c.t_start_ms + c.duration_ms), 0);
-    void st.insertAsset(asset, track.id, endMs, { label: titleOf(asset).slice(0, 40) });
-    say(`Added to ${lane}.`, false);
+    // From "Add sound" the place is the playhead the popover opened at.
+    const at = placeAt != null ? Math.max(0, Math.round(placeAt)) : endMs;
+    void st.insertAsset(asset, track.id, at, { label: titleOf(asset).slice(0, 40) });
+    say(placeAt != null
+      ? `Placed on ${lane} at ${Math.floor(at / 60000)}:${(at / 1000 % 60).toFixed(1).padStart(4, "0")}.`
+      : `Added to ${lane}.`, false);
   };
 
   /** One enqueue path for all three generators, so the two things every
@@ -1007,9 +1025,9 @@ export function AudioVoiceStudio({
 
   const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "voice", label: "Voice", icon: <Mic size={14} /> },
-    { id: "sfx", label: "SFX", icon: <Volume2 size={14} /> },
     { id: "music", label: "Music", icon: <Music size={14} /> },
-    { id: "v2a", label: "Video", icon: <Film size={14} /> },
+    { id: "sfx", label: "Effect", icon: <Volume2 size={14} /> },
+    { id: "v2a", label: "From picture", icon: <Film size={14} /> },
     { id: "library", label: "Library", icon: <FolderOpen size={14} /> },
   ];
 
@@ -1018,11 +1036,11 @@ export function AudioVoiceStudio({
     if (!rows.length) return null;
     return (
       <div className="av-results">
-        <span className="av-h">Recent</span>
+        <span className="av-h">{placeAt != null ? "Made for this episode" : "Recent"}</span>
         {rows.map((j) => (
           <AudioRow key={j.id} job={j} asset={assetById?.get(j.output_asset_id ?? "")}
                     playing={!!j.output_asset_id && playingId === j.output_asset_id}
-                    onPlay={toggle} onDrag={onDrag} onOpen={onOpen} onLane={sendToLane}
+                    onPlay={toggle} onDrag={onDrag} onOpen={onOpen} onLane={sendToLane} placeAt={placeAt}
                     defaultLane={TAB_JOB[kindTab].lane}
                     onReuse={kindTab === "voice" ? undefined
                       : (r) => reuse(r, kindTab as "sfx" | "music" | "v2a")} />
@@ -1521,7 +1539,7 @@ export function AudioVoiceStudio({
               const hint = (a.meta as { kind_hint?: string })?.kind_hint;
               return (
                 <AudioRow key={a.id} asset={a} playing={playingId === a.id}
-                          onPlay={toggle} onDrag={onDrag} onOpen={onOpen} onLane={sendToLane}
+                          onPlay={toggle} onDrag={onDrag} onOpen={onOpen} onLane={sendToLane} placeAt={placeAt}
                           defaultLane={hint === "music" ? "A1" : hint === "sfx" ? "A2" : "A3"}
                           onReuse={hint === "music" || hint === "sfx" || hint === "v2a"
                             ? (r) => reuse(r, hint) : undefined} />

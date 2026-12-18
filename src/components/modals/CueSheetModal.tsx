@@ -5,7 +5,9 @@
 // (through the golden-pinned twin in lib/cueSheet.ts) and queues the four
 // `cue_sheet` operations. Nothing renders or places until a button says so.
 import React from "react";
-import { AudioLines, Layers, ListChecks, Loader2, Lock, Play, RefreshCw, Unlock, Wand2 } from "lucide-react";
+import {
+  AudioLines, Check, Layers, ListChecks, Loader2, Lock, Play, RefreshCw, Unlock, Wand2,
+} from "lucide-react";
 import ModalShell from "./ModalShell";
 import { mediaUrl, supabase } from "../../lib/supabase";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
@@ -15,6 +17,8 @@ import {
   BACKEND_IDS, KIND_LABEL, KINDS, POLICIES, STATUS_TONE, applyCuePatch, withCue,
   type Cue, type CueSheet,
 } from "../../lib/cueSheet";
+import "../../styles/qs-tools.css";
+import "../../styles/qs-tools-shot.css";
 
 type Op = "derive" | "render" | "place" | "check";
 
@@ -105,38 +109,44 @@ export default function CueSheetModal({ storyboardId, episodeId, projectId, onCl
   const last = data?.jobs?.[0];
   const lastResult = (last?.payload as any)?.result;
 
+  /** Display copy for a status the worker writes in lowercase. */
+  const sc = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+
   return (
     <ModalShell icon={<AudioLines size={16} />} title="Cue sheet" tall width={880}
-                context={`${cues.length} cues · ${data?.score ? "score written" : "no composer score yet"}`}
+                context={`${cues.length} cue${cues.length === 1 ? "" : "s"} · ${data?.score ? "score written" : "no composer score yet"}`}
                 loading={loading && !data} loadError={error ?? null}
                 onClose={onClose}
                 footer={
-                  <div className="cs-foot">
-                    <select className="ws-select" value={tl} onChange={(e) => setTl(e.target.value)}
+                  <div className="qcs-foot">
+                    <select className="qs-box" value={tl} onChange={(e) => setTl(e.target.value)}
+                            aria-label="Timeline"
                             title="The cut to resolve against, place on and check">
                       {(data?.timelines ?? []).map((t: any) => (
                         <option key={t.id} value={t.id}>{t.name || "Timeline"}</option>))}
                     </select>
-                    <button className="ws-ghost" disabled={!!busy} onClick={() => queue("derive")}
+                    <span className="grow" />
+                    <button className="qs-btn" disabled={!!busy} onClick={() => queue("derive")}
                             title="Build or refresh the sheet from the composer's score. Cues you edited or locked are kept.">
-                      {busy === "derive" ? <Loader2 size={14} className="ws-spin" /> : <RefreshCw size={14} />}
+                      {busy === "derive" ? <Loader2 size={14} className="ns-spin" /> : <RefreshCw size={14} />}
                       <span>Derive</span></button>
-                    <button className="ws-ghost" disabled={!!busy || !cues.length} onClick={() => queue("render")}
+                    <button className="qs-btn" disabled={!!busy || !cues.length} onClick={() => queue("render")}
                             title="Queue a render for every cue that needs audio (silence and keep-policy cues render nothing).">
-                      {busy === "render" ? <Loader2 size={14} className="ws-spin" /> : <Wand2 size={14} />}
+                      {busy === "render" ? <Loader2 size={14} className="ns-spin" /> : <Wand2 size={14} />}
                       <span>Render cues</span></button>
-                    <button className="ws-ghost" disabled={!!busy || !cues.length || !tl} onClick={() => queue("place")}
+                    <button className="qs-btn" disabled={!!busy || !cues.length || !tl} onClick={() => queue("place")}
                             title="Put rendered cues on Music / Ambience / SFX lanes with fades, and duck them under dialogue. Clips you moved by hand are kept.">
-                      {busy === "place" ? <Loader2 size={14} className="ws-spin" /> : <Layers size={14} />}
-                      <span>Place on cut</span></button>
-                    <button className="ws-ghost" disabled={!!busy || !tl} onClick={() => queue("check")}
+                      {busy === "place" ? <Loader2 size={14} className="ns-spin" /> : <Layers size={14} />}
+                      <span>Place on the cut</span></button>
+                    <button className="qs-btn" disabled={!!busy || !tl} onClick={() => queue("check")}
                             title="Report doubled sound, levels against dialogue and unscored gaps.">
-                      {busy === "check" ? <Loader2 size={14} className="ws-spin" /> : <ListChecks size={14} />}
-                      <span>Check mix</span></button>
+                      {busy === "check" ? <Loader2 size={14} className="ns-spin" /> : <ListChecks size={14} />}
+                      <span>Check the mix</span></button>
                   </div>}>
-      {note && <p className="cs-note">{note}</p>}
+      <div className="ws-modal-body qcs">
+      {note && <p className="qcs-note" role="status">{note}</p>}
       {last && (
-        <p className="cs-note cs-dim">
+        <p className="qcs-note dim">
           Last: {(last.payload as any)?.op} · {last.status}
           {last.error_msg ? ` — ${last.error_msg}` : ""}
           {lastResult?.findings ? ` · ${lastResult.findings.length} finding(s)` : ""}
@@ -144,83 +154,98 @@ export default function CueSheetModal({ storyboardId, episodeId, projectId, onCl
           {lastResult?.inserted !== undefined ? ` · ${lastResult.inserted} placed` : ""}
         </p>)}
       {!cues.length && !loading && (
-        <p className="cs-empty">No cue sheet yet. Derive it from the composer's score — every
+        <p className="qcs-empty">No cue sheet yet. Derive it from the composer's score — every
           scene gets a music cue (0 intensity is deliberate silence) and, where the take's own
           sound is thin, ambience and effects.</p>)}
       {byScene.map(([slug, list]) => (
-        <section key={slug} className="cs-scene">
+        <section key={slug} className="qcs-scene">
           <h4>{slug}</h4>
+          <div className="qcs-cues">
           {list.map((c) => {
             const isOpen = open === c.id;
             return (
-              <div key={c.id} className="cs-cue" data-kind={c.kind}>
-                <button className="cs-head" onClick={() => setOpen(isOpen ? null : c.id)}>
-                  <span className="cs-kind">{KIND_LABEL[c.kind] ?? c.kind}</span>
-                  <span className="cs-purpose">{c.purpose || c.prompt || c.id}</span>
-                  <span className="mono cs-win">{secs(c.start_ms ?? 0)}–{secs(c.end_ms ?? 0)}</span>
-                  {c.kind === "music" && <span className="mono">I{c.intensity ?? 3}</span>}
-                  <span className="cs-status" style={{ color: STATUS_TONE[c.status] ?? "#8a93a6" }}>
-                    {c.status}{c.needs_review ? " · review" : ""}</span>
-                  {c.locked ? <Lock size={12} /> : null}
+              <div key={c.id} className={"qcs-cue" + (isOpen ? " open" : "")} data-kind={c.kind}>
+                <button className="qcs-head" aria-expanded={isOpen}
+                        onClick={() => setOpen(isOpen ? null : c.id)}>
+                  <span className="qcs-kind">{KIND_LABEL[c.kind] ?? c.kind}</span>
+                  <span className="qcs-purpose">{c.purpose || c.prompt || c.id}</span>
+                  <span className="mono qcs-win">{secs(c.start_ms ?? 0)}–{secs(c.end_ms ?? 0)}</span>
+                  {c.kind === "music" && (
+                    <span className="qcs-int" title="Intensity, 0 to 5">Level {c.intensity ?? 3}</span>)}
+                  <span className="qcs-status">
+                    <i style={{ background: STATUS_TONE[c.status] ?? "var(--ink3)" }} />
+                    {sc(c.status)}{c.needs_review ? <span className="rev"> · needs a look</span> : null}</span>
+                  {c.locked ? <Lock size={13} aria-label="Locked" /> : null}
                 </button>
                 {isOpen && (
-                  <div className="cs-body">
+                  <div className="qcs-body">
                     {c.asset_id && <AssetPlayer assetId={c.asset_id} />}
-                    <div className="cs-grid">
-                      <label>Kind
-                        <select className="ws-select" value={c.kind}
+                    <div className="qcs-grid">
+                      <label className="qs-field">Kind
+                        <select className="qs-box" value={c.kind}
                                 onChange={(e) => edit(c, { kind: e.target.value })}>
                           {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                         </select></label>
                       {(c.kind === "music" || c.kind === "silence") && (
-                        <label>Intensity {c.intensity ?? 3}
+                        <label className="qs-field">Intensity {c.intensity ?? 3}
                           <input type="range" min={0} max={5} step={1} value={c.intensity ?? 3}
+                                 className="qsh-range" style={{ height: 38 }}
                                  onChange={(e) => edit(c, { intensity: Number(e.target.value) })} />
                         </label>)}
                       {c.kind !== "silence" && (
-                        <label>Backend
-                          <select className="ws-select" value={c.backend ?? ""}
+                        <label className="qs-field">Backend
+                          <select className="qs-box" value={c.backend ?? ""}
                                   onChange={(e) => edit(c, { backend: e.target.value })}>
                             {BACKEND_IDS.map((b) => <option key={b} value={b}>{b}</option>)}
                           </select></label>)}
                       {(c.kind === "ambience" || c.kind === "sfx") && (
-                        <label title="keep = the take already carries this sound; sweeten = layer under it; replace = re-score the block (no-dialogue blocks only)">
+                        <label className="qs-field"
+                               title="keep = the take already carries this sound; sweeten = layer under it; replace = re-score the block (no-dialogue blocks only)">
                           Take's own sound
-                          <select className="ws-select" value={c.native_audio_policy ?? "sweeten"}
+                          <select className="qs-box" value={c.native_audio_policy ?? "sweeten"}
                                   onChange={(e) => edit(c, { native_audio_policy: e.target.value })}>
-                            {POLICIES.map((p) => <option key={p} value={p}>{p}</option>)}
+                            {POLICIES.map((p) => <option key={p} value={p}>{sc(p)}</option>)}
                           </select></label>)}
-                      <label>Fade in (ms)
-                        <input className="ws-input" type="number" min={0} max={30000} step={100}
+                      <label className="qs-field">Fade in, ms
+                        <input className="qs-box num" type="number" min={0} max={30000} step={100}
                                defaultValue={c.fade_in_ms ?? ""}
                                onBlur={(e) => edit(c, { fade_in_ms: e.target.value })} /></label>
-                      <label>Fade out (ms)
-                        <input className="ws-input" type="number" min={0} max={30000} step={100}
+                      <label className="qs-field">Fade out, ms
+                        <input className="qs-box num" type="number" min={0} max={30000} step={100}
                                defaultValue={c.fade_out_ms ?? ""}
                                onBlur={(e) => edit(c, { fade_out_ms: e.target.value })} /></label>
                     </div>
-                    <label className="cs-wide">Purpose
-                      <input className="ws-input" defaultValue={c.purpose ?? ""}
+                    <label className="qs-field">Purpose
+                      <input className="qs-box" defaultValue={c.purpose ?? ""}
                              onBlur={(e) => edit(c, { purpose: e.target.value })} /></label>
-                    <label className="cs-wide">Prompt (leave empty to compose from the theme)
-                      <textarea className="ws-input" rows={2} defaultValue={c.prompt ?? ""}
+                    <label className="qs-field">Prompt, or leave it empty to compose one from the theme
+                      <textarea className="qs-box" rows={2} defaultValue={c.prompt ?? ""}
                                 onBlur={(e) => edit(c, { prompt: e.target.value })} /></label>
-                    <div className="cs-row">
-                      <label><input type="checkbox" checked={c.duck !== false}
-                                    onChange={(e) => edit(c, { duck: e.target.checked })} /> Duck under dialogue</label>
-                      <button className="ws-microbtn" onClick={() => edit(c, { locked: !c.locked })}
+                    <div className="qcs-row">
+                      <span className="lbl">
+                        <button type="button" role="checkbox" aria-checked={c.duck !== false}
+                                className="qs-check" aria-label="Duck under dialogue"
+                                onClick={() => edit(c, { duck: c.duck === false })}>
+                          {c.duck !== false && <Check size={13} strokeWidth={2.5} />}
+                        </button>
+                        Duck under dialogue
+                      </span>
+                      <span style={{ flex: 1 }} />
+                      <button className="qs-btn sm" onClick={() => edit(c, { locked: !c.locked })}
                               title="A locked cue is never changed by a re-derivation">
-                        {c.locked ? <Unlock size={12} /> : <Lock size={12} />}
-                        {c.locked ? " Unlock" : " Lock"}</button>
+                        {c.locked ? <Unlock size={13} /> : <Lock size={13} />}
+                        {c.locked ? "Unlock" : "Lock"}</button>
                       {c.needs_review && (
-                        <button className="ws-microbtn" onClick={() => edit(c, { reviewed: true })}
+                        <button className="qs-btn sm" onClick={() => edit(c, { reviewed: true })}
                                 title={String(c.needs_review)}>Accept as is</button>)}
-                      {c.error && <span className="cs-err">{String(c.error)}</span>}
+                      {c.error && <span className="qcs-err">{String(c.error)}</span>}
                     </div>
                   </div>)}
               </div>);
           })}
+          </div>
         </section>))}
+      </div>
     </ModalShell>
   );
 }
@@ -233,8 +258,8 @@ function AssetPlayer({ assetId }: { assetId: string }) {
   }, ["assets"], [assetId]);
   if (!data?.b2_key) return null;
   return (
-    <div className="cs-player">
-      <Play size={12} />
+    <div className="qcs-player">
+      <Play size={13} />
       <audio controls preload="none" src={mediaUrl(data.b2_key) ?? undefined} />
       {data.duration_ms ? <span className="mono">{secs(data.duration_ms)}</span> : null}
     </div>);

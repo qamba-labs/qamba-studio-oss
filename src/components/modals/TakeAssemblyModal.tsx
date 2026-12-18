@@ -22,6 +22,7 @@
 // The preview needs no render — `useAssemblyPlayer` runs the takes and maps the
 // cut's clock onto each one's, so the stage shows the assembled result the
 // instant a selection lands. Committing is the only thing that costs anything.
+import "../../styles/qs-hub.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -54,7 +55,7 @@ import { labelIsAuto } from "../../lib/blockKind";
  *  multiview ring, the assembly span and the viewer chip. The colour IS how
  *  you read the cut, so it must not collide with the UI accent that marks
  *  "this is the thing you press". */
-const HUES = ["#7fa8d4", "#d4a87f", "#84c9a1", "#9184d9"];
+const HUES = ["#7fa8d4", "#d98fb0", "#84c9a1", "#9184d9"];
 const hueOf = (i: number) => HUES[i % HUES.length];
 /** Cells in the multiview. Four is the hue count, the player's own `MAX_LIVE`
  *  and about what a laptop will decode beside the stage — raise it here alone
@@ -62,7 +63,7 @@ const hueOf = (i: number) => HUES[i % HUES.length];
  *  are still reachable: any cell can be pointed at any of them. */
 const MV_CELLS = 4;
 const MV_GAP = 8;
-const ACCENT = "#9184d9";
+const ACCENT = "#F2C14E";
 const BAD = "#c98a8a";
 const SEV_RANK = { high: 3, medium: 2, low: 1 } as const;
 
@@ -835,16 +836,16 @@ export default function TakeAssemblyModal({ blockId }: { blockId: string }) {
                   <button key={i} className="tas-flagrow"
                           onClick={() => { seek(w.at_ms); setFlagsOpen(false); }}>
                     <AlertTriangle size={12} style={{ marginTop: 2, flex: "none" }}
-                                   color={w.severity === "high" ? BAD : w.severity === "medium" ? "#d4a87f" : "#9397ab"} />
+                                   color={w.severity === "high" ? BAD : w.severity === "medium" ? "#d4a87f" : "#9A9A9C"} />
                     <span>
                       <span className="tas-cd" style={{ color: w.severity === "high" ? BAD : "#d4a87f" }}>
-                        {w.code} <span style={{ color: "#7d869a" }}>@{fmtTime(w.at_ms)}</span>
+                        {w.code} <span style={{ color: "#9A9EA7" }}>@{fmtTime(w.at_ms)}</span>
                       </span>
                       <span className="tas-dt">{w.detail}</span>
                     </span>
                   </button>
                 ))}
-              <p style={{ margin: "6px 7px 2px", font: "400 10.5px/1.5 var(--font-ui)", color: "#7d869a" }}>
+              <p style={{ margin: "6px 7px 2px", font: "400 10.5px/1.5 var(--font-ui)", color: "#9A9EA7" }}>
                 Measured without pixels. Continuity across a cut is judged after the render —
                 the assembled take is reviewed like any other.
               </p>
@@ -862,7 +863,7 @@ export default function TakeAssemblyModal({ blockId }: { blockId: string }) {
             <Frame src={urlOf(drag.slice.takeId)} at={drag.slice.in_ms} />
             <span className="tas-tx">
               {label(drag.slice.takeId)} · {((drag.slice.out_ms - drag.slice.in_ms) / 1000).toFixed(1)}s
-              {drag.at == null && <i style={{ color: "#7d869a" }}> · off the cut</i>}
+              {drag.at == null && <i style={{ color: "#9A9EA7" }}> · off the cut</i>}
             </span>
           </div>
         </div>, document.body)}
@@ -961,9 +962,9 @@ function Transport({ player }: { player: ReturnType<typeof useAssemblyPlayer> })
       <button className="tas-ico" onClick={player.toggle} title="Play / pause (Space)">
         {player.playing ? <Pause size={13} /> : <Play size={13} />}
       </button>
-      <button className="tas-ico" style={{ fontSize: 10.5 }} onClick={() => player.step(-1)}
+      <button className="tas-ico" style={{ fontSize: 11 }} onClick={() => player.step(-1)}
               title="Back one frame (←)">◀</button>
-      <button className="tas-ico" style={{ fontSize: 10.5 }} onClick={() => player.step(1)}
+      <button className="tas-ico" style={{ fontSize: 11 }} onClick={() => player.step(1)}
               title="Forward one frame (→)">▶</button>
       <span className="mono tas-time">
         <span ref={readout}>0:00.0</span> <i>/ {fmtTime(player.spanMs)}</i>
@@ -1052,8 +1053,8 @@ export function Multiview({ takes, cells, evidence, urlOf, label, hue, aspect, p
                   <span style={{ color: hue(id) }}>{num.get(id)}</span> {label(id)}
                 </span>
               )}
-            {isTrim && <span className="tas-tag" style={{ background: hue(id) }}>TRIMMED</span>}
-            {!isTrim && isCut && <span className="tas-tag" style={{ background: ACCENT }}>IN CUT</span>}
+            {isTrim && <span className="tas-tag" style={{ background: hue(id) }}>Trimmed</span>}
+            {!isTrim && isCut && <span className="tas-tag" style={{ background: ACCENT }}>In cut</span>}
             {flagged && <span className="tas-flagdot" title="the reviewer measured trouble in this take" />}
           </div>
         );
@@ -1379,7 +1380,7 @@ export function TakeRow(props: {
     <div className="tas-row">
       <button className="tas-rowlabel" onClick={onFocus} onDoubleClick={onSolo}
               style={focused || solo
-                ? { background: "#232532", boxShadow: `0 0 0 1px ${hue}80` } : undefined}>
+                ? { background: "#28282A", boxShadow: `0 0 0 1px ${hue}80` } : undefined}>
         <span className="tas-hue" style={{ background: hue }} />
         <span className="tas-nm">{label}</span>
         {active && (

@@ -30,7 +30,7 @@ const fmtMB = (b?: number | null) => (b ? `${(b / 1048576).toFixed(1)} MB` : nul
 function Row({ k, v, tone }: { k: string; v: React.ReactNode; tone?: string }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-      <span>{k}</span><span style={{ color: tone ?? "#eaeef6", textAlign: "right" }}>{v}</span>
+      <span>{k}</span><span style={{ color: tone ?? "var(--ink)", textAlign: "right" }}>{v}</span>
     </div>
   );
 }
@@ -241,8 +241,8 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
         <button className="ws-ghost" onClick={ws.closeModal}>Close</button>
       </>}
     >
-      <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 18, padding: "0 22px 4px" }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="qs-asset-split ns-scroll">
+        <div className="qs-asset-main">
           <div style={{ position: "relative", aspectRatio: "16/9", borderRadius: 20, overflow: "hidden",
                         background: "#000", border: "1px solid rgba(255,255,255,.09)" }}>
             {isVideo && (
@@ -254,7 +254,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
               <>
                 <audio ref={mediaRef as React.RefObject<HTMLAudioElement>} src={url}
                        onEnded={() => setPlaying(false)} />
-                <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+                <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)" }}>
                   <Music size={44} />
                 </div>
               </>
@@ -267,11 +267,11 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
             </button>
             {(isVideo || isAudio) && (
               <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: "12px 14px",
-                            background: "linear-gradient(0deg, rgba(4,6,10,.9), transparent)",
+                            background: "linear-gradient(0deg, rgba(16, 16, 18, 0.9), transparent)",
                             display: "flex", alignItems: "center", gap: 11 }}>
                 <button onClick={togglePlay}
                         style={{ width: 34, height: 34, borderRadius: 17, border: "none",
-                                 background: "rgba(234,238,246,.94)", color: "#07090e",
+                                 background: "rgba(243, 242, 238, 0.94)", color: "#131416",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}>
                   {playing ? <Pause size={14} /> : <Play size={14} />}
                 </button>
@@ -286,9 +286,9 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
                       }}>
                   <span style={{ position: "absolute", left: 0, top: 0, bottom: 0,
                                  width: `${durS ? Math.min(100, (pos / durS) * 100) : 0}%`,
-                                 borderRadius: 2, background: "#5aa2ff" }} />
+                                 borderRadius: 2, background: "#F2C14E" }} />
                 </span>
-                <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "#eaeef6" }}>
+                <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "#F3F2EE" }}>
                   {pos.toFixed(1)} / {durS.toFixed(1)}
                 </span>
               </div>
@@ -349,22 +349,21 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
               </span>
             ) : (
               <button title="Move to the recycle bin — purge it there" onClick={() => setArmedDelete(true)}
-                      style={{ width: 38, height: 38, borderRadius: 16, border: "1px solid rgba(255,90,90,.35)",
-                               background: "rgba(255,90,90,.08)", color: "#ff8080", display: "grid",
+                      style={{ width: 38, height: 38, borderRadius: 16, border: "1px solid color-mix(in srgb, var(--bad) 38%, transparent)",
+                               background: "var(--red-dim)", color: "var(--bad)", display: "grid",
                                placeItems: "center", cursor: "pointer" }}>
                 <Trash2 size={14} />
               </button>
             )}
           </div>
-          {note && <div className="mono" style={{ fontSize: 11.5, color: "#6fd08c" }}>{note}</div>}
+          {note && <div className="mono" style={{ fontSize: 11.5, color: "var(--ok)" }}>{note}</div>}
         </div>
 
-        <div className="ns-scroll" style={{ flex: "0 0 auto", width: 300, overflowY: "auto",
-                                            display: "flex", flexDirection: "column", gap: 12, paddingBottom: 14 }}>
+        <div className="qs-asset-side ns-scroll">
           <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
             <span className="ws-mlabel">Provenance</span>
-            <div className="mono" style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12, lineHeight: 1.65, color: "#9aa4b6" }}>
-              {blockLabel && <Row k="block" v={blockLabel} tone="#5aa2ff" />}
+            <div className="mono" style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12, lineHeight: 1.65, color: "var(--ink2)" }}>
+              {blockLabel && <Row k="block" v={blockLabel} tone="var(--acc-t)" />}
               <Row k="origin" v={a.origin} />
               {job?.model_id && <Row k="model" v={job.model_id} />}
               {job && <Row k="job" v={`${job.kind} · ${job.status}`} />}
@@ -391,7 +390,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
                   </button>
                 )}
               </div>
-              <div style={{ fontSize: 12.5, lineHeight: 1.7, color: "#9aa4b6" }}>{prompt.slice(0, 600)}</div>
+              <div style={{ fontSize: 12.5, lineHeight: 1.7, color: "var(--ink2)" }}>{prompt.slice(0, 600)}</div>
             </div>
           )}
           {!!refs.length && (
@@ -400,7 +399,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8 }}>
                 {refs.map((r) => (
                   <span key={r.id} style={{ aspectRatio: "1", borderRadius: 12, overflow: "hidden",
-                                            border: "1px solid #2a3346", background: "#0b0e14" }}>
+                                            border: "1px solid var(--line)", background: "var(--bg)" }}>
                     <img src={assetUrl(r) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                   </span>
                 ))}
@@ -412,7 +411,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {(a.tags ?? []).map((t) => (
                 <span key={t} className="ws-pill" style={t === "kept" || t === "ref"
-                  ? { borderColor: "rgba(90,162,255,.4)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" } : undefined}>
+                  ? { borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", background: "var(--raise)", color: "var(--ink)" } : undefined}>
                   {t}
                 </span>
               ))}
@@ -432,7 +431,7 @@ export default function AssetDetailModal({ assetId }: { assetId: string }) {
           </div>
           <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
             <span className="ws-mlabel">Used in</span>
-            <div style={{ fontSize: 12.5, lineHeight: 1.7, color: "#9aa4b6" }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.7, color: "var(--ink2)" }}>
               {used.length
                 ? <>{used.map((c) => <div key={c.id}>timeline · {c.label ?? "clip"} at {(c.t_start_ms / 1000).toFixed(1)}s</div>)}
                     Replacing this clip ripples to {used.length} place{used.length === 1 ? "" : "s"}.</>

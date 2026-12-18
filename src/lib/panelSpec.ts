@@ -29,6 +29,10 @@ export interface PanelCtx {
    *  expose one read it; the worker already defaults panels to low, so this
    *  is the project overriding that rather than the only thing that sets it. */
   quality?: string | null;
+  /** Stage the beat's 3D blocking frame (`beats.meta.blocking`) when it has one. Off unless true:
+   *  `panelDefaults` sets it from the project's `blocking_3d`. The worker still leaves it out on a
+   *  family it has not been measured on. */
+  blocking?: boolean;
 }
 
 const firstName = (n: string) => n.split(" — ")[0];
@@ -543,6 +547,13 @@ export function panelSpec(scene: Scene, beat: Beat, ctx: PanelCtx, sceneBeats: B
   } else {
     present = named.length ? named.slice(0, cap) : sceneCast.slice(0, 1);
   }
+  // Everyone the 3D blocking frame SHOWS gets a sheet too. The frame is the camera, and a figure it
+  // shows with no sheet behind it is drawn from its clay colour or invented: measured on the first
+  // live run (scene 1, shot 10), the frame held Aiko and Oru-Tessek, only Aiko's sheet was staged, and
+  // H3-Image drew Aiko twice. Added after the text's own picks, so image order still follows the shot.
+  const framed = (!beat.meta?.breath && ctx.blocking === true ? beatBlocking(beat)?.people ?? [] : [])
+    .map(resolveCast).filter((c): c is BibleEntry => Boolean(c));
+  for (const c of framed) if (!present.some((p) => p.id === c.id)) present.push(c);
 
   // The third slot is what the H3 envelope binds `<Subject N>` to. It rides
   // with the label so it cannot fall out of step with the staged ORDER, which
@@ -614,7 +625,9 @@ export function panelSpec(scene: Scene, beat: Beat, ctx: PanelCtx, sceneBeats: B
   // contradictory things about the same frame. When the text features a
   // subset of the roster, that subset IS the claim — the other roster members
   // are asserted out of frame. Twin of the planner's rule.
-  const claim = feat.length ? feat : named;
+  const claim = framed.length
+    ? [...feat, ...framed.filter((c) => !feat.some((f) => f.id === c.id))]
+    : feat.length ? feat : named;
   const stagedFaces = ordered.filter((p) => p[2]?.kind === "character").length;
   const castComplete = claim.length > 0 && claim.length <= cap
     && stagedFaces === claim.length;
@@ -899,6 +912,21 @@ export function beatStillMeta(beat: Beat, assetId: string): Record<string, unkno
 
 /** The picture a beat shows, and what it IS — the precedence is the ref
  *  plan's, so every surface agrees with the render. */
+/** A beat's 3D blocking frame (`beats.meta.blocking`, written by `blockingFlow.ts`), or null. */
+export interface BeatBlocking {
+  asset_id: string; key: string; at?: string; layout_at?: string;
+  /** who the frame actually shows (in shot, not hidden behind the set), as the layout names them */
+  people?: string[];
+}
+export function beatBlocking(beat: Pick<Beat, "meta">): BeatBlocking | null {
+  const b = (beat.meta as Record<string, unknown> | null | undefined)?.blocking as Record<string, unknown> | undefined;
+  if (!b || typeof b !== "object" || typeof b.asset_id !== "string" || !b.asset_id) return null;
+  const people = Array.isArray(b.people) ? b.people.filter((n): n is string => typeof n === "string" && !!n) : null;
+  return { asset_id: b.asset_id, key: typeof b.key === "string" ? b.key : "",
+    ...(typeof b.at === "string" ? { at: b.at } : {}), ...(typeof b.layout_at === "string" ? { layout_at: b.layout_at } : {}),
+    ...(people ? { people } : {}) };
+}
+
 export function beatImageId(beat: Beat): { id: string | null; kind: "still" | "panel" | null } {
   const still = beat.meta?.still_asset_id as string | undefined;
   if (still) return { id: still, kind: "still" };

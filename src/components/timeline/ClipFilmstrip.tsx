@@ -11,7 +11,7 @@ import type { ClipOp } from "../../lib/db/types";
  *  height, give or take. */
 const SLOT_PX = 96;
 
-const PLAIN = ["#2c3a58", "#26334f", "#2f3a52"];
+const PLAIN = ["#3C3C3E", "#353537", "#3C3C3E"];
 
 export const ClipFilmstrip = memo(function ClipFilmstrip({ meta, inMs, durationMs, ops, px }: {
   /** `assets.meta` as stored — its identity is the memo key. */
@@ -38,7 +38,7 @@ export const ClipFilmstrip = memo(function ClipFilmstrip({ meta, inMs, durationM
     return (
       <div className="strip">
         {[0, 1, 2].map((i) => (
-          <span key={i} style={{ background: `linear-gradient(160deg, ${PLAIN[i]}, #121a29)` }} />
+          <span key={i} style={{ background: `linear-gradient(160deg, ${PLAIN[i]}, #242426)` }} />
         ))}
       </div>
     );

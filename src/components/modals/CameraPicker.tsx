@@ -1,7 +1,7 @@
 // Camera picker (design: 1060px, full height) — shot size / angle / movement
 // (animated schematics: the marker traces the move it names) / lens & feel.
-// Diagrams are 68×44 SVG in three colours: camera #5aa2ff, subject #ffb454,
-// structure #3d4658. Positioning and animation live on separate <g>s — a CSS
+// Diagrams are 68×44 SVG in three colours: camera #7CC4FF, subject #F2C14E,
+// structure #4A4C53. Positioning and animation live on separate <g>s — a CSS
 // transform overrides SVG's transform attribute, so animating the placed
 // element would throw the marker to the origin.
 // The compound choice compiles to the prose fragment stored on beat.camera
@@ -10,7 +10,10 @@ import React, { useMemo, useState } from "react";
 import { Camera, Check, Sparkles } from "lucide-react";
 import ModalShell from "./ModalShell";
 
-const CAM = "#5aa2ff", SUBJ = "#ffb454", STRUCT = "#3d4658";
+// Three hues that must stay distinct: the camera, the subject it frames, and
+// the structure behind them. Camera takes the design's alternate accent so the
+// diagrams keep their key; subject keeps marigold; structure is a graphite line.
+const CAM = "#7CC4FF", SUBJ = "#F2C14E", STRUCT = "#4A4C53";
 
 /** Camera marker: outer group positions/rotates, inner group animates. */
 function Marker({ x, y, rot = 0, anim, animStyle }: {
@@ -51,7 +54,7 @@ const SIZES: Tile[] = [
   { id: "wide", label: "Wide", note: "establishes geography", svg: <><Frame /><circle cx="34" cy="14" r="2.6" fill={SUBJ} opacity=".9" /><rect x="31" y="17.6" width="6" height="12" rx="2.6" fill={SUBJ} opacity=".55" /></> },
   { id: "medium", label: "Medium", note: "the working default", svg: <><Frame /><circle cx="34" cy="15" r="4.6" fill={SUBJ} opacity=".9" /><rect x="28.7" y="20.6" width="10.6" height="18" rx="4.6" fill={SUBJ} opacity=".55" /></> },
   { id: "close-up", label: "Close-up", note: "eyes carry it", svg: <><Frame /><circle cx="34" cy="18" r="9" fill={SUBJ} opacity=".9" /><rect x="23.65" y="28" width="20.7" height="22" rx="9" fill={SUBJ} opacity=".55" /></> },
-  { id: "extreme close-up", label: "Extreme close", note: "one detail only", svg: <><Frame /><circle cx="34" cy="26" r="17" fill={SUBJ} opacity=".85" /><circle cx="34" cy="20" r="4" fill="#0b0e14" opacity=".7" /></> },
+  { id: "extreme close-up", label: "Extreme close", note: "one detail only", svg: <><Frame /><circle cx="34" cy="26" r="17" fill={SUBJ} opacity=".85" /><circle cx="34" cy="20" r="4" fill="#101113" opacity=".7" /></> },
   { id: "two-shot", label: "Two-shot", note: "relationship in one frame", svg: <><Frame /><circle cx="24" cy="17" r="5" fill={SUBJ} opacity=".9" /><rect x="18.5" y="23" width="11" height="16" rx="5" fill={SUBJ} opacity=".5" /><circle cx="45" cy="17" r="5" fill={SUBJ} opacity=".9" /><rect x="39.5" y="23" width="11" height="16" rx="5" fill={SUBJ} opacity=".5" /></> },
   { id: "over-the-shoulder", label: "Over-shoulder", note: "their view of them", svg: <><Frame /><circle cx="18" cy="20" r="8" fill={STRUCT} /><rect x="6" y="29" width="24" height="12" rx="6" fill={STRUCT} /><circle cx="45" cy="18" r="5.5" fill={SUBJ} opacity=".9" /><rect x="38.5" y="25" width="13" height="15" rx="6" fill={SUBJ} opacity=".5" /></> },
 ];
@@ -113,8 +116,8 @@ function Section({ title, note, tiles, value, onPick }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
         <span className="ws-mlabel">{title}</span>
-        <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-        {note && <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>{note}</span>}
+        <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--line), transparent)" }} />
+        {note && <span className="mono" style={{ fontSize: 11.5, color: "var(--ink3)" }}>{note}</span>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 11 }}>
         {tiles.map((t) => {
@@ -127,8 +130,8 @@ function Section({ title, note, tiles, value, onPick }: {
                 </svg>
               </span>
               <span style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600, color: on ? "#8fc2ff" : "#eaeef6" }}>{t.label}</span>
-                <span style={{ fontSize: 11, lineHeight: 1.4, color: "#7d869a" }}>{t.note}</span>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ink)" }}>{t.label}</span>
+                <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--ink3)" }}>{t.note}</span>
               </span>
             </button>
           );
@@ -161,10 +164,10 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
       width={1060} tall z={96}
       icon={<Camera size={16} />}
       title="Camera"
-      context={<>{context} · currently <span style={{ color: "#8fc2ff" }}>{current || "unset"}</span></>}
+      context={<>{context} · currently <span style={{ color: "var(--ink)" }}>{current || "unset"}</span></>}
       onClose={onClose}
       footer={<>
-        <span className="sum" style={{ color: "#9aa4b6" }}>{compound}</span>
+        <span className="sum" style={{ color: "var(--ink2)" }}>{compound}</span>
         <button className="ws-ghost" onClick={onClose}>Cancel</button>
         <button className="ws-primary glow"
                 onClick={() => onApply([size, angle, move, lens, feel].filter(Boolean).join(", "))}>
@@ -183,21 +186,21 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
             <span className="ws-mlabel">Lens & feel</span>
-            <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
+            <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--line), transparent)" }} />
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             {LENSES.map((l) => (
               <button key={l} className={"ws-pill mono" + (lens === l ? "" : "")} onClick={() => setLens((s) => (s === l ? null : l))}
                       style={{ height: 32, fontSize: 12.5, fontWeight: 600,
-                               ...(lens === l ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" } : {}) }}>
+                               ...(lens === l ? { borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", background: "var(--raise)", color: "var(--ink)" } : {}) }}>
                 {l}
               </button>
             ))}
-            <span style={{ width: 1, height: 22, background: "rgba(255,255,255,.1)", margin: "0 4px" }} />
+            <span style={{ width: 1, height: 22, background: "var(--line)", margin: "0 4px" }} />
             {FEELS.map((f) => (
               <button key={f} className="ws-pill" onClick={() => setFeel((s) => (s === f ? null : f))}
                       style={{ height: 32, fontSize: 12.5,
-                               ...(feel === f ? { borderColor: "rgba(90,162,255,.42)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" } : {}) }}>
+                               ...(feel === f ? { borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", background: "var(--raise)", color: "var(--ink)" } : {}) }}>
                 {f}
               </button>
             ))}
@@ -205,9 +208,9 @@ export default function CameraPicker({ current, context, prevMove, onApply, onCl
         </div>
         {restless && (
           <div style={{ display: "flex", gap: 11, padding: 14, borderRadius: 18,
-                        background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)", marginBottom: 4 }}>
-            <Sparkles size={15} style={{ color: "#c97aff", flexShrink: 0, marginTop: 2 }} />
-            <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
+                        background: "var(--hover)", border: "1px solid var(--line2)", marginBottom: 4 }}>
+            <Sparkles size={15} style={{ color: "var(--ink2)", flexShrink: 0, marginTop: 2 }} />
+            <span style={{ flex: 1, fontSize: 12.5, lineHeight: 1.65, color: "var(--ink2)" }}>
               The previous beat already moves ({prevMove}). Two moving shots back to back reads as
               restless — the director suggests holding this one static and letting the moment land.
             </span>

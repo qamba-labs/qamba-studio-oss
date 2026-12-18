@@ -73,7 +73,9 @@ test("the guard runs before the master track and before any insert", () => {
 /* ── the caller can no longer hold a stale storyboard id ─────────────────── */
 
 const LOAD_EFFECT = (() => {
-  const src = read("../routes/Workspace.tsx");
+  // The load effect moved out of TimelineView into the hook both Edit mode
+  // and Chat mode's "Watch the cut" use to load an episode's cut.
+  const src = read("../routes/workspace/useEpisodeCut.ts");
   const at = src.indexOf("THE STORYBOARD ID IS DROPPED THE MOMENT THE EPISODE CHANGES");
   assert.ok(at > 0,
     "TimelineView's episode-load effect lost its marker comment — find it and " +

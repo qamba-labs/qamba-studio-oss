@@ -1,44 +1,41 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  BookOpen, Check, ChevronDown, Clapperboard, Cpu, Eye, Globe, Images, LayoutList,
-  ListVideo, Music, PanelRight, Pencil, Plus, Share2, Sparkles, Tv, Wallet, Workflow,
-} from "lucide-react";
-import { useIsAdmin } from "../../lib/auth";
-import { isDesktop } from "../../lib/desktop";
-import { pingComfy } from "../../lib/comfyLocal";
+import { Check, ChevronDown, ChevronLeft, Eye, Loader2, Pencil, Plus } from "lucide-react";
+import StudioMenu from "./StudioMenu";
 import { useProjectRole } from "../../hooks/useProjectRole";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
-import { createEpisode, loadEpisodes, loadProjects, mainEpisode } from "../../lib/db/projects";
+import { createEpisode, loadEpisodes } from "../../lib/db/projects";
 import type { Episode, Project } from "../../lib/db/types";
 
 export type WsView =
-  | "timeline" | "storyboard" | "bible" | "library" | "workflows" | "projects";
+  | "timeline" | "storyboard" | "bible" | "library" | "watch" | "render" | "home" | "workflows" | "projects"
+  // The guided path (one-shot), as workspace pages: /project/:pid/ep/:eid/guide/:step
+  | "guide";
 
-const TABS: {
-  id: WsView; label: string; icon: React.ReactNode;
-  /** reachable without a project, at /<id> — the tabs that describe the studio
-   *  rather than the open episode */
-  studioWide?: boolean;
-}[] = [
-  { id: "timeline", label: "Timeline", icon: <ListVideo size={16} /> },
-  { id: "storyboard", label: "Storyboard", icon: <LayoutList size={16} /> },
-  { id: "bible", label: "Bible", icon: <BookOpen size={16} /> },
-  { id: "library", label: "Library", icon: <Images size={16} /> },
-  // Which ComfyUI graph each model renders on, and which of them this machine
-  // can resolve. It names checkpoint and LoRA filenames — all of them files
-  // the user downloaded themselves, onto the engine they run.
-  { id: "workflows", label: "Workflows", icon: <Workflow size={16} />, studioWide: true },
-];
-
-const MEDIUM_CHIP: Record<string, string> = { series: "SERIES", film: "FILM", music_video: "MV" };
+/* The bar's four glyphs, drawn exactly as the design draws them (16px,
+   1.5 stroke): a lucide stand-in is close and visibly not the same. */
+const G = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor",
+  strokeWidth: 1.5, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+const ChatGlyph = () => (
+  <svg {...G}><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7.5l-3 2.5v-2.5a2 2 0 0 1-2-2z" /></svg>
+);
+const EditGlyph = () => <svg {...G} strokeWidth={1.6}><path d="M2 4h7M5 8h9M2 12h6" /></svg>;
+const ActivityGlyph = () => (
+  <svg {...G}><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" /></svg>
+);
+const ExportGlyph = () => (
+  <svg {...G} width={14} height={14}><path d="M8 10V2.5M5 5.2l3-3 3 3M3 10.5v3h10v-3" /></svg>
+);
 
 /** Anchored dropdown that closes on outside click or Escape. */
-function Menu({ open, onClose, children, width = 260 }: {
+function Menu({ open, onClose, children, width = 260, align = "left" }: {
   open: boolean; onClose: () => void; children: React.ReactNode; width?: number;
+  /** which edge of the trigger the menu hangs from — a menu at the right end
+   *  of the bar opening rightwards is a menu half off the screen */
+  align?: "left" | "right";
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -57,7 +54,12 @@ function Menu({ open, onClose, children, width = 260 }: {
     };
   }, [open, onClose]);
   if (!open) return null;
-  return <div className="ws-menu ns-l2 ns-pop" style={{ width }} ref={ref}>{children}</div>;
+  return (
+    <div className="ws-menu ns-l2 ns-pop" role="menu" ref={ref}
+         style={align === "right" ? { width, left: "auto", right: 0 } : { width }}>
+      {children}
+    </div>
+  );
 }
 
 export default function TopBar({
@@ -70,10 +72,9 @@ export default function TopBar({
 }) {
   const nav = useNavigate();
   const ws = useWorkspaceStore();
-  const isAdmin = useIsAdmin();
   const downloads = useActiveDownloads();
   const role = useProjectRole(project?.id ?? null);
-  const [menu, setMenu] = useState<"project" | "episode" | null>(null);
+  const [menu, setMenu] = useState<"episode" | null>(null);
 
   const isProjectSelected = hasProject ?? Boolean(project);
 
@@ -85,43 +86,24 @@ export default function TopBar({
   // (see hooks/liveSchedule.ts).
   const { data } = useLiveQuery(
     async () => {
-      const [{ count }, { count: queued }] = await Promise.all([
+      const [{ count }, planRes] = await Promise.all([
         supabase.from("jobs").select("id", { count: "exact", head: true })
           .in("status", ["queued", "running"]),
-        supabase.from("jobs").select("id", { count: "exact", head: true }).eq("status", "queued"),
+        project?.id
+          ? supabase.from("jobs").select("id,payload")
+              .eq("project_id", project.id).eq("kind", "llm_task")
+              .in("status", ["queued", "running"]).limit(10)
+          : Promise.resolve({ data: [] as { id: string; payload?: unknown }[] }),
       ]);
-      return { active: count ?? 0, queued: queued ?? 0 };
+      const planning = ((planRes.data ?? []) as { id: string; payload?: { task?: string } | null }[])
+        .some((j) => j.payload?.task === "plan_storyboard");
+      return { active: count ?? 0, planning };
     },
-    ["jobs"], [], 400, 0, { minIntervalMs: 2500 }
+    ["jobs"], [project?.id], 400, 0, { minIntervalMs: 2500 }
   );
-  const { data: projects } = useLiveQuery(
-    () => (menu === "project" ? loadProjects() : Promise.resolve(null)), ["projects"], [menu]);
   const { data: episodes } = useLiveQuery(
     () => (project ? loadEpisodes(project.id) : Promise.resolve([] as Episode[])),
     ["episodes"], [project?.id]);
-
-  // The local engine, on the desktop build only. Polled rather than watched:
-  // a user starts ComfyUI in another window and expects the chip to notice,
-  // and there is no event to subscribe to. 15s is slow enough to be free and
-  // fast enough that "I just started it" resolves while they are still looking.
-  const [local, setLocal] = useState<{ up: boolean; label: string } | null>(null);
-  useEffect(() => {
-    if (!isDesktop()) return;
-    let live = true;
-    const tick = async () => {
-      const s = await pingComfy();
-      if (!live) return;
-      setLocal({
-        up: s.reachable,
-        label: s.reachable
-          ? s.vram_total_mb ? `${(s.vram_total_mb / 1024).toFixed(0)}GB` : "ready"
-          : "offline",
-      });
-    };
-    void tick();
-    const h = setInterval(tick, 15_000);
-    return () => { live = false; clearInterval(h); };
-  }, []);
 
   const base = project && episode ? `/project/${project.id}/ep/${episode.id}` : null;
   // Film and music videos have exactly one auto-created MAIN episode — it's an
@@ -131,205 +113,159 @@ export default function TopBar({
 
   const goEpisode = async (ep: Episode) => {
     setMenu(null);
-    nav(`/project/${project!.id}/ep/${ep.id}/${view === "projects" ? "timeline" : view}`);
+    nav(`/project/${project!.id}/ep/${ep.id}/${view === "projects" ? "storyboard" : view}`);
   };
 
+  // WHICH MODE IS ON SCREEN. Chat and Edit are the two ways to work on an
+  // episode; every other view (projects, workflows) is studio-wide and
+  // shows neither as chosen. The mode is read off the route, never stored: a
+  // link, a reload and the back button all agree with it.
+  const mode: "chat" | "edit" | null =
+    view === "timeline" ? "edit"
+      : view === "storyboard" || view === "bible" || view === "library" || view === "watch"
+        || view === "render" || view === "guide" ? "chat"
+      : null;
+  // Chat mode keeps the tab you were on; from anywhere else it opens the
+  // storyboard, which is what the conversation is about.
+  const chatHref = base ? `${base}/${mode === "chat" ? view : "storyboard"}` : null;
+  const editHref = base ? `${base}/timeline` : null;
+  const activeN = (data?.active ?? 0) + downloads.length;
+
   return (
-    <header className="ws-top">
+    <header className="ws-top qs-top">
       {/* The identity cluster is the only part that carries user-supplied text,
-          so it is the only part allowed to shrink. Everything to its right is
-          fixed-size chrome that used to get squeezed by a long episode title. */}
-      <div className="ws-top-left">
-      <div style={{ display: "flex", alignItems: "center", gap: 9, flex: "0 0 auto" }}>
-        <Link to="/" className="ws-mark" title="Qamba Studio"><img src="/logo/mark.png" alt="Qamba Studio" /></Link>
-        <span className="ws-brand">QAMBA</span>
-      </div>
-      <span className="ws-vdiv" />
+          so it is the only part allowed to shrink. */}
+      <div className={"ws-top-left qs-top-left" + (showEpisodes && episode && view !== "home" ? " qs-has-ep" : "")}>
+        {mode === "edit" && chatHref && (
+          <button type="button" className="qs-phone-back" aria-label="Back to episode"
+                  onClick={() => nav(chatHref)}>
+            <ChevronLeft size={20} />
+          </button>
+        )}
+        <Link to="/" className="ws-mark" title="Qamba Studio — all projects" aria-label="Qamba Studio home">
+          <img src="/logo/mark.png" alt="" />
+        </Link>
+        {(!project || view === "home") && <span className="qs-wordmark">Qamba Studio</span>}
 
-      <div style={{ position: "relative", minWidth: 0 }}>
-        <button className="ws-switch" title={project?.title ?? "Switch project"}
-                onClick={() => setMenu((m) => (m === "project" ? null : "project"))}>
-          {project?.medium === "music_video" ? <Music size={13} style={{ color: "#9aa4b6" }} />
-            : project?.medium === "film" ? <Clapperboard size={13} style={{ color: "#9aa4b6" }} />
-            : <Tv size={13} style={{ color: "#9aa4b6" }} />}
-          <span className="t">{project?.title ?? "Projects"}</span>
-          {project && <span className="chip">{MEDIUM_CHIP[project.medium] ?? project.medium}</span>}
-          <ChevronDown size={13} style={{ color: "#7d869a" }} />
-        </button>
-        <Menu open={menu === "project"} onClose={() => setMenu(null)} width={300}>
-          <div className="ws-menu-label">Projects</div>
-          {(projects ?? []).map((p) => (
-            <button key={p.id} className={"ws-menu-row" + (p.id === project?.id ? " on" : "")}
-                    onClick={async () => {
-                      setMenu(null);
-                      const ep = await mainEpisode(p.id);
-                      nav(ep ? `/project/${p.id}/ep/${ep.id}/timeline` : `/project/${p.id}`);
-                    }}>
-              <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {p.title}
-              </span>
-              <span className="chip mono">{MEDIUM_CHIP[p.medium] ?? p.medium}</span>
-              {p.id === project?.id && <Check size={13} style={{ color: "#5aa2ff" }} />}
-            </button>
-          ))}
-          {projects && !projects.length && <div className="ws-menu-empty">No projects yet.</div>}
-          <div className="ws-menu-sep" />
-          <button className="ws-menu-row" onClick={() => { setMenu(null); nav("/"); }}>
-            <LayoutList size={13} style={{ color: "#7d869a" }} />All projects
-          </button>
-          <button className="ws-menu-row" onClick={() => { setMenu(null); ws.openModal({ kind: "newProject" }); }}>
-            <Plus size={13} style={{ color: "#7d869a" }} />New project…
-          </button>
-        </Menu>
-      </div>
+        {/* THE PROJECT NAME IS A LINK HOME. The project's own page (its
+            episodes, cast and the next-episode composer) is where it is
+            switched, set up and shared; in the bar it is a breadcrumb. */}
+        {project && view !== "home" && (
+          <Link to={`/project/${project.id}`} className="qs-crumb qs-projcrumb" title={`${project.title} — project home`}>
+            <span className="t">{project.title}</span>
+          </Link>
+        )}
 
-      {showEpisodes && episode && (
-        <div style={{ position: "relative", minWidth: 0, flex: "0 0 auto" }}>
-          <button className="ws-switch ep-switch"
-                  title={`Switch episode — ${episode.code}${episode.title ? ` · ${episode.title}` : ""}`}
-                  onClick={() => setMenu((m) => (m === "episode" ? null : "episode"))}>
-            <span className="ep-badge">{episode.code}</span>
-            <ChevronDown size={13} style={{ color: "#7d869a", flex: "none" }} />
-          </button>
-          <Menu open={menu === "episode"} onClose={() => setMenu(null)} width={280}>
-            <div className="ws-menu-label">Episodes</div>
-            {(episodes ?? []).map((ep) => (
-              <button key={ep.id} className={"ws-menu-row" + (ep.id === episode.id ? " on" : "")}
-                      onClick={() => goEpisode(ep)}>
-                <span className="ep-badge mono">{ep.code}</span>
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {ep.title || `Episode ${ep.code}`}
-                </span>
-                {ep.id === episode.id && <Check size={13} style={{ color: "#5aa2ff", flex: "none" }} />}
+        {showEpisodes && episode && view !== "home" && (
+          <>
+            <span className="qs-slash" aria-hidden>/</span>
+            <div style={{ position: "relative", minWidth: 0, flex: "0 1 auto" }}>
+              <button className="qs-crumb strong"
+                      title={`${episode.code}${episode.title ? ` · ${episode.title}` : ""} — switch episode`}
+                      aria-haspopup="menu" aria-expanded={menu === "episode"}
+                      onClick={() => setMenu((m) => (m === "episode" ? null : "episode"))}>
+                <span className="t">{episode.title || episode.code}</span>
+                <ChevronDown size={14} aria-hidden />
               </button>
-            ))}
-            {project?.medium === "series" && role.canEdit && (
-              <>
-                <div className="ws-menu-sep" />
-                <button
-                  className="ws-menu-row"
-                  onClick={async () => {
-                    setMenu(null);
-                    const nextNum = (episodes?.length ?? 0) + 1;
-                    const code = `EP${String(nextNum).padStart(2, "0")}`;
-                    const newEp = await createEpisode(project.id, code, `Episode ${nextNum}`);
-                    nav(`/project/${project.id}/ep/${newEp.id}/${view === "projects" ? "timeline" : view}`);
-                  }}
-                >
-                  <Plus size={13} style={{ color: "#7d869a" }} />New episode…
-                </button>
-              </>
-            )}
-          </Menu>
+              <Menu open={menu === "episode"} onClose={() => setMenu(null)} width={280}>
+                <div className="ws-menu-label">Episodes</div>
+                {(episodes ?? []).map((ep) => (
+                  <button key={ep.id} className={"ws-menu-row" + (ep.id === episode.id ? " on" : "")}
+                          onClick={() => goEpisode(ep)}>
+                    <span className="ep-badge mono">{ep.code}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {ep.title || `Episode ${ep.code}`}
+                    </span>
+                    {ep.id === episode.id && <Check size={14} style={{ color: "var(--acc)", flex: "none" }} />}
+                  </button>
+                ))}
+                {project?.medium === "series" && role.canEdit && (
+                  <>
+                    <div className="ws-menu-sep" />
+                    <button
+                      className="ws-menu-row"
+                      onClick={async () => {
+                        setMenu(null);
+                        const nextNum = (episodes?.length ?? 0) + 1;
+                        const code = `EP${String(nextNum).padStart(2, "0")}`;
+                        const newEp = await createEpisode(project.id, code, `Episode ${nextNum}`);
+                        nav(`/project/${project.id}/ep/${newEp.id}/storyboard`);
+                      }}
+                    >
+                      <Plus size={14} />New episode
+                    </button>
+                  </>
+                )}
+              </Menu>
+            </div>
+          </>
+        )}
+
+        {/* A shared project says so, permanently. Read-only that is only
+            discovered by pressing a button is the failure this replaces. */}
+        {role.isShared && (
+          <span className={"ws-rolechip" + (role.canEdit ? " editor" : "")}
+                title={role.canEdit
+                  ? "Shared with you as an editor — you can change the storyboard and queue renders"
+                  : "Shared with you as a viewer — read-only"}>
+            {role.canEdit ? <Pencil size={12} /> : <Eye size={12} />}
+            {role.canEdit ? "Editor" : "Viewer"}
+          </span>
+        )}
+      </div>
+
+      {/* THE MODE SWITCH. Two ways to work on the same episode: talk to the
+          director and watch the storyboard fill in (Chat), or cut it on a
+          timeline (Edit). Rendered only inside an episode — on the projects
+          page there is nothing for either to act on. */}
+      {isProjectSelected && view !== "home" && chatHref && editHref && (
+        <div className="qs-mode" role="group" aria-label="Mode">
+          <button className={mode === "chat" ? "on" : ""} aria-pressed={mode === "chat"}
+                  onClick={() => nav(chatHref)}>
+            <ChatGlyph /><span className="lbl">Chat</span>
+          </button>
+          <button className={mode === "edit" ? "on" : ""} aria-pressed={mode === "edit"}
+                  onClick={() => nav(editHref)}>
+            <EditGlyph /><span className="lbl">Edit</span>
+          </button>
         </div>
       )}
-      </div>
 
-      {/* A shared project says so, permanently. Read-only that is only
-          discovered by pressing a button is the failure this replaces. */}
-      {role.isShared && (
-        <span className={"ws-rolechip" + (role.canEdit ? " editor" : "")}
-              title={role.canEdit
-                ? "Shared with you as an editor — you can change the storyboard and queue renders"
-                : "Shared with you as a viewer — read-only"}>
-          {role.canEdit ? <Pencil size={11} /> : <Eye size={11} />}
-          {role.canEdit ? "Editor" : "Viewer"}
-        </span>
-      )}
-
-      {isProjectSelected && (
-        <nav className="ws-nav">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              className={view === t.id ? "on" : ""}
-              aria-label={t.label}
-              onClick={() => nav(base ? `${base}/${t.id}` : t.studioWide ? `/${t.id}` : "/")}
-            >
-              {t.icon}<span className="lbl">{t.label}</span>
-            </button>
-          ))}
-        </nav>
-      )}
-
-      <div className="ws-top-right">
-        {/* Which GPU is about to be spent. On the desktop build there are two
-            answers and the difference is money, so the local engine gets its
-            own chip beside the pod's rather than replacing it — "Local GPU:
-            active" next to "pod: stopped" is the whole point. The chip is
-            absent in the browser, where there is only ever the pod. */}
-        {isDesktop() && (
-          <button className={"ws-pod" + (local?.up ? "" : " off")}
-                  title={local?.up
-                    ? "A ComfyUI on this machine is answering — renders run here, on your GPU"
-                    : "No local engine is running — click to install or start one"}
-                  onClick={() => ws.openModal({ kind: "engine" })}>
-            <span aria-hidden="true" style={{
-              width: 6, height: 6, borderRadius: "50%", background: "currentColor",
-              boxShadow: "0 0 8px currentColor",
-            }} />
-            <Cpu size={12} />
-            <span>local · {local?.label ?? "…"}</span>
+      <div className="ws-top-right qs-top-right">
+        {project && data?.planning && (
+          <button className="qs-chip busy"
+                  title="Storyboard is planning. Open the guide to watch it fill in."
+                  onClick={() => ws.openModal({ kind: "wizard", projectId: project.id })}>
+            <Loader2 size={14} className="ns-spin" aria-hidden />
+            <span className="lbl">Planning…</span>
           </button>
         )}
 
-        {/* The hub is admin-only for the same reason the Workflows tab is: an
-            imported graph names checkpoint and LoRA filenames, which is what
-            `local_files` is withheld from members to avoid handing over. */}
-        {isAdmin && (
-          <button className="ws-icobtn" title="Civitai hub — import workflows and LoRAs"
-                  aria-label="Civitai hub"
-                  onClick={() => ws.openModal({ kind: "civitai", projectId: project?.id ?? null })}>
-            <Globe size={14} />
-          </button>
-        )}
-
-        {/* Weight downloads count here too. They are not jobs — no row, no
-            pod — but the badge is the only thing that tells you to open the
-            popover at all, and a 12GB download that shows nowhere in the
-            chrome is one you close the engine window and forget about. */}
-        <button className="ws-btn-blue" onClick={() => ws.toggle("queueOpen")}>
-          <Clapperboard size={13} />
-          Queue
-          {!!((data?.active ?? 0) + downloads.length) && (
-            <span className="n">{(data?.active ?? 0) + downloads.length}</span>
-          )}
+        {/* ACTIVITY is the queue and the inbox. One chip says whether anything
+            is rendering and opens everything that is: the jobs on this
+            computer, weight downloads, and what needs your eye. The dot is
+            green when idle, the accent while busy. */}
+        <button className={"qs-chip" + (activeN ? " busy" : "") + (ws.queueOpen ? " on" : "")}
+                title="Activity: what is rendering, waiting and finished"
+                aria-expanded={ws.queueOpen}
+                onClick={() => ws.toggle("queueOpen")}>
+          <ActivityGlyph />
+          <span className="lbl num">
+            Activity{activeN ? `, ${activeN} ${data?.active ? "rendering" : "downloading"}` : ""}
+          </span>
+          <span className={"dot" + (activeN ? " live" : "")} aria-hidden />
         </button>
 
-        {/* One-shot plans an episode AND queues its renders — the single most
-            expensive button in the app. A viewer's insert would be refused by
-            RLS several screens in, after the interview. Like the director, it
-            works inside a project: on Projects it could only ever be a faded
-            button with no project to act on (COSTU-54), so it is not shown. */}
-        {view !== "projects" && (
-        <button
-          className="ws-btn-purple"
-          onClick={() => ws.openModal({ kind: "wizard" })}
-          disabled={!project || (role.isShared && !role.canEdit)}
-          title={role.isShared && !role.canEdit
-            ? "Read-only — ask the project owner for editor access"
-            : "Plan an episode end to end"}
-          style={!project || (role.isShared && !role.canEdit)
-            ? { opacity: 0.45, pointerEvents: "none" } : undefined}
-        >
-          <Sparkles size={13} /> One-shot
-        </button>
-        )}
-
-        {/* The director lives inside a project, so its toggle does too — on
-            the Projects page it would open nothing (COSTU-54). */}
-        {view !== "projects" && (
-          <button
-            className={"ws-icobtn" + (ws.chatOpen ? " on" : "")}
-            title={ws.chatOpen ? "Hide the director" : "Show the director"}
-            aria-label={ws.chatOpen ? "Hide the director" : "Show the director"}
-            aria-pressed={ws.chatOpen}
-            onClick={() => ws.toggle("chatOpen")}
-          >
-            <PanelRight size={14} />
+        {/* Export is Edit mode's one primary action (Render settings, then the
+            render). TimelineView owns the dialog and listens for this. */}
+        {mode === "edit" && (
+          <button className="qs-export"
+                  onClick={() => window.dispatchEvent(new CustomEvent("qamba:open-render"))}>
+            <ExportGlyph />Export
           </button>
         )}
 
+        <StudioMenu projectId={project?.id ?? null} />
       </div>
     </header>
   );

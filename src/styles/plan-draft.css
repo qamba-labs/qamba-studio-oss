@@ -1,0 +1,59 @@
+/* The draft board (PlanDraftBoard): departments on the left, the scenes as
+   they are written on the right. Tokens only, so it reads the same inside the
+   wizard and inside the workspace's Brief page. */
+.pd-board {
+  display: grid;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+  gap: 28px;
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  text-align: left;
+  font-family: var(--font-ui);
+}
+.pd-side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; align-self: start; }
+.pd-depts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.pd-dept { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink3); }
+.pd-dept.on { color: var(--ink); }
+.pd-dept.done { color: var(--ink2); }
+.pd-dept.done svg { color: var(--ok); }
+.pd-dept.on svg { color: var(--acc); }
+.pd-deptdot { width: 14px; height: 14px; display: inline-grid; place-items: center; flex: none; }
+.pd-deptdot::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--line2); }
+.pd-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink3); }
+.pd-bar { height: 3px; border-radius: 2px; background: var(--line2); overflow: hidden; }
+.pd-bar i { display: block; height: 100%; width: 100%; background: var(--acc); transform-origin: left center; transition: transform 400ms ease; }
+
+.pd-main { min-width: 0; }
+.pd-wait { display: flex; flex-direction: column; gap: 8px; padding: 28px 0; }
+.pd-serif { font-family: var(--font-serif); }
+.pd-wait .pd-serif { font-size: 22px; color: var(--ink); line-height: 1.25; }
+.pd-quiet { font-size: 13px; color: var(--ink3); line-height: 1.5; max-width: 52ch; }
+
+.pd-head { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.pd-title { margin: 0; font-size: 26px; line-height: 1.15; font-weight: 500; color: var(--ink); }
+.pd-meta { font-family: var(--font-mono); font-size: 12px; color: var(--ink3); }
+
+.pd-scenes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pd-scene {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px;
+  padding: 12px 14px; border-radius: var(--radius-card, 14px);
+  background: var(--surface); border: 1px solid var(--line);
+  animation: pd-in 320ms ease both;
+}
+@keyframes pd-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .pd-scene { animation: none; } .pd-bar i { transition: none; } }
+.pd-idx { font-family: var(--font-mono); font-size: 12px; color: var(--ink3); padding-top: 2px; }
+.pd-body { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.pd-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.pd-slug { font-size: 13px; font-weight: 600; color: var(--ink); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-env { font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-grow { flex: 1; }
+.pd-counts { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.pd-purpose { margin: 0; font-size: 15px; line-height: 1.4; color: var(--ink2); }
+.pd-line { margin: 0; font-size: 13px; line-height: 1.4; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 760px) {
+  .pd-board { grid-template-columns: 1fr; gap: 18px; }
+  .pd-side { position: static; }
+}

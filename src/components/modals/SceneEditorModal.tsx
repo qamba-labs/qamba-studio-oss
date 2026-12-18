@@ -64,7 +64,7 @@ const fmtT = (ms: number) => (ms / 1000).toFixed(1);
 const BLOCK_CAP_MS = 15000;
 /** Adjacent blocks alternate so the ruler and the beat gutter agree on which
  *  render a beat belongs to. Two colours; a third would look like a meaning. */
-const BLOCK_ACCENTS = ["#5aa2ff", "#c97aff"];
+const BLOCK_ACCENTS = ["#F2C14E", "#D2D0C8"];
 
 /** A bible entry's first reference image — falls back to a marked-empty box
  * so "no refs yet" is legible instead of an anonymous grey square. */
@@ -97,7 +97,7 @@ function CameraTrigger({ beat, onOpen }: { beat: Beat; onOpen: () => void }) {
           </span>
         )}
         <span style={{ fontSize: chips.length ? 11.5 : 12.5, fontWeight: chips.length ? 500 : 600,
-                       color: chips.length ? "#7d869a" : "#8fc2ff", lineHeight: 1.5 }}>
+                       color: chips.length ? "var(--ink3)" : "var(--ink)", lineHeight: 1.5 }}>
           {beat.camera || "pick a camera"}
         </span>
       </span>
@@ -179,7 +179,7 @@ function BeatTakes({ block, beatCount, takes, assets, sceneId, onChanged, traili
            e.preventDefault(); setDropping(false);
            void handleUpload(e.dataTransfer.files);
          }}>
-      <span className="ws-mlabel" style={{ fontSize: 10.5, flexShrink: 0 }}
+      <span className="ws-mlabel" style={{ fontSize: 11, flexShrink: 0 }}
             title={`block ${blockRef(block.idx)}${beatCount > 1 ? ` · covers ${beatCount} beats` : ""} — drop a file here to add a take`}>
         takes
       </span>
@@ -895,7 +895,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
         icon={<LayoutList size={16} />}
         title={
           <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: "#5aa2ff", flexShrink: 0 }}>
+            <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: "var(--acc-t)", flexShrink: 0 }}>
               S{scene.idx + 1}
             </span>
             {/* Keyed by scene: the header nav swaps the scene under a mounted
@@ -928,9 +928,9 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             </span>
           )}
           <span className="ws-pill mono" style={{ flexShrink: 0, fontSize: 11, padding: "4px 9px",
-                                                  background: `${ST[scene.status] ?? "#7d869a"}1f`,
-                                                  borderColor: `${ST[scene.status] ?? "#7d869a"}52`,
-                                                  color: ST[scene.status] ?? "#8b93a7" }}>
+                                                  background: `${ST[scene.status] ?? "#9A9EA7"}1f`,
+                                                  borderColor: `${ST[scene.status] ?? "#9A9EA7"}52`,
+                                                  color: ST[scene.status] ?? "#9A9EA7" }}>
             {scene.status}
           </span>
           <button className="ws-ghost" style={{ height: 30, padding: "0 11px", fontSize: 11 }}
@@ -965,7 +965,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             {editedScene === scene.id && rendered > 0
               ? <span className="se-foothint on"> · saved · retake a block to render the change</span>
               : <span className="se-foothint"> · saves as you go</span>}
-            {note && <span style={{ color: "#6fd08c", marginLeft: 10 }}>{note}</span>}
+            {note && <span style={{ color: "var(--ok)", marginLeft: 10 }}>{note}</span>}
           </span>
           {/* ONE way out. It used to be two — Close, and "Done · mark for
               re-render" — that differed only by a stale mark nothing on screen
@@ -980,7 +980,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             before another block is a gap you can see. Beats are written above
             it; this is what they compile into. */}
         <div className="ws-blockruler">
-          <span className="mono" style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "#7d869a" }}>BLOCKS</span>
+          <span className="mono" style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink3)" }}>BLOCKS</span>
           <div className="segs">
             {blocks.map((b, i) => {
               const acc = BLOCK_ACCENTS[i % BLOCK_ACCENTS.length];
@@ -1020,8 +1020,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
           <div className="ns-scroll se-beats">
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <span className="ws-mlabel">Beats</span>
-              <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
-              <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
+              <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--line), transparent)" }} />
+              <span className="mono" style={{ fontSize: 11.5, color: "var(--ink3)" }}>
                 drag to reorder · 2–12s each
               </span>
             </div>
@@ -1054,7 +1054,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       // am I editing" is answered by colour in both places.
                       <span className="mono"
                             title={`block ${blockRef(blk.idx)} · ${planBlockStatus(blk.status, !!blk.active_take_id)}`}
-                            style={{ fontSize: 10.5, fontWeight: 700,
+                            style={{ fontSize: 11, fontWeight: 700,
                                      color: BLOCK_ACCENTS[blocks.indexOf(blk) % BLOCK_ACCENTS.length] }}>
                         {blockRef(blk.idx)}
                       </span>
@@ -1062,8 +1062,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   </div>
                   <div className="se-thumbcol">
                     <div style={{ position: "relative", aspectRatio: "16/9", borderRadius: 13, overflow: "hidden",
-                                  background: "#0b0e14",
-                                  border: `1px solid ${isDrawing ? "rgba(143,194,255,.45)" : isQueued ? "rgba(255,180,84,.4)" : "rgba(255,255,255,.08)"}` }}>
+                                  background: "var(--bg)",
+                                  border: `1px solid ${isDrawing ? "var(--line-ctl)" : isQueued ? "color-mix(in srgb, var(--acc) 42%, transparent)" : "var(--line)"}` }}>
                       {bstill && (
                         <img src={assetUrl(bstill) ?? undefined} alt=""
                              title="Open the storyboard slideshow"
@@ -1077,25 +1077,25 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       {bPending ? (
                         <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column",
                                       alignItems: "center", justifyContent: "center", gap: 4,
-                                      background: bstill ? "rgba(11,14,20,0.72)" : "rgba(11,14,20,0.45)", zIndex: 2 }}>
-                          <Loader2 size={16} className="ns-spin" style={{ color: isDrawing ? "#8fc2ff" : "#ffb454" }} />
-                          <span className="mono" style={{ fontSize: 10.5, fontWeight: 600,
-                                                          color: isDrawing ? "#8fc2ff" : "#ffb454",
-                                                          background: isDrawing ? "rgba(14,28,54,0.9)" : "rgba(44,28,12,0.9)",
+                                      background: bstill ? "rgba(24, 24, 26, 0.72)" : "rgba(24, 24, 26, 0.45)", zIndex: 2 }}>
+                          <Loader2 size={16} className="ns-spin" style={{ color: isDrawing ? "#F3F2EE" : "#F2C14E" }} />
+                          <span className="mono" style={{ fontSize: 11, fontWeight: 600,
+                                                          color: isDrawing ? "#F3F2EE" : "#F2C14E",
+                                                          background: isDrawing ? "rgba(38, 38, 40, 0.9)" : "rgba(44,28,12,0.9)",
                                                           padding: "1px 5px", borderRadius: 4,
-                                                          border: `1px solid ${isDrawing ? "rgba(143,194,255,.35)" : "rgba(255,180,84,.35)"}` }}>
+                                                          border: `1px solid ${isDrawing ? "rgba(243, 242, 238, 0.35)" : "rgba(242, 193, 78, 0.35)"}` }}>
                             {isDrawing ? "drawing…" : "in queue"}
                           </span>
                         </div>
                       ) : !bstill ? (
-                        <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#3d4658" }}>
+                        <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--ink3)" }}>
                           <ImageIcon size={16} />
                         </span>
                       ) : null}
                       <span className="mono ws-microbadge"
                             style={{
-                              color: bPending ? (isDrawing ? "#8fc2ff" : "#ffb454")
-                                : bstill ? (isPanel ? "#8fc2ff" : "#6fd08c") : "#7d869a",
+                              color: bPending ? (isDrawing ? "var(--ink)" : "var(--acc-t)")
+                                : bstill ? (isPanel ? "var(--ink)" : "var(--ok)") : "var(--ink3)",
                               zIndex: 3,
                             }}
                             title={bPending ? (isDrawing ? "Actively rendering this panel on the GPU" : "Waiting in queue to render this panel")
@@ -1232,16 +1232,16 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   <div className="se-beatmain">
                     <div style={{ display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
                       <span className="mono ws-durchip">{fmtT(b.duration_ms)}s</span>
-                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "#7d869a" }}>
+                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 500, color: "var(--ink3)" }}>
                         {fmtT(s0)} → {fmtT(bt)}
                       </span>
                       {/* A beat outside 2–12s isn't wrong, it's a warning: under
                           two seconds barely registers as a shot, and over twelve
                           leaves no room for anything else in its block. */}
                       {(b.duration_ms < 2000 || b.duration_ms > 12000) && (
-                        <span className="ws-pill mono" style={{ fontSize: 10.5, padding: "3px 8px",
-                                background: "rgba(255,180,84,.1)", borderColor: "rgba(255,180,84,.28)",
-                                color: "#ffb454" }}>
+                        <span className="ws-pill mono" style={{ fontSize: 11, padding: "3px 8px",
+                                background: "var(--acc-dim)", borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)",
+                                color: "var(--acc-t)" }}>
                           {b.duration_ms < 2000 ? "under 2s minimum" : "over 12s"}
                         </span>
                       )}
@@ -1309,7 +1309,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                  }} />
                           <input className="ws-input" defaultValue={d.delivery ?? ""} placeholder="delivery"
                                  aria-label="Delivery"
-                                 style={{ width: 118, flexShrink: 0, height: 34, fontSize: 12, color: "#9aa4b6" }}
+                                 style={{ width: 118, flexShrink: 0, height: 34, fontSize: 12, color: "var(--ink2)" }}
                                  onBlur={(e) => {
                                    if ((e.target.value || undefined) === (d.delivery || undefined)) return;
                                    const dl = [...asArray<NonNullable<Beat["dialogue"]>[number]>(b.dialogue)];
@@ -1330,10 +1330,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       );
                     })}
                     <div style={{ display: "flex", gap: 9, alignItems: "center" }}>
-                      <span className="ws-mlabel" style={{ fontSize: 10.5 }}>sfx</span>
+                      <span className="ws-mlabel" style={{ fontSize: 11 }}>sfx</span>
                       <input className="ws-input" defaultValue={b.sfx ?? ""} placeholder="none"
                              aria-label={`Beat ${bi + 1} sound effects`}
-                             style={{ flex: 1, minWidth: 0, height: 30, fontSize: 12, color: "#9aa4b6" }}
+                             style={{ flex: 1, minWidth: 0, height: 30, fontSize: 12, color: "var(--ink2)" }}
                              onBlur={(e) => e.target.value !== (b.sfx ?? "") &&
                                saveBeat(b.id, { sfx: e.target.value || null })
                                  .then(() => { void markStale(); reload(); })} />
@@ -1350,7 +1350,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       />
                     ) : (
                       <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                        <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+                        <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                           no block yet — planned at launch
                         </span>
                         <span style={{ flex: 1 }} />
@@ -1371,18 +1371,18 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 plan", and Add a beat above is the only useful next step. */}
             {beats.length > 0 && (
             <div style={{ display: "flex", gap: 11, padding: 14, borderRadius: 18,
-                          background: "rgba(201,122,255,.055)", border: "1px solid rgba(201,122,255,.24)" }}>
-              <Sparkles size={15} style={{ color: "#c97aff", flexShrink: 0, marginTop: 2 }} />
+                          background: "var(--hover)", border: "1px solid var(--line2)" }}>
+              <Sparkles size={15} style={{ color: "var(--ink2)", flexShrink: 0, marginTop: 2 }} />
               <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 9 }}>
-                <span style={{ fontSize: 12.5, lineHeight: 1.65, color: "#c4a8dd" }}>
+                <span style={{ fontSize: 12.5, lineHeight: 1.65, color: "var(--ink2)" }}>
                   Want a second pair of eyes? The directing expert can propose an insert or re-pace
                   these beats{blocks.length
                     ? ` against the ${blocks.length}-block plan.`
                     : " before the blocks are planned."}
                 </span>
                 <div style={{ display: "flex", gap: 7 }}>
-                  <button style={{ height: 30, padding: "0 12px", borderRadius: 14, border: "1px solid rgba(201,122,255,.45)",
-                                   background: "rgba(201,122,255,.12)", color: "#c97aff", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                  <button style={{ height: 30, padding: "0 12px", borderRadius: 14, border: "1px solid var(--line2)",
+                                   background: "var(--raise)", color: "var(--ink2)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
                           onClick={() => ws.askDirector(
                             `Look at scene S${scene.idx + 1} ("${scene.slug}") and suggest one insert beat or pacing change that would make it land harder. Be specific.`)}>
                     Ask for a suggestion
@@ -1437,7 +1437,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                           <EntityThumb asset={refByEntry.get(b.id)} size={22} radius={7} />
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                                          textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.name}</span>
-                          {b.id === env?.id && <Check size={13} style={{ color: "#5aa2ff" }} />}
+                          {b.id === env?.id && <Check size={13} style={{ color: "var(--acc-t)" }} />}
                         </button>
                       ))}
                       {!bible.some((b) => b.kind === "environment") && (
@@ -1446,7 +1446,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       {env && (
                         <>
                           <div className="ws-menu-sep" />
-                          <button className="ws-menu-row" style={{ color: "#ff8080" }}
+                          <button className="ws-menu-row" style={{ color: "var(--bad)" }}
                                   onClick={() => {
                                     close();
                                     void saveScene(scene.id, { environment_id: null })
@@ -1466,13 +1466,13 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>{env.name}</div>
                     <div className="mono" style={{ fontSize: 11, marginTop: 4,
-                                                   color: env.status === "confirmed" ? "#6fd08c" : "#e8c268" }}>
+                                                   color: env.status === "confirmed" ? "var(--ok)" : "var(--acc-t)" }}>
                       bible v{env.version} · {env.status} · {refLabel(refCount.get(env.id) ?? 0)}
                     </div>
                   </div>
                 </div>
               ) : (
-                <div style={{ fontSize: 12.5, color: "#7d869a" }}>
+                <div style={{ fontSize: 12.5, color: "var(--ink3)" }}>
                   No environment linked — the model invents the place on every block.
                 </div>
               )}
@@ -1482,7 +1482,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Cast</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>identity lines locked</span>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>identity lines locked</span>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {cast.map((c) => (
@@ -1490,8 +1490,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     <EntityThumb asset={refByEntry.get(c.id)} size={34} radius={11} />
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>{c.name}</span>
-                      <span className="mono" style={{ display: "block", fontSize: 10.5, marginTop: 2,
-                                                      color: (refCount.get(c.id) ?? 0) ? "#6fd08c" : "#e8c268" }}>
+                      <span className="mono" style={{ display: "block", fontSize: 11, marginTop: 2,
+                                                      color: (refCount.get(c.id) ?? 0) ? "var(--ok)" : "var(--acc-t)" }}>
                         {(refCount.get(c.id) ?? 0)
                           ? refLabel(refCount.get(c.id) ?? 0)
                           : "no refs — identity will drift"}
@@ -1506,7 +1506,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   </div>
                 ))}
                 {!cast.length && (
-                  <div style={{ fontSize: 12.5, color: "#7d869a" }}>Nobody in this scene yet.</div>
+                  <div style={{ fontSize: 12.5, color: "var(--ink3)" }}>Nobody in this scene yet.</div>
                 )}
               </div>
               <Dropdown width={252}
@@ -1532,7 +1532,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                           <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                                          textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.name}</span>
                           <span className="mono chip" style={{ flex: "none",
-                                  color: (refCount.get(b.id) ?? 0) ? undefined : "#e8c268" }}>
+                                  color: (refCount.get(b.id) ?? 0) ? undefined : "var(--acc-t)" }}>
                             {refLabel(refCount.get(b.id) ?? 0)}
                           </span>
                         </button>
@@ -1561,7 +1561,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 <span className="ws-mlabel">Storyboard panels</span>
                 <span className="sc-step" aria-hidden="true">3</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10.5, color: drawn === beats.length && beats.length ? "#6fd08c" : "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: drawn === beats.length && beats.length ? "var(--ok)" : "var(--ink3)" }}>
                   {beats.length ? `${drawn} / ${beats.length} shots` : "no shots yet"}
                 </span>
               </div>
@@ -1600,7 +1600,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Video model</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   {vmodel.total
                     ? `${vmodel.total} block${vmodel.total === 1 ? "" : "s"}`
                     : "no blocks yet"}
@@ -1629,14 +1629,14 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                                        onPick={(id) => void stampModel(id)}
                                        refuse={blockRenderRefusal}
                                        noteFor={(m) => (m.id === projModelId ? "project default" : null)} />
-                      <div className="ws-menu-empty" style={{ fontSize: 10.5 }}>
+                      <div className="ws-menu-empty" style={{ fontSize: 11 }}>
                         Sets what this scene's blocks render on at their next retake.
                       </div>
                     </>
                   )}
                 </Dropdown>
               ) : (
-                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink3)" }}>
                   Blocks are planned on the project's video model
                   {projModelKey ? ` — ${nameOfKey(projModelKey)}` : ""}.
                 </span>
@@ -1644,7 +1644,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
 
               {/* Mixed: which block is on what, since the trigger cannot say. */}
               {vmodel.mixed && (
-                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#9aa4b6" }}>
+                <span className="mono" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink2)" }}>
                   {vmodel.byKey.map((g) =>
                     `${nameOfKey(g.key)} (${g.idxs.map((i) => blockRef(i)).join(", ")})`
                   ).join(" · ")}
@@ -1672,7 +1672,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   may span two scenes, and it renders on one checkpoint for the
                   whole of itself. */}
               {vmodel.shared.length > 0 && (
-                <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#9aa4b6" }}>
+                <span className="mono" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink2)" }}>
                   {vmodel.shared.map((x) => blockRef(x.idx)).join(", ")}
                   {vmodel.shared.length === 1 ? " also covers " : " also cover "}
                   {[...new Set(vmodel.shared.flatMap((x) => x.otherSceneIds))]
@@ -1683,7 +1683,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               )}
 
               {vmNote && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>{vmNote}</span>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>{vmNote}</span>
               )}
             </div>
 
@@ -1691,7 +1691,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Image model</span>
                 <span style={{ flex: 1 }} />
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   {castAnchors().length
                     ? `${castAnchors().length} anchor${castAnchors().length === 1 ? "" : "s"}`
                     : "no anchors"}
@@ -1747,12 +1747,12 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                               title="open in the library viewer" style={{ cursor: "zoom-in" }}
                               onClick={() => ws.openModal({ kind: "asset", assetId: still.id, fromScene: scene.id })} />
                   : pending.get(`s:${scene.id}`)
-                  ? <Loader2 size={13} className="ns-spin" style={{ color: "#8fc2ff" }} />
+                  ? <Loader2 size={13} className="ns-spin" style={{ color: "var(--ink)" }} />
                   : <ImageIcon size={13} />}
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="ws-mlabel">Key still</div>
-                <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 3 }}>
+                <div className="mono" style={{ fontSize: 11, color: "var(--ink3)", marginTop: 3 }}>
                   card thumbnail · not a render reference
                 </div>
               </div>
@@ -1784,7 +1784,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 <span className="ws-mlabel" style={{ flexShrink: 0 }}>Look</span>
                 {look.map((l) => (
                   <button key={l} className="ws-pill" title="Remove"
-                          style={{ borderColor: "rgba(90,162,255,.4)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" }}
+                          style={{ borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", background: "var(--raise)", color: "var(--ink)" }}
                           onClick={() => saveScene(scene.id, {
                             meta: { ...(scene.meta ?? {}), look: look.filter((x) => x !== l) },
                           }).then(reload)}>
@@ -1814,10 +1814,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 ))}
                 <label className="ws-swatch add" title="Add a colour">
                   <Plus size={12} />
-                  <input type="color" defaultValue="#5aa2ff"
+                  <input type="color" defaultValue="#F2C14E"
                          onChange={(e) => savePalette([...palette, e.target.value])} />
                 </label>
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginLeft: 2 }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", marginLeft: 2 }}>
                   {sceneHasPalette ? "scene palette" : env ? "from environment" : "scene palette"}
                 </span>
               </div>
@@ -1837,12 +1837,12 @@ export default function SceneEditorModal({ sceneId, onClose }: {
             {fight.total > 0 && (
               <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <Swords size={13} style={{ color: fight.checked ? "#8fc2ff" : "#7d869a", flexShrink: 0 }} />
+                  <Swords size={13} style={{ color: fight.checked ? "var(--ink)" : "var(--ink3)", flexShrink: 0 }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: "block", fontSize: 12.5, color: fight.checked ? "#eaeef6" : "#9aa4b6" }}>
+                    <span style={{ display: "block", fontSize: 12.5, color: fight.checked ? "var(--ink)" : "var(--ink2)" }}>
                       Combat adapter
                     </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                       {(fight.sceneType ?? "untyped") + " scene · "}
                       {fight.mixed ? `${fight.on} of ${fight.total} blocks`
                         : fight.checked ? `all ${fight.total} block${fight.total === 1 ? "" : "s"}`
@@ -1865,7 +1865,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     having been turned off, and it is the only one worth
                     offering to fix. */}
                 {fight.drifted && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e0a23c" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)" }}>
                     {fight.undecided === fight.total && fight.planned
                       ? "This is an action scene and its blocks were never marked — "
                         + "planned before the flag existed, or retyped since."
@@ -1880,7 +1880,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     rule is whole-block — so there is no way to change half of
                     one, only to say which other scene this reaches. */}
                 {fight.shared.length > 0 && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#9aa4b6" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--ink2)" }}>
                     {fight.shared.map((x) => blockRef(x.idx)).join(", ")}
                     {fight.shared.length === 1 ? " also covers " : " also cover "}
                     {[...new Set(fight.shared.flatMap((x) => x.otherSceneIds))]
@@ -1892,14 +1892,14 @@ export default function SceneEditorModal({ sceneId, onClose }: {
 
                 {/* And where it cannot reach the render at all. */}
                 {fight.inert.length > 0 && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e0a23c" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)" }}>
                     {fight.inert.map((x) => `${blockRef(x.idx)} renders on ${x.model}`).join(", ")}
                     {`, which does not declare \`combat\` — the switch changes nothing there.`}
                   </span>
                 )}
 
                 {fightNote && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>{fightNote}</span>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>{fightNote}</span>
                 )}
               </div>
             )}

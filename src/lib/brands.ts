@@ -51,7 +51,7 @@ const BY_FAMILY: [string, Brand][] = [
   ["ltx", "lightricks"], ["krea", "krea"], ["flux", "bfl"],
   ["sensenova", "sensenova"], ["stable-audio", "stability"], ["sdxl", "stability"],
   ["elevenlabs", "elevenlabs"],
-  ["kling", "kling"], ["fish", "fish"], ["breeze", "breeze"],
+  ["kling", "kling"], ["fish", "fish"], ["drama", "fish"], ["breeze", "breeze"],
   ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
 ];
 

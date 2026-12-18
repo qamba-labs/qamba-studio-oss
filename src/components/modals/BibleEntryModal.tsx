@@ -164,7 +164,7 @@ function Spine({ sections, active, dotOf, onJump, written, total }: {
   const done = total > 0 && written >= total;
   return (
     <div className="ws-bs-spine">
-      <span className="ws-flabel" style={{ color: "#7d869a", padding: "0 8px 8px" }}>
+      <span className="ws-flabel" style={{ color: "var(--ink3)", padding: "0 8px 8px" }}>
         On this sheet
       </span>
       {sections.map((s) => (
@@ -175,7 +175,7 @@ function Spine({ sections, active, dotOf, onJump, written, total }: {
         </button>
       ))}
       <div className={"ws-bs-prog" + (done ? " done" : written < total ? " low" : "")}>
-        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", letterSpacing: ".05em" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink3)", letterSpacing: ".05em" }}>
           SHEET
         </span>
         <b>{written}<i> / {total}</i></b>
@@ -747,7 +747,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             {other.length} other {other.length === 1 ? "entry has" : "entries have"} an era and
             this one does not — it will be planned without the world's period.
           </span>
-          <button className="ws-microbtn" style={{ flex: "none", borderColor: "rgba(201,122,255,.35)", color: "#c97aff" }}
+          <button className="ws-microbtn" style={{ flex: "none", borderColor: "rgba(255, 255, 255, 0.28)", color: "#D2D0C8" }}
                   onClick={async () => {
                     await saveDoc(f.key, String(common.doc![f.key]));
                     setNote(`Inherited the era from ${common.name}.`);
@@ -765,7 +765,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             {other.length} other {other.length === 1 ? "entry says" : "entries say"} something
             else. A world with two eras plans as two worlds.
           </span>
-          <button className="ws-microbtn" style={{ flex: "none", borderColor: "rgba(232,194,104,.4)", color: "#e8c268" }}
+          <button className="ws-microbtn" style={{ flex: "none", borderColor: "color-mix(in srgb, var(--acc) 42%, transparent)", color: "var(--acc-t)" }}
                   onClick={async () => {
                     const n = await matchWorldField(other.map((o) => o.id), f.key, mine);
                     setNote(`Updated ${n} ${n === 1 ? "entry" : "entries"} to this era.`);
@@ -803,7 +803,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
         : `${entry.kind} · bible v${entry.version} · ${entry.status} · ${refs.length} ref${refs.length === 1 ? "" : "s"}`}
       headActions={
         <button className="ws-icobtn" title={`Delete ${entry.name}`}
-                style={{ color: "#7e8b9e" }}
+                style={{ color: "var(--ink3)" }}
                 onClick={() => ws.openModal({ kind: "deleteEntry", entryId: entry.id, name: entry.name, kindName: entry.kind })}>
           <Trash2 size={15} />
         </button>
@@ -814,13 +814,13 @@ export default function BibleEntryModal({ entryId, onClose }: {
             ? "The summary travels with every plan; the body is retrieved when it is relevant."
             : "The identity line is copied verbatim into every prompt this entry appears in."}
         </span>
-        {note && <span className="mono" style={{ fontSize: 12, color: "#6fd08c" }}>{note}</span>}
+        {note && <span className="mono" style={{ fontSize: 12, color: "var(--ok)" }}>{note}</span>}
         {/* A draft is a proposal — from the wizard, from a director revision,
             from extract_lore — and this modal is where a user reading one
             lands. "Done" alone closes it with nothing decided. */}
         {entry.status === "draft" && (
           <button className="ws-primary"
-                  style={{ borderColor: "rgba(111,208,140,.5)", background: "rgba(111,208,140,.12)", color: "#6fd08c" }}
+                  style={{ borderColor: "color-mix(in srgb, var(--ok) 50%, transparent)", background: "color-mix(in srgb, var(--ok) 12%, transparent)", color: "var(--ok)" }}
                   onClick={async () => {
                     await saveEntry(entry.id, { status: "confirmed" });
                     setNote("Confirmed — this is canon now.");
@@ -844,7 +844,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>When is this true?</span>
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   decides which episodes are planned with it
                 </span>
               </div>
@@ -857,7 +857,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
           <div>
             <div style={{ display: "flex", alignItems: "baseline", gap: 9, marginBottom: 6 }}>
               <span className="ws-flabel">In one line</span>
-              <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c" }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ok)" }}>
                 always in the director's context
               </span>
             </div>
@@ -870,7 +870,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                           setNote("Summary saved — it applies to the next plan."); reload();
                         }
                       }} />
-            <div style={{ fontSize: 11.5, color: "#7d869a", marginTop: 6, lineHeight: 1.55 }}>
+            <div style={{ fontSize: 11.5, color: "var(--ink3)", marginTop: 6, lineHeight: 1.55 }}>
               Every bible entry is flattened to one line for the planner, and for lore this is
               that line. Carry the <i>consequence</i>: "nobody speaks the old names aloud" is
               usable; "a treaty from the war" is not.
@@ -880,7 +880,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
           <div>
             <div style={{ display: "flex", alignItems: "baseline", gap: 9, marginBottom: 6 }}>
               <span className="ws-flabel">The lore itself</span>
-              <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>
                 retrieved when relevant
               </span>
               <span style={{ flex: 1 }} />
@@ -911,13 +911,13 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                resize: "vertical" }}
                       onBlur={(e) => { if (e.target.value !== loreBody) void saveLoreBody(e.target.value); }} />
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 7, flexWrap: "wrap" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+              <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                 {loreBody.trim().split(/\s+/).filter(Boolean).length.toLocaleString()} words
                 {loreChunks ? ` · ${loreChunks} passage${loreChunks === 1 ? "" : "s"}` : ""}
               </span>
               {data.indexed && (
-                <span className="mono" style={{ fontSize: 10.5,
-                       color: data.indexed.embedded >= data.indexed.chunks ? "#6fd08c" : "#e8c268" }}>
+                <span className="mono" style={{ fontSize: 11,
+                       color: data.indexed.embedded >= data.indexed.chunks ? "var(--ok)" : "var(--acc-t)" }}>
                   {data.indexed.embedded >= data.indexed.chunks
                     ? "indexed — searchable by the director"
                     : `${data.indexed.embedded}/${data.indexed.chunks} indexed — the rest wait for the studio cloud`}
@@ -925,20 +925,20 @@ export default function BibleEntryModal({ entryId, onClose }: {
               )}
               {!data.indexed && loreBody.trim().length > 0
                 && loreBody.trim().length < LORE_INDEX_MIN_CHARS && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   short enough to be read in full — not indexed separately
                 </span>
               )}
               {/* Long enough to index and no index row: the save that would
                   have created one hasn't happened (or failed). */}
               {!data.indexed && loreBody.trim().length >= LORE_INDEX_MIN_CHARS && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)" }}>
                   not indexed — edit and blur to index it
                 </span>
               )}
             </div>
             {bodyKey !== "body" && (
-              <div style={{ fontSize: 11, color: "#7d869a", marginTop: 6, lineHeight: 1.55 }}>
+              <div style={{ fontSize: 11, color: "var(--ink3)", marginTop: 6, lineHeight: 1.55 }}>
                 This entry's text is stored under <span className="mono">{bodyKey}</span> from an
                 earlier version. Saving moves it to the current field — nothing is lost.
               </div>
@@ -949,11 +949,11 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span style={{ fontSize: 14, fontWeight: 600 }}>
                 Pending director revisions
-                <span className="mono" style={{ fontSize: 11, color: "#e8c268", marginLeft: 8 }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)", marginLeft: 8 }}>
                   {data.revisions.length}
                 </span>
               </span>
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: "#9aa4b6" }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--ink2)" }}>
                 The director proposed changes to this entry. They stay drafts until you
                 confirm them on the Bible page.
               </div>
@@ -968,7 +968,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 10 }}>
               <span style={{ fontSize: 13.5, fontWeight: 600 }}>{sheet.refsTitle}</span>
               {refs.length > 0 && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   {refs.length}
                   {isVisual && (() => {
                     const n = new Set(refs.map((r) => r.link.role)).size;
@@ -991,13 +991,13 @@ export default function BibleEntryModal({ entryId, onClose }: {
                     <span className={"ws-refbig pending" + (j.status === "error" ? " failed" : "")}
                           title={j.error_msg ?? j.progress_note ?? j.status}>
                       {j.status === "error"
-                        ? <X size={16} style={{ color: "#ff8080" }} />
-                        : <Loader2 size={16} className="ns-spin" style={{ color: "#8fc2ff" }} />}
+                        ? <X size={16} style={{ color: "var(--bad)" }} />
+                        : <Loader2 size={16} className="ns-spin" style={{ color: "var(--ink)" }} />}
                       {j.status === "running" && j.progress != null && (
                         <i className="bar" style={{ width: `${Math.round(j.progress * 100)}%` }} />
                       )}
                     </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: j.status === "error" ? "#ff8080" : "#7d869a",
+                    <span className="mono" style={{ fontSize: 11, color: j.status === "error" ? "var(--bad)" : "var(--ink3)",
                                                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {j.status === "error" ? "failed" : j.status === "running" ? (j.progress_note ?? "rendering") : "queued"}
                     </span>
@@ -1102,7 +1102,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
               </div>
             )}
             {!isVisual && (
-              <div style={{ fontSize: 10.5, lineHeight: 1.55, color: "#7d869a", marginTop: 8 }}>
+              <div style={{ fontSize: 11, lineHeight: 1.55, color: "var(--ink3)", marginTop: 8 }}>
                 Props take references from the library — they are not rendered from an identity line.
               </div>
             )}
@@ -1111,9 +1111,9 @@ export default function BibleEntryModal({ entryId, onClose }: {
           {isVisual && (
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               <span style={{ fontSize: 13.5, fontWeight: 600 }}>Generate another</span>
-              <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#7d879b" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--ink3)" }}>
                 {hasAnchor
-                  ? <>Anchored on the <span style={{ color: "#5aa2ff" }}>{sheet.anchorLabel}</span>{" "}
+                  ? <>Anchored on the <span style={{ color: "var(--acc-t)" }}>{sheet.anchorLabel}</span>{" "}
                       {sheet.refWord} — so it stays the same {entry.kind}.</>
                   : <>No {sheet.anchorLabel} {sheet.refWord} yet — one is queued first, and the rest
                       anchor on it.</>}
@@ -1122,7 +1122,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                 withRefs={hasAnchor || entry.kind === "character"}
                                 loras={loras} onLoras={setLoras} />
               {willSubstitute && (
-                <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", lineHeight: 1.5 }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)", lineHeight: 1.5 }}>
                   this model takes no references — the worker will swap in one that does
                 </span>
               )}
@@ -1144,7 +1144,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                          padding: "7px 11px" }}
                                 onClick={() => { closeMenu(); setPicked(r.id); }}>
                           <span>{r.label}</span>
-                          <span style={{ fontSize: 10.5, lineHeight: 1.4, color: "#7d869a",
+                          <span style={{ fontSize: 11, lineHeight: 1.4, color: "var(--ink3)",
                                          whiteSpace: "normal", textAlign: "left" }}>
                             {r.hint}
                           </span>
@@ -1238,19 +1238,19 @@ export default function BibleEntryModal({ entryId, onClose }: {
                 <div className="ws-bs-sechead">
                   <b className={allUnwritten ? "dim" : ""}>{s.label}</b>
                   {(attention || s.note) && (
-                    <span className="mono" style={{ fontSize: 10.5,
-                           color: attention ? "#e8c268"
-                             : state === "unwritten" ? "#e8c268"
-                               : state === "inherited" ? "#c97aff"
-                                 : s.id === "identity" ? "#6fd08c" : "#8fc2ff" }}>
+                    <span className="mono" style={{ fontSize: 11,
+                           color: attention ? "var(--acc-t)"
+                             : state === "unwritten" ? "var(--acc-t)"
+                               : state === "inherited" ? "var(--ink2)"
+                                 : s.id === "identity" ? "var(--ok)" : "var(--ink)" }}>
                       {attention ?? s.note}
                     </span>
                   )}
                   {s.id === "identity" && (
                     <>
                       <span style={{ flex: 1 }} />
-                      <span className="mono" style={{ fontSize: 10.5,
-                             color: (entry.identity_line ?? "").length > 220 ? "#e8c268" : "#7d869a" }}>
+                      <span className="mono" style={{ fontSize: 11,
+                             color: (entry.identity_line ?? "").length > 220 ? "var(--acc-t)" : "var(--ink3)" }}>
                         {(entry.identity_line ?? "").length} chars
                       </span>
                     </>
@@ -1299,7 +1299,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
                         discard
                       </button>
                     </div>
-                    <div style={{ fontSize: 12, lineHeight: 1.55, color: "#b3bccd" }}>{r.value}</div>
+                    <div style={{ fontSize: 12, lineHeight: 1.55, color: "var(--ink2)" }}>{r.value}</div>
                   </div>
                 ))}
 
@@ -1330,7 +1330,7 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div className="ws-bs-sec" ref={secRef("extra")}>
               <div className="ws-bs-sechead">
                 <b>Also written</b>
-                <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink)" }}>
                   written by the director, not on this sheet
                 </span>
               </div>
@@ -1348,11 +1348,11 @@ export default function BibleEntryModal({ entryId, onClose }: {
                                                          cursor: "pointer", width: "100%" }}
                       onClick={() => setRecordsOpen((o) => !o)}>
                 <b className="dim">Records</b>
-                <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--ink3)" }}>
                   {classed.records.length} · nothing here is sent to a model
                 </span>
                 <span style={{ flex: 1 }} />
-                <ChevronRight size={12} style={{ color: "#7d869a",
+                <ChevronRight size={12} style={{ color: "var(--ink3)",
                                transform: recordsOpen ? "rotate(90deg)" : "none" }} />
               </button>
               {recordsOpen && (
@@ -1374,11 +1374,11 @@ export default function BibleEntryModal({ entryId, onClose }: {
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span style={{ fontSize: 14, fontWeight: 600 }}>
                 Pending director revisions
-                <span className="mono" style={{ fontSize: 11, color: "#e8c268", marginLeft: 8 }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--acc-t)", marginLeft: 8 }}>
                   {data.revisions.length}
                 </span>
               </span>
-              <div style={{ fontSize: 12, lineHeight: 1.6, color: "#9aa4b6" }}>
+              <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--ink2)" }}>
                 The director proposed changes to this entry. They stay drafts until you
                 confirm them on the Bible page.
               </div>

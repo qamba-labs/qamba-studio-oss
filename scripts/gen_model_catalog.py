@@ -858,15 +858,9 @@ row("gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", "openai",
 #
 # `imageSize` is a per-model ceiling, not a preference: Lite serves 1K only,
 # Pro starts at 1K, and asking for a tier a model does not serve is a 400.
-# Nano Banana 2 and 2 Lite were retired 2026-11-22: Nano Banana 2.1
-# (billing/atlas_image_catalog.json, through Atlas) is newer and costs less
-# than 2 at 1K. Pro has no 2.1 successor and stays.
-# THE STUDIO'S GOOGLE KEY IS REFUSED by the Gemini API (403 PERMISSION_DENIED
-# on countTokens for every image model, measured from the pod 2026-11-22), so
-# the Google-direct rows are own-key only: a key of your own turns them on.
-# The studio serves Nano Banana through Atlas (billing/atlas_image_catalog.json).
-_GOOGLE_KEY_REFUSED = ("the studio's Google key is not authorized for Gemini — "
-                       "use the Atlas row, or add your own Google key")
+# Nano Banana 2 and 2 Lite were retired 2026-11-22; Nano Banana 3 replaced 2.1
+# on 2026-12-13. Pro has no successor and stays.
+_OWN_KEY_ONLY = "Uses your own Google key."
 row("nano-banana-pro", "gemini", "Nano Banana Pro", "image", "google",
     modes=["t2i", "edit"],
     pricing={"unit": "image", "usd": 0.134, "estimate": True,
@@ -874,19 +868,17 @@ row("nano-banana-pro", "gemini", "Nano Banana Pro", "image", "google",
              "note": "$0.134 at 1K/2K, $0.24 at 4K; batch is half"},
     capabilities={"multiRef": 14, "edit": True, "imageSize": "2K",
                   "note": "up to 5 character refs + 6 object + 3 style",
-                  "blocked": _GOOGLE_KEY_REFUSED},
+                  "blocked": _OWN_KEY_ONLY},
     local_files={"model": "gemini-3-pro-image"}, enabled=False, sort=68)
-# Nano Banana 2.1 straight from Google — $0.0336 at 1K, under Atlas's $0.04 —
-# for anyone holding their own Google key. The studio reaches the same model
-# through Atlas (atlas-nano-banana-2.1).
-row("nano-banana-2.1", "gemini", "Nano Banana 2.1", "image", "google",
+# Nano Banana 3 straight from Google, for anyone holding their own Google key.
+row("nano-banana-3", "gemini", "Nano Banana 3", "image", "google",
     modes=["t2i", "edit"],
     pricing={"unit": "image", "usd": 0.0336, "estimate": True,
              "text_in": 1.50, "image_out": 30.0,
-             "note": "$0.0336 at 1K, $0.0504 at 2K (Google, 2026-11-22)"},
+             "note": "$0.0336 at 1K, $0.0504 at 2K, plus thinking tokens (Google, 2026-12-13)"},
     capabilities={"multiRef": 14, "edit": True, "imageSize": "2K",
-                  "blocked": _GOOGLE_KEY_REFUSED},
-    local_files={"model": "gemini-nano-banana-2.1"}, enabled=False, sort=67)
+                  "blocked": _OWN_KEY_ONLY},
+    local_files={"model": "gemini-nano-banana-3"}, enabled=False, sort=67)
 # Seedream 5.0 Pro/Lite on fal were retired 2026-11-22 for Seedream 5.5
 # through Atlas (billing/atlas_image_catalog.json). providers/seedream.py and
 # falImage.ts stay: a user-added fal endpoint still runs through them.
