@@ -34,6 +34,15 @@ test("default sources, compatibility and names agree", () => {
   for (const c of G.slug) assert.equal(slug(c.in), c.out);
 });
 
+test("a global asset is allowed and another project's asset is not", () => {
+  const picture = { id: "a", kind: "image" as const, b2_key: "images/a.png", width: 512, height: 512, project_id: null, deleted_at: null };
+  const globalOk = validateSources([picture], { projectId: "p1" });
+  assert.equal(globalOk.ok, true);
+  const other = validateSources([{ ...picture, project_id: "other" }], { projectId: "p1" });
+  assert.equal(other.ok, false);
+  assert.ok(other.problems.some((p) => p.includes("another project")));
+});
+
 test("toggling a module keeps the rest of the doc and removal drops only it", () => {
   const doc = { identity_line: "x", refmods: [{ name: "a", b2_key: "k" }, { name: "b", b2_key: "k" }] };
   const on = withModule(doc, "a", { active: true });

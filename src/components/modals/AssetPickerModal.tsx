@@ -29,6 +29,7 @@ import { supabase } from "../../lib/supabase";
 import { assetUrl, loadAssets, registerAsset } from "../../lib/db/assets";
 import { probedUploadMeta, probeElementFor } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
+import { importLibraryEntryDetailed, loadLibraryBible } from "../../lib/db/libraryBible";
 import { enqueueJob } from "../../lib/db/jobs";
 import { uploadMedia } from "../../lib/upload";
 import type { Asset, AssetKind, BibleAsset, BibleEntry } from "../../lib/db/types";
@@ -43,12 +44,13 @@ export interface Pick {
   label: string;
 }
 
-type Source = "all" | "project" | "bible" | "library" | "generated" | "uploaded" | "hidden";
+type Source = "all" | "project" | "bible" | "library" | "global" | "generated" | "uploaded" | "hidden";
 
 const BASE_SOURCES: { id: Source; label: string }[] = [
   { id: "all", label: "All" },
   { id: "project", label: "This project" },
   { id: "bible", label: "Bible" },
+  { id: "global", label: "Global Bible" },
   { id: "library", label: "Library" },
   { id: "generated", label: "Generated" },
   { id: "uploaded", label: "Uploaded" },
@@ -73,6 +75,8 @@ interface Entry {
   /** belongs to the project being worked on (ordering only, never a filter) */
   mine: boolean;
   bibleKind?: string;
+  /** Set when the image lives in the global Bible and must be copied in on pick. */
+  libraryEntryId?: string;
 }
 
 function formatAssetLabel(a: Asset): string {
@@ -235,7 +239,35 @@ export default function AssetPickerModal({
     }
   };
 
+  const { data: globalEntries } = useLiveQuery(
+    async () => {
+      if (source !== "global") return [] as Entry[];
+      const libs = await loadLibraryBible();
+      const { data: links } = await supabase.from("library_bible_assets").select("*");
+      const { data: assets } = await supabase.from("studio_assets").select("*");
+      const byId = new Map(((assets ?? []) as Asset[]).map((a) => [a.id, a]));
+      const byEntry = new Map(libs.map((e) => [e.id, e]));
+      const out: Entry[] = [];
+      for (const link of (links ?? []) as { entry_id: string; asset_id: string; role?: string }[]) {
+        const asset = byId.get(link.asset_id);
+        const entry = byEntry.get(link.entry_id);
+        if (!asset || !entry) continue;
+        if (asset.kind !== "image" && asset.kind !== "frame") continue;
+        out.push({
+          asset, fromBible: true, mine: false, bibleKind: entry.kind,
+          libraryEntryId: entry.id,
+          label: entry.name,
+          sub: `${entry.kind}${link.role ? ` · ${link.role}` : ""} · library`,
+          role: ROLE_FOR_KIND[entry.kind] ?? "look",
+        });
+      }
+      return out;
+    },
+    ["library_bible_entries", "library_bible_assets", "studio_assets"], [source],
+  );
+
   const entries = useMemo<Entry[]>(() => {
+    if (source === "global") return globalEntries ?? [];
     if (source === "hidden") {
       return (hidden ?? []).map((a) => ({
         asset: a, fromBible: false, mine: !projectId || a.project_id === projectId,
@@ -283,7 +315,7 @@ export default function AssetPickerModal({
     // the library. Sort is stable, so newest-first survives inside each group.
     return out.sort((x, y) => Number(y.fromBible) - Number(x.fromBible)
                             || Number(y.mine) - Number(x.mine));
-  }, [data, hidden, source, projectId]);
+  }, [data, hidden, source, projectId, globalEntries]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -306,6 +338,16 @@ export default function AssetPickerModal({
   const full = capacity != null && sel.size >= capacity;
 
   const toggle = (e: Entry) => {
+    if (e.libraryEntryId) {
+      if (!projectId) { setErr("Open a project to copy a library entry into it."); return; }
+      void importLibraryEntryDetailed(e.libraryEntryId, projectId, { onConflict: "rename" }).then((result) => {
+        const copy = result.copies.find((c) => c.from === e.asset.id)?.asset ?? result.copies[0]?.asset;
+        if (!copy) { setErr("That library entry has no picture to copy."); return; }
+        onPick([{ asset: copy, role: defaultRole || e.role, label: e.label }]);
+        onClose();
+      }).catch((err) => setErr(String((err as Error).message ?? err)));
+      return;
+    }
     if (used?.has(e.asset.id)) return;
     if (!multi) { onPick([{ asset: e.asset, role: defaultRole, label: e.label }]); onClose(); return; }
     setSel((m) => {

@@ -26,6 +26,7 @@ import {
 } from "../../lib/klingMcp";
 import type { ModelCatalogRow } from "../../lib/db/types";
 import AssetStorageCard from "./AssetStorageCard";
+import McpCard from "./McpCard";
 
 const CHOICES: { id: Theme; label: string; note: string }[] = [
   { id: "dark", label: "Dark", note: "the studio default" },
@@ -203,6 +204,7 @@ export default function PreferencesSection() {
     <div className="en-prefs">
       <ThemeCard />
       <AssetStorageCard />
+      <McpCard />
       {catalog && <ModelMenus groups={groups} />}
     </div>
   );

@@ -13,6 +13,7 @@ import { assetUrl } from "../../lib/db/assets";
 import { addTakeToBlock, uploadAndAddTake } from "../../lib/db/director";
 import { loadClipJobs, retryJob, type ClipJob } from "../../lib/db/jobs";
 import { blockKind, blockLabel } from "../../lib/blockKind";
+import { presetFromAsset } from "../../lib/genRecipe";
 import JobPreview from "./JobPreview";
 import type { Asset, BlockTake, Clip, GenerationBlock } from "../../lib/db/types";
 
@@ -328,6 +329,20 @@ export default function TakesStrip({ clip }: { clip: Clip | null }) {
             </span>
           )}
           <span style={{ flex: 1 }} />
+          <button className="ws-ghost" title="Save this take's prompt as a studio preset"
+                  onClick={() => {
+                    const t = takes.find((x) => x.id === (clip.take_id ?? block.active_take_id)) ?? takes[0];
+                    const a = t ? data.assets.get(t.asset_id) : undefined;
+                    if (!a) return;
+                    void presetFromAsset(a).then((draft) => ws.openModal({
+                      kind: "promptPreset",
+                      projectId: a.project_id,
+                      draft: { ...draft, source: "take" },
+                      sampleAssetId: a.id,
+                    }));
+                  }}>
+            Save prompt as preset
+          </button>
           <CloseTakes />
         </div>
         <div className="ws-takes-row ns-scroll">

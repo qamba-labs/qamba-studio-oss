@@ -79,7 +79,7 @@ base64 = "0.22"
 # in-flight request, because the answer comes back from the WEBVIEW — the
 # local project's rows are a file the webview owns, so Rust cannot serve them
 # itself without becoming a second writer on that file.
-tokio = { version = "1", features = ["fs", "io-util", "net", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 # Session tokens for that proxy. Already in the tree (tauri depends on it), so
 # this costs a line rather than a download.
 uuid = { version = "1", features = ["v4"] }

@@ -35,7 +35,7 @@ use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::localstore::{media_root, safe_id, safe_key};
+use crate::localstore::safe_key;
 
 /// How much of a file goes out per write. Large enough that a 10MB take is
 /// forty writes rather than ten thousand, small enough that a client that
@@ -148,7 +148,9 @@ pub(crate) fn media_file(app: &AppHandle, token: &str, path: &str) -> Option<Pat
 /// project. It does not look at the disk: the bytes may live only in the bucket.
 pub(crate) fn media_object(token: &str, path: &str) -> Option<(String, String)> {
     let (project, key) = split_target(token, path)?;
-    if safe_id(&project).is_err() || safe_key(&key).is_err() {
+    // `_studio` is the library prefix. It is not a project id, and it is the
+    // one non-uuid owner this server will open.
+    if crate::localstore::storage_owner(&project).is_err() || safe_key(&key).is_err() {
         return None;
     }
     Some((project, key))
@@ -310,7 +312,8 @@ async fn serve_file(
 /// to learn.
 fn resolve(app: &AppHandle, token: &str, path: &str) -> Option<PathBuf> {
     let (project, key) = split_target(token, path)?;
-    let root = media_root(app, &project).ok()?;
+    let local = crate::localstore::local_root(app).ok()?;
+    let root = crate::localstore::owner_media_dir(&local, &project).ok()?;
     let safe = safe_key(&key).ok()?;
     Some(root.join(safe))
 }
@@ -522,6 +525,22 @@ mod tests {
         assert_eq!(parse_range("bytes=0-499", 0), None);    // an empty file
         assert_eq!(parse_range("items=0-1", 1000), None);   // not bytes
         assert_eq!(parse_range("bytes=abc", 1000), None);
+    }
+
+    #[test]
+    fn studio_media_is_a_servable_object_and_a_bad_id_is_not() {
+        let token = "tok";
+        let ok = format!("/{token}/_studio/images/a.png");
+        assert_eq!(
+            media_object(token, &ok),
+            Some(("_studio".into(), "images/a.png".into()))
+        );
+        let project = format!("/{token}/11111111-1111-4111-8111-111111111111/images/a.png");
+        assert!(media_object(token, &project).is_some());
+        let bad = format!("/{token}/not-a-project/images/a.png");
+        assert!(media_object(token, &bad).is_none());
+        let climb = format!("/{token}/_studio/../secret");
+        assert!(media_object(token, &climb).is_none());
     }
 
     #[test]

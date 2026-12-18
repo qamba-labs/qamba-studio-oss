@@ -21,6 +21,7 @@ import Dropdown from "../ui/Dropdown";
 import Lightbox, { stepIndex } from "../ui/Lightbox";
 import ScenePanelGrid from "./ScenePanelGrid";
 import DeleteSceneDialog from "../modals/DeleteSceneDialog";
+import PromptPresetPicker from "../modals/PromptPresetPicker";
 import PanelRegenModal from "../modals/PanelRegenModal";
 import { ST } from "./ContextPanel";
 import { planBlockStatus } from "../../lib/staleBlocks";
@@ -1239,6 +1240,12 @@ export default function StoryboardView({ episode, projectId }: {
                   </div>
                 </div>
 
+                <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+                  <PromptPresetPicker sceneId={s.id} current={s.scene_prompt ?? ""}
+                    sceneType={typeof s.meta?.type === "string" ? s.meta.type : null}
+                    meta={s.meta}
+                    onApplied={() => reload()} />
+                </div>
                 <EditField value={s.scene_prompt ?? ""} placeholder="Scene intent, mood, light…"
                            cls="sb-prompt" rows={2} disabled={locked}
                            open={editing === `s:${s.id}`}

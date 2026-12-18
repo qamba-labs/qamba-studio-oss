@@ -29,7 +29,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_http::reqwest::{self, redirect::Policy};
 
-use crate::localstore::{self, safe_id, safe_key};
+use crate::localstore::{self, safe_key};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -133,7 +133,7 @@ fn now_unix() -> i64 {
 
 /// UTC calendar fields for a unix second. SigV4's date is this and nothing
 /// else, and a wrong day is a signature AWS will not explain usefully.
-fn civil_utc(unix: i64) -> (i32, u32, u32, u32, u32, u32) {
+pub(crate) fn civil_utc(unix: i64) -> (i32, u32, u32, u32, u32, u32) {
     let days = unix.div_euclid(86400);
     let tod = unix.rem_euclid(86400) as u32;
     let hour = tod / 3600;
@@ -360,10 +360,12 @@ async fn error_of(res: reqwest::Response) -> String {
     if line.is_empty() { status.to_string() } else { line }
 }
 
-fn object_key(project: &str, key: &str) -> Result<String, String> {
-    let _ = safe_id(project)?;
+/// `<owner>/<b2_key>`. `owner` is a project uuid or the reserved `_studio`
+/// prefix. Anything else is refused, so a crafted id cannot name a key.
+pub(crate) fn object_key(project: &str, key: &str) -> Result<String, String> {
+    let owner = crate::localstore::storage_owner(project)?;
     let _ = safe_key(key)?;
-    Ok(format!("{project}/{key}"))
+    Ok(format!("{owner}/{key}"))
 }
 
 /// `s3://bucket/<project>/<key>`. The key is the row's own `b2_key`.
@@ -518,16 +520,31 @@ fn load_profile(name: &str) -> Result<Creds, String> {
 }
 
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("asset-storage.json"))
+    Ok(settings_file(&app.path().app_data_dir().map_err(|e| e.to_string())?))
+}
+
+pub(crate) fn settings_file(app_data: &Path) -> PathBuf {
+    app_data.join("asset-storage.json")
 }
 
 fn load_stored(app: &AppHandle) -> Result<Stored, String> {
-    let path = settings_path(app)?;
+    load_stored_from(&app.path().app_data_dir().map_err(|e| e.to_string())?)
+}
+
+/// Settings, read from a data directory rather than an `AppHandle`, so
+/// `qamba-mcp` can follow the same local/S3 switch with the app closed.
+pub(crate) fn load_stored_from(app_data: &Path) -> Result<Stored, String> {
+    let path = settings_file(app_data);
     if !path.exists() {
         return Ok(Stored { mode: "local".into(), profile: String::new(), bucket: String::new(), region: String::new() });
     }
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| format!("asset storage settings are unreadable: {e}"))
+}
+
+pub(crate) fn active_at(app_data: &Path) -> Result<Option<Ready>, String> {
+    let s = load_stored_from(app_data)?;
+    ready_of(&s)
 }
 
 fn write_stored(app: &AppHandle, s: &Stored) -> Result<(), String> {
@@ -542,15 +559,18 @@ fn write_stored(app: &AppHandle, s: &Stored) -> Result<(), String> {
 }
 
 /// The bucket this machine is writing to, or `None` when assets stay local.
-pub(crate) fn active(app: &AppHandle) -> Result<Option<Ready>, String> {
-    let s = load_stored(app)?;
+fn ready_of(s: &Stored) -> Result<Option<Ready>, String> {
     if s.mode != "s3" {
         return Ok(None);
     }
     if s.profile.is_empty() || s.bucket.is_empty() || s.region.is_empty() {
         return Err("S3 is on, but the profile, bucket, or region was not saved".into());
     }
-    Ok(Some(Ready { profile: s.profile, bucket: s.bucket, region: s.region }))
+    Ok(Some(Ready { profile: s.profile.clone(), bucket: s.bucket.clone(), region: s.region.clone() }))
+}
+
+pub(crate) fn active(app: &AppHandle) -> Result<Option<Ready>, String> {
+    ready_of(&load_stored(app)?)
 }
 
 fn view_of(app: &AppHandle, s: &Stored) -> Result<StorageView, String> {
@@ -799,6 +819,93 @@ async fn put_path(ready: &Ready, creds: &Creds, object: &str, path: &Path, conte
     }
 }
 
+/// Copy one object between a project and the studio library, in either direction.
+///
+/// The source is the local file when it is still on disk, otherwise the bucket.
+/// The destination follows Preferences: a file under `local/<owner>/media` when
+/// storage is local, or an upload to `<owner>/<b2_key>` (and no local copy)
+/// when S3 is on. `from` and `to` are a project id or `_studio`.
+pub async fn copy_owner_media(
+    app_data: &Path,
+    from: &str,
+    to: &str,
+    key: &str,
+    new_key: &str,
+) -> Result<(), String> {
+    let _ = crate::localstore::storage_owner(from)?;
+    let _ = crate::localstore::storage_owner(to)?;
+    let _ = safe_key(key)?;
+    let _ = safe_key(new_key)?;
+    if from == to && key == new_key {
+        return Ok(());
+    }
+    let local = app_data.join("local");
+    let src = crate::localstore::owner_media_dir(&local, from)?.join(safe_key(key)?);
+    let dest = crate::localstore::owner_media_dir(&local, to)?.join(safe_key(new_key)?);
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    }
+    if src.is_file() {
+        tokio::fs::copy(&src, &dest).await.map_err(|e| format!("could not copy {key}: {e}"))?;
+    } else if let Some(ready) = active_at(app_data)? {
+        let creds = load_profile(&ready.profile)?;
+        download_to(&ready, &creds, from, key, &dest).await?;
+    } else {
+        return Err(format!("no media at {from}/{key}"));
+    }
+    if let Some(ready) = active_at(app_data)? {
+        let creds = load_profile(&ready.profile)?;
+        let object = object_key(to, new_key)?;
+        put_path(&ready, &creds, &object, &dest, &mime_of(new_key)).await?;
+        let _ = tokio::fs::remove_file(&dest).await;
+    }
+    Ok(())
+}
+
+pub fn block_on_copy(app_data: &Path, from: &str, to: &str, key: &str, new_key: &str) -> Result<(), String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(copy_owner_media(app_data, from, to, key, new_key))
+}
+
+pub fn block_on_publish(app_data: &Path, owner: &str, key: &str, path: &Path) -> Result<(), String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let ready = active_at(app_data)?.ok_or_else(|| "S3 is off".to_string())?;
+        let creds = load_profile(&ready.profile)?;
+        let object = object_key(owner, key)?;
+        put_path(&ready, &creds, &object, path, &mime_of(key)).await
+    })
+}
+
+pub fn block_on_delete(app_data: &Path, owner: &str, key: &str) -> Result<(), String> {
+    if active_at(app_data)?.is_none() {
+        return Ok(());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(delete_owner_at(app_data, owner, key))
+}
+
+#[tauri::command]
+pub async fn studio_media_copy(
+    app: AppHandle,
+    from: String,
+    to: String,
+    key: String,
+    new_key: String,
+) -> Result<(), String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    copy_owner_media(&data, &from, &to, &key, &new_key).await
+}
+
 /// Upload one project file and leave the local path for the caller to remove.
 pub(crate) async fn publish_file(app: &AppHandle, project_id: &str, key: &str, path: &Path) -> Result<(), String> {
     let ready = active(app)?.ok_or_else(|| "S3 is off".to_string())?;
@@ -810,9 +917,19 @@ pub(crate) async fn publish_file(app: &AppHandle, project_id: &str, key: &str, p
 pub(crate) async fn delete_key(app: &AppHandle, project_id: &str, key: &str) -> Result<bool, String> {
     let Some(ready) = active(app)? else { return Ok(false) };
     let creds = load_profile(&ready.profile)?;
-    let object = object_key(project_id, key)?;
+    delete_object(&ready, &creds, project_id, key).await
+}
+
+pub(crate) async fn delete_owner_at(app_data: &Path, owner: &str, key: &str) -> Result<(), String> {
+    let Some(ready) = active_at(app_data)? else { return Ok(()) };
+    let creds = load_profile(&ready.profile)?;
+    delete_object(&ready, &creds, owner, key).await.map(|_| ())
+}
+
+async fn delete_object(ready: &Ready, creds: &Creds, owner: &str, key: &str) -> Result<bool, String> {
+    let object = object_key(owner, key)?;
     let host = host_for(&ready.bucket, &ready.region);
-    let res = send("DELETE", &host, &canonical_uri(&object), &[], &ready.region, "s3", &creds, vec![], None).await?;
+    let res = send("DELETE", &host, &canonical_uri(&object), &[], &ready.region, "s3", creds, vec![], None).await?;
     let status = res.status().as_u16();
     if status == 204 || status == 200 || status == 404 {
         Ok(status != 404)
@@ -837,9 +954,9 @@ pub(crate) async fn list_project(app: &AppHandle, project_id: &str) -> Result<Ve
 }
 
 async fn list_prefix(ready: &Ready, creds: &Creds, project_id: &str) -> Result<Vec<(String, u64)>, String> {
-    let _ = safe_id(project_id)?;
+    let owner = crate::localstore::storage_owner(project_id)?;
     let host = host_for(&ready.bucket, &ready.region);
-    let prefix = format!("{project_id}/");
+    let prefix = format!("{owner}/");
     let mut token = String::new();
     let mut out = Vec::new();
     loop {
@@ -992,7 +1109,9 @@ async fn sync_up(app: &AppHandle) -> Result<SyncProgress, String> {
 async fn sync_down(app: &AppHandle) -> Result<SyncProgress, String> {
     let ready = active(app)?.ok_or_else(|| "S3 is already off, so there is nothing to copy back.".to_string())?;
     let creds = load_profile(&ready.profile)?;
-    let ids = localstore::project_ids(app)?;
+    let mut ids = localstore::project_ids(app)?;
+    // Studio library media lives under the same bucket, at `_studio/<b2_key>`.
+    ids.push("_studio".into());
     let mut plan: Vec<(String, String, u64)> = Vec::new();
     for id in &ids {
         for (key, sz) in list_prefix(&ready, &creds, id).await? {
@@ -1192,6 +1311,20 @@ aws_session_token = tok
         assert_eq!(region_of(&config, &ini, "default"), "us-east-1");
         let names: Vec<_> = profiles_in(&ini, &config).into_iter().map(|p| p.name).collect();
         assert_eq!(names, vec!["default".to_string(), "studio".to_string()]);
+    }
+
+    #[test]
+    fn the_studio_prefix_is_reserved_and_a_project_id_still_has_to_be_one() {
+        assert_eq!(
+            object_key("_studio", "images/a.png").unwrap(),
+            "_studio/images/a.png"
+        );
+        assert_eq!(
+            object_key("11111111-1111-4111-8111-111111111111", "images/a.png").unwrap(),
+            "11111111-1111-4111-8111-111111111111/images/a.png"
+        );
+        assert!(object_key("not-a-project", "images/a.png").is_err());
+        assert!(object_key("_studio", "../etc/passwd").is_err());
     }
 
     #[test]
