@@ -69,8 +69,11 @@ export default function Dropdown({
     const vh = window.innerHeight, vw = window.innerWidth;
     const below = vh - a.bottom - GAP - MARGIN;
     const above = a.top - GAP - MARGIN;
-    // flip up only when down is genuinely cramped and up is roomier
-    const up = below < 200 && above > below;
+    // Flip when the rows will not fit under the trigger and the space above
+    // is the larger one. A fixed 200px test left a tall picker opening down
+    // into a short gap, so the last rows sat under the window edge.
+    const contentH = panelRef.current?.scrollHeight ?? 0;
+    const up = above > below && (below < 200 || contentH > below);
     const h = panelRef.current?.offsetHeight ?? 0;
     const top = up ? Math.max(MARGIN, a.top - GAP - h) : a.bottom + GAP;
     const rawLeft = align === "right" ? a.right - width : a.left;

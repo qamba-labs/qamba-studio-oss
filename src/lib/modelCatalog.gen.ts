@@ -1772,6 +1772,85 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 27
   },
   {
+    "id": "grok-imagine-video-1.5",
+    "family": "grok",
+    "display_name": "Grok Imagine Video 1.5",
+    "kind": "video",
+    "provider": "xai",
+    "modes": [
+      "t2v",
+      "i2v",
+      "r2v"
+    ],
+    "sizes": null,
+    "max_seconds": 15,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.14,
+      "estimate": true,
+      "by_resolution": {
+        "480p": 0.08,
+        "720p": 0.14,
+        "1080p": 0.25
+      },
+      "note": "$0.08/s 480p, $0.14/s 720p, $0.25/s 1080p, plus $0.01 per input image. The response's cost_in_usd_ticks is booked."
+    },
+    "capabilities": {
+      "adapter": "xai_video",
+      "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin.",
+      "multiRef": 14,
+      "refAudios": 3
+    },
+    "local_files": {
+      "adapter": "xai_video",
+      "model": "grok-imagine-video-1.5"
+    },
+    "enabled": false,
+    "sort": 28
+  },
+  {
+    "id": "grok-imagine-video-1.5-lite",
+    "family": "grok",
+    "display_name": "Grok Imagine Video 1.5 Lite",
+    "kind": "video",
+    "provider": "xai",
+    "modes": [
+      "t2v",
+      "i2v"
+    ],
+    "sizes": null,
+    "max_seconds": 15,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.03,
+      "estimate": true,
+      "by_resolution": {
+        "480p": 0.02,
+        "720p": 0.03,
+        "1080p": 0.14
+      },
+      "note": "$0.02/s 480p, $0.03/s 720p, $0.14/s 1080p. Text or one still."
+    },
+    "capabilities": {
+      "adapter": "xai_video",
+      "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin."
+    },
+    "local_files": {
+      "adapter": "xai_video",
+      "model": "grok-imagine-video-1.5-lite"
+    },
+    "enabled": false,
+    "sort": 29
+  },
+  {
     "id": "klein-local",
     "family": "flux2",
     "display_name": "Flux 2 Klein 9B",
@@ -2203,6 +2282,7 @@ const CATALOG: ModelCatalogRow[] = [
       "note": "MiniMax's own image model: native 4MP, up to 16 references, and edits that keep whatever you do not name. 6 steps, about two minutes cold. Admin-only until MiniMax authorises hosted use."
     },
     "local_files": {
+      "pod_only": "not rendered through the desktop pipeline yet: this builder loads the int8 file only (no GGUF branch) and nothing there checks the engine's ComfyUI is 0.46 — the composer's own recipe (localGraphs minimax-h3-image) is the desktop path",
       "family": "h3img",
       "unet": "minimax_h3_image_pruned_int8_convrot.safetensors",
       "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
@@ -2288,6 +2368,41 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "enabled": false,
     "sort": 60
+  },
+  {
+    "id": "grok-imagine-image-2.0",
+    "family": "grok",
+    "display_name": "Grok Imagine Image 2.0",
+    "kind": "image",
+    "provider": "xai",
+    "modes": [
+      "t2i",
+      "edit"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "image",
+      "usd": 0.06,
+      "estimate": true,
+      "note": "medium quality: $0.06 at 1K, $0.07 at 1.5K, $0.08 at 2K, plus $0.01 per input image"
+    },
+    "capabilities": {
+      "multiRef": 5,
+      "edit": true,
+      "adapter": "xai_image",
+      "note": "up to 5 reference images. The response's cost_in_usd_ticks is what gets booked."
+    },
+    "local_files": {
+      "adapter": "xai_image",
+      "model": "grok-imagine-image-2.0"
+    },
+    "enabled": false,
+    "sort": 61
   },
   {
     "id": "nano-banana-pro",
@@ -2823,7 +2938,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 50
+    "sort": 52
   },
   {
     "id": "elevenlabs-v3",
@@ -2854,7 +2969,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 57
+    "sort": 51
   },
   {
     "id": "elevenlabs-v4",
@@ -2886,7 +3001,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 51
+    "sort": 50
   },
   {
     "id": "fish-s2",
@@ -2916,7 +3031,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 52
+    "sort": 54
   },
   {
     "id": "fish-s2-local",
@@ -2981,7 +3096,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": false,
-    "sort": 56
+    "sort": 58
   },
   {
     "id": "breeze-tts-2",
@@ -3016,7 +3131,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 53
+    "sort": 56
   },
   {
     "id": "qwen3-tts",
@@ -3046,7 +3161,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 54
+    "sort": 57
   },
   {
     "id": "fish-drama-3",
@@ -3083,7 +3198,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 58
+    "sort": 53
   },
   {
     "id": "claude-api",

@@ -56,6 +56,7 @@ import EngineMemoryCard from "./EngineMemoryCard";
 import EngineUpdateCard from "./EngineUpdateCard";
 import {
   FILTERS, diskVerdict, downloadFreeMb, explainFailure, familyState, filterCounts, isCanceled, passesFilter,
+  rungRunsOnAppleSilicon, runsOnAppleSilicon,
   type FamilyState, type ModelFilter,
 } from "../../lib/engineSetup";
 
@@ -101,7 +102,7 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; note: string }[] = 
   { id: "keys", label: "API keys", icon: <KeyRound size={12} />,
     note: "hosted models on your own keys" },
   { id: "preferences", label: "Preferences", icon: <Settings2 size={12} />,
-    note: "appearance on this machine" },
+    note: "appearance, where assets are stored, and which models the menus list" },
 ];
 
 /** Module-level rather than a store: it is one enum, read and written by one
@@ -940,11 +941,15 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
   const allFams = [...imageFamilies(), ...videoFamilies(), ...audioFamilies()];
   const famState = (f: (typeof allFams)[number]) =>
     familyState(f, installed, budgetGb, ramGb, hwKnown, host);
-  const counts = filterCounts(allFams.map(famState));
+  const counts = filterCounts(allFams.map(famState), allFams);
+  /** The Apple silicon chip is this machine's question. A discrete GPU never
+   *  sees it, and a probe that has not landed is not a Mac yet. */
+  const filterChips = host.mps ? FILTERS : FILTERS.filter((f) => f.id !== "apple");
   /** Post-process tools under the same filter as the families. */
   const toolsShown = POST_PROCESS.filter((t: PostTool) => {
     const has = t.files.every((f) => installed.has(f.filename));
     const runs = !hwKnown || (t.vram_gb <= budgetGb && !precisionBlocker(t.precision, host));
+    if (filter === "apple") return !hwKnown || !precisionBlocker(t.precision, host);
     return filter === "all" || (filter === "installed" ? has
       : filter === "incompatible" ? !runs && !has : runs || has);
   });
@@ -1386,11 +1391,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
               : "reading this machine…"}
           </span>
           <div role="radiogroup" aria-label="Show models"
-               onKeyDown={rovingKeys(FILTERS.map((f) => f.id), filter, setFilter)}
+               onKeyDown={rovingKeys(filterChips.map((f) => f.id), filter, setFilter)}
                style={{ display: "inline-flex", gap: 2, padding: 2, borderRadius: 8,
                         background: tint(HI, 4),
                         border: `1px solid ${tint(HI, 6)}`, flexWrap: "wrap" }}>
-            {FILTERS.map((f) => {
+            {filterChips.map((f) => {
               const on = f.id === filter;
               return (
                 <button key={f.id} role="radio" aria-checked={on} data-rove
@@ -1426,6 +1431,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                   : null}</>
               : filter === "incompatible"
               ? <>Every model in the catalogue fits this machine.</>
+              : filter === "apple"
+              ? <>No model here has a version Apple silicon's GPU can run.</>
               : <>Nothing in the catalogue fits this machine as it is.{" "}
                   <button className="ws-link" style={{ color: ACCENT }}
                           onClick={() => setFilter("incompatible")}>See why for each</button>
@@ -1442,7 +1449,8 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
           const every = media === "image" ? imageFamilies()
             : media === "video" ? videoFamilies() : audioFamilies();
           const runnable = every.filter((f) => bestVariant(f, budgetGb, ramGb, host)).length;
-          const fams = every.filter((f) => passesFilter(famState(f), filter));
+          const fams = every.filter((f) => filter === "apple"
+            ? runsOnAppleSilicon(f) : passesFilter(famState(f), filter));
           if (!fams.length) return null;
           return (
             <div key={media}>
@@ -1620,11 +1628,18 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
                         const visible = (v: ModelVariant) => {
                           const key = `${fam.id}/${v.id}`;
                           const files = variantFiles(fam, v);
+                          const busy = key in dl || asking === key || !!rowErr[key]
+                            || files.some((f) => (partial[f.filename] ?? 0) > 0);
+                          // The Apple silicon filter is the precision rule, not
+                          // the memory one. An int8 rung stays hidden even when
+                          // it is installed — that file is why the filter exists.
+                          // A transfer already in flight stays, so Stop still
+                          // has a row.
+                          if (filter === "apple") return busy || rungRunsOnAppleSilicon(v);
                           return filter === "incompatible" || filter === "all"
                             || showAllOf[fam.id] || !hwKnown
                             || fits(v, budgetGb, ramGb, host) || variantInstalled(fam, v, installed)
-                            || key in dl || asking === key || !!rowErr[key]
-                            || files.some((f) => (partial[f.filename] ?? 0) > 0);
+                            || busy;
                         };
                         const hidden = fam.variants.filter((v) => !visible(v)).length;
                         return <>

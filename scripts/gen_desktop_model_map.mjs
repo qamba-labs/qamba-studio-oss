@@ -227,7 +227,9 @@ function needsAPack(m) {
  * it — and in nothing else: same 17n+5 grid, same fps, same `dim_step`, same
  * encoder, same VAEs, same adapter table. Hand-writing three of them is three
  * chances to mistype a frame grid, and a wrong grid dies deep inside the
- * sampler. Copying `minimax-h3` and swapping two keys cannot.
+ * sampler. Copying `minimax-h3` and swapping two keys cannot. LTX 2.5 is the
+ * same shape, except every mode loads ONE GGUF rather than H3's fl2va/ref2va
+ * pair — the int8 checkpoint is what Apple silicon's GPU cannot run.
  *
  * WHY NOT IN `model_map.full.json`. The pod has a 96GB card and no reason to
  * quantise, and it does not hold these files — an entry there would make
@@ -241,18 +243,35 @@ function needsAPack(m) {
  * `engine_status` scans. The LOADER comes from the workflow, not the flag.
  */
 const DESKTOP_ONLY = [
-  { key: "minimax-h3-q5", from: "minimax-h3", suffix: "Q5_K_M" },
-  { key: "minimax-h3-q4", from: "minimax-h3", suffix: "Q4_K_M" },
-  { key: "minimax-h3-q3", from: "minimax-h3", suffix: "Q3_K_M" },
+  { key: "minimax-h3-q5", from: "minimax-h3",
+    checkpoint: (mode) => h3GgufCheckpoint(mode, "Q5_K_M"),
+    workflow: (mode) => `minimax_h3_${mode}_gguf.json` },
+  { key: "minimax-h3-q4", from: "minimax-h3",
+    checkpoint: (mode) => h3GgufCheckpoint(mode, "Q4_K_M"),
+    workflow: (mode) => `minimax_h3_${mode}_gguf.json` },
+  { key: "minimax-h3-q3", from: "minimax-h3",
+    checkpoint: (mode) => h3GgufCheckpoint(mode, "Q3_K_M"),
+    workflow: (mode) => `minimax_h3_${mode}_gguf.json` },
+  // One file for every mode. LTX's int8 transformer is the collapsed "won't
+  // run here" row on Apple silicon; these GGUFs are the copies that will.
+  { key: "ltx-25-q5", from: "ltx-25",
+    checkpoint: () => "LTX-2.5-Distilled-Q5_K_M.gguf",
+    workflow: (mode) => `ltx25_${mode}_gguf.json` },
+  { key: "ltx-25-q4", from: "ltx-25",
+    checkpoint: () => "LTX-2.5-Distilled-Q4_K_M.gguf",
+    workflow: (mode) => `ltx25_${mode}_gguf.json` },
+  { key: "ltx-25-q3", from: "ltx-25",
+    checkpoint: () => "LTX-2.5-Distilled-Q3_K_M.gguf",
+    workflow: (mode) => `ltx25_${mode}_gguf.json` },
 ];
 
 /** fl2va for every mode but r2v, which is a separate checkpoint entirely. */
-const ggufCheckpoint = (mode, suffix) =>
+const h3GgufCheckpoint = (mode, suffix) =>
   `MiniMax-H3-${mode === "r2v" ? "Ref2VA" : "FL2VA"}-${suffix}.gguf`;
 
 function derived(desktopModels, have) {
   const out = {};
-  for (const { key, from, suffix } of DESKTOP_ONLY) {
+  for (const { key, from, checkpoint, workflow } of DESKTOP_ONLY) {
     const base = desktopModels[from];
     if (!base) continue;                       // the parent was dropped
     const m = JSON.parse(JSON.stringify(base));
@@ -264,8 +283,8 @@ function derived(desktopModels, have) {
     m.modes = {};
     let ok = true;
     for (const [mode, spec] of Object.entries(base.modes ?? {})) {
-      const ckpt = ggufCheckpoint(mode, suffix);
-      const wf = `minimax_h3_${mode}_gguf.json`;
+      const ckpt = checkpoint(mode);
+      const wf = workflow(mode);
       // Same bar as every other entry: a file the engine window cannot supply,
       // or a template that is not on disk, drops the mode rather than emitting
       // a graph that fails at execution.
@@ -539,7 +558,8 @@ function fileOwners() {
  *  · H3, Wan and LTX are TEMPLATE-driven: the loader is baked into the
  *    workflow JSON, not chosen by a builder. That is exactly why
  *    `DESKTOP_ONLY` swaps the TEMPLATE as well as the checkpoint for H3's
- *    quantised rungs, and why a file-level swap can never reach them.
+ *    and LTX's quantised rungs, and why a file-level swap can never reach
+ *    them.
  *
  * So the default is that a rung must keep the declared file's EXTENSION, and
  * this set is the one place that says otherwise. `test_rungs.py` reads

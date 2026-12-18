@@ -237,3 +237,12 @@ test("the voice pick survives a draft, both halves of it", () => {
   // A plane that is not one of the three is refused rather than carried.
   assert.equal(round({ voicePlane: "somewhere" }).voicePlane, null);
 });
+
+test("a Grok pick keeps the byok plane", () => {
+  const round = (w) => wizardStateFrom({ wizard: wizardStateTo(w) });
+  const g = round({ videoModel: "grok-imagine-video-1.5", videoPlane: "byok" });
+  assert.equal(g.videoModel, "grok-imagine-video-1.5");
+  assert.equal(g.videoPlane, "byok");
+  assert.equal(round({ videoPlane: "local" }).videoPlane, "local");
+  assert.equal(round({ videoPlane: "somewhere" }).videoPlane, null);
+});

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BookOpen, Check, ChevronDown, Clapperboard, Cpu, Eye, Globe, Images, LayoutList,
-  ListVideo, Music, PanelRight, Pencil, Plus, Share2, Sparkles, Tv, Wallet, Workflow,
+  ListVideo, Music, PanelRight, Pencil, Plus, RefreshCw, Share2, Sparkles, Tv, Wallet, Workflow,
 } from "lucide-react";
 import { useIsAdmin } from "../../lib/auth";
 import { isDesktop } from "../../lib/desktop";
@@ -13,6 +13,7 @@ import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
 import { createEpisode, loadEpisodes, loadProjects, mainEpisode } from "../../lib/db/projects";
+import { adoptManualVideos, refreshSummary } from "../../lib/manualMedia";
 import type { Episode, Project } from "../../lib/db/types";
 
 export type WsView =
@@ -77,6 +78,39 @@ export default function TopBar({
   const downloads = useActiveDownloads();
   const role = useProjectRole(project?.id ?? null);
   const [menu, setMenu] = useState<"project" | "episode" | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<{ label: string; title: string } | null>(null);
+  const refreshLock = useRef(false);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
+
+  const showRefresh = (note: { label: string; title: string }) => {
+    setRefreshNote(note);
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => setRefreshNote(null), 6000);
+  };
+
+  // The CLI prompt tells the user where to put a video they rendered by hand.
+  // Dropping the file there does not write a take, so the block stays Planned
+  // until something looks. This is that look: the folder and the bucket, then
+  // a take for every manual/bN-take-M.mp4 that has landed.
+  const checkVideos = async () => {
+    if (!project || refreshLock.current || (role.isShared && !role.canEdit)) return;
+    refreshLock.current = true;
+    setRefreshing(true);
+    try {
+      const result = await adoptManualVideos(project.id, episode?.id ?? null);
+      showRefresh(refreshSummary(result));
+    } catch (e) {
+      showRefresh({
+        label: "Failed",
+        title: e instanceof Error ? e.message : "Could not attach the video.",
+      });
+    } finally {
+      refreshLock.current = false;
+      setRefreshing(false);
+    }
+  };
 
   const isProjectSelected = hasProject ?? Boolean(project);
 
@@ -284,6 +318,25 @@ export default function TopBar({
                   aria-label="Civitai hub"
                   onClick={() => ws.openModal({ kind: "civitai", projectId: project?.id ?? null })}>
             <Globe size={14} />
+          </button>
+        )}
+
+        {/* A hand-rendered video sits at the path the CLI prompt named until
+            this asks for it. Desktop only: the folder and the bucket are read
+            through the bridge, and a browser tab has neither. */}
+        {isDesktop() && project && view !== "projects" && (
+          <button
+            className="ws-btn-blue"
+            onClick={() => { void checkVideos(); }}
+            disabled={refreshing || (role.isShared && !role.canEdit)}
+            aria-label="Check for videos at the expected path"
+            title={role.isShared && !role.canEdit
+              ? "Read-only — ask the project owner for editor access"
+              : refreshNote?.title
+                ?? "Look for manual/bN-take-M.mp4 on this machine or in the bucket, and attach any that have landed"}
+          >
+            <RefreshCw size={13} className={refreshing ? "ns-spin" : undefined} />
+            {refreshing ? "Checking" : refreshNote?.label ?? "Refresh"}
           </button>
         )}
 

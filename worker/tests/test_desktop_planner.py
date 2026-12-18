@@ -214,6 +214,7 @@ def test_the_render_kinds_are_gated_on_a_desktop_model_map(monkeypatch, tmp_path
     monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
     monkeypatch.setenv("SUPABASE_ACCESS_TOKEN", "tok")
     monkeypatch.setenv("QAMBA_MEDIA_ROOT", str(tmp_path))
+    monkeypatch.delenv("QAMBA_S3_BUCKET", raising=False)
     kw = dict(have=lambda _m: True, have_binary=lambda _b: True)
 
     monkeypatch.delenv("MODEL_TIER", raising=False)
@@ -238,6 +239,18 @@ def test_the_render_kinds_are_gated_on_a_desktop_model_map(monkeypatch, tmp_path
     # ...and a render needs ffmpeg too: it trims the warmup off every take.
     assert plan_cli.preflight("master_pass", have=lambda _m: True,
                               have_binary=lambda _b: False)
+
+
+def test_s3_without_credentials_is_refused_before_the_job(monkeypatch, tmp_path):
+    import plan_cli
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
+    monkeypatch.setenv("SUPABASE_ACCESS_TOKEN", "tok")
+    monkeypatch.setenv("QAMBA_MEDIA_ROOT", str(tmp_path))
+    monkeypatch.setenv("QAMBA_S3_BUCKET", "qamba-studio-1")
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    why = plan_cli.preflight("audio_slice", have=lambda _m: True, have_binary=lambda _b: True)
+    assert why and "credential" in why
 
 
 def test_the_kinds_it_does_claim_all_resolve_to_a_real_handler():

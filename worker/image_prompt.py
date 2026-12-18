@@ -48,6 +48,11 @@ SHAPES = {
     # the shape they like least. Declared here rather than left to the
     # default, which is what silently handed them the SDXL contract.
     "google": "prose",
+    # Grok Imagine reads a sentence the same way GPT Image does. The catalog
+    # family is "grok" and the provider is "xai"; either one left unnamed
+    # falls through to the SDXL tag stack.
+    "xai": "prose",
+    "grok": "prose",
     "h3": "prose",          # H3-as-image-model reads its video-style prose
     # MiniMax-H3-Image: its Qwen3-VL encoder reads instructions, and the node
     # labels each staged picture `Picture N:` — see `_picture_bind`.
@@ -1454,6 +1459,8 @@ def panel_ref_cap(model_key):
         return 9
     if "gpt-image" in k or "nano-banana" in k:
         return 6
+    if "grok-imagine" in k:
+        return 5
     if "qwen" in k:
         return 3
     return 4

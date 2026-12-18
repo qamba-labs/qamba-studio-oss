@@ -18,7 +18,10 @@ import {
   byokRows, type ByokConfig,
 } from "../lib/byokCatalog";
 import { providersFor, type ByokUnlock } from "../lib/byokProviders";
-import { isDesktop } from "../lib/desktop";
+import {
+  grokCliEnabled, grokCliProbed, grokCliSnapshot, refreshGrokCli,
+  setGrokCliEnabled, subscribeGrokCli, subscribeGrokCliEnabled, withGrokCliRows,
+} from "../lib/grokCli";
 import type { ModelCatalogRow } from "../lib/db/types";
 
 export interface Byok {
@@ -75,17 +78,32 @@ export function useByok(): Byok {
  * consumers, so a rule any one of them applied for itself would be a rule the
  * other two forgot.
  */
+/** The Grok CLI switch on this machine, and a re-render when it changes. */
+export function useGrokCliEnabled(): boolean {
+  return useSyncExternalStore(subscribeGrokCliEnabled, grokCliEnabled, grokCliEnabled);
+}
+
+export { setGrokCliEnabled };
+
 export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): ModelCatalogRow[] {
   const { keyed, config } = useByok();
+  const cliOn = useGrokCliEnabled();
+  const cli = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  useEffect(() => { if (cliOn) void refreshGrokCli(); }, [cliOn]);
   return useMemo(
-    () => (catalog?.length
-      // Rows for the providers you HAVE a key for, and nothing else. The
-      // keyless "add your openai key" offers (`byokOfferRows`) were dropped
-      // from every picker 2026-10-17 at the owner's request: with no key
-      // stored the "Your API keys" section is simply absent, and keys are
-      // added from the engine window's API keys tab.
-      ? byokRows(catalog, keyed, config)
-      : []),
-    [catalog, keyed, config],
+    () => {
+      const rows = catalog?.length
+        // Rows for the providers you HAVE a key for, and nothing else. The
+        // keyless "add your openai key" offers (`byokOfferRows`) were dropped
+        // from every picker 2026-10-17 at the owner's request: with no key
+        // stored the "Your API keys" section is simply absent, and keys are
+        // added from the engine window's API keys tab.
+        ? byokRows(catalog, keyed, config)
+        : [];
+      // Grok CLI is its own rows, present only while the option is on.
+      // A signed-in `grok` does not turn the xAI API models on.
+      return withGrokCliRows(rows, cliOn, cli, grokCliProbed());
+    },
+    [catalog, keyed, config, cliOn, cli],
   );
 }

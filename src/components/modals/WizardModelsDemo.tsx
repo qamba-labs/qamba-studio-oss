@@ -131,8 +131,9 @@ const CASES: { title: string; why: string; facts: WizardFacts }[] = [
     title: "project on this computer",
     why: "the pod cannot see these rows at all, so the studio's cards are "
       + "refused to an ADMIN too — while the local ones keep their own "
-      + "download, which is the section that can do anything about it",
-    facts: { ...DESKTOP, cloudOpen: true, localProject: true },
+      + "download, which is the section that can do anything about it. "
+      + "Grok CLI is on, so its video card is in the local section.",
+    facts: { ...DESKTOP, cloudOpen: true, localProject: true, grokCli: true },
   },
   {
     title: "the web build",
@@ -169,6 +170,7 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
         <WizardModelPicker
           label="Video model" offers={videoOffers(VIDEO_CHOICES, facts)}
           value={video} onPick={setVideo} cloudOpen={facts.cloudOpen}
+          appleSilicon={facts.desktop}
           onFix={(tab) => setFixes((f) => [...f, tab])} />
         <WizardModelPicker
           label="Dialogue voice" offers={voiceOffers(VOICE_CHOICES, facts)}

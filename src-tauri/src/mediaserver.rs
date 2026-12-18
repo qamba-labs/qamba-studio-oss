@@ -35,7 +35,7 @@ use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::localstore::{media_root, safe_key};
+use crate::localstore::{media_root, safe_id, safe_key};
 
 /// How much of a file goes out per write. Large enough that a 10MB take is
 /// forty writes rather than ten thousand, small enough that a client that
@@ -125,6 +125,35 @@ fn current(app: &AppHandle) -> Result<Option<Origin>, String> {
     Ok(cur)
 }
 
+/// Port and token of the server this run is already listening on.
+///
+/// `None` when nothing is listening. Callers must not start one: a fresh
+/// bind gets a new port, and a URL minted earlier would no longer match it.
+pub(crate) fn media_origin_parts(app: &AppHandle) -> Result<Option<(u16, String)>, String> {
+    Ok(current(app)?.map(|o| (o.port, o.token)))
+}
+
+/// The file a path on this run's media server names, or `None` when the
+/// token, the project, or the key does not. The same check `serve` makes
+/// before it sends bytes.
+pub(crate) fn media_file(app: &AppHandle, token: &str, path: &str) -> Option<PathBuf> {
+    let file = resolve(app, token, path)?;
+    file.is_file().then_some(file)
+}
+
+/// Project id and object key a media-server path names, after the token check.
+///
+/// This is the same split `serve` uses, and it refuses a key `safe_key`
+/// would refuse, so a prompt cannot be handed a path that climbs out of the
+/// project. It does not look at the disk: the bytes may live only in the bucket.
+pub(crate) fn media_object(token: &str, path: &str) -> Option<(String, String)> {
+    let (project, key) = split_target(token, path)?;
+    if safe_id(&project).is_err() || safe_key(&key).is_err() {
+        return None;
+    }
+    Some((project, key))
+}
+
 /// One request, start to finish.
 async fn serve(app: &AppHandle, token: &str, mut sock: TcpStream) -> Result<(), String> {
     let (method, target, headers) = read_head(&mut sock).await?;
@@ -142,11 +171,74 @@ async fn serve(app: &AppHandle, token: &str, mut sock: TcpStream) -> Result<(), 
     // (`?qambacors=1` on the CORS-mode element, `?p=<progress>` on a job
     // preview) and a server that folded one into the path would 404 on it.
     let path = target.split('?').next().unwrap_or("");
-    let Some(file) = resolve(app, token, path) else {
+    let range = headers.iter().find(|(k, _)| k == "range").map(|(_, v)| v.clone());
+    let Some((project, key)) = split_target(token, path) else {
         return error(&mut sock, 404, "no such media").await;
     };
-    let range = headers.iter().find(|(k, _)| k == "range").map(|(_, v)| v.as_str());
-    serve_file(&mut sock, &file, &method, range).await
+    if safe_key(&key).is_err() {
+        return error(&mut sock, 404, "no such media").await;
+    }
+    // A file still on disk wins. That is local mode, and it is also a sync
+    // that has not finished: the bytes stay here until the upload that
+    // replaces them has returned.
+    if let Some(file) = resolve(app, token, path) {
+        if file.is_file() {
+            return serve_file(&mut sock, &file, &method, range.as_deref()).await;
+        }
+    }
+    serve_s3(app, &mut sock, &project, &key, &method, range.as_deref()).await
+}
+
+/// The file is not in the project folder. If this machine's assets live in
+/// the user's bucket, stream that object — including a Range, which is how a
+/// take is seeked. Otherwise this is the same 404 a missing local file has
+/// always been.
+async fn serve_s3(
+    app: &AppHandle,
+    sock: &mut TcpStream,
+    project: &str,
+    key: &str,
+    method: &str,
+    range: Option<&str>,
+) -> Result<(), String> {
+    let opened = match crate::aws_s3::active(app) {
+        Ok(Some(_)) => crate::aws_s3::open_object(app, project, key, method, range).await,
+        Ok(None) => return error(sock, 404, "no such media").await,
+        Err(e) => {
+            eprintln!("[media] {e}");
+            return error(sock, 404, "no such media").await;
+        }
+    };
+    let mut opened = match opened {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("[media] {project}/{key}: {e}");
+            return error(sock, 404, "no such media").await;
+        }
+    };
+    if opened.status == 404 || opened.status == 403 {
+        return error(sock, 404, "no such media").await;
+    }
+    if opened.status != 200 && opened.status != 206 {
+        eprintln!("[media] {project}/{key}: bucket answered {}", opened.status);
+        return error(sock, 404, "no such media").await;
+    }
+    let len = opened.content_length.unwrap_or(0);
+    let mime = opened.content_type.clone();
+    let mut head: Vec<(&str, &str)> = vec![("Content-Type", &mime), ("Accept-Ranges", "bytes")];
+    if let Some(r) = opened.content_range.as_deref() {
+        head.push(("Content-Range", r));
+    }
+    write_head(sock, opened.status, &head, Some(len)).await?;
+    if method == "HEAD" || len == 0 {
+        let _ = sock.flush().await;
+        return Ok(());
+    }
+    while let Some(chunk) = opened.response.chunk().await.map_err(|e| e.to_string())? {
+        sock.write_all(&chunk).await.map_err(|e| e.to_string())?;
+    }
+    let _ = sock.flush().await;
+    Ok(())
 }
 
 /// The half that touches the file, apart from the half that decides WHICH

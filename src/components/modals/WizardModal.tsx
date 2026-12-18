@@ -10,7 +10,7 @@
 // interviewer with the note_brief tool, and everything it establishes lands in
 // chat_threads.brief. The panel under the transcript renders that row, so what
 // you see picked up is literally what gets handed to the planner.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
   FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Lock, Maximize2, Mic, MicOff,
@@ -28,7 +28,7 @@ import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
 import { breezeStatus, type BreezeStatus } from "../../lib/breezeLocal";
 import { qwenStatus, type QwenStatus } from "../../lib/qwenLocal";
 import { LOCAL_ENGINES } from "../../lib/speechProviders";
-import { detectHardware, isDesktop } from "../../lib/desktop";
+import { detectHardware, isDesktop, machineHost } from "../../lib/desktop";
 import { byIds, useDragReorder } from "../../hooks/useDragReorder";
 import { supabase, mediaUrl } from "../../lib/supabase";
 import { assetUrl, registerAsset } from "../../lib/db/assets";
@@ -38,7 +38,9 @@ import { isLocalProject } from "../../lib/localPlane";
 import { modelKeyOf, resolveDefaults } from "../../lib/projectSettings";
 import { useSheetModels } from "../../hooks/useSheetModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
-import { useByok } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
+import { isGrokEpisodeModel } from "../../lib/grokMaster";
 import { providersFor } from "../../lib/byokProviders";
 import WizardModelPicker from "./WizardModelPicker";
 import DialogueModePicker from "../ui/DialogueModePicker";
@@ -49,6 +51,7 @@ import {
   voiceRefEngine, type WizardFacts, type WizardVoiceId,
 } from "../../lib/wizardModels";
 import { loadCatalog } from "../../lib/catalog";
+import { formatBlockRefs, pilotBlocks } from "../../lib/renderScope";
 import ImageModelPicker, { styleLoras, takesRefine, validLoras } from "../ui/ImageModelPicker";
 import CastWorldRefsBar, { type RefEntry } from "./CastWorldRefsBar";
 import RedrawSheetsDialog from "./RedrawSheetsDialog";
@@ -1288,7 +1291,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * and reaches exactly one place, `planLanesHere`, which is what decides the
    * lane the blocks are queued on.
    */
-  const [videoPlane, setVideoPlane] = useState<"local" | "cloud">("cloud");
+  const [videoPlane, setVideoPlane] = useState<ModelTier>("cloud");
+  // A byok pick renders here: the key is on this machine. `planLanesHere`
+  // only knows local and cloud.
+  const renderLane: "local" | "cloud" = videoPlane === "cloud" ? "cloud" : "local";
   /** Where the dialogue is RECORDED — `dialogueProvider`'s other half, and up
    *  here beside its twin because the plan-where effect below reads both in
    *  its dependency list, which a `const` declared later cannot be in.
@@ -1327,7 +1333,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
           why: here.why,
           pod: podStillNeeded(await planLanesHere(
             imageModel, project.id, key,
-            { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
+            { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
         }
         : null);
     })();
@@ -1353,6 +1359,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  take one (OpenAI's). Null is the model's own default. */
   const [sheetQuality, setSheetQuality] = useState<Quality | null>(null);
   const imageQTiers = qualityTiers(sheetModels.find((m) => m.id === imageModel));
+  /** What Re-draw actually queues. The storyboard step has no picker, so the
+   *  name has to sit on the button or the click is a guess. */
+  const panelModelName = sheetModels.find((m) => m.id === imageModel)?.display_name ?? imageModel;
   const imageQuality: Quality | undefined = imageQTiers.length
     ? (sheetQuality ?? undefined) : undefined;
   // Wrapped so a hub-downloaded adapter on this machine survives `validLoras`,
@@ -1416,6 +1425,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
     void qwenStatus().then(setQwenSvc);
   }, []);
   const byok = useByok();
+  const grokCli = useGrokCliEnabled();
+  const grokCliStatus = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
   /**
    * WHERE EACH PICK WOULD ACTUALLY RUN, on this machine and this account.
    *
@@ -1445,9 +1457,16 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // `unlocks: ["speak"]` is the declaration, and `speechProvidersHere`
     // filters the same way for the plan this picker is choosing for.
     speechKeys: providersFor("speak").map((p) => p.id).filter((id) => byok.keyed.has(id)),
+    providerKeys: [...byok.keyed],
+    grokCli,
+    grokCliWhy: !grokCli || !grokCliProbed() ? null
+      : !grokCliStatus.installed ? "the grok command is not installed"
+      : !grokCliStatus.loggedIn ? "Grok CLI is not signed in — run grok login"
+      : null,
   }), [engine.desktop, engine.videoModels, engine.planner, engine.status?.ffmpeg,
        engine.status?.nodes, engine.status?.nodes_broken,
-       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed]);
+       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed,
+       grokCli, grokCliStatus]);
   const videoRows = useMemo(() => videoOffers(VIDEO_CHOICES, facts), [facts]);
   const voiceRows = useMemo(() => voiceOffers(VOICE_CHOICES, facts), [facts]);
   const videoValue = pickOf(videoModel, videoPlane);
@@ -1464,7 +1483,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * decides where it renders today is whether anything is still missing.
    */
   const whyNotHere = videoPick ? localReason(videoPick, facts) : { why: "" };
-  const renderHere = videoPlane === "local" && !!videoPick && !videoPick.blocked;
+  const renderHere = renderLane === "local" && !!videoPick && !videoPick.blocked;
+  const grokEpisode = isGrokEpisodeModel(videoModel);
   /**
    * A HARDWARE BLOCK CAP, stated rather than applied silently. On a machine
    * that cannot hold a full 15-second pass at this size, the launch packs
@@ -1475,7 +1495,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    */
   const hw = useHardware();
   const hwCap = useMemo(() => {
-    if (!renderHere) return null;
+    // Grok is an API call. This machine's VRAM says nothing about how long a
+    // clip it will accept — 15s is the provider's own ceiling, applied when
+    // the episode is packed.
+    if (!renderHere || grokEpisode) return null;
     const { w, h } = RES_DIMS[res];
     const cap = blockCap(modelKeyOf(videoModel) ?? videoModel, w, h, hw,
                          { passFrames: MAX_FRAMES, warmupF: DEFAULT_WARMUP_F });
@@ -1486,7 +1509,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     }
     return { ms: cap.ms, note: `This machine renders up to ${(cap.ms / 1000).toFixed(1)}s per `
       + `block at ${w}×${h}, so the episode is cut into more, shorter blocks — same film.` };
-  }, [renderHere, videoModel, res, hw]);
+  }, [renderHere, grokEpisode, videoModel, res, hw]);
   /** A VIDEO pick that cannot be queued at all — a member on the studio's
    *  cloud, a project on this disk the pod cannot see, weights that are not
    *  down. Every one of those is an episode whose blocks each fail a minute
@@ -1519,7 +1542,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     if (!next || next === videoValue) return;
     const { id, tier } = parsePick(next);
     setVideoModel(id);
-    setVideoPlane(tier === "local" ? "local" : "cloud");
+    setVideoPlane(tier);
   }, [videoRows, videoValue]);
   useEffect(() => {
     const next = defaultChoice(voiceRows, voiceValue);
@@ -1537,6 +1560,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  storyboards.md §2.2. Rides the plan job AND the launch, because blocks
    *  exist only once launch_render has planned them. */
   const [boards, setBoards] = useState(false);
+  /** Whole storyboard, or the scenes named on the review step. The worker
+   *  queues a subset when `render_scenes` is set and leaves the rest planned. */
+  const [renderScope, setRenderScope] = useState<"all" | "scenes">("all");
+  const [pickedScenes, setPickedScenes] = useState<Set<string>>(() => new Set());
   // The block-shaping flags, in ONE place. They have to reach two different
   // enqueues (the plan job, which tier 1 forwards to its own launch_render,
   // and the wizard's own launch_render), and keeping two hand-written spread
@@ -1588,7 +1615,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const droppedLoras = renderHere ? 0 : hubLoras.length;
 
   const episodeParams: Record<string, unknown> = {
-    ...(videoModel.endsWith("-local")
+    ...(grokEpisode
+      ? { model_id: videoModel }
+      : videoModel.endsWith("-local")
       ? { model_key: modelKeyOf(videoModel),
           ...(sentLoras.length ? { loras: sentLoras } : {}) }
       : {}),
@@ -2272,6 +2301,20 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // used to scale is gone with the rest of the estimate card.
   const isTurbo = videoModel.includes("turbo");
   const isLtx = videoModel.startsWith("ltx");
+  /** What "Selected scenes" will actually queue. Null on a whole-project launch.
+   *  Block membership follows the current plan; a launch re-packs, so the count
+   *  is the plan on screen, which is the one the worker filters. */
+  const launchScope = useMemo(() => {
+    if (renderScope !== "scenes") return null;
+    const scenes = world?.scenes ?? [];
+    const picked = scenes.filter((s) => pickedScenes.has(s.id));
+    const ids = picked.map((s) => s.id);
+    return {
+      ids,
+      pilot: pilotBlocks(world?.blocks ?? [], new Set(ids)),
+      durMs: picked.reduce((n, s) => n + s.duration_ms, 0),
+    };
+  }, [renderScope, pickedScenes, world]);
 
   useEffect(() => {
     if (step !== 4) return;
@@ -2343,7 +2386,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // computed from `renderableHere` alone would overrule the card they chose.
     const lanes = here
       ? await planLanesHere(imageModel, project.id, modelKeyOf(videoModel),
-                            { render: videoPlane,
+                            { render: renderLane,
                               speech: voicePlane === "cloud" ? "cloud" : "local" })
       : {};
     // A SPEECH KEY IS SPENT BY THE PLAN ITSELF, not only by the voice jobs it
@@ -2504,6 +2547,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
   const queueEpisode = async () => {
     if (fixtureMode || !world || !ep || launchJobId || !launchGateRef.current.start()) return;
+    if (launchScope && launchScope.ids.length === 0) { launchGateRef.current.release(); return; }
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -2526,6 +2570,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
         payload: {
           storyboard_id: world.storyboard.id, dims: RES_DIMS[res],
           model_id: videoModel,
+          // A pilot: only blocks that touch these scenes are queued. Absent,
+          // the launch renders the whole storyboard, as it always has.
+          ...(launchScope && launchScope.ids.length ? { render_scenes: launchScope.ids } : {}),
           // Sent BOTH ways: the worker composes boards unless told not to.
           block_sheets: boards,
           // `launch_render` copies these onto every generation_block it plans,
@@ -3169,7 +3216,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
       // step is a reaction to, one kind over.
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = lanes.tts ?? "cpu";
       const presetOf = (r: SpeakingRole): string => {
@@ -3205,7 +3252,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = (lanes.tts ?? "cpu") as JobLane;
 
@@ -4657,7 +4704,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   style={{ height: 26, fontSize: 10.5, flex: 1, justifyContent: "center" }}
                                   disabled={panelJob || queuingSceneId === s.id || !shots.length}
                                   title={shots.length
-                                    ? "One panel per shot, anchored on this scene's cast and location sheets"
+                                    ? `One panel per shot on ${panelModelName}, anchored on this scene's cast and location sheets`
                                     : "This scene has no shots to draw yet"}
                                   onClick={() => void generatePanels(s)}>
                             {panelJob || queuingSceneId === s.id
@@ -4677,6 +4724,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   onClick={() => void generateStill(s)}>
                             {stillJob ? <Loader2 size={10} className="ns-spin" /> : <ImagePlus size={11} />}
                           </button>
+                        </div>
+                        {/* The model this button queues. One line: the column is
+                            176px, and a wrapped name shoves the shot count
+                            down. The title keeps the full name when it clips. */}
+                        <div className="sb-stillnote" title={panelModelName}
+                             style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {panelModelName}
                         </div>
                         {/* No "· key still kept" tail here, unlike the page's
                             200px column: at 176px it wraps the 9px note onto a
@@ -4907,10 +4961,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
               {finalPhase === "models" && <div className="wz-model-grid">
                 <WizardModelPicker
                   label="Video model" offers={videoRows} value={videoValue}
+                  appleSilicon={machineHost(hw).mps}
                   onPick={(p) => {
                     const { id, tier } = parsePick(p);
                     setVideoModel(id);
-                    setVideoPlane(tier === "local" ? "local" : "cloud");
+                    setVideoPlane(tier);
                   }}
                   cloudOpen={cloudOpen}
                   onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
@@ -5017,19 +5072,55 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     </button>
                   </div>
                   <dl>
-                    <div><dt>Duration</dt><dd>{totalS.toFixed(1)} seconds</dd></div>
-                    <div><dt>Scenes</dt><dd>{world?.scenes.length ?? 0} scenes · {blockCount} blocks</dd></div>
+                    <div><dt>Duration</dt><dd>{((launchScope && launchScope.ids.length) ? launchScope.durMs / 1000 : totalS).toFixed(1)} seconds</dd></div>
+                    <div><dt>Scenes</dt><dd>{launchScope && launchScope.ids.length
+                      ? `${launchScope.ids.length} of ${world?.scenes.length ?? 0} scenes`
+                        + ((world?.blocks.length ?? 0) > 0
+                          ? ` · ${launchScope.pilot.queued.length} of ${world?.blocks.length ?? 0} blocks`
+                          : "")
+                      : `${world?.scenes.length ?? 0} scenes · ${blockCount} blocks`}</dd></div>
                     <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel} · {renderHere ? "this machine" : "studio cloud"}</dd></div>
                     <div><dt>Resolution</dt><dd>{res}</dd></div>
                   </dl>
                   <fieldset className="wz-scope">
                     <legend>Submission scope</legend>
-                    <label><input type="radio" name="render-scope" checked readOnly /> Whole project</label>
                     <label>
-                      <input type="radio" name="render-scope" disabled /> Selected scenes
+                      <input type="radio" name="render-scope" checked={renderScope === "all"}
+                             onChange={() => setRenderScope("all")} /> Whole project
                     </label>
-                    <p>Selected scenes cannot be queued from this wizard yet. Use Whole project to submit the approved storyboard.</p>
-                    <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    <label>
+                      <input type="radio" name="render-scope" checked={renderScope === "scenes"}
+                             onChange={() => setRenderScope("scenes")} /> Selected scenes
+                    </label>
+                    {renderScope === "scenes" && (
+                      <div className="wz-scope-scenes">
+                        {(world?.scenes ?? []).map((s) => {
+                          const name = (s.slug ?? "").replace(/[_-]+/g, " ").trim();
+                          return (
+                            <label key={s.id}>
+                              <input type="checkbox" checked={pickedScenes.has(s.id)}
+                                     onChange={() => setPickedScenes((prev) => {
+                                       const next = new Set(prev);
+                                       if (!next.delete(s.id)) next.add(s.id);
+                                       return next;
+                                     })} />
+                              <span className="wz-scope-name">{name ? `S${s.idx + 1} ${name}` : `Scene ${s.idx + 1}`}</span>
+                              <span className="mono">{(s.duration_ms / 1000).toFixed(1)}s</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {renderScope === "all" ? (
+                      <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    ) : launchScope && launchScope.ids.length > 0 ? (
+                      <p>Queues every block that touches a checked scene. Unchecked scenes are planned and not rendered. Launching the whole project afterwards replaces this plan, including takes from this pass.</p>
+                    ) : (
+                      <p>Check the scenes to queue. The whole plan is still written; unchecked scenes stay planned and are not rendered.</p>
+                    )}
+                    {launchScope && launchScope.pilot.opensCold.length > 0 && (
+                      <p>{formatBlockRefs(launchScope.pilot.opensCold)} {launchScope.pilot.opensCold.length === 1 ? "opens" : "open"} without the previous block's last frame, because that block is outside this launch.</p>
+                    )}
                   </fieldset>
                 </section>
               )}
@@ -5108,7 +5199,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   hidden while every number here was a constant (no master pass
                   had ever recorded a size). Per block, per model, and it says
                   how sure it is. */}
-              <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
+              <RenderTimeCard eta={eta} blocks={launchScope && launchScope.ids.length
+                ? ((world?.blocks.length && launchScope.pilot.queued.length)
+                  ? launchScope.pilot.queued.length
+                  : Math.max(1, Math.round(blockCount * launchScope.durMs / Math.max(1, totalS * 1000))))
+                : blockCount} cap={hwCap?.note ?? null}
                               where={renderHere ? "on this machine" : "in the studio cloud"} />
               <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
                 <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>How much should it decide?</span>
@@ -5159,13 +5254,19 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   it was amber, the colour everything else here uses for a
                   warning. Disabled (not faded) when it cannot run, and the
                   reason is said above it in words. */}
+              {launchScope && launchScope.ids.length === 0 && (
+                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--amber-ink)" }}>
+                  Check at least one scene.
+                </div>
+              )}
               <button className="ws-primary"
-                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId}
+                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId
+                        || (!!launchScope && launchScope.ids.length === 0)}
                       onClick={() => void queueEpisode()}
                       title={queueBlocked?.why}
                       style={{ justifyContent: "center", gap: 8, height: 42, fontSize: 14.5 }}>
                 {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
-                {launching ? "Queueing…" : "Queue the episode"}
+                {launching ? "Queueing…" : launchScope ? "Queue selected scenes" : "Queue the episode"}
               </button>
               </>}
             </aside>

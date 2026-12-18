@@ -26,6 +26,9 @@ import { falImageRequest } from "./falImage.ts";
 import { wanBody, wanInferMode, WAN_PER_SECOND, WAN_STATUS_DONE, WAN_STATUS_BAD,
          wanResolution } from "./wanVideo.ts";
 import { minimaxBody, minimaxInferMode } from "./minimaxVideo.ts";
+import { grokImage, grokVideo, grokImageAspect, grokImageEstimate, grokImageResolution,
+         grokVideoAspect, grokVideoEstimate, grokVideoResolution, grokDuration } from "./grokMedia.ts";
+import { grokCliEnabled, grokCliReady, grokImagePrompt, grokVideoPrompt, grokCliRun } from "./grokCli.ts";
 
 /** The one call an adapter is allowed to make. */
 export type Transport = <T = unknown>(
@@ -681,6 +684,64 @@ export async function atlasImage(req: ByokRequest, http: Transport): Promise<Byo
   throw new ByokAdapterError("Atlas timed out locally; reconcile task " + id);
 }
 
+async function grokCliImage(req: ByokRequest): Promise<ByokOutput> {
+  const refs = req.refUrls ?? req.shot?.images ?? [];
+  const aspect = grokImageAspect(req.width, req.height);
+  const resolution = grokImageResolution(req.width, req.height);
+  const edit = refs.length > 0;
+  const run = await grokCliRun({
+    kind: "image",
+    prompt: grokImagePrompt({ prompt: req.prompt.trim(), aspect, resolution, editPaths: edit ? refs : [] }),
+    model: "grok-4.7",
+    tools: edit ? "image_edit" : "image_gen",
+    timeoutSecs: 180,
+    downloads: refs.map((url, i) => ({ url, name: `ref${i}.png` })),
+  });
+  if (!run.mediaB64) throw new ByokAdapterError(run.stderr.trim() || "Grok CLI did not return an image.");
+  return {
+    kind: "image", b64: run.mediaB64, contentType: run.mediaType || "image/jpeg",
+    costUsd: grokImageEstimate(req.spec.model ?? "grok-imagine-image-2.0", resolution, refs.length),
+    meta: { provider: "xai", via: "grok-cli", hosted_model: req.spec.model, resolution, cost_estimate: true },
+  };
+}
+
+async function grokCliVideo(req: ByokRequest): Promise<ByokOutput> {
+  const start = req.shot?.start ?? null;
+  const end = req.shot?.end ?? null;
+  const images = req.shot?.images ?? [];
+  const resolution = grokVideoResolution(req.width, req.height);
+  const seconds = grokDuration(req.seconds);
+  const downloads = [
+    ...(start ? [{ url: start, name: "start.png" }] : []),
+    ...(end ? [{ url: end, name: "end.png" }] : []),
+    ...images.map((url, i) => ({ url, name: `ref${i}.png` })),
+  ];
+  const run = await grokCliRun({
+    kind: "video",
+    prompt: grokVideoPrompt({
+      prompt: req.prompt.trim(), aspect: grokVideoAspect(req.width, req.height),
+      resolution, seconds, firstFrame: start, lastFrame: end, images,
+    }),
+    model: "grok-4.7",
+    tools: "reference_to_video",
+    timeoutSecs: 900,
+    downloads,
+  });
+  if (!run.mediaB64) {
+    const why = run.stderr.trim();
+    throw new ByokAdapterError(why
+      || "Grok CLI did not return a video. Add an S3 bucket to ~/.grok/config.toml "
+        + "under [tools.zdr_video_output_s3]: bucket, endpoint, region, and "
+        + "read_write access_key_id and secret_access_key.");
+  }
+  const inputImages = (start ? 1 : 0) + images.length + (end ? 1 : 0);
+  return {
+    kind: "video", b64: run.mediaB64, contentType: run.mediaType || "video/mp4",
+    costUsd: grokVideoEstimate(req.spec.model ?? "grok-imagine-video-1.5", resolution, seconds, inputImages),
+    meta: { provider: "xai", via: "grok-cli", hosted_model: req.spec.model, resolution, seconds, cost_estimate: true },
+  };
+}
+
 /* ── the dispatcher ─────────────────────────────────────────────────────── */
 
 /** `async` so an unknown adapter arrives as a REJECTION like every other
@@ -696,6 +757,35 @@ export async function runAdapter(req: ByokRequest, http: Transport): Promise<Byo
     case "wan-queue": return wanQueue(req, http);
     case "minimax-video": return minimaxVideo(req, http);
     case "gemini-video": return geminiVideo(req, http);
+    case "xai-image":
+      return grokImage({
+        model: req.spec.model ?? "grok-imagine-image-2.0",
+        prompt: req.prompt, width: req.width, height: req.height, mode: req.mode,
+        images: req.refUrls ?? req.shot?.images ?? [],
+        note: req.note,
+      }, http);
+    case "xai-video":
+      return grokVideo({
+        model: req.spec.model ?? "grok-imagine-video-1.5",
+        prompt: req.prompt, width: req.width, height: req.height,
+        seconds: req.seconds, mode: req.mode,
+        start: req.shot?.start ?? null, end: req.shot?.end ?? null,
+        images: req.shot?.images ?? req.refUrls ?? [],
+        audios: req.shot?.audio ?? [],
+        note: req.note, canceled: req.canceled, sleep: req.sleep,
+      }, http);
+    case "grok-cli-image":
+    case "grok-cli-video": {
+      if (!grokCliEnabled()) {
+        throw new ByokAdapterError(
+          "Grok CLI is turned off. Turn it on in the local engine window, under API keys.");
+      }
+      if (!(await grokCliReady())) {
+        throw new ByokAdapterError(
+          "Grok CLI is not installed or not signed in. Test it under API keys.");
+      }
+      return req.spec.adapter === "grok-cli-image" ? grokCliImage(req) : grokCliVideo(req);
+    }
     default:
       throw new ByokAdapterError(`no adapter for '${(req.spec as HostedSpec).adapter}'`);
   }

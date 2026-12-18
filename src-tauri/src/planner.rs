@@ -99,9 +99,32 @@ pub struct PlanOutcome {
 /// version skew here would be a storyboard written by one release and read by
 /// another.
 pub(crate) fn worker_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .resolve("worker", tauri::path::BaseDirectory::Resource)
-        .map_err(|e| format!("the pipeline source is not in this build: {e}"))
+    bundled(app, "worker").ok_or_else(|| "the pipeline source is not in this build".to_string())
+}
+
+/// A file or directory shipped beside the app, or — in a debug build — the
+/// checkout it was copied from.
+///
+/// `tauri dev` runs the binary from `target/debug` and looks for resources
+/// beside that binary. The build script copies them by walking three parents
+/// up from Cargo's out dir, which on current Cargo lands in `target/debug/build`
+/// instead. The copy is then invisible, and `planner_ready` reports that Python
+/// was never installed even when the engine under Application Support is the
+/// one the packaged app already uses. The checkout is the same source.
+fn bundled(app: &AppHandle, rel: &str) -> Option<PathBuf> {
+    if let Ok(p) = app.path().resolve(rel, tauri::path::BaseDirectory::Resource) {
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    #[cfg(debug_assertions)]
+    {
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(rel);
+        if dev.exists() {
+            return Some(dev);
+        }
+    }
+    None
 }
 
 /// The DESKTOP tier of model_map, and the workflow templates it names.
@@ -112,17 +135,11 @@ pub(crate) fn worker_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// nothing that drives ComfyUI is offered: `plan_cli` refuses those kinds by
 /// name rather than resolving a graph against the pod's filenames.
 fn model_map(app: &AppHandle) -> Option<PathBuf> {
-    let p = app.path()
-        .resolve("infra/model_map.desktop.json", tauri::path::BaseDirectory::Resource)
-        .ok()?;
-    p.exists().then_some(p)
+    bundled(app, "infra/model_map.desktop.json")
 }
 
 fn workflows_dir(app: &AppHandle) -> Option<PathBuf> {
-    let p = app.path()
-        .resolve("workflows", tauri::path::BaseDirectory::Resource)
-        .ok()?;
-    p.is_dir().then_some(p)
+    bundled(app, "workflows").filter(|p| p.is_dir())
 }
 
 /// True when this machine could run a plan right now — the engine's Python is
@@ -577,6 +594,15 @@ pub async fn plan_run(
             .map_err(|e| format!("could not open the project's media folder: {e}"))?;
         env.insert("QAMBA_MEDIA_ROOT".into(), dir.to_string_lossy().into_owned());
     }
+    // THE USER'S BUCKET, when they turned it on. `media.b2_put` then uploads
+    // and does not keep a copy in the folder above. The key pair is read here
+    // from the profile they named and placed in the child; it is not an
+    // argument the page can see. Clearing the inherited names first is what
+    // stops a token already in this process's environment from being sent
+    // with a key it does not belong to.
+    for (k, v) in crate::aws_s3::child_env(&app, &local_project)? {
+        env.insert(k, v);
+    }
     // THE RENDER TIER. `resolve.py` reads every filename, template, frame grid
     // and sampler out of the map named here, so pointing it at the desktop one
     // is the whole of "this machine renders the same graphs the pod does".
@@ -655,6 +681,14 @@ pub async fn plan_run(
         let mut cmd = std::process::Command::new(&py);
         cmd.arg(&cli).arg("-")
             .current_dir(&dir)
+            .env_remove("AWS_ACCESS_KEY_ID")
+            .env_remove("AWS_SECRET_ACCESS_KEY")
+            .env_remove("AWS_SESSION_TOKEN")
+            .env_remove("AWS_PROFILE")
+            .env_remove("AWS_DEFAULT_REGION")
+            .env_remove("QAMBA_S3_BUCKET")
+            .env_remove("QAMBA_S3_REGION")
+            .env_remove("QAMBA_S3_PREFIX")
             .envs(&env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -713,6 +747,16 @@ pub async fn plan_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tauri dev` looks beside the binary and misses the build-script copy.
+    /// The fallback is the checkout, so these three have to be real paths.
+    #[test]
+    fn the_checkout_holds_what_a_debug_build_falls_back_to() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        assert!(root.join("worker/plan_cli.py").is_file());
+        assert!(root.join("infra/model_map.desktop.json").is_file());
+        assert!(root.join("workflows").is_dir());
+    }
 
     /// A map with one entry declaring fp8 and offering the Q4 rung.
     fn rung_map() -> serde_json::Value {

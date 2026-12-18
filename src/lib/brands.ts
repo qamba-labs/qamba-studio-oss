@@ -54,6 +54,7 @@ const BY_FAMILY: [string, Brand][] = [
   ["elevenlabs", "elevenlabs"],
   ["kling", "kling"], ["fish", "fish"], ["breeze", "breeze"],
   ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
+  ["grok", "grok"],
 ];
 
 /** The maker of a catalogue row: by family, then by provider. Null when the

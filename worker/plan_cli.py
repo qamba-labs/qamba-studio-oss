@@ -266,6 +266,9 @@ def preflight(kind="llm_task", have=_have, have_binary=_have_binary, task=None):
         if media.store_mode() == "none":
             return ("this job has nowhere to put its result — it was started "
                     "without a project media folder")
+        if media.store_mode() == "s3" and not os.environ.get("AWS_ACCESS_KEY_ID"):
+            return ("this job is set to store its result in S3, but this "
+                    "process has no credentials for the profile")
     # The app sets all three when it spawns this (`planner.rs`): the loopback
     # address, and the per-run token that admits this process to exactly one
     # project. Run by hand with none of them, say so rather than failing on

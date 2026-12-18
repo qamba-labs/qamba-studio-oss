@@ -16,6 +16,10 @@ import { isDesktop } from "./desktop";
 import { installedDirectorModel, ollamaChat, ollamaStatus } from "./ollamaLocal";
 import type { ChatFn } from "./localDirector";
 import type { ModelTier } from "./localModels";
+import {
+  grokCliEnabled, grokCliProbed, grokCliSnapshot, grokCliTurn, refreshGrokCli,
+  type GrokCliStatus,
+} from "./grokCli";
 import { byokBackendId, byokBackendProvider, byokModelFor, chatFor, grokCost,
          CHAT_MODELS, CHAT_PROVIDERS, type ChatProvider } from "./byokChat";
 import { hasKey, refreshByok } from "./byok";
@@ -244,6 +248,23 @@ export const DIRECTOR_BACKENDS: DirectorBackend[] = [
     hint: "Runs on this machine, on a model you host — see the local engine "
         + "screen. Costs nothing per turn and never leaves the machine.",
   },
+  {
+    id: "grok-cli:grok-4.7", tier: "local", label: "Grok CLI · grok-4.7",
+    model: "Grok 4.7", short: "Grok CLI", connection: "Grok CLI",
+    hint: "The grok command on this machine, signed in with `grok login`. "
+        + "Shown while Grok CLI is turned on under API keys. "
+        + "The storyboard planner does not use this CLI.",
+  },
+  {
+    id: "grok-cli:grok-4.6", tier: "local", label: "Grok CLI · grok-4.6",
+    model: "Grok 4.6", short: "Grok 4.6", connection: "Grok CLI",
+    hint: "Same Grok CLI session, on grok-4.6.",
+  },
+  {
+    id: "grok-cli:grok-4.5", tier: "local", label: "Grok CLI · grok-4.5",
+    model: "Grok 4.5", short: "Grok 4.5", connection: "Grok CLI",
+    hint: "Same Grok CLI session, on grok-4.5.",
+  },
   ...BYOK_BACKENDS,
 ];
 
@@ -267,6 +288,9 @@ export function pipelineBackendId(id: string | undefined): string | undefined {
   if (!id || id === "auto") return undefined;
   if (id.startsWith("claude-api") || id.startsWith("studio-claude-")) return "claude-api";
   if (id.startsWith("openai-compat") || id.startsWith("studio-gpt-")) return "openai-compat";
+  // The Grok CLI runs in this app, not in the planner's Python. A queued plan
+  // keeps the worker's own backend rather than carrying an id it cannot call.
+  if (id.startsWith("grok-cli")) return undefined;
   // A BYOK id collapses for the same reason: the model it names is a CHAT
   // choice this browser sends to the vendor itself, and a queued job carries
   // the id only so `byok.key_for` can find the owner's shared key for that
@@ -314,16 +338,19 @@ export function pipelineLlmModel(id: string | undefined): string | undefined {
  */
 export function availableBackends(
   keyed?: Iterable<string>,
-  _opts: { admin?: boolean; keep?: string } = {},
+  _opts: { admin?: boolean; keep?: string; grokCli?: boolean } = {},
 ): DirectorBackend[] {
   // With no key list, everything (the chip-label lookups want every id). With
   // one, a "your key" row is listed only for a provider whose key is stored —
   // the "Your API keys" section is absent until a key is added (2026-10-17).
   // `keep` holds on to the current pick so a stored choice never vanishes
-  // out from under its own chip.
+  // out from under its own chip. Grok CLI rows are the same kind of choice:
+  // they are listed while that option is on.
   if (!keyed) return DIRECTOR_BACKENDS;
   const have = new Set(keyed);
+  const cliOn = _opts.grokCli ?? grokCliEnabled();
   return DIRECTOR_BACKENDS.filter((b) => {
+    if (b.id.startsWith("grok-cli") && !cliOn && b.id !== _opts.keep) return false;
     const p = byokBackendProvider(b.id);
     return !p || have.has(p) || b.id === _opts.keep;
   });
@@ -332,8 +359,20 @@ export function availableBackends(
 /** Why this backend cannot be picked right now, or null. */
 export function backendBlocked(
   b: DirectorBackend,
-  opts: { admin?: boolean; keyed?: Iterable<string> } = {},
+  opts: {
+    admin?: boolean; keyed?: Iterable<string>;
+    grokCli?: boolean; cli?: GrokCliStatus; cliProbed?: boolean;
+  } = {},
 ): { why: string; fix?: "keys" } | null {
+  if (b.id.startsWith("grok-cli")) {
+    const on = opts.grokCli ?? grokCliEnabled();
+    if (!on) return { why: "turn on Grok CLI under API keys", fix: "keys" };
+    const probed = opts.cliProbed ?? grokCliProbed();
+    const st = opts.cli ?? grokCliSnapshot();
+    if (probed && !st.installed) return { why: "the grok command is not installed", fix: "keys" };
+    if (probed && !st.loggedIn) return { why: "Grok CLI is not signed in — run grok login", fix: "keys" };
+    return null;
+  }
   const p = byokBackendProvider(b.id);
   if (p) {
     const have = new Set(opts.keyed ?? []);
@@ -371,6 +410,21 @@ export interface DirectorProject {
  */
 export async function desktopTurn(backend: string | undefined,projectId?:string,onProgress?:(text:string,thinking:boolean)=>void): Promise<
   { backendId: string; model: string; chat?: ChatFn } | null> {
+  if (backend?.startsWith("grok-cli")) {
+    if (!grokCliEnabled()) {
+      throw new Error(
+        "Grok CLI is turned off. Turn it on in the local engine window, under API keys.");
+    }
+    const st = await refreshGrokCli(true);
+    if (!st.installed) {
+      throw new Error("The grok command is not installed. Install the Grok CLI, then run `grok login`.");
+    }
+    if (!st.loggedIn) {
+      throw new Error("Grok CLI is not signed in. Run `grok login` in a terminal, then try again.");
+    }
+    const model = backend.slice("grok-cli:".length) || st.defaultModel || "grok-4.7";
+    return { backendId: `grok-cli:${model}`, model, chat: (req) => grokCliTurn(req, model) };
+  }
   const p = byokBackendProvider(backend);
   if (p) {
     // The keychain is the source of truth and the store may not have been read
@@ -400,7 +454,7 @@ export async function desktopTurn(backend: string | undefined,projectId?:string,
  *  `byok:` backend is run right here because the key is in THIS machine's
  *  keychain and nothing else can reach it. */
 export const isLocalBackend = (id: string | undefined) =>
-  id === "ollama-local" || !!byokBackendProvider(id);
+  id === "ollama-local" || !!id?.startsWith("grok-cli") || !!byokBackendProvider(id);
 
 /** Local turn: queue it and let the store's own change event do the rest. Mirrors what
  *  api/director/chat does for this backend, minus the credential it doesn't
@@ -462,7 +516,7 @@ export async function queueLocalDirectorTurn(
     extra: body.persona?.extra ?? "",
   };
 
-  const threadBackend = byokBackendProvider(body.backend)
+  const threadBackend = (byokBackendProvider(body.backend) || body.backend?.startsWith("grok-cli"))
     ? body.backend! : "ollama-local";
   let threadId = body.thread_id ?? null;
   let brief: Record<string, unknown> = {};
@@ -592,7 +646,7 @@ export async function queueLocalDirectorTurn(
       });
       // Every model call this turn makes, including the prompt check's extra
       // one, so a tool round is not the only thing that gets priced.
-      const spent = { prompt: 0, completion: 0, cached: 0 };
+      const spent = { prompt: 0, completion: 0, cached: 0, cost: 0 };
       const chat: ChatFn | undefined = desk.chat && (async (req) => {
         const msg = await desk.chat!(req);
         if (msg.usage) {
@@ -600,6 +654,7 @@ export async function queueLocalDirectorTurn(
           spent.completion += msg.usage.completion;
           spent.cached += msg.usage.cached;
         }
+        if (msg.costUsd) spent.cost += msg.costUsd;
         return msg;
       });
       try {
@@ -650,7 +705,9 @@ export async function queueLocalDirectorTurn(
           // Dollars only when a rate table names this model. Tokens with no
           // rate stay on the row and the Costs page shows the turn as unpriced
           // rather than as free.
-          const cost = grokCost(localModel, spent);
+          const cost = spent.cost > 0
+            ? Math.round(spent.cost * 1e6) / 1e6
+            : grokCost(localModel, spent);
           await supabase.from("chat_messages").update({
             content: [...blocks,
                       ...(hasChanges(journal) ? [{ type: "changes", ops: journal }] : []),

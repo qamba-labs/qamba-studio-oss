@@ -61,6 +61,7 @@ def test_the_ref_caps_follow_the_family():
     assert IP.panel_ref_cap("qwen-edit") == 3
     assert IP.panel_ref_cap("qwen-image-2.1") == 9
     assert IP.panel_ref_cap("gpt-image-2.5-flare") == 6
+    assert IP.panel_ref_cap("grok-imagine-image-2.0") == 5
     assert IP.panel_ref_cap("krea2") == 4
 
 

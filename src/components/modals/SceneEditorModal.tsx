@@ -445,6 +445,9 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   // this machine can render a block on — its blocks render here, not on the
   // studio's pod. See blockModel.markBlockRowsHere.
   const markedVideo = useMarkedCatalog(data?.videoCatalog);
+  // Same merge as the bible sheet: a stored xAI key turns Imagine on, and
+  // Grok CLI · Image is listed only while that switch is on.
+  const imageModels = useMarkedCatalog(data?.catalog).filter((m) => m.kind === "image");
   const scenePid = data?.ep?.project_id ?? null;
   const localScene = !!scenePid && isLocalProject(scenePid);
   const [deskModels, setDeskModels] = useState<DesktopRenderModel[] | null>(null);
@@ -500,7 +503,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   }
   const { scene, beats, blocks, allBeats, scenes, ep, bible,
           refByEntry, refCount, faceByEntry,
-          settings, projectStyle, catalog, combat, videoNames, pending } = data;
+          settings, projectStyle, combat, videoNames, pending } = data;
   /** Every edit here that changes what renders goes through this. It marks the
    *  scene's rendered blocks stale — the record the director's
    *  `rerender_stale` reads, the same mark its `update_beat` makes for the
@@ -640,7 +643,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   /** Only send LoRAs the chosen model declares — a stale pick would ask the
    *  worker for a file that model doesn't have. */
   const loraFor = (chosen: string) => {
-    const ok = validLoras(catalog.find((m) => m.id === chosen), effLoras);
+    const ok = validLoras(imageModels.find((m) => m.id === chosen), effLoras);
     return ok.length ? { loras: ok } : {};
   };
 
@@ -1703,7 +1706,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     : "no anchors"}
                 </span>
               </div>
-              <ImageModelPicker models={catalog} value={modelId ?? resolveDefaults(settings).image_model}
+              <ImageModelPicker models={imageModels} value={modelId ?? resolveDefaults(settings).image_model}
                                 onPick={setModelId} withRefs={castAnchors().length > 0} compact
                                 loras={effLoras} onLoras={setLoras} />
               {/* With anchors the header already says how many; the note is

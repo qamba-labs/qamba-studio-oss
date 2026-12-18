@@ -9,8 +9,8 @@
 // that is wrong in the generous direction is a 20GB download that dies at
 // 19GB, and a cancel reported as a failure reads as a broken app.
 import {
-  bestVariant, variantFiles, variantInstalled,
-  type EngineFile, type FitHost, type ModelFamily,
+  bestVariant, precisionBlocker, variantFiles, variantInstalled,
+  type EngineFile, type FitHost, type ModelFamily, type ModelVariant,
 } from "./engineCatalog.ts";
 
 /** Where a family stands on THIS machine. Exactly one of four. */
@@ -40,18 +40,41 @@ export function familyState(
 
 /** The filter over those states. `fits` = installed + available, which is the
  *  default: the guided view is "what you have, and what you could get", with
- *  what cannot run one click away rather than mixed in. */
-export type ModelFilter = "fits" | "installed" | "incompatible" | "all";
+ *  what cannot run one click away rather than mixed in.
+ *
+ *  `apple` is not a state. It asks whether any rung's precision can execute
+ *  on Apple silicon (`runsOnAppleSilicon`), which is a different question
+ *  from whether the weights fit this machine's memory. */
+export type ModelFilter = "fits" | "apple" | "installed" | "incompatible" | "all";
 
 export const FILTERS: { id: ModelFilter; label: string }[] = [
   { id: "fits", label: "Fits this machine" },
+  { id: "apple", label: "Apple silicon" },
   { id: "installed", label: "Installed" },
   { id: "incompatible", label: "Won't run here" },
   { id: "all", label: "All" },
 ];
 
+const APPLE: FitHost = { unified: true, mps: true };
+
+/** A rung whose weights this engine can execute on Apple silicon's GPU.
+ *  fp8 and int8 are refused at any memory size. */
+export function rungRunsOnAppleSilicon(v: Pick<ModelVariant, "precision">): boolean {
+  return !precisionBlocker(v.precision, APPLE);
+}
+
+/** A family with at least one such rung. The int8 checkpoint beside a GGUF
+ *  does not hide the family — the row filter drops that rung. */
+export function runsOnAppleSilicon(fam: ModelFamily): boolean {
+  return fam.variants.some(rungRunsOnAppleSilicon);
+}
+
 export function passesFilter(state: FamilyState, f: ModelFilter): boolean {
   if (f === "all") return true;
+  // Counted from the family, not from this state. A call that only has the
+  // state cannot answer it, and treating it as "won't run" would file every
+  // GGUF family there.
+  if (f === "apple") return false;
   // A family still being checked is shown under "fits" — hiding it would make
   // the list flash empty while the probe is in flight.
   if (f === "fits") return state !== "incompatible";
@@ -59,9 +82,19 @@ export function passesFilter(state: FamilyState, f: ModelFilter): boolean {
   return state === "incompatible";
 }
 
-export function filterCounts(states: FamilyState[]): Record<ModelFilter, number> {
-  const out: Record<ModelFilter, number> = { fits: 0, installed: 0, incompatible: 0, all: 0 };
-  for (const s of states) for (const f of FILTERS) if (passesFilter(s, f.id)) out[f.id]++;
+export function filterCounts(
+  states: FamilyState[], families?: ModelFamily[],
+): Record<ModelFilter, number> {
+  const out: Record<ModelFilter, number> = {
+    fits: 0, apple: 0, installed: 0, incompatible: 0, all: 0,
+  };
+  states.forEach((s, i) => {
+    for (const f of FILTERS) {
+      if (f.id === "apple") {
+        if (families && runsOnAppleSilicon(families[i])) out.apple++;
+      } else if (passesFilter(s, f.id)) out[f.id]++;
+    }
+  });
   return out;
 }
 

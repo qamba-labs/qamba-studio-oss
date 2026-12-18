@@ -96,7 +96,7 @@ export function wizardStateFrom(thread) {
     // silently back on the machine's own default is the substitution the model
     // picker itself refuses to make.
     videoPlane: w.video_plane === "local" || w.video_plane === "cloud"
-      ? w.video_plane : null,
+      || w.video_plane === "byok" ? w.video_plane : null,
     // WHICH ENGINE EVERY CHARACTER IS CAST ON, and where it records.
     //
     // Saved for `videoPlane`'s reason and one sharper: the two local engines
@@ -159,7 +159,7 @@ export function wizardStateTo(s) {
     refine: !!s.refine,
     video_model: s.videoModel ?? null,
     video_plane: s.videoPlane === "local" || s.videoPlane === "cloud"
-      ? s.videoPlane : null,
+      || s.videoPlane === "byok" ? s.videoPlane : null,
     dialogue_provider: s.dialogueProvider ?? null,
     voice_plane: s.voicePlane === "local" || s.voicePlane === "byok"
       || s.voicePlane === "cloud" ? s.voicePlane : null,

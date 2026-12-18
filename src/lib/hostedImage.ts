@@ -71,7 +71,9 @@ function explicitRefs(payload: Payload): string[] {
 function proseFamily(payload: Payload): string {
   const named = Array.isArray(payload.byok_providers) ? payload.byok_providers : [];
   for (const p of named) {
-    if (p === "openai" || p === "google") return p;
+    if (p === "openai" || p === "google" || p === "xai") return p;
+    // The CLI row is not an xAI key. The sheet is still the same sentences.
+    if (p === "grok-cli") return "xai";
   }
   return "";
 }

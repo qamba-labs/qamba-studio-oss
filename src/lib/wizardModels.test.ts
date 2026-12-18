@@ -8,8 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  VIDEO_CHOICES, VOICE_CHOICES, defaultChoice, localReason, localVoiceReason,
-  packReason, parsePick, pickOf, pickedOffer, videoOffers, voiceOffers,
+  VIDEO_CHOICES, VOICE_CHOICES, appleSiliconOffers, defaultChoice, localReason,
+  localVoiceReason, packReason, parsePick, pickOf, pickedOffer, videoOffers, voiceOffers,
   type WizardFacts, type WizardOffer,
 } from "./wizardModels.ts";
 import type { BreezeStatus } from "./breezeLocal.ts";
@@ -49,6 +49,10 @@ const planes = (rows: WizardOffer[], id: string) =>
 test("on the web there is only the studio's, and no rung is offered", () => {
   const rows = videoOffers(VIDEO_CHOICES, WEB);
   assert.ok(rows.every((r) => r.tier === "cloud"));
+  // Grok renders on this machine's key. A browser has no such worker, so the
+  // card is not offered there — a web episode would otherwise queue it and
+  // the pod would have nothing to call.
+  assert.equal(rows.some((r) => r.provider === "xai"), false);
   // The quantised rungs exist in the DESKTOP map alone. Offering one in a
   // browser is an episode whose every block dies on `model 'minimax-h3-q4'
   // not available on tier 'aws'`.
@@ -155,6 +159,22 @@ test("a quantised rung is offered only once its weights are down", () => {
   // "download 20GB" under a model already on screen is what this filter is
   // for — the rung is chosen in the engine window, not here.
   assert.ok(!rows.some((r) => r.id === "h3-q5-local"));
+  assert.ok(!rows.some((r) => r.id === "ltx-25-q5-local"));
+});
+
+test("an installed LTX Q5 rung is pickable", () => {
+  const rows = videoOffers(VIDEO_CHOICES, {
+    ...DESKTOP,
+    models: [...READY, { key: "ltx-25-q5", ready: true, missing: [] }],
+  });
+  assert.equal(blockOf(rows, "ltx-25-q5-local"), null);
+  assert.deepEqual(planes(rows, "ltx-25-q5-local"), ["local"]);
+  const bare = { ...DESKTOP, nodes: [] as string[],
+    models: [...READY, { key: "ltx-25-q5", ready: true, missing: [] }] };
+  assert.match(blockOf(videoOffers(VIDEO_CHOICES, bare), "ltx-25-q5-local")!.why,
+               /ComfyUI-GGUF/);
+  assert.match(blockOf(videoOffers(VIDEO_CHOICES, bare), "ltx-25-q5-local")!.why,
+               /MSR/);
 });
 
 test("WEIGHTS ON DISK IS NOT AVAILABILITY — the loader has to be there too", () => {
@@ -196,9 +216,14 @@ test("a machine-wide shortfall is ONE fact, marked for the heading", () => {
   // the wall this rework exists to avoid — so the ladder's machine-wide rungs
   // are `tier`-marked and the picker says them once per section.
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false })
-    .filter((r) => r.tier === "local");
+    .filter((r) => r.tier === "local" && r.provider !== "grok-cli");
   assert.ok(rows.length > 1);
   assert.ok(rows.every((r) => r.blocked!.tier));
+  // The grok command does not run through that Python, so its card keeps
+  // its own sentence instead of borrowing the heading's.
+  const cli = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false });
+  assert.equal(blockOf(cli, "grok-cli-video")?.tier, undefined);
+  assert.match(blockOf(cli, "grok-cli-video")!.why, /turn on Grok CLI/);
   // …while a DOWNLOAD is the row's own and stays on it.
   const one = [{ key: "minimax-h3", ready: false, missing: ["a.safetensors"] }];
   const down = videoOffers(VIDEO_CHOICES, { ...DESKTOP, models: one });
@@ -375,9 +400,49 @@ test("every video row names a model_map key, or is hosted", () => {
   // `desktopModelMap.test.ts` pins the map itself; this pins that we named
   // one at all.
   for (const c of VIDEO_CHOICES) {
-    if (c.id === "h3-api") { assert.equal(c.key, undefined); continue; }
+    if (c.id === "h3-api" || c.provider === "xai" || c.provider === "grok-cli") {
+      assert.equal(c.key, undefined, c.id);
+      continue;
+    }
     assert.ok(c.key, `${c.id} names no key`);
   }
+});
+
+test("Grok sits under Needs a key until an xAI key is stored", () => {
+  const rows = videoOffers(VIDEO_CHOICES, DESKTOP);
+  for (const id of ["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"]) {
+    assert.deepEqual(planes(rows, id), ["cloud"], id);
+    const blocked = blockOf(rows, id, "cloud");
+    assert.equal(blocked?.fix, "keys", id);
+    assert.equal(blocked?.tier, undefined, id);
+    assert.match(blocked!.why, /xAI key/);
+  }
+  const keyed = videoOffers(VIDEO_CHOICES, { ...DESKTOP, providerKeys: ["xai"] });
+  for (const id of ["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"]) {
+    assert.deepEqual(planes(keyed, id), ["byok"], id);
+    assert.equal(blockOf(keyed, id, "byok"), null, id);
+  }
+  // The CLI is a switch, not a key. An xAI key does not unlock it, and with
+  // the switch off the card stays in the list so it can be found.
+  assert.deepEqual(planes(rows, "grok-cli-video"), ["local"]);
+  assert.match(blockOf(rows, "grok-cli-video")!.why, /turn on Grok CLI/);
+  assert.equal(blockOf(rows, "grok-cli-video")?.fix, "keys");
+  assert.equal(blockOf(rows, "grok-cli-video")?.fixLabel, "API keys");
+  assert.deepEqual(planes(keyed, "grok-cli-video"), ["local"]);
+  assert.match(blockOf(keyed, "grok-cli-video")!.why, /turn on Grok CLI/);
+});
+
+test("Grok CLI video is listed on this machine while the switch is on", () => {
+  const on = videoOffers(VIDEO_CHOICES, { ...DESKTOP, grokCli: true });
+  assert.deepEqual(planes(on, "grok-cli-video"), ["local"]);
+  assert.equal(blockOf(on, "grok-cli-video"), null);
+  const down = videoOffers(VIDEO_CHOICES, {
+    ...DESKTOP, grokCli: true, grokCliWhy: "the grok command is not installed",
+  });
+  assert.equal(blockOf(down, "grok-cli-video")?.fix, "keys");
+  assert.equal(blockOf(down, "grok-cli-video")?.fixLabel, "API keys");
+  assert.match(blockOf(down, "grok-cli-video")!.why, /not installed/);
+  assert.equal(videoOffers(VIDEO_CHOICES, WEB).some((r) => r.id === "grok-cli-video"), false);
 });
 
 test("the studio's card never carries a sentence about this machine", () => {
@@ -385,10 +450,40 @@ test("the studio's card never carries a sentence about this machine", () => {
   // sat under Turbo in the studio's section, naming a fix that would move
   // nothing. A card answers for its own plane and nothing else.
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false, cloudOpen: false });
-  for (const r of rows.filter((o) => o.tier === "cloud")) {
+  for (const r of rows.filter((o) => o.tier === "cloud" && o.provider !== "xai")) {
     assert.match(r.blocked!.why, /coming soon/, r.id);
   }
+  // Grok's refusal is the key, on the same heading, and it does not borrow
+  // the studio's sentence — adding a key is something the reader can do.
+  for (const r of rows.filter((o) => o.provider === "xai")) {
+    assert.match(r.blocked!.why, /xAI key/, r.id);
+    assert.equal(r.blocked!.tier, undefined, r.id);
+  }
   assert.match(blockOf(rows, "h3-local")!.why, /Python is not installed/);
+});
+
+test("the Apple silicon filter keeps the cards this GPU can run", () => {
+  const why = "its weights are int8 (x.safetensors), which Apple silicon's GPU cannot run in this engine";
+  const models: RenderableModel[] = [
+    ...READY.map((m) => (m.key === "minimax-h3" || m.key === "minimax-h3-pdd" || m.key === "ltx-25"
+      ? { ...m, unrunnable: why } : m)),
+    { key: "ltx-25-q5", ready: true, missing: [] },
+  ];
+  const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, models });
+  const kept = appleSiliconOffers(rows).map((o) => o.id);
+  assert.ok(kept.includes("ltx-25-q5-local"));
+  assert.ok(kept.includes("h3-q4-local"));
+  assert.ok(!kept.includes("ltx-25-local"));
+  assert.ok(!kept.includes("h3-local"));
+  assert.ok(!kept.includes("h3-pdd-local"));
+  assert.ok(!kept.includes("h3-turbo-local"));
+  assert.ok(!kept.includes("minimax-h3-sol-local"));
+  assert.ok(rows.filter((o) => o.tier === "cloud").every((o) => o.runsOnGpu == null));
+  // Before the probe, local cards stay. An empty list for one poll is the
+  // flash the filter is not allowed to make.
+  const pending = appleSiliconOffers(videoOffers(VIDEO_CHOICES, { ...DESKTOP, models: null }));
+  assert.ok(pending.some((o) => o.id === "ltx-25-local"));
+  assert.ok(pending.every((o) => o.tier === "local"));
 });
 
 test("a model this Mac's GPU cannot run says so, and offers no download", () => {

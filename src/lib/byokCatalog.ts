@@ -24,6 +24,7 @@
 // the two this repo's own adapters already name are offered as a starting
 // point rather than as the set.
 import type { ModelCatalogRow } from "./db/types.ts";
+import { grokCliSpec } from "./grokCli.ts";
 import type { FalVideoSpec } from "./falVideo.ts";
 import type { FalImageSpec } from "./falImage.ts";
 import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
@@ -32,7 +33,8 @@ import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
 export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
-    | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video";
+    | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video"
+    | "xai-image" | "xai-video" | "grok-cli-image" | "grok-cli-video";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -171,6 +173,9 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   // them however many keys you pasted.
   "wan3-video": { adapter: "wan-queue", model: "wan3.0-video" },
   "wan3-video-prime": { adapter: "wan-queue", model: "wan3.0-video-prime" },
+  "grok-imagine-image-2.0": { adapter: "xai-image", model: "grok-imagine-image-2.0" },
+  "grok-imagine-video-1.5": { adapter: "xai-video", model: "grok-imagine-video-1.5" },
+  "grok-imagine-video-1.5-lite": { adapter: "xai-video", model: "grok-imagine-video-1.5-lite" },
   "h3-api-768p": { adapter: "minimax-video", model: "MiniMax-H3" },
   "h3-api-2k": { adapter: "minimax-video", model: "MiniMax-H3" },
   // `h3-api-regen2k` is deliberately ABSENT. It declares `v2v`, which no
@@ -196,7 +201,8 @@ export interface CustomModel {
 }
 
 export interface ByokConfig {
-  /** ids hidden from every picker. Catalog ids and `byok:` ids alike. */
+  /** Catalog ids left out of every model menu. A menu still names the model
+   *  already chosen, so hiding one does not blank a project that uses it. */
   hidden: string[];
   custom: CustomModel[];
 }
@@ -421,10 +427,99 @@ export function byokOfferings(
   return [...rows, ...custom];
 }
 
+/** Kinds a model menu actually lists. An llm row is a director backend, not
+ *  one of these. */
+const PICKER_KINDS = new Set(["image", "video", "audio"]);
+const PICKER_KINDS_ORDER: Record<string, number> = { image: 0, video: 1, audio: 2 };
+
+export interface PickerChoice {
+  id: string;
+  name: string;
+  kind: string;
+  /** A fal endpoint the user added, rather than a catalog row. */
+  custom: boolean;
+}
+
+export interface PickerGroup {
+  /** `"machine"` or a provider id (`openai`, `xai`, …). */
+  id: string;
+  label: string;
+  /** A provider key. The machine group is the weights on this computer. */
+  apiKey: boolean;
+  rows: PickerChoice[];
+}
+
+/**
+ * Every model a menu can offer, grouped so a whole API key can be ticked at
+ * once.
+ *
+ * A provider that is not one of `providers` is "on this machine": the catalog
+ * still writes `provider: "local"` for a checkpoint this computer renders,
+ * which is the studio's old word for its own pod and is not an API key.
+ * Extras (the Grok CLI rows, a fal endpoint the user added) join the group
+ * their provider already has.
+ */
+export function pickerGroups(
+  catalog: readonly ModelCatalogRow[],
+  extras: readonly ModelCatalogRow[],
+  providers: readonly { id: string; label: string }[],
+): PickerGroup[] {
+  const known = new Set(providers.map((p) => p.id));
+  const seen = new Set<string>();
+  const by = new Map<string, ModelCatalogRow[]>();
+  for (const row of [...catalog, ...extras]) {
+    if (!PICKER_KINDS.has(row.kind) || seen.has(row.id)) continue;
+    seen.add(row.id);
+    const key = known.has(row.provider) ? row.provider : "machine";
+    const list = by.get(key);
+    if (list) list.push(row);
+    else by.set(key, [row]);
+  }
+  const choice = (row: ModelCatalogRow): PickerChoice => ({
+    id: row.id,
+    name: row.display_name,
+    kind: row.kind,
+    custom: !!(row.capabilities as { custom?: boolean } | undefined)?.custom,
+  });
+  const ordered = (rows: ModelCatalogRow[]) => [...rows].sort((a, b) =>
+    (PICKER_KINDS_ORDER[a.kind] ?? 9) - (PICKER_KINDS_ORDER[b.kind] ?? 9)
+    || (a.sort ?? 0) - (b.sort ?? 0)
+    || a.display_name.localeCompare(b.display_name));
+  const groups: PickerGroup[] = [];
+  const machine = by.get("machine");
+  if (machine?.length) {
+    groups.push({
+      id: "machine", label: "On this machine", apiKey: false,
+      rows: ordered(machine).map(choice),
+    });
+  }
+  for (const p of providers) {
+    const rows = by.get(p.id);
+    if (!rows?.length) continue;
+    groups.push({
+      id: p.id, label: p.label, apiKey: true,
+      rows: ordered(rows).map(choice),
+    });
+  }
+  return groups;
+}
+
+/** Drop ids the user unticked under Preferences, and keep the one a screen
+ *  has already chosen so its menu can still say the name. */
+export function pickerRows<T extends { id: string }>(
+  rows: readonly T[], hidden: readonly string[], keep?: string | null,
+): T[] {
+  if (!hidden.length) return [...rows];
+  const hide = new Set(hidden);
+  return rows.filter((r) => r.id === keep || !hide.has(r.id));
+}
+
 /** How to call a row — a catalog row via HOSTED_SPECS, a custom one from its
  *  own id. Null when neither, which is what keeps an un-adapted hosted row out
  *  of the picker. */
 export function specFor(row: Pick<ModelCatalogRow, "id">): HostedSpec | null {
+  const cli = grokCliSpec(row.id);
+  if (cli) return cli;
   const known = HOSTED_SPECS[row.id];
   if (known) return known;
   const parsed = parseByokId(row.id);
