@@ -53,6 +53,8 @@ test("on the web there is only the studio's, and no rung is offered", () => {
   // card is not offered there — a web episode would otherwise queue it and
   // the pod would have nothing to call.
   assert.equal(rows.some((r) => r.provider === "xai"), false);
+  assert.equal(rows.some((r) => r.provider === "kling"), false);
+  assert.equal(rows.some((r) => r.provider === "kling-mcp"), false);
   // The quantised rungs exist in the DESKTOP map alone. Offering one in a
   // browser is an episode whose every block dies on `model 'minimax-h3-q4'
   // not available on tier 'aws'`.
@@ -400,7 +402,7 @@ test("every video row names a model_map key, or is hosted", () => {
   // `desktopModelMap.test.ts` pins the map itself; this pins that we named
   // one at all.
   for (const c of VIDEO_CHOICES) {
-    if (c.id === "h3-api" || c.provider === "xai" || c.provider === "grok-cli") {
+    if (c.id === "h3-api" || c.provider === "xai" || c.provider === "kling" || c.provider === "kling-mcp" || c.provider === "grok-cli") {
       assert.equal(c.key, undefined, c.id);
       continue;
     }
@@ -432,6 +434,49 @@ test("Grok sits under Needs a key until an xAI key is stored", () => {
   assert.match(blockOf(keyed, "grok-cli-video")!.why, /turn on Grok CLI/);
 });
 
+test("Kling sits under Needs a key until a Kling key is stored", () => {
+  const rows = videoOffers(VIDEO_CHOICES, DESKTOP);
+  for (const id of ["kling-4.0", "kling-4.0-flash"]) {
+    assert.deepEqual(planes(rows, id), ["cloud"], id);
+    const blocked = blockOf(rows, id, "cloud");
+    assert.equal(blocked?.fix, "keys", id);
+    assert.equal(blocked?.tier, undefined, id);
+    assert.match(blocked!.why, /Kling key/);
+  }
+  const keyed = videoOffers(VIDEO_CHOICES, { ...DESKTOP, providerKeys: ["kling"] });
+  for (const id of ["kling-4.0", "kling-4.0-flash"]) {
+    assert.deepEqual(planes(keyed, id), ["byok"], id);
+    assert.equal(blockOf(keyed, id, "byok"), null, id);
+  }
+  // The subscription is a connection, not that key. Storing the key leaves
+  // the subscription cards asking to be connected.
+  for (const id of ["kling-mcp-4.0", "kling-mcp-4.0-flash"]) {
+    assert.deepEqual(planes(keyed, id), ["cloud"], id);
+    assert.match(blockOf(keyed, id, "cloud")!.why, /subscription/, id);
+  }
+});
+
+test("Kling subscription video is listed until the connection is on", () => {
+  const rows = videoOffers(VIDEO_CHOICES, DESKTOP);
+  for (const id of ["kling-mcp-4.0", "kling-mcp-4.0-flash"]) {
+    assert.deepEqual(planes(rows, id), ["cloud"], id);
+    const blocked = blockOf(rows, id, "cloud");
+    assert.equal(blocked?.fix, "keys", id);
+    assert.match(blocked!.why, /Kling subscription/, id);
+  }
+  const on = videoOffers(VIDEO_CHOICES, { ...DESKTOP, klingMcp: true });
+  for (const id of ["kling-mcp-4.0", "kling-mcp-4.0-flash"]) {
+    assert.deepEqual(planes(on, id), ["byok"], id);
+    assert.equal(blockOf(on, id, "byok"), null, id);
+  }
+  const down = videoOffers(VIDEO_CHOICES, {
+    ...DESKTOP, klingMcp: true, klingMcpWhy: "the kling-plugin command is not installed",
+  });
+  assert.equal(blockOf(down, "kling-mcp-4.0", "cloud")?.fix, "keys");
+  assert.match(blockOf(down, "kling-mcp-4.0", "cloud")!.why, /not installed/);
+  assert.equal(videoOffers(VIDEO_CHOICES, WEB).some((r) => r.provider === "kling-mcp"), false);
+});
+
 test("Grok CLI video is listed on this machine while the switch is on", () => {
   const on = videoOffers(VIDEO_CHOICES, { ...DESKTOP, grokCli: true });
   assert.deepEqual(planes(on, "grok-cli-video"), ["local"]);
@@ -450,13 +495,21 @@ test("the studio's card never carries a sentence about this machine", () => {
   // sat under Turbo in the studio's section, naming a fix that would move
   // nothing. A card answers for its own plane and nothing else.
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, planner: false, cloudOpen: false });
-  for (const r of rows.filter((o) => o.tier === "cloud" && o.provider !== "xai")) {
+  for (const r of rows.filter((o) => o.tier === "cloud" && o.provider !== "xai" && o.provider !== "kling" && o.provider !== "kling-mcp")) {
     assert.match(r.blocked!.why, /coming soon/, r.id);
   }
   // Grok's refusal is the key, on the same heading, and it does not borrow
   // the studio's sentence — adding a key is something the reader can do.
   for (const r of rows.filter((o) => o.provider === "xai")) {
     assert.match(r.blocked!.why, /xAI key/, r.id);
+    assert.equal(r.blocked!.tier, undefined, r.id);
+  }
+  for (const r of rows.filter((o) => o.provider === "kling")) {
+    assert.match(r.blocked!.why, /Kling key/, r.id);
+    assert.equal(r.blocked!.tier, undefined, r.id);
+  }
+  for (const r of rows.filter((o) => o.provider === "kling-mcp")) {
+    assert.match(r.blocked!.why, /Kling subscription/, r.id);
     assert.equal(r.blocked!.tier, undefined, r.id);
   }
   assert.match(blockOf(rows, "h3-local")!.why, /Python is not installed/);

@@ -38,8 +38,11 @@ import { isLocalProject } from "../../lib/localPlane";
 import { modelKeyOf, resolveDefaults } from "../../lib/projectSettings";
 import { useSheetModels } from "../../hooks/useSheetModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
-import { useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled, useKlingMcpEnabled } from "../../hooks/useByok";
 import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
+import {
+  isKlingEpisodeModel, klingMcpProbed, klingMcpSnapshot, klingMcpWhy, refreshKlingMcp, subscribeKlingMcp,
+} from "../../lib/klingMcp";
 import { isGrokEpisodeModel } from "../../lib/grokMaster";
 import { providersFor } from "../../lib/byokProviders";
 import WizardModelPicker from "./WizardModelPicker";
@@ -1428,6 +1431,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const grokCli = useGrokCliEnabled();
   const grokCliStatus = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
   useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
+  const klingMcp = useKlingMcpEnabled();
+  const klingMcpStatus = useSyncExternalStore(subscribeKlingMcp, klingMcpSnapshot, klingMcpSnapshot);
+  useEffect(() => { if (klingMcp) void refreshKlingMcp(); }, [klingMcp]);
   /**
    * WHERE EACH PICK WOULD ACTUALLY RUN, on this machine and this account.
    *
@@ -1463,10 +1469,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
       : !grokCliStatus.installed ? "the grok command is not installed"
       : !grokCliStatus.loggedIn ? "Grok CLI is not signed in — run grok login"
       : null,
+    klingMcp,
+    klingMcpWhy: klingMcpWhy(klingMcp, klingMcpStatus, klingMcpProbed()),
   }), [engine.desktop, engine.videoModels, engine.planner, engine.status?.ffmpeg,
        engine.status?.nodes, engine.status?.nodes_broken,
        cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed,
-       grokCli, grokCliStatus]);
+       grokCli, grokCliStatus, klingMcp, klingMcpStatus]);
   const videoRows = useMemo(() => videoOffers(VIDEO_CHOICES, facts), [facts]);
   const voiceRows = useMemo(() => voiceOffers(VOICE_CHOICES, facts), [facts]);
   const videoValue = pickOf(videoModel, videoPlane);
@@ -1485,6 +1493,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const whyNotHere = videoPick ? localReason(videoPick, facts) : { why: "" };
   const renderHere = renderLane === "local" && !!videoPick && !videoPick.blocked;
   const grokEpisode = isGrokEpisodeModel(videoModel);
+  const klingEpisode = isKlingEpisodeModel(videoModel);
   /**
    * A HARDWARE BLOCK CAP, stated rather than applied silently. On a machine
    * that cannot hold a full 15-second pass at this size, the launch packs
@@ -1498,7 +1507,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // Grok is an API call. This machine's VRAM says nothing about how long a
     // clip it will accept — 15s is the provider's own ceiling, applied when
     // the episode is packed.
-    if (!renderHere || grokEpisode) return null;
+    if (!renderHere || grokEpisode || klingEpisode) return null;
     const { w, h } = RES_DIMS[res];
     const cap = blockCap(modelKeyOf(videoModel) ?? videoModel, w, h, hw,
                          { passFrames: MAX_FRAMES, warmupF: DEFAULT_WARMUP_F });
@@ -1509,7 +1518,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     }
     return { ms: cap.ms, note: `This machine renders up to ${(cap.ms / 1000).toFixed(1)}s per `
       + `block at ${w}×${h}, so the episode is cut into more, shorter blocks — same film.` };
-  }, [renderHere, grokEpisode, videoModel, res, hw]);
+  }, [renderHere, grokEpisode, klingEpisode, videoModel, res, hw]);
   /** A VIDEO pick that cannot be queued at all — a member on the studio's
    *  cloud, a project on this disk the pod cannot see, weights that are not
    *  down. Every one of those is an episode whose blocks each fail a minute
@@ -1615,7 +1624,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const droppedLoras = renderHere ? 0 : hubLoras.length;
 
   const episodeParams: Record<string, unknown> = {
-    ...(grokEpisode
+    ...(grokEpisode || klingEpisode
       ? { model_id: videoModel }
       : videoModel.endsWith("-local")
       ? { model_key: modelKeyOf(videoModel),

@@ -20,6 +20,7 @@ import { pingComfy, DEFAULT_COMFY } from "./comfyLocal.ts";
 import { attachLocalJob, runLocalJob, LocalRenderError } from "./localRender.ts";
 import { runByokJob } from "./byokRender.ts";
 import { isGrokEpisodeModel, runGrokMasterPass } from "./grokMaster.ts";
+import { isKlingEpisodeModel, runKlingMasterPass } from "./klingMcp.ts";
 import { runHostedImageJob } from "./hostedImage.ts";
 import { isLocalId } from "./localModels.ts";
 import { PY_KINDS, RENDER_KINDS, runJobHere, speechEngineOf, speechNeedOf }
@@ -166,7 +167,10 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
     // the master pass into that Python builds a ComfyUI graph, and a Grok id
     // is not a checkpoint — the fallback there is MiniMax H3.
     const grokMaster = job.kind === "master_pass" && isGrokEpisodeModel(job.model_id);
-    if (PY_KINDS.has(job.kind) && !pickedLocal && !hostedImage && !grokMaster) {
+    // A Kling episode block is the same case. An API id and a subscription id
+    // are both not checkpoints, and the Python master pass would draw MiniMax H3.
+    const klingMaster = job.kind === "master_pass" && isKlingEpisodeModel(job.model_id);
+    if (PY_KINDS.has(job.kind) && !pickedLocal && !hostedImage && !grokMaster && !klingMaster) {
       const providers = ((job.payload ?? {}) as { byok_providers?: string[] })
         .byok_providers ?? [];
       // The project travels with the job, never read off the URL: a voice
@@ -203,11 +207,13 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
     // because the GPU is — so it never touches ComfyUI, has no
     // `comfy_prompt_id` and cannot be reattached to. It shares the lane, the
     // hooks and the tail, and nothing else.
-    const byok = job.kind === "byok_gen" || hostedImage || grokMaster;
+    const byok = job.kind === "byok_gen" || hostedImage || grokMaster || klingMaster;
     // A ComfyUI render here wants the card the same way a Python one does.
     if (!byok) await parkForRender();
     const res = grokMaster
       ? await runGrokMasterPass(job, hooks, io)
+      : klingMaster
+      ? await runKlingMasterPass(job, hooks, io)
       : hostedImage
       ? await runHostedImageJob(job, hooks, io)
       : byok

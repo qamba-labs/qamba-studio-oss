@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   FAL_POLL_MS, geminiAspect, geminiImage, multipart, openaiCost, openaiImage,
-  openaiSize, falQueue, runAdapter, ByokAdapterError,
+  openaiSize, falQueue, klingVideo, runAdapter, ByokAdapterError,
   type ByokRequest, type Transport,
 } from "./byokAdapters.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
@@ -274,6 +274,37 @@ test("a mode the model has no endpoint for degrades and SAYS so", async () => {
   }), f.http);
   assert.equal(f.calls[0].path, "/m/i2v");
   assert.ok(notes.some((n) => n.includes("no flf endpoint")), notes.join(" | "));
+});
+
+test("kling video submits, polls the task, and books the list price", async () => {
+  const f = fake([
+    { code: 0, data: { id: "task-1", status: "submitted" } },
+    { code: 0, data: [{ id: "task-1", status: "processing" }] },
+    { code: 0, data: [{ status: "succeeded", outputs: [
+      { type: "video", url: "https://p2-kling.klingai.com/v.mp4" },
+    ] }] },
+  ]);
+  const out = await klingVideo(base({
+    row: row({ provider: "kling", kind: "video" }),
+    spec: { adapter: "kling-video", model: "kling-4.0" },
+    mode: "t2v", seconds: 10, width: 1920, height: 1080,
+  }), f.http);
+  assert.equal(f.calls[0].provider, "kling");
+  assert.equal(f.calls[0].path, "/text-to-video/kling-4.0");
+  const body = f.calls[0].init.body as { settings: { duration: number; resolution: string } };
+  assert.equal(body.settings.duration, 10);
+  assert.equal(body.settings.resolution, "1080p");
+  assert.equal(f.calls[1].path, "/tasks?task_ids=task-1");
+  assert.equal(out.url, "https://p2-kling.klingai.com/v.mp4");
+  assert.equal(out.costUsd, 2.35);
+});
+
+test("a Kling business error on HTTP 200 is a refusal, not a success", async () => {
+  const f = fake([{ code: 1201, message: "bad frame" }]);
+  await assert.rejects(() => klingVideo(base({
+    spec: { adapter: "kling-video", model: "kling-4.0" },
+    mode: "t2v",
+  }), f.http), /bad frame/);
 });
 
 test("the poll interval is a constant a test can reason about", () => {

@@ -21,6 +21,9 @@ import { useByok } from "../../hooks/useByok";
 import {
   GROK_CLI_IMAGE_ID, GROK_CLI_VIDEO_ID, grokCliRow,
 } from "../../lib/grokCli";
+import {
+  KLING_MCP_FLASH, KLING_MCP_IMAGE, KLING_MCP_VIDEO, klingMcpRow,
+} from "../../lib/klingMcp";
 import type { ModelCatalogRow } from "../../lib/db/types";
 import AssetStorageCard from "./AssetStorageCard";
 
@@ -188,8 +191,10 @@ export default function PreferencesSection() {
   useEffect(() => { void loadCatalog().then(setCatalog).catch(() => setCatalog([])); }, []);
   const providers = useMemo(() => visibleProviders(), []);
   const groups = useMemo(() => {
-    const cli = [grokCliRow(GROK_CLI_IMAGE_ID), grokCliRow(GROK_CLI_VIDEO_ID)]
-      .filter((r): r is ModelCatalogRow => !!r);
+    const cli = [
+      grokCliRow(GROK_CLI_IMAGE_ID), grokCliRow(GROK_CLI_VIDEO_ID),
+      klingMcpRow(KLING_MCP_IMAGE), klingMcpRow(KLING_MCP_VIDEO), klingMcpRow(KLING_MCP_FLASH),
+    ].filter((r): r is ModelCatalogRow => !!r);
     const custom = config.custom.map(customRow);
     return pickerGroups(catalog ?? [], [...cli, ...custom], providers);
   }, [catalog, config.custom, providers]);

@@ -665,6 +665,15 @@ export async function imageLaneFor(job: {
     }
     return { lane: "local", hostedProvider: "grok-cli" };
   }
+  // The subscription image row is not a catalog checkpoint and it does not
+  // spend the Kling API key. A missing switch must not run it.
+  if (modelId === "kling-mcp-image-4.0") {
+    const { klingMcpEnabled } = await import("./klingMcp.ts");
+    if (!klingMcpEnabled()) {
+      return { error: "turn on the Kling subscription under API keys to draw with it" };
+    }
+    return { lane: "local", hostedProvider: "kling" };
+  }
   const rawKey = typeof p.model_key === "string" ? p.model_key.trim() : "";
   const localId = isLocalId(modelId) || isLocalId(rawKey);
   const modelKey = !localId && rawKey && !isLocalId(rawKey)

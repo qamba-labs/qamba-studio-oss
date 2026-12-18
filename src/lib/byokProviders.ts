@@ -143,6 +143,19 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
     verify: { path: "/model?page_size=1" },
   },
   {
+    id: "kling",
+    label: "Kling",
+    blurb: "Kling 4.0 and 4.0 Flash for video, and Kling Image 4.0 for stills.",
+    keysUrl: "https://kling.ai/dev/api-key",
+    unlocks: ["generate"],
+    verify: {
+      // No free identity endpoint. Asking after a task id that cannot exist
+      // is a 401 on a bad key and not a generation on a good one.
+      path: "/tasks?task_ids=byok-verify-does-not-exist",
+      okStatuses: [400, 404, 422],
+    },
+  },
+  {
     id: "minimax",
     label: "MiniMax",
     blurb: "H3 on MiniMax's own API — cheaper per second than the same model through fal, and 2K.",
@@ -233,6 +246,9 @@ export const BYOK_BASE: Record<string, string> = {
   elevenlabs: "https://api.elevenlabs.io",
   fish: "https://api.fish.audio",
   minimax: "https://api.minimax.io",
+  // Singapore is the host Kling documents for callers outside mainland China.
+  // The older api.klingai.com name now redirects, and a key is not sent there.
+  kling: "https://api-singapore.klingai.com",
   // Alibaba Model Studio IS DashScope's API. The international host is the
   // default; Model Studio also serves regional and workspace-scoped hosts
   // (`{WorkspaceId}.{region}.maas.aliyuncs.com`), which the desktop cannot

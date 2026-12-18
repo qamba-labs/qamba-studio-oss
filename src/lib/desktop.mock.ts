@@ -430,6 +430,17 @@ export function installDesktopMock(search = window.location.search): boolean {
       else byokAccount.delete(provider);
       return null;
     },
+    // The harness has no Kling CLI and must not open a browser login.
+    kling_mcp_status: async () => ({
+      installed: false, path: "", version: "", loggedIn: false, account: "",
+    }),
+    kling_mcp_login: async () => {
+      throw new Error("mock: Kling subscription login is not available in the harness");
+    },
+    kling_mcp_run: async () => {
+      throw new Error("mock: Kling subscription does not generate from the harness");
+    },
+
     byok_fetch: async (a) => {
       // NEVER a real request. A harness that could spend a real key would make
       // opening a review screen cost money — the same rule `/ui/blockaudio`
