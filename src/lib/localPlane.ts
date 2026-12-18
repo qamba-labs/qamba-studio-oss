@@ -679,10 +679,13 @@ export async function retargetAssetStorage(bucket: string | null): Promise<numbe
   return n;
 }
 
-export async function refreshMediaKeys(projectId: string): Promise<void> {
+/** True when the list came back. False leaves the previous set alone: a failed
+ *  walk is not the same fact as an empty folder, and a caller that then
+ *  attached takes off the old set would file a video that is no longer there. */
+export async function refreshMediaKeys(projectId: string): Promise<boolean> {
   const list = await invoke<string[]>("local_media_list", { projectId });
   const e = entries.get(projectId);
-  if (!e || !list) return;
+  if (!e || !list) return false;
   const before = e.mediaKeys;
   e.mediaKeys = new Set(list);
   // A SCAN THAT CHANGED THE ANSWER HAS TO REACH THE SURFACES, or it is a fact
@@ -698,6 +701,14 @@ export async function refreshMediaKeys(projectId: string): Promise<void> {
       || [...e.mediaKeys].some((k) => !before.has(k))) {
     invalidateTables(["assets"]);
   }
+  return true;
+}
+
+/** Keys the last successful scan recorded for this project. Null until that
+ *  scan has landed — an empty list and "not scanned" are different answers. */
+export function knownMediaKeys(projectId: string): string[] | null {
+  const keys = entries.get(projectId)?.mediaKeys;
+  return keys ? [...keys] : null;
 }
 
 function scheduleMediaScan(projectId: string): void {
