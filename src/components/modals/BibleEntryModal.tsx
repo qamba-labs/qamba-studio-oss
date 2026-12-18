@@ -36,6 +36,7 @@ import BibleRefMods from "./BibleRefMods";
 import {
   attachRef, detachRef, loadRevisions, matchWorldField, saveEntry,
 } from "../../lib/db/director";
+import { saveEntryToLibrary } from "../../lib/db/libraryBible";
 import { enqueueJob } from "../../lib/db/jobs";
 import { LORE_INDEX_MIN_CHARS, entryIndexState, indexEntryBody } from "../../lib/db/lore";
 import { loadEpisodes } from "../../lib/db/projects";
@@ -835,6 +836,13 @@ export default function BibleEntryModal({ entryId, onClose }: {
                   }}>
             <Check size={13} /> Keep
           </button>
+        )}
+        <button className="ws-ghost" title="Copy this entry into the global Bible"
+                onClick={() => void saveEntryToLibrary(entry.id).then(() => setNote("Saved to the library.")).catch((e) => setNote(String((e as Error).message ?? e)))}>
+          Save to library
+        </button>
+        {!!(entry as { library_entry_id?: string | null }).library_entry_id && (
+          <span className="mono" style={{ fontSize: 11, color: "var(--low)" }}>from library</span>
         )}
         <button className="ws-ghost" onClick={close}>Done</button>
       </>}

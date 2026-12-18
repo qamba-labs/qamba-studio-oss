@@ -58,6 +58,9 @@ import { localTimingRows } from "../../lib/localTimings";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useHardware } from "../../hooks/useHardware";
 import { localOwnerId } from "../../lib/localPlane";
+import { invoke } from "../../lib/desktop";
+import { getPromptPreset } from "../../lib/db/promptPresets";
+import { presetToGenPreset } from "../../lib/genRecipe";
 import { preflightLocal, refuses } from "../../lib/renderPreflight";
 import { useByok, useByokRows } from "../../hooks/useByok";
 import { detectHardware, isDesktop } from "../../lib/desktop";
@@ -551,6 +554,25 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     pendingShelf.current = null;
     void applyShelf(ids);
   }, [data]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A preset applied from qamba-mcp while this window is open lands in
+  // local/_studio/mcp-inbox.json. The composer is UI state, so the binary
+  // cannot apply it itself.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let dead = false;
+    const tick = async () => {
+      const reqs = await invoke<{ preset_id: string }[]>("studio_inbox_take");
+      const last = reqs?.[reqs.length - 1];
+      if (!last || dead) return;
+      const p = await getPromptPreset(last.preset_id);
+      if (!p || dead) return;
+      ws.reuseGeneration(await presetToGenPreset(p));
+    };
+    void tick();
+    const t = setInterval(() => { void tick(); }, 1500);
+    return () => { dead = true; clearInterval(t); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Reuse" on a library card: the whole recipe behind a generated asset,
   // loaded back into these controls so the next one is a variation rather than
@@ -1323,6 +1345,35 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             </div>
           )}
 
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" className="ws-ghost" title="Save the current prompt as a studio preset"
+                    onClick={() => {
+                      if (!prompt.trim()) { say("Type a prompt before saving it.", true); return; }
+                      ws.openModal({
+                        kind: "promptPreset",
+                        projectId,
+                        draft: {
+                          name: prompt.trim().slice(0, 48),
+                          prompt,
+                          negative: negative.trim() || null,
+                          kind: kind === "image" ? "image" : "video",
+                          source: "composer",
+                          recipe: {
+                            model_id: model?.id ?? null,
+                            model_key: model ? modelKeyOf(model.id) : null,
+                            mode,
+                            width: size?.w ?? null,
+                            height: size?.h ?? null,
+                            seed,
+                            duration_ms: kind === "video" ? Math.round(durSec * 1000) : null,
+                            loras,
+                          },
+                        },
+                      });
+                    }}>
+              Save current prompt
+            </button>
+          </div>
           <textarea ref={taRef}
                     className={"gd-text ns-scroll" + (collapsed && tall ? " folded" : "")}
                     rows={1} value={prompt}

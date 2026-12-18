@@ -14,6 +14,7 @@ import {
   Trash2, Wand2, X, Swords,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
+import PromptPresetPicker from "./PromptPresetPicker";
 import QuoteSlot from "../ui/QuoteSlot";
 import "../../styles/redesign.css";
 import Dropdown from "../ui/Dropdown";
@@ -1413,6 +1414,11 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                 <span className="ws-mlabel">Scene brief</span>
                 <span style={{ flex: 1 }} />
                 <span className="sc-step" aria-hidden="true">1</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <PromptPresetPicker sceneId={scene.id} current={scene.scene_prompt ?? ""}
+                  sceneType={typeof scene.meta?.type === "string" ? scene.meta.type : null}
+                  meta={scene.meta} />
               </div>
               <textarea key={`brief-${scene.id}`} className="ws-input sc-brieftext" rows={3}
                         aria-label="Scene brief"

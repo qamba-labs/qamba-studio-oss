@@ -23,7 +23,10 @@ pub mod dbproxy;
 pub mod engine;
 pub mod hardware;
 pub mod launch_flags;
+pub mod filelock;
 pub mod localstore;
+pub mod studio_store;
+pub mod qamba_mcp;
 pub mod lorafile;
 pub mod mediaserver;
 pub mod grok_cli;
@@ -649,8 +652,20 @@ pub fn run() {
             engine::read_staged_workflow,
             localstore::local_store_list,
             localstore::local_store_save,
+            localstore::local_store_read,
             localstore::local_store_delete,
             localstore::local_store_root,
+            studio_store::studio_store_load,
+            studio_store::studio_store_save,
+            studio_store::studio_store_stat,
+            studio_store::studio_media_write,
+            studio_store::studio_media_delete,
+            studio_store::studio_mcp_get,
+            studio_store::studio_mcp_set,
+            studio_store::studio_heartbeat,
+            studio_store::studio_inbox_take,
+            studio_store::qamba_mcp_path,
+            aws_s3::studio_media_copy,
             localstore::local_media_write,
             localstore::local_media_delete,
             localstore::local_media_usage,

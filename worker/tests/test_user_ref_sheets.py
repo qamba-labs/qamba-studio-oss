@@ -137,6 +137,16 @@ def test_locations_and_props_land_in_their_own_slots(fake):
     assert roles == {"e-loop": "master", "e-pol": "ref"}
 
 
+def test_a_global_asset_is_accepted(fake):
+    """A studio-owned sheet has no project_id. Import copies it into the
+    project; a path that attaches one directly still has to accept it."""
+    f = fake([_ok_asset(A1, project_id=None)])
+    filled = llm.attach_user_refs(
+        {"cast": [{"name": "Rei", "ref_asset_ids": [A1]}]}, BIBLE, "p1")
+    assert filled == {"e-rei": {"face"}}
+    assert f.inserts
+
+
 def test_an_id_from_another_project_is_refused(fake):
     """The bucket is public and ids travel; staging a stranger's picture as a
     character's identity anchor would not fail loudly anywhere."""

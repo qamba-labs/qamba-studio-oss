@@ -30,6 +30,9 @@ import { saveDueAt } from "./localSaveCadence.ts";
 import { localFrom } from "./localQuery.ts";
 import { localRpc } from "./localRpc.ts";
 import { LOCAL_TABLES, LOCAL_TABLE_SET } from "./localSchema.ts";
+import { studioFrom } from "./studioPlane.ts";
+import { bootStudioLibrary, flushStudio, onStudioChange, retargetStudioAssets, STUDIO_TABLE_SET } from "./studioLibrary.ts";
+import { bindProjectAccess } from "./projectAccess.ts";
 import { diag } from "./playbackDiag.ts";
 import { LocalStore, uuid, type Row, type StoreSnapshot } from "./localStore.ts";
 import { installPlane } from "./planeRouter.ts";
@@ -244,6 +247,7 @@ export async function bootLocalPlane(): Promise<number> {
   // A row inserted after this point is already in the bucket, so it is stamped.
   holdUnstampedAssets();
   installRouter();
+  await bootStudioLibrary();
   return entries.size;
 }
 
@@ -269,6 +273,9 @@ export function __adoptLocalStore(store: LocalStore, mediaBytes = 0): void {
 function installRouter(): void {
   installPlane({
     from(table: string) {
+      // Studio collections are not part of any project. They answer even when
+      // a project is open, and they answer on /library with none open.
+      if (STUDIO_TABLE_SET.has(table)) return studioFrom(table);
       const store = activeLocalStore();
       if (!store) return null;
       if (!LOCAL_TABLE_SET.has(table)) return null;
@@ -405,6 +412,11 @@ export function saveNow(projectId: string): Promise<void> {
       await invokeBytes("local_store_save", body, { "qamba-project": projectId });
       if (import.meta.env.DEV) diag(`SAVE bytes=${body.length} stringify=${Math.round(t1 - t0)}ms ipc=${Math.round(performance.now() - t1)}ms`);
     } catch (err) {
+      const msg = String((err as Error).message ?? err);
+      if (msg.includes("revision-conflict")) {
+        await reconcileExternalSave(projectId);
+        return;
+      }
       console.error(`[local] could not save ${projectId}`, err);
     }
   });
@@ -426,6 +438,27 @@ if (typeof window !== "undefined") {
 
 /** Flush every pending write. Called before a sync reads the file, and worth
  *  calling before anything that might end the process. */
+/** The file on disk is newer than the document this save was about to write.
+ *  Merge by record id and save again. The user is told on the console; the
+ *  rows they still had, and the rows the outside writer added, both remain. */
+async function reconcileExternalSave(projectId: string): Promise<void> {
+  const e = entries.get(projectId);
+  if (!e) return;
+  const { invokeStrict } = await import("./desktop.ts");
+  const json = await invokeStrict<string>("local_store_read", { projectId });
+  const disk = JSON.parse(json) as StoreSnapshot;
+  const merged = LocalStore.mergeSnapshots(e.store.snapshot(), disk);
+  const store = LocalStore.fromSnapshot(merged, e.store.ownerId);
+  const mediaBytes = e.mediaBytes;
+  if (e.timer) clearTimeout(e.timer);
+  entries.delete(projectId);
+  adopt(store, mediaBytes);
+  installRouter();
+  console.warn(`[local] ${projectId} changed outside the app; merged and reloaded`);
+  await saveNow(projectId);
+  invalidateTables([...LOCAL_TABLES]);
+}
+
 export async function flushLocalPlane(): Promise<void> {
   await Promise.all([...entries.keys()].map((id) => {
     const e = entries.get(id)!;
@@ -673,7 +706,9 @@ export async function retargetAssetStorage(bucket: string | null): Promise<numbe
       n += 1;
     }
   }
+  n += retargetStudioAssets(bucket);
   await flushLocalPlane();
+  await flushStudio();
   await Promise.all([...entries.keys()].map((id) => refreshMediaKeys(id)));
   await Promise.all([...entries.keys()].map((id) => refreshLocalUsage(id)));
   return n;
@@ -762,3 +797,6 @@ async function invokeStrictLocal<T>(cmd: string, args: Record<string, unknown>):
   if (!t) throw new Error(`${cmd} is only available in the desktop app`);
   return await t.core.invoke(cmd, args);
 }
+
+bindProjectAccess(() => localStores(), (id) => localStoreFor(id));
+onStudioChange((tables) => invalidateTables(tables));

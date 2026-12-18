@@ -108,6 +108,8 @@ export function validateSources(assets: SourceAsset[], {
     seen.add(a.id);
     if (a.kind !== "image" && a.kind !== "frame") { problems.push(`${label}: not a picture (${a.kind})`); continue; }
     if (a.deleted_at) { problems.push(`${label}: is in the bin`); continue; }
+    // A null project_id is global (a studio library asset) and is allowed.
+    // A different non-null id belongs to another project. Twin of worker/refmods.py.
     if (projectId && a.project_id && a.project_id !== projectId) { problems.push(`${label}: belongs to another project`); continue; }
     const w = a.width, h = a.height;
     if (w && h && Math.min(w, h) < MIN_SHORT_EDGE) {

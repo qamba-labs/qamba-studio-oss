@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
-  Camera, Check, Clapperboard, ClipboardPaste, Columns2, CopyPlus, Eye, EyeOff, FileText, FileUp,
+  Bookmark, Camera, Check, Clapperboard, ClipboardPaste, Columns2, CopyPlus, Eye, EyeOff, FileText, FileUp,
   FolderOpen, Image as ImageIcon, Loader2, Maximize2, Music,
   Pause, Play, Plus, RotateCcw, PictureInPicture2, SkipBack, SkipForward,
   SlidersHorizontal, Sparkles, Trash2, Tv, Upload, X,
@@ -39,6 +39,9 @@ import BlockAudioModal from "../components/modals/BlockAudioModal";
 import SceneEditorModal from "../components/modals/SceneEditorModal";
 import NewEntryModal from "../components/modals/NewEntryModal";
 import BibleEntryModal from "../components/modals/BibleEntryModal";
+import PromptPresetDialog from "../components/modals/PromptPresetDialog";
+import LibraryImportModal from "../components/modals/LibraryImportModal";
+import { BibleLibraryPanel, PromptLibraryPanel } from "../components/shell/StudioLibraryPanels";
 import LoreImportModal from "../components/modals/LoreImportModal";
 import LoreDocModal from "../components/modals/LoreDocModal";
 import ProjectSettingsModal from "../components/modals/ProjectSettingsModal";
@@ -79,7 +82,7 @@ import {
   setCollectionHidden,
 } from "../lib/db/collections";
 import { clipboardMediaFiles, isEditableTarget, pasteChord, readClipboardMedia } from "../lib/clipboardMedia";
-import { recipeFor } from "../lib/genRecipe";
+import { presetFromAsset, recipeFor } from "../lib/genRecipe";
 import { frameAtPlayhead } from "../lib/playheadFrame";
 import { extractAndSavePlayheadFrame } from "../lib/frameExtractor";
 import { enqueueJob, loadPendingGenerations, queueTimelineRender, videoClips } from "../lib/db/jobs";
@@ -618,7 +621,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
 /* ═════════════════════════════════════════════════════════ bible view ══ */
 export function BibleView({ projectId }: { projectId: string }) {
   const ws = useWorkspaceStore();
-  const [kind, setKind] = useState<"character" | "environment" | "prop" | "lore">("character");
+  const [kind, setKind] = useState<"character" | "environment" | "prop" | "style" | "lore">("character");
   const [selId, setSelId] = useState<string | null>(null);
 
   const { data, loading: bibleLoading, reload } = useLiveQuery(
@@ -642,10 +645,10 @@ export function BibleView({ projectId }: { projectId: string }) {
       <div className="ws-viewhead ws-biblehead">
         <span className="ws-h2">Bible</span>
         <div className="ws-nav" style={{ margin: 0 }}>
-          {(["character", "environment", "prop", "lore"] as const).map((k) => (
+          {(["character", "environment", "prop", "style", "lore"] as const).map((k) => (
             <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setSelId(null); }}>
               {/* "Lore", not "Lores": it is not a count noun. */}
-              {{ character: "Characters", environment: "Environments", prop: "Props", lore: "Lore" }[k]}
+              {{ character: "Characters", environment: "Environments", prop: "Props", style: "Styles", lore: "Lore" }[k]}
               <span className="mono" style={{ opacity: 0.6, fontSize: 11 }}>
                 {(data?.entries ?? []).filter((e) => e.kind === k).length}
               </span>
@@ -666,6 +669,10 @@ export function BibleView({ projectId }: { projectId: string }) {
               <FileUp size={13} /> Import document
             </button>
           )}
+          <button className="ws-ghost" title="Copy an entry from the global Bible into this project"
+                  onClick={() => ws.openModal({ kind: "libraryImport", projectId, bibleKind: kind })}>
+            Add from library
+          </button>
           <button className="ws-primary" onClick={() => ws.openModal({ kind: "newEntry", entryKind: kind })}>
             <Plus size={14} /> New entry
           </button>
@@ -843,7 +850,9 @@ type LibSel =
   | { mode: "project" }
   | { mode: "kind"; kind: string | null }
   | { mode: "collection"; id: string }
-  | { mode: "trash" };
+  | { mode: "trash" }
+  | { mode: "prompts" }
+  | { mode: "bible" };
 
 /** Rows fetched per page — grown as the sentinel at the foot of the grid
  *  comes into view. See the IntersectionObserver effect in LibraryView. */
@@ -891,6 +900,8 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
   const selKey = sel.mode === "collection" ? `c:${sel.id}:${inHidden}`
     : sel.mode === "trash" ? "trash"
     : sel.mode === "project" ? `p:${projectId}`
+    : sel.mode === "prompts" ? "prompts"
+    : sel.mode === "bible" ? "bible"
     : `k:${sel.kind ?? ""}`;
   // A project SHARED with you scopes the library to that project; your own
   // library stays your own. Without this the two merge, and "my library"
@@ -924,6 +935,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
     () => sel.mode === "trash" ? loadAssets({ ...libScope, deleted: true, limit: visibleCount })
         : sel.mode === "collection" ? loadCollectionAssets(sel.id, { hidden: inHidden, limit: visibleCount })
         : sel.mode === "project" ? loadAssets({ projectId, limit: visibleCount })
+        : sel.mode === "prompts" || sel.mode === "bible" ? Promise.resolve([])
         : loadAssets({ ...libScope, kind: (sel.kind as Asset["kind"]) ?? undefined, limit: visibleCount }),
     ["assets", "collection_assets"], [selKey, scopeKey, visibleCount], 400, busy ? 2500 : 0);
   // Fewer rows back than were asked for means the list is exhausted — cheaper
@@ -1211,6 +1223,8 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
       <div className="ws-viewhead">
         <span className="ws-h2">
           {sel.mode === "trash" ? "Recycle bin"
+           : sel.mode === "prompts" ? "Prompt presets"
+           : sel.mode === "bible" ? "Bible library"
            : sel.mode === "project" ? "This project"
            : collName ?? "Library"}
         </span>
@@ -1223,7 +1237,12 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           {counts?.trashed ? ` · ${counts.trashed} binned` : ""}
         </span>
         <span style={{ flex: 1 }} />
-        {(batchGroups.length > 0 || batchOnly) && sel.mode !== "trash" && (
+        {sel.mode === "prompts" && (
+          <button className="ws-primary" onClick={() => ws.openModal({ kind: "promptPreset", projectId })}>
+            <Plus size={14} /> New preset
+          </button>
+        )}
+        {(batchGroups.length > 0 || batchOnly) && sel.mode !== "trash" && sel.mode !== "prompts" && sel.mode !== "bible" && (
           <button className={"ws-ghost" + (batchOnly ? " on" : "")} aria-pressed={batchOnly}
                   onClick={() => setBatchOnly((v) => !v)}
                   title="Show only outputs made in a batch; each has a Compare button">
@@ -1350,6 +1369,14 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
             <div className="ws-collhint">None yet — make one, then drag cards onto it.</div>
           )}
 
+          <div className="ws-libsechead"><span className="ws-mlabel">Studio library</span></div>
+          <button className={sel.mode === "prompts" ? "on" : ""} onClick={() => setSel({ mode: "prompts" })}>
+            <span>Prompts</span>
+          </button>
+          <button className={sel.mode === "bible" ? "on" : ""} onClick={() => setSel({ mode: "bible" })}>
+            <span>Bible library</span>
+          </button>
+
           <div className="ws-libsechead"><span className="ws-mlabel">Bin</span></div>
           <div className={"ws-collrow" + (over === "trash" ? " over" : "")}
                {...dropTarget("trash", sendToBin)}>
@@ -1366,6 +1393,9 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 back to the top — which it does whenever a facet change makes
                 the list shorter — is not read as the user scrolling. */
              onScroll={(e) => { if (e.currentTarget.scrollTop > 0) setDockFolded(true); }}>
+          {sel.mode === "prompts" ? <PromptLibraryPanel projectId={projectId} />
+            : sel.mode === "bible" ? <BibleLibraryPanel projectId={projectId} /> : (
+          <>
           {sel.mode !== "trash" && (
             <div className="ws-droprow">
               <label className="ws-drop">
@@ -1492,6 +1522,16 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 })()}
                 {a.origin === "generated" && a.source_job_id && !a.deleted_at && (
                   <button className="ws-libreuse" disabled={reusing === a.id}
+                          title="Save this prompt and this image or video as a studio preset"
+                          onClick={() => void presetFromAsset(a as Asset).then((draft) => ws.openModal({
+                            kind: "promptPreset", projectId, draft, sampleAssetId: a.id,
+                          }))}>
+                    <Bookmark size={12} />
+                    <span>preset</span>
+                  </button>
+                )}
+                {a.origin === "generated" && a.source_job_id && !a.deleted_at && (
+                  <button className="ws-libreuse" disabled={reusing === a.id}
                           title="Reuse this recipe — prompt, model, input type, references, LoRAs, size and seed, loaded into the composer below"
                           onClick={() => void reuse(a)}>
                     {reusing === a.id
@@ -1566,6 +1606,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                     : "No media here yet."}
             </div>
           )}
+          </>)}
         </div>
       </div>
       {sel.mode !== "trash" && (
@@ -1710,6 +1751,13 @@ export default function Workspace({ view }: { view: WsView }) {
       )}
       {ws.modal?.kind === "scene" && <SceneEditorModal sceneId={ws.modal.sceneId} />}
       {ws.modal?.kind === "entry" && <BibleEntryModal entryId={ws.modal.entryId} />}
+      {ws.modal?.kind === "promptPreset" && (
+        <PromptPresetDialog presetId={ws.modal.presetId} projectId={ws.modal.projectId}
+          draft={ws.modal.draft} sampleAssetId={ws.modal.sampleAssetId} />
+      )}
+      {ws.modal?.kind === "libraryImport" && (
+        <LibraryImportModal projectId={ws.modal.projectId} bibleKind={ws.modal.bibleKind} />
+      )}
       {ws.modal?.kind === "projectSettings" && <ProjectSettingsModal projectId={ws.modal.projectId} />}
       {ws.modal?.kind === "deleteProject" && (
         <DeleteProjectModal projectId={ws.modal.projectId} title={ws.modal.title} />

@@ -120,6 +120,49 @@ export interface CollectionAsset {
 
 export type BibleKind = "character" | "environment" | "prop" | "style" | "lore";
 
+/** A named prompt kept at studio scope (or, when `project_id` is set, for one project). */
+export interface PromptPreset {
+  id: string;
+  project_id: string | null;
+  name: string;
+  prompt: string;
+  negative: string | null;
+  kind: "image" | "video";
+  tags: string[];
+  recipe: {
+    model_id?: string | null;
+    model_key?: string | null;
+    mode?: string | null;
+    width?: number | null;
+    height?: number | null;
+    seed?: number | null;
+    duration_ms?: number | null;
+    loras?: { key: string; strength: number }[];
+  };
+  source_asset_id: string | null;
+  source_job_id: string | null;
+  source: "manual" | "generated_asset" | "take" | "composer";
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A character, place, prop, style or piece of lore kept outside any one project. */
+export interface LibraryBibleEntry {
+  id: string;
+  kind: BibleKind;
+  name: string;
+  summary: string | null;
+  doc: Record<string, unknown>;
+  identity_line: string | null;
+  voice_ref_asset_id: string | null;
+  tags: string[];
+  source_project_id: string | null;
+  source_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface BibleEntry {
   id: string;
   project_id: string;
@@ -129,6 +172,8 @@ export interface BibleEntry {
   doc: Record<string, unknown>;
   identity_line: string | null;
   voice_ref_asset_id: string | null;
+  /** Set when the entry was copied out of the global Bible. Provenance only. */
+  library_entry_id?: string | null;
   status: "draft" | "confirmed";
   version: number;
   created_at: string;

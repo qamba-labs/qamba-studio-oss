@@ -2237,6 +2237,18 @@ def confirm_draft_entries(project_id, session):
     return len(rows)
 
 
+def _ref_belongs(asset_project, project_id):
+    """A sheet may be this project's, or global (no project_id).
+
+    Import copies studio references into the project, so the normal path is a
+    matching project_id. A null project_id is a studio-owned asset attached
+    directly and is accepted. Another project's id is still refused.
+    """
+    if not asset_project:
+        return True
+    return str(asset_project) == str(project_id)
+
+
 def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_model=None):
     """Stage the interview's attachments as sheets. Returns {entry_id: {roles}}.
 
@@ -2269,7 +2281,7 @@ def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_
     by_id = {r["id"]: r for r in rows}
     usable = {r["id"] for r in rows
               if r.get("kind") in ("image", "frame") and not r.get("deleted_at")
-              and str(r.get("project_id")) == str(project_id)}
+              and _ref_belongs(r.get("project_id"), project_id)}
     for bad in [i for i in all_ids if i not in usable]:
         log(f"user ref {bad} ignored — missing, binned, not an image, or another project's")
 
@@ -2375,6 +2387,18 @@ def _reconcile_identity(entry, image_url, vision_model):
     return _apply_identity(entry, seen)
 
 
+def _ref_belongs(asset_project, project_id):
+    """A sheet may be this project's, or global (no project_id).
+
+    Import copies studio references into the project, so the normal path is a
+    matching project_id. A null project_id is a studio-owned asset attached
+    directly and is accepted. Another project's id is still refused.
+    """
+    if not asset_project:
+        return True
+    return str(asset_project) == str(project_id)
+
+
 def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_model=None):
     """Stage the interview's attachments as sheets. Returns {entry_id: {roles}}.
 
@@ -2407,7 +2431,7 @@ def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_
     by_id = {r["id"]: r for r in rows}
     usable = {r["id"] for r in rows
               if r.get("kind") in ("image", "frame") and not r.get("deleted_at")
-              and str(r.get("project_id")) == str(project_id)}
+              and _ref_belongs(r.get("project_id"), project_id)}
     for bad in [i for i in all_ids if i not in usable]:
         log(f"user ref {bad} ignored — missing, binned, not an image, or another project's")
 

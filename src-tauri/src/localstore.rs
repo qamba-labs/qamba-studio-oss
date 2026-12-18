@@ -49,6 +49,11 @@ pub struct MediaUsage {
 }
 
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
+    local_root(app)
+}
+
+/// `<app data>/local`, creating it. Shared with the studio store and qamba-mcp.
+pub(crate) fn local_root(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -56,6 +61,19 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
         .join("local");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
+}
+
+/// A project id, or the reserved studio owner. `_studio` is not a uuid, so it
+/// never passes `safe_id` and is never listed as a project.
+pub(crate) fn storage_owner(id: &str) -> Result<&str, String> {
+    if id == "_studio" {
+        return Ok(id);
+    }
+    safe_id(id)
+}
+
+pub(crate) fn owner_media_dir(local_root_path: &Path, owner: &str) -> Result<PathBuf, String> {
+    Ok(local_root_path.join(storage_owner(owner)?).join("media"))
 }
 
 /// A project id from the browser. Ids are generated as uuids, so anything that
@@ -132,9 +150,16 @@ pub(crate) fn media_file(app: &AppHandle, project_id: &str, key: &str) -> Result
 }
 
 pub(crate) fn project_ids(app: &AppHandle) -> Result<Vec<String>, String> {
-    let dir = root(app)?;
+    project_ids_in(&root(app)?)
+}
+
+/// Directory names that are projects. `_studio` fails `safe_id` and is skipped.
+pub(crate) fn project_ids_in(dir: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+    if !dir.exists() {
+        return Ok(out);
+    }
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             continue;
         }
@@ -147,16 +172,30 @@ pub(crate) fn project_ids(app: &AppHandle) -> Result<Vec<String>, String> {
 }
 
 pub(crate) fn list_disk_assets(app: &AppHandle) -> Result<Vec<DiskAsset>, String> {
+    list_disk_assets_in(&root(app)?)
+}
+
+/// Project media plus studio library media. The studio folder is not a project
+/// id; it is appended on its own so a storage sync moves it with the rest.
+pub(crate) fn list_disk_assets_in(dir: &Path) -> Result<Vec<DiskAsset>, String> {
     let mut out = Vec::new();
-    for id in project_ids(app)? {
-        let media = media_root(app, &id)?;
-        for key in walk_media(&media) {
-            let path = media.join(safe_key(&key)?);
-            let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            out.push(DiskAsset { project_id: id.clone(), key, path, bytes });
-        }
+    for id in project_ids_in(dir)? {
+        push_owner_media(&mut out, dir, &id)?;
+    }
+    if dir.join("_studio").join("media").is_dir() {
+        push_owner_media(&mut out, dir, "_studio")?;
     }
     Ok(out)
+}
+
+fn push_owner_media(out: &mut Vec<DiskAsset>, dir: &Path, owner: &str) -> Result<(), String> {
+    let media = owner_media_dir(dir, owner)?;
+    for key in walk_media(&media) {
+        let path = media.join(safe_key(&key)?);
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        out.push(DiskAsset { project_id: owner.to_string(), key, path, bytes });
+    }
+    Ok(())
 }
 
 /// Total bytes under a directory. Best effort: a file that vanishes mid-walk
@@ -228,7 +267,7 @@ pub fn local_store_list(app: AppHandle) -> Result<Vec<StoredProject>, String> {
 #[tauri::command]
 pub async fn local_store_save(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let (project_id, bytes) = save_target(request.headers(), request.body())?;
-    write_project(&project_dir(&app, &project_id)?, &bytes).await
+    write_project_locked(&project_dir(&app, &project_id)?, &bytes).await
 }
 
 /// What one raw invoke MEANS — apart from the command so it can be tested,
@@ -254,6 +293,37 @@ fn save_target(
         // worst possible answer to that.
         InvokeBody::Json(_) => Err("local_store_save expects the document as raw bytes".into()),
     }
+}
+
+/// Locked, revision-checked save.
+///
+/// The sibling lock is the same one `qamba-mcp` takes. If the file on disk
+/// has a newer `revision` than the document being written, the write is
+/// refused and the caller's bytes are left untouched — a throttled save from
+/// memory must not bury a change the MCP binary just made.
+pub(crate) async fn write_project_locked(dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+    let _lock = crate::filelock::FileLock::acquire(&dir.join("project.json.lock"))?;
+    let dest = dir.join("project.json");
+    let incoming: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|e| format!("project document is not json: {e}"))?;
+    let incoming_rev = incoming.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
+    if dest.exists() {
+        let disk_txt = tokio::fs::read_to_string(&dest).await.unwrap_or_default();
+        if let Ok(disk) = serde_json::from_str::<serde_json::Value>(&disk_txt) {
+            let disk_rev = disk.get("revision").and_then(|v| v.as_u64()).unwrap_or(0);
+            if disk_rev > incoming_rev {
+                return Err(format!("revision-conflict {disk_rev}"));
+            }
+        }
+    }
+    write_project(dir, bytes).await
+}
+
+#[tauri::command]
+pub fn local_store_read(app: AppHandle, project_id: String) -> Result<String, String> {
+    let file = project_dir(&app, &project_id)?.join("project.json");
+    std::fs::read_to_string(&file).map_err(|e| e.to_string())
 }
 
 /// The atomic write. Temp file in the same directory, fsync, rename.
@@ -636,8 +706,44 @@ mod tests {
     #[test]
     fn a_project_id_must_be_uuid_shaped() {
         assert!(safe_id("11111111-1111-4111-8111-111111111111").is_ok());
-        for bad in ["..", "a/b", "", "11111111-1111-4111-8111-11111111111", "../../local"] {
+        for bad in ["..", "a/b", "", "11111111-1111-4111-8111-11111111111", "../../local", "_studio"] {
             assert!(safe_id(bad).is_err(), "{bad:?} should have been refused");
         }
+        assert!(storage_owner("_studio").is_ok());
+    }
+
+    #[test]
+    fn studio_media_is_synced_and_not_listed_as_a_project() {
+        let dir = std::env::temp_dir().join(format!("qamba-owners-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = "11111111-1111-4111-8111-111111111111";
+        std::fs::create_dir_all(dir.join(id).join("media/images")).unwrap();
+        std::fs::write(dir.join(id).join("media/images/a.png"), b"p").unwrap();
+        std::fs::create_dir_all(dir.join("_studio/media/images")).unwrap();
+        std::fs::write(dir.join("_studio/media/images/b.png"), b"s").unwrap();
+        let ids = project_ids_in(&dir).unwrap();
+        assert_eq!(ids, vec![id.to_string()]);
+        assert!(!ids.iter().any(|i| i == "_studio"));
+        let assets = list_disk_assets_in(&dir).unwrap();
+        let owners: Vec<_> = assets.iter().map(|a| a.project_id.as_str()).collect();
+        assert!(owners.contains(&id));
+        assert!(owners.contains(&"_studio"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_newer_revision_on_disk_refuses_the_write() {
+        let dir = std::env::temp_dir().join(format!("qamba-rev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_project_locked(&dir, br#"{"revision":1,"tables":{}}"#).await.unwrap();
+        write_project_locked(&dir, br#"{"revision":2,"tables":{}}"#).await.unwrap();
+        let err = write_project_locked(&dir, br#"{"revision":1,"tables":{"scenes":[]}}"#)
+            .await
+            .unwrap_err();
+        assert!(err.contains("revision-conflict"), "{err}");
+        let kept = std::fs::read_to_string(dir.join("project.json")).unwrap();
+        assert!(kept.contains("\"revision\": 2") || kept.contains("\"revision\":2"), "{kept}");
+        assert!(!dir.join("project.json.lock").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

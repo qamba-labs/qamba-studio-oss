@@ -854,6 +854,9 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
           <button className="ws-refs-cta" onClick={() => ws.openModal({ kind: "newEntry", entryKind: "character" })}>
             <Plus size={13} /> New cast or world entry
           </button>
+          <button className="ws-refs-link" onClick={() => ws.openModal({ kind: "libraryImport", projectId })}>
+            Add from library
+          </button>
           <button className="ws-refs-link" onClick={() => nav(libraryHref)}>
             open the generate composer <span style={{ fontSize: 13 }}>→</span>
           </button>
