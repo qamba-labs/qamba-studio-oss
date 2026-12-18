@@ -35,11 +35,11 @@ function WeightRow({ w }: { w: WeightNeed }) {
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "baseline", padding: "3px 0", fontSize: 11.5 }}>
       {w.installed
-        ? <Check size={11} style={{ color: "#6fd08c", flex: "none" }} />
+        ? <Check size={11} style={{ color: "var(--st-generated-ink)", flex: "none" }} />
         : <Download size={11} style={{ color: "#e8a13a", flex: "none" }} />}
       <span className="mono" style={{ flex: 1, minWidth: 0, overflow: "hidden",
               textOverflow: "ellipsis", whiteSpace: "nowrap",
-              color: w.installed ? "#c7cddb" : "#eaeef6" }} title={`${w.input} · ${w.class_type}`}>
+              color: w.installed ? "#c7cddb" : "var(--hi)" }} title={`${w.input} · ${w.class_type}`}>
         {w.name}
       </span>
       <span className="mono" style={{ color: INK_MUTE, fontSize: 10.5, flex: "none" }}
@@ -84,7 +84,7 @@ export default function CompatPanel({ r, compact = false }: {
                       textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.class_type}</span>
               {m.url ? (
                 <button className="mono" onClick={() => void openExternal(m.url!)}
-                        style={{ fontSize: 10.5, color: "#5aa2ff", flex: "none" }}>
+                        style={{ fontSize: 10.5, color: "var(--blue-ink)", flex: "none" }}>
                   <Package size={10} style={{ marginBottom: -1 }} /> {m.pack}
                   <ExternalLink size={9} style={{ marginLeft: 3, marginBottom: -1, opacity: 0.7 }} />
                 </button>

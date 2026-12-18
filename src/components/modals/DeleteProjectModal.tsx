@@ -65,7 +65,7 @@ export default function DeleteProjectModal({
       }
     >
       <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "16px 20px" }}>
-        <p style={{ fontSize: 13.5, color: "#c8cfdb", lineHeight: 1.6, margin: 0 }}>
+        <p style={{ fontSize: 13.5, color: "var(--body-dim)", lineHeight: 1.6, margin: 0 }}>
           Are you sure you want to delete <b style={{ color: "#fff" }}>“{title}”</b>? This will permanently remove all associated episodes, storyboards, generation blocks, lore documents, and timeline clips.
         </p>
 

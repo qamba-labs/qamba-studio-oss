@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DISK_HEADROOM_MB, diskVerdict, downloadFreeMb, explainFailure, familyState, filterCounts, isCanceled,
-  passesFilter,
+  passesFilter, runsOnAppleSilicon, rungRunsOnAppleSilicon,
 } from "./engineSetup.ts";
 import type { EngineFile, ModelFamily } from "./engineCatalog.ts";
 
@@ -58,7 +58,24 @@ test("the default filter shows what you have and what you could get", () => {
   assert.equal(passesFilter("incompatible", "incompatible"), true);
   assert.deepEqual(
     filterCounts(["installed", "available", "incompatible", "incompatible"]),
-    { fits: 2, installed: 1, incompatible: 2, all: 4 });
+    { fits: 2, apple: 0, installed: 1, incompatible: 2, all: 4 });
+});
+
+test("Apple silicon keeps a family that has a runnable rung and drops the rest", () => {
+  const withPrecision = (precisions: string[]) => ({
+    ...fam(precisions.map(() => 8)),
+    variants: precisions.map((precision, i) => ({
+      ...fam([8]).variants[0], id: `v${i}`, precision,
+    })),
+  }) as unknown as ModelFamily;
+  assert.equal(runsOnAppleSilicon(withPrecision(["int8"])), false);
+  assert.equal(runsOnAppleSilicon(withPrecision(["fp8", "int8"])), false);
+  assert.equal(runsOnAppleSilicon(withPrecision(["int8", "gguf"])), true);
+  assert.equal(runsOnAppleSilicon(withPrecision(["bf16"])), true);
+  assert.equal(rungRunsOnAppleSilicon({ precision: "int8" }), false);
+  assert.equal(rungRunsOnAppleSilicon({ precision: "gguf" }), true);
+  const families = [withPrecision(["int8"]), withPrecision(["gguf"]), withPrecision(["fp16"])];
+  assert.equal(filterCounts(families.map(() => "available"), families).apple, 2);
 });
 
 test("disk: what is on disk and what a .part holds are not charged again", () => {
@@ -106,6 +123,9 @@ test("a stop is recognised as a stop, prefixed by the model key or not", () => {
 test("failures are sorted into what Retry can fix and what it cannot", () => {
   assert.equal(explainFailure("the server sent an HTML page instead of a file").retry, false);
   assert.equal(explainFailure("the server answered 404 Not Found").retry, false);
+  assert.equal(explainFailure("the server answered 403 Forbidden (hugging face token was sent)").headline,
+               "Hugging Face refused the download");
+  assert.equal(explainFailure("the server answered 403 Forbidden (hugging face token was sent)").retry, true);
   assert.equal(explainFailure("the download ended early — 10 of 20 bytes").retry, true);
   assert.equal(explainFailure("request failed: error sending request").retry, true);
   assert.equal(explainFailure("No space left on device (os error 28)").headline,

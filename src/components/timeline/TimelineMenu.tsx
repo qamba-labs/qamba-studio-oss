@@ -203,7 +203,7 @@ export default function TimelineMenu() {
                     </span>
                   </button>
                   {c.id === timeline.id
-                    && <Check size={12} style={{ flex: "none", color: "#5aa2ff" }} />}
+                    && <Check size={12} style={{ flex: "none", color: "var(--blue-ink)" }} />}
                   <button className="act" title="Rename this cut"
                           onClick={() => { setRenaming(c.id); setDraft(c.name); }}>
                     <Pencil size={11} />
@@ -239,7 +239,7 @@ export default function TimelineMenu() {
             <span style={{ flex: 1, fontSize: 12.5 }}>Duplicate this cut</span>
           </button>
           {busy && <div className="ws-menu-empty">Working…</div>}
-          {err && <div className="ws-menu-empty" style={{ color: "#ff8080" }}>{err}</div>}
+          {err && <div className="ws-menu-empty" style={{ color: "var(--red-ink)" }}>{err}</div>}
         </>
       )}
     </Dropdown>

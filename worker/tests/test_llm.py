@@ -124,6 +124,22 @@ def test_pick_backend_explicit_requires_config(monkeypatch):
     assert llm.pick_backend(job={"model_id": "claude-api"}) == "claude-api"
 
 
+def test_pick_backend_collapses_picker_ids(monkeypatch):
+    """A picker id must not fall through onto Claude while the plan names GPT."""
+    for var in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    assert llm.pick_backend(payload={"backend": "byok:anthropic"}) == "claude-api"
+    assert llm.pick_backend(payload={"backend": "byok:anthropic:claude-opus-5"}) == "claude-api"
+    assert llm.pick_backend(payload={"backend": "studio-claude-opus"}) == "claude-api"
+    assert llm.pick_backend(payload={"backend": "byok:openai:gpt-6-luna"}) == "openai-compat"
+    assert llm.pick_backend(payload={"backend": "studio-gpt-6-luna"}) == "openai-compat"
+    # Gemini has no planner backend, so it is not rewritten into one. With an
+    # Anthropic key and no explicit backend, the fall-through is still Claude.
+    assert llm.pick_backend(payload={"backend": "byok:google"}) == "claude-api"
+
+
 # ------------------------------------------------------- builtin knowledge ---
 def test_builtin_knowledge_reads_repo_docs():
     txt = llm.builtin_knowledge("music_video")

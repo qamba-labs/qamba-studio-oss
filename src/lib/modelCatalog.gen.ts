@@ -1772,6 +1772,291 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 27
   },
   {
+    "id": "grok-imagine-video-1.5",
+    "family": "grok",
+    "display_name": "Grok Imagine Video 1.5",
+    "kind": "video",
+    "provider": "xai",
+    "modes": [
+      "t2v",
+      "i2v",
+      "r2v"
+    ],
+    "sizes": null,
+    "max_seconds": 15,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.14,
+      "estimate": true,
+      "by_resolution": {
+        "480p": 0.08,
+        "720p": 0.14,
+        "1080p": 0.25
+      },
+      "note": "$0.08/s 480p, $0.14/s 720p, $0.25/s 1080p, plus $0.01 per input image. The response's cost_in_usd_ticks is booked."
+    },
+    "capabilities": {
+      "adapter": "xai_video",
+      "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin.",
+      "multiRef": 14,
+      "refAudios": 3
+    },
+    "local_files": {
+      "adapter": "xai_video",
+      "model": "grok-imagine-video-1.5"
+    },
+    "enabled": false,
+    "sort": 28
+  },
+  {
+    "id": "grok-imagine-video-1.5-lite",
+    "family": "grok",
+    "display_name": "Grok Imagine Video 1.5 Lite",
+    "kind": "video",
+    "provider": "xai",
+    "modes": [
+      "t2v",
+      "i2v"
+    ],
+    "sizes": null,
+    "max_seconds": 15,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.03,
+      "estimate": true,
+      "by_resolution": {
+        "480p": 0.02,
+        "720p": 0.03,
+        "1080p": 0.14
+      },
+      "note": "$0.02/s 480p, $0.03/s 720p, $0.14/s 1080p. Text or one still."
+    },
+    "capabilities": {
+      "adapter": "xai_video",
+      "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin."
+    },
+    "local_files": {
+      "adapter": "xai_video",
+      "model": "grok-imagine-video-1.5-lite"
+    },
+    "enabled": false,
+    "sort": 29
+  },
+  {
+    "id": "kling-4.0",
+    "family": "kling",
+    "display_name": "Kling 4.0",
+    "kind": "video",
+    "provider": "kling",
+    "modes": [
+      "t2v",
+      "i2v",
+      "flf",
+      "r2v"
+    ],
+    "sizes": [
+      {
+        "id": "720p",
+        "label": "720p",
+        "dims": {
+          "16:9": [
+            1280,
+            720
+          ],
+          "9:16": [
+            720,
+            1280
+          ],
+          "1:1": [
+            720,
+            720
+          ],
+          "4:3": [
+            960,
+            720
+          ],
+          "3:4": [
+            720,
+            960
+          ],
+          "21:9": [
+            1680,
+            720
+          ]
+        }
+      },
+      {
+        "id": "1080p",
+        "label": "1080p",
+        "dims": {
+          "16:9": [
+            1920,
+            1080
+          ],
+          "9:16": [
+            1080,
+            1920
+          ],
+          "1:1": [
+            1080,
+            1080
+          ],
+          "4:3": [
+            1440,
+            1080
+          ],
+          "3:4": [
+            1080,
+            1440
+          ],
+          "21:9": [
+            2520,
+            1080
+          ]
+        }
+      },
+      {
+        "id": "4k",
+        "label": "4K",
+        "dims": {
+          "16:9": [
+            3840,
+            2160
+          ],
+          "9:16": [
+            2160,
+            3840
+          ],
+          "1:1": [
+            2160,
+            2160
+          ],
+          "4:3": [
+            2880,
+            2160
+          ],
+          "3:4": [
+            2160,
+            2880
+          ],
+          "21:9": [
+            5040,
+            2160
+          ]
+        }
+      }
+    ],
+    "max_seconds": 30,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.235,
+      "estimate": true,
+      "by_resolution": {
+        "720p": 0.157,
+        "1080p": 0.235,
+        "4k": 0.549
+      },
+      "note": "no reference video. 720p $0.157/s, 1080p $0.235/s, 4K $0.549/s. A reference video doubles the billed seconds when it is no longer than the result."
+    },
+    "capabilities": {
+      "audio": true,
+      "multiRef": 10,
+      "refVideos": 5,
+      "adapter": "kling_video",
+      "note": "Official Kling API. References are images and videos; a reference video is billed on top of the output.",
+      "flf": true
+    },
+    "local_files": {
+      "adapter": "kling_video",
+      "model": "kling-4.0"
+    },
+    "enabled": false,
+    "sort": 32
+  },
+  {
+    "id": "kling-4.0-flash",
+    "family": "kling",
+    "display_name": "Kling 4.0 Flash",
+    "kind": "video",
+    "provider": "kling",
+    "modes": [
+      "t2v",
+      "i2v",
+      "r2v"
+    ],
+    "sizes": [
+      {
+        "id": "720p",
+        "label": "720p",
+        "dims": {
+          "16:9": [
+            1280,
+            720
+          ],
+          "9:16": [
+            720,
+            1280
+          ],
+          "1:1": [
+            720,
+            720
+          ],
+          "4:3": [
+            960,
+            720
+          ],
+          "3:4": [
+            720,
+            960
+          ],
+          "21:9": [
+            1680,
+            720
+          ]
+        }
+      }
+    ],
+    "max_seconds": 20,
+    "fps": 24,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "second",
+      "usd": 0.094,
+      "estimate": true,
+      "by_resolution": {
+        "720p": 0.094
+      },
+      "note": "720p only, up to 20s. A reference video is billed on top."
+    },
+    "capabilities": {
+      "audio": true,
+      "multiRef": 10,
+      "refVideos": 5,
+      "adapter": "kling_video",
+      "note": "Official Kling API. References are images and videos; a reference video is billed on top of the output."
+    },
+    "local_files": {
+      "adapter": "kling_video",
+      "model": "kling-4.0-flash"
+    },
+    "enabled": false,
+    "sort": 33
+  },
+  {
     "id": "klein-local",
     "family": "flux2",
     "display_name": "Flux 2 Klein 9B",
@@ -2203,6 +2488,7 @@ const CATALOG: ModelCatalogRow[] = [
       "note": "MiniMax's own image model: native 4MP, up to 16 references, and edits that keep whatever you do not name. 6 steps, about two minutes cold. Admin-only until MiniMax authorises hosted use."
     },
     "local_files": {
+      "pod_only": "not rendered through the desktop pipeline yet: this builder loads the int8 file only (no GGUF branch) and nothing there checks the engine's ComfyUI is 0.46 — the composer's own recipe (localGraphs minimax-h3-image) is the desktop path",
       "family": "h3img",
       "unet": "minimax_h3_image_pruned_int8_convrot.safetensors",
       "clip": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
@@ -2288,6 +2574,81 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "enabled": false,
     "sort": 60
+  },
+  {
+    "id": "grok-imagine-image-2.0",
+    "family": "grok",
+    "display_name": "Grok Imagine Image 2.0",
+    "kind": "image",
+    "provider": "xai",
+    "modes": [
+      "t2i",
+      "edit"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "image",
+      "usd": 0.06,
+      "estimate": true,
+      "note": "medium quality: $0.06 at 1K, $0.07 at 1.5K, $0.08 at 2K, plus $0.01 per input image"
+    },
+    "capabilities": {
+      "multiRef": 5,
+      "edit": true,
+      "adapter": "xai_image",
+      "note": "up to 5 reference images. The response's cost_in_usd_ticks is what gets booked."
+    },
+    "local_files": {
+      "adapter": "xai_image",
+      "model": "grok-imagine-image-2.0"
+    },
+    "enabled": false,
+    "sort": 61
+  },
+  {
+    "id": "kling-image-4.0",
+    "family": "kling",
+    "display_name": "Kling Image 4.0",
+    "kind": "image",
+    "provider": "kling",
+    "modes": [
+      "t2i",
+      "edit"
+    ],
+    "sizes": null,
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "unit": "image",
+      "usd": 0.063,
+      "estimate": true,
+      "by_resolution": {
+        "2k": 0.063,
+        "4k": 0.094,
+        "8k": 0.157
+      },
+      "note": "$0.063 at 2K, $0.094 at 4K, $0.157 at 8K, plus $0.003 per reference image"
+    },
+    "capabilities": {
+      "multiRef": 10,
+      "edit": true,
+      "adapter": "kling_image",
+      "note": "references ride the same call as a still, up to 10"
+    },
+    "local_files": {
+      "adapter": "kling_image",
+      "model": "kling-image-4.0"
+    },
+    "enabled": false,
+    "sort": 62
   },
   {
     "id": "nano-banana-pro",
@@ -2823,7 +3184,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 50
+    "sort": 52
   },
   {
     "id": "elevenlabs-v3",
@@ -2854,7 +3215,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 57
+    "sort": 51
   },
   {
     "id": "elevenlabs-v4",
@@ -2886,7 +3247,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 51
+    "sort": 50
   },
   {
     "id": "fish-s2",
@@ -2916,7 +3277,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 52
+    "sort": 54
   },
   {
     "id": "fish-s2-local",
@@ -2981,7 +3342,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": false,
-    "sort": 56
+    "sort": 58
   },
   {
     "id": "breeze-tts-2",
@@ -3016,7 +3377,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 53
+    "sort": 56
   },
   {
     "id": "qwen3-tts",
@@ -3046,7 +3407,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 54
+    "sort": 57
   },
   {
     "id": "fish-drama-3",
@@ -3083,7 +3444,7 @@ const CATALOG: ModelCatalogRow[] = [
     },
     "local_files": null,
     "enabled": true,
-    "sort": 58
+    "sort": 53
   },
   {
     "id": "claude-api",

@@ -36,6 +36,7 @@ import { useJobCancel } from "../../hooks/useJobCancel";
 import { supabase } from "../../lib/supabase";
 import { planeIsLocal } from "../../lib/planeRouter";
 import { assetUrl, loadAssets, loadAssetsByIds, registerAsset } from "../../lib/db/assets";
+import { grokHandoffPrompt } from "../../lib/grokCli";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
 import { enqueueJob, loadJobsByIds, type JobProgress } from "../../lib/db/jobs";
@@ -57,6 +58,9 @@ import { localTimingRows } from "../../lib/localTimings";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
 import { useHardware } from "../../hooks/useHardware";
 import { localOwnerId } from "../../lib/localPlane";
+import { invoke } from "../../lib/desktop";
+import { getPromptPreset } from "../../lib/db/promptPresets";
+import { presetToGenPreset } from "../../lib/genRecipe";
 import { preflightLocal, refuses } from "../../lib/renderPreflight";
 import { useByok, useByokRows } from "../../hooks/useByok";
 import { detectHardware, isDesktop } from "../../lib/desktop";
@@ -337,7 +341,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
   // beside it: `byokRows` re-enables the row it was given, so keeping both
   // would put "GPT Image 2" in the menu twice — once runnable, once greyed.
   const byokRows = useByokRows(data?.catalog);
-  const { config: byokCfg } = useByok();
+  const { config: byokCfg, has: hasKey } = useByok();
   const models = useMemo(
     () => [...(data?.catalog ?? []).filter((m) => !byokRows.some((b) => b.id === m.id)),
            ...byokRows, ...engine.rows]
@@ -550,6 +554,25 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
     pendingShelf.current = null;
     void applyShelf(ids);
   }, [data]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A preset applied from qamba-mcp while this window is open lands in
+  // local/_studio/mcp-inbox.json. The composer is UI state, so the binary
+  // cannot apply it itself.
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let dead = false;
+    const tick = async () => {
+      const reqs = await invoke<{ preset_id: string }[]>("studio_inbox_take");
+      const last = reqs?.[reqs.length - 1];
+      if (!last || dead) return;
+      const p = await getPromptPreset(last.preset_id);
+      if (!p || dead) return;
+      ws.reuseGeneration(await presetToGenPreset(p));
+    };
+    void tick();
+    const t = setInterval(() => { void tick(); }, 1500);
+    return () => { dead = true; clearInterval(t); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Reuse" on a library card: the whole recipe behind a generated asset,
   // loaded back into these controls so the next one is a variation rather than
@@ -1322,6 +1345,35 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
             </div>
           )}
 
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" className="ws-ghost" title="Save the current prompt as a studio preset"
+                    onClick={() => {
+                      if (!prompt.trim()) { say("Type a prompt before saving it.", true); return; }
+                      ws.openModal({
+                        kind: "promptPreset",
+                        projectId,
+                        draft: {
+                          name: prompt.trim().slice(0, 48),
+                          prompt,
+                          negative: negative.trim() || null,
+                          kind: kind === "image" ? "image" : "video",
+                          source: "composer",
+                          recipe: {
+                            model_id: model?.id ?? null,
+                            model_key: model ? modelKeyOf(model.id) : null,
+                            mode,
+                            width: size?.w ?? null,
+                            height: size?.h ?? null,
+                            seed,
+                            duration_ms: kind === "video" ? Math.round(durSec * 1000) : null,
+                            loras,
+                          },
+                        },
+                      });
+                    }}>
+              Save current prompt
+            </button>
+          </div>
           <textarea ref={taRef}
                     className={"gd-text ns-scroll" + (collapsed && tall ? " folded" : "")}
                     rows={1} value={prompt}
@@ -1395,7 +1447,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); mention(e.name); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{e.name}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                           {e.kind}
                         </span>
                       </span>
@@ -1503,11 +1555,11 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); setMode(m); setNote(null); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{MODES[m].label}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                           {m}{MODES[m].needs ? ` · needs ${MODES[m].needs}` : " · prompt only"}
                         </span>
                       </span>
-                      {mode === m && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {mode === m && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                   ))}
                   {!modes.length && <div className="ws-menu-empty">This model lists no input type.</div>}
@@ -1529,10 +1581,10 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                               onClick={() => { close(); setAspectId(a.id); }}>
                         <AspectGlyph ratio={a.r} size={18} />
                         <span style={{ flex: 1 }}>{a.label}</span>
-                        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                           {d ? `${d.w}×${d.h}` : ""}
                         </span>
-                        {aspectId === a.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                        {aspectId === a.id && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                       </button>
                     );
                   })}
@@ -1562,12 +1614,12 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                             onClick={() => { close(); setResId(s.id); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>{s.label}</span>
-                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                        <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                           {megapixels(s)} MP
                           {s.maxFrames ? ` · max ${s.maxFrames}f` : ""}
                         </span>
                       </span>
-                      {size?.id === s.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {size?.id === s.id && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                   ))}
                 </>
@@ -1598,14 +1650,14 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       </div>
                       <input type="range" min={15} max={songCap} step={5} value={songLen}
                              onChange={(e) => setSongSec(+e.target.value)} style={{ width: "100%" }} />
-                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                         {songLen}s · ceiling {Math.round(songCap / 60)}m on {model?.display_name ?? "this model"}
                       </span>
                       {/* Music 3's own planner decides where the song ends. The
                           number above is a maximum, and saying so here is the
                           difference between "it ignored me" and "it finished". */}
                       {caps.promptStyle === "caption" && (
-                        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.5 }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", lineHeight: 1.5 }}>
                           A ceiling, not a target — the model writes an ending and
                           often stops early.
                         </span>
@@ -1627,7 +1679,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                   <>
                     <div className="ws-menu-label">lyrics</div>
                     <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 9px 8px",
-                                    fontSize: 12.5, color: "#c8cfdb", cursor: "pointer" }}>
+                                    fontSize: 12.5, color: "var(--body-dim)", cursor: "pointer" }}>
                       <input type="checkbox" checked={instrumental}
                              onChange={(e) => setInstrumental(e.target.checked)} />
                       Instrumental — no vocals
@@ -1662,7 +1714,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                   <>
                     <div className="ws-menu-label">musical key</div>
                     <div className="gd-pop">
-                      <label className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                      <label className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                         tempo · {bpm} BPM
                       </label>
                       <input type="range" min={40} max={200} step={1} value={bpm}
@@ -1678,7 +1730,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                               style={{ height: 32, fontSize: 12 }}>
                         {KEY_SCALES.map((k) => <option key={k} value={k}>{k}</option>)}
                       </select>
-                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", lineHeight: 1.5 }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", lineHeight: 1.5 }}>
                         Guidance, not a guarantee — the model may land near these
                         rather than on them.
                       </span>
@@ -1704,7 +1756,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       </div>
                       <input type="range" aria-label="Clip duration" min={minSec} max={maxSec} step={grid.base / grid.fps} value={frames / grid.fps}
                              onChange={(e) => setDurSec(+e.target.value)} style={{ width: "100%" }} />
-                      <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                      <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                         {frames} frames · {(realMs / 1000).toFixed(2)}s{grid.exact ? " exact" : " · rounded by the worker"}
                         {eta ? ` · ${eta} ${isLocalId(model?.id) ? "on this machine" : "in the cloud"}` : ""}
                       </span>
@@ -1718,7 +1770,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       )}
                       {/* A model switch can lower the selected size's ceiling. */}
                       {durSec * grid.fps > frameCap && (
-                        <span className="mono" style={{ fontSize: 10.5, color: "#e8c268" }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)" }}>
                           {size.label} caps this pass at {frameCap} frames
                           ({(gridMs(grid, frameCap) / 1000).toFixed(1)}s).
                         </span>
@@ -1791,7 +1843,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                     {styleText.source === "legacy" && " · legacy field"}
                   </div>
                   <label style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 9px 8px",
-                                  fontSize: 12.5, color: "#c8cfdb", cursor: "pointer" }}>
+                                  fontSize: 12.5, color: "var(--body-dim)", cursor: "pointer" }}>
                     <input type="checkbox" checked={useStyle && !!styleText.text}
                            disabled={!styleText.text}
                            onChange={(e) => setUseStyle(e.target.checked)} />
@@ -1815,7 +1867,7 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5, fontWeight: 500 }}>{p.label}</span>
                       </span>
-                      {styleText.text === p.guide && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {styleText.text === p.guide && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                   ))}
                   <div className="ws-menu-sep" />
@@ -2015,11 +2067,11 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                                     onClick={() => setCustomWfId(null)}>
                               <span style={{ flex: 1, minWidth: 0 }}>
                                 <span style={{ display: "block", fontSize: 12 }}>Model default</span>
-                                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                                <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                                   bundled template
                                 </span>
                               </span>
-                              {!customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                              {!customWfId && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                             </button>
                             {(workflows ?? []).map((w) => {
                               const ok = !!w.slots?.prompt;
@@ -2030,13 +2082,13 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                                         onClick={() => { if (ok) setCustomWfId(w.id); }}>
                                   <span style={{ flex: 1, minWidth: 0 }}>
                                     <span style={{ display: "block", fontSize: 12 }}>{w.name}</span>
-                                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                                       {ok
                                         ? `${w.status} · ${Object.keys(w.api_graph ?? {}).length} nodes`
                                         : "no prompt slot tagged"}
                                     </span>
                                   </span>
-                                  {w.id === customWfId && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                                  {w.id === customWfId && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                                 </button>
                               );
                             })}
@@ -2075,6 +2127,26 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
               );
             })()}
 
+            {kind === "video" && !hasKey("xai") && (
+              <button type="button" className="gd-round" title="No xAI key on this machine. Copy a prompt you can paste into Grok or Cursor to build this clip."
+                      disabled={!prompt.trim()}
+                      onClick={() => {
+                        const text = grokHandoffPrompt({
+                          prompt: prompt.trim(),
+                          model: model?.provider === "xai" ? model.id : "grok-imagine-video-1.5",
+                          seconds: Math.round(realMs / 1000),
+                          width: size.w, height: size.h,
+                          firstFrame: assetUrl(startAsset),
+                          lastFrame: assetUrl(endAsset),
+                          images: refs.map((r) => assetUrl(r)),
+                        });
+                        void navigator.clipboard?.writeText(text)
+                          .then(() => say("Prompt copied — paste it into Grok or Cursor.", false))
+                          .catch(() => say("Could not copy — the clipboard is blocked."));
+                      }}>
+                <ClipboardPaste size={14} /> Copy prompt
+              </button>
+            )}
             <button className="gd-go" disabled={busy || !!memBlocked}
                     onClick={() => void go()} title={memBlocked ?? undefined}>
               {busy ? <Loader2 size={14} className="ns-spin" /> : <Sparkles size={14} />}
@@ -2202,12 +2274,12 @@ export default function GenComposer({ projectId, collapsed = false, onExpand }: 
                          if (v.duration) v.currentTime = v.duration * 0.35;
                        }}
                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                  <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
+                <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "var(--a16)" }}>
+                  <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "var(--hi)" }} />
                 </div>
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(var(--rgb-7-9-14), 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 10.5, fontWeight: 600, color: "var(--hi)" }}>
                   {hover.label} · scrub to preview
                 </span>
               </div>

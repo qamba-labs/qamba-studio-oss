@@ -73,6 +73,16 @@ test("auto describes THIS machine, and promises to spend nothing", () => {
     "auto no longer promises to leave your keys alone");
 });
 
+test("a queued plan names gpt-6-luna only for an openai backend", () => {
+  assert.match(src, /export const PIPELINE_LLM_MODEL = "gpt-6-luna"/);
+  const fn = /export function pipelineLlmModel[\s\S]*?\n\}/.exec(src)?.[0] ?? "";
+  assert.ok(fn, "pipelineLlmModel not found");
+  assert.match(fn, /openai-compat/);
+  assert.match(fn, /byok:openai/);
+  assert.match(fn, /PIPELINE_LLM_MODEL/);
+  assert.doesNotMatch(fn, /claude/);
+});
+
 test("every backend picker is the SAME picker", () => {
   // The wizard's was its own flat list — every backend in one column, "your
   // Anthropic key" beside the studio's subscription — and because it was its
@@ -106,4 +116,8 @@ test("the shared menu decides blocked rows, and cannot forget the inputs", () =>
   assert.match(menu, /useIsAdmin\(\)/);
   assert.match(menu, /useByok\(\)/);
   assert.match(menu, /backendBlocked\(/);
+  // OpenAI has no "none". The effort is chosen here, once, for every surface
+  // that renders this menu — a second picker would be free to forget it.
+  assert.match(menu, /setOpenaiReasoningEffort/);
+  assert.match(menu, /REASONING_EFFORTS\.map/);
 });

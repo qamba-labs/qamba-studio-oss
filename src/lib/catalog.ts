@@ -12,7 +12,7 @@
 //
 // Read it through `loadCatalog()` — async, because every caller was written
 // against a fetch and there is no reason to rewrite them for a constant.
-import GENERATED from "./modelCatalog.gen";
+import GENERATED from "./modelCatalog.gen.ts";
 import type { ModelCatalogRow } from "./db/types";
 
 let CATALOG: ModelCatalogRow[] = [...(GENERATED as unknown as ModelCatalogRow[])]

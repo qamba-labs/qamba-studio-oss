@@ -10,7 +10,7 @@
 // interviewer with the note_brief tool, and everything it establishes lands in
 // chat_threads.brief. The panel under the transcript renders that row, so what
 // you see picked up is literally what gets handed to the planner.
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle, Ban, Check, ChevronDown, ChevronRight, Clapperboard, Clock, Cpu, File,
   FileText, Film, GripVertical, HardDrive, Image as ImageIcon, ImagePlus, Loader2, Lock, Maximize2, Mic, MicOff,
@@ -28,7 +28,7 @@ import TieredModelMenu, { TierIcon } from "../ui/TieredModelMenu";
 import { breezeStatus, type BreezeStatus } from "../../lib/breezeLocal";
 import { qwenStatus, type QwenStatus } from "../../lib/qwenLocal";
 import { LOCAL_ENGINES } from "../../lib/speechProviders";
-import { detectHardware, isDesktop } from "../../lib/desktop";
+import { detectHardware, isDesktop, machineHost } from "../../lib/desktop";
 import { byIds, useDragReorder } from "../../hooks/useDragReorder";
 import { supabase, mediaUrl } from "../../lib/supabase";
 import { assetUrl, registerAsset } from "../../lib/db/assets";
@@ -38,7 +38,12 @@ import { isLocalProject } from "../../lib/localPlane";
 import { modelKeyOf, resolveDefaults } from "../../lib/projectSettings";
 import { useSheetModels } from "../../hooks/useSheetModels";
 import { useLocalEngine } from "../../hooks/useLocalEngine";
-import { useByok } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled, useKlingMcpEnabled } from "../../hooks/useByok";
+import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
+import {
+  isKlingEpisodeModel, klingMcpProbed, klingMcpSnapshot, klingMcpWhy, refreshKlingMcp, subscribeKlingMcp,
+} from "../../lib/klingMcp";
+import { isGrokEpisodeModel } from "../../lib/grokMaster";
 import { providersFor } from "../../lib/byokProviders";
 import WizardModelPicker from "./WizardModelPicker";
 import DialogueModePicker from "../ui/DialogueModePicker";
@@ -49,6 +54,7 @@ import {
   voiceRefEngine, type WizardFacts, type WizardVoiceId,
 } from "../../lib/wizardModels";
 import { loadCatalog } from "../../lib/catalog";
+import { formatBlockRefs, pilotBlocks } from "../../lib/renderScope";
 import ImageModelPicker, { styleLoras, takesRefine, validLoras } from "../ui/ImageModelPicker";
 import CastWorldRefsBar, { type RefEntry } from "./CastWorldRefsBar";
 import RedrawSheetsDialog from "./RedrawSheetsDialog";
@@ -60,7 +66,8 @@ import {
   assignVoices, pickTtsVoice, providerForEntry, speakingRoles, voiceRefPayload, type SpeakingRole,
 } from "../../lib/voiceRefs";
 import { EL_VOICES } from "../../lib/elVoices";
-import BackendMenu from "../ui/BackendMenu";
+import BackendMenu, { useOpenaiReasoningEffort } from "../ui/BackendMenu";
+import { byokBackendProvider, reasoningEffortLabel } from "../../lib/byokChat";
 import {
   confirmDraftSession, deleteDraftEntry, deleteThread, detachRef,
   discardDraftSession, loadBible, loadBibleAssets,
@@ -82,7 +89,7 @@ import {
 } from "../../../director/brief.js";
 import {
   DIRECTOR_BACKENDS, backendLabel, describeDirectorError, enhancePrompt,
-  pipelineBackendId, queueLocalBriefTurn, queueLocalDirectorTurn,
+  pipelineBackendId, pipelineLlmModel, queueLocalBriefTurn, queueLocalDirectorTurn,
   type ChatAttachment, type DirectorEvent,
 } from "../../lib/director";
 import {
@@ -122,13 +129,13 @@ function formatFileSize(bytes?: number | null): string {
 
 function docBadge(name?: string | null, ct?: string | null): { label: string; color: string; bg: string } {
   const ext = (name?.split(".").pop() || "").toLowerCase();
-  if (ext === "pdf" || ct === "application/pdf") return { label: "PDF", color: "#ff8080", bg: "rgba(255,128,128,.14)" };
-  if (ext === "doc" || ext === "docx") return { label: "DOC", color: "#5aa2ff", bg: "rgba(90,162,255,.14)" };
-  if (ext === "md" || ext === "markdown") return { label: "MD", color: "#c97aff", bg: "rgba(201,122,255,.14)" };
-  if (ext === "txt" || ext === "text") return { label: "TXT", color: "#6fd08c", bg: "rgba(111,208,140,.14)" };
-  if (ext === "json") return { label: "JSON", color: "#ffb454", bg: "rgba(255,180,84,.14)" };
+  if (ext === "pdf" || ct === "application/pdf") return { label: "PDF", color: "var(--red-ink)", bg: "rgba(255,128,128,.14)" };
+  if (ext === "doc" || ext === "docx") return { label: "DOC", color: "var(--blue-ink)", bg: "rgba(90,162,255,.14)" };
+  if (ext === "md" || ext === "markdown") return { label: "MD", color: "var(--purple-ink)", bg: "rgba(201,122,255,.14)" };
+  if (ext === "txt" || ext === "text") return { label: "TXT", color: "var(--st-generated-ink)", bg: "rgba(111,208,140,.14)" };
+  if (ext === "json") return { label: "JSON", color: "var(--amber-ink)", bg: "rgba(255,180,84,.14)" };
   if (ext === "csv") return { label: "CSV", color: "#79e2f2", bg: "rgba(121,226,242,.14)" };
-  return { label: ext.toUpperCase() || "DOC", color: "#9aa4b6", bg: "rgba(154,164,182,.14)" };
+  return { label: ext.toUpperCase() || "DOC", color: "var(--mid)", bg: "rgba(154,164,182,.14)" };
 }
 
 function isImageAttachment(a: { media?: string | null; b2_key?: string | null; label?: string | null }): boolean {
@@ -148,6 +155,29 @@ const userSupplied = (
   links: { asset_id: string }[],
   assets?: Map<string, { origin?: string | null }>,
 ) => links.find((l) => assets?.get(l.asset_id)?.origin === "uploaded") ?? null;
+
+/** The line beside "needs refs". A cast card is ready at two plates, and the
+ *  picture is what draws the missing one. The card's refresh icon is the other
+ *  control, and it clears both plates and draws a new pair — so the hint does
+ *  not point at it. A turnaround stands in for the full body: the pipeline
+ *  stages that sheet in its place. */
+function castRefHint(roles: readonly string[]): string {
+  const face = roles.includes("face");
+  const body = roles.includes("full_body") || roles.includes("turnaround");
+  if (face && !body) return "open the picture and generate a full body";
+  if (!face && body) return "open the picture and generate a face";
+  return "open the picture and generate a face and a full body";
+}
+
+/** Beside the NEW badge on a location or prop with no picture. A location's
+ *  own sheet can draw the plate. A prop's sheet cannot — it takes the picture
+ *  from the library — so the sheets bar above this grid is the control that
+ *  queues one. */
+function missingPictureHint(kind: string): string {
+  return kind === "prop"
+    ? "generate its picture from the bar above"
+    : "open the picture and generate a plate";
+}
 
 /** What the model is doing while it thinks, in the user's language. */
 const TOOL_LABEL: Record<string, string> = {
@@ -183,7 +213,7 @@ function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number
               <span style={{ flex: 1, height: 1,
                              background: done || on
                                ? "linear-gradient(90deg, rgba(111,208,140,.4), rgba(90,162,255,.4))"
-                               : "rgba(255,255,255,.1)" }} />
+                               : "var(--a10)" }} />
             )}
             <button onClick={() => reachable && setStep(n)}
                     className={"wz-stepbtn" + (on ? " on" : "")}
@@ -194,7 +224,7 @@ function Stepper({ step, setStep, maxStep }: { step: number; setStep: (n: number
                              borderRadius: 11, cursor: reachable ? "pointer" : "default",
                              border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid transparent",
                              background: on ? "rgba(90,162,255,.11)" : "none",
-                             color: done ? "#6fd08c" : on ? "#5aa2ff" : reachable ? "#9aa4b6" : "#7d869a",
+                             color: done ? "var(--st-generated-ink)" : on ? "var(--blue-ink)" : reachable ? "var(--mid)" : "var(--low)",
                              fontSize: 13, fontWeight: 600 }}>
               <span style={{ width: 17, height: 17, borderRadius: "50%", display: "grid", placeItems: "center",
                              ...(done ? { background: "rgba(111,208,140,.16)", border: "1px solid rgba(111,208,140,.45)" }
@@ -224,18 +254,18 @@ const Says = ({ children }: { children: React.ReactNode }) => (
   <div style={{ display: "flex", gap: 10, maxWidth: "82%" }}>
     <span style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 10, marginTop: 2,
                    background: "rgba(90,162,255,.14)", border: "1px solid rgba(90,162,255,.35)",
-                   display: "grid", placeItems: "center", color: "#5aa2ff" }}>
+                   display: "grid", placeItems: "center", color: "var(--blue-ink)" }}>
       <Film size={12} />
     </span>
-    <div style={{ minWidth: 0, fontSize: 14.5, lineHeight: 1.65, color: "#dfe4ec" }}>{children}</div>
+    <div style={{ minWidth: 0, fontSize: 14.5, lineHeight: 1.65, color: "var(--text-soft)" }}>{children}</div>
   </div>
 );
 
 const ToolRow = ({ name, status }: { name: string; status: string }) => (
   <div className="mono" style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 32,
-                                 fontSize: 11, color: status === "err" ? "#ff8080" : "#7d869a" }}>
+                                 fontSize: 11, color: status === "err" ? "var(--red-ink)" : "var(--low)" }}>
     {status === "run" ? <Loader2 size={11} className="ns-spin" />
-      : status === "err" ? <X size={11} /> : <Check size={11} style={{ color: "#6fd08c" }} />}
+      : status === "err" ? <X size={11} /> : <Check size={11} style={{ color: "var(--st-generated-ink)" }} />}
     {TOOL_LABEL[name] ?? name}
   </div>
 );
@@ -263,12 +293,12 @@ function Turn({ m }: { m: ChatMessage }) {
                   return (
                     <div key={i} style={{ position: "relative", width: 56, height: 56, borderRadius: 12,
                                           overflow: "hidden", border: "1px solid rgba(255,255,255,.15)",
-                                          background: "#080a0f", flexShrink: 0 }}
+                                          background: "var(--bg)", flexShrink: 0 }}
                          title={b.label ?? undefined}>
                       {url ? (
                         <img src={url} alt={b.label ?? ""} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                       ) : (
-                        <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#5aa2ff" }}>
+                        <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "var(--blue-ink)" }}>
                           <ImageIcon size={20} />
                         </div>
                       )}
@@ -277,14 +307,14 @@ function Turn({ m }: { m: ChatMessage }) {
                 }
                 return (
                   <div key={i} style={{ display: "inline-flex", alignItems: "center", gap: 7, padding: "5px 10px",
-                                        borderRadius: 11, background: "rgba(13,17,25,.8)",
-                                        border: "1px solid rgba(255,255,255,.14)", fontSize: 12 }}
+                                        borderRadius: 11, background: "rgba(var(--rgb-13-17-25), 0.8)",
+                                        border: "1px solid var(--a14)", fontSize: 12 }}
                        title={b.label ?? undefined}>
                     <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 5px", borderRadius: 4,
                                    color: badge.color, background: badge.bg, fontFamily: "var(--font-mono)" }}>
                       {badge.label}
                     </span>
-                    <span style={{ color: "#dfe4ec", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span style={{ color: "var(--text-soft)", maxWidth: 160, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {b.label ?? "Document"}
                     </span>
                   </div>
@@ -318,7 +348,7 @@ function Turn({ m }: { m: ChatMessage }) {
         return null;
       })}
       {m.streaming && (
-        <div style={{ marginLeft: 32 }}><Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} /></div>
+        <div style={{ marginLeft: 32 }}><Loader2 size={13} className="ns-spin" style={{ color: "var(--low)" }} /></div>
       )}
     </>
   );
@@ -330,7 +360,7 @@ function LiveTurn({ live }: { live: { text: string; tools: { name: string; statu
       {live.text ? <Says><Markdown text={live.text} /></Says>
         : !live.tools.length && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: 32, fontSize: 13,
-                        color: "#7d869a" }}>
+                        color: "var(--low)" }}>
             <Loader2 size={13} className="ns-spin" />thinking…
           </div>
         )}
@@ -384,7 +414,7 @@ function SceneDesc({ text }: { text: string }) {
   }, [text]);
   return (
     <div ref={ref} className="ws-scenedesc" data-clipped={clipped || undefined}
-         style={{ fontSize: 13, lineHeight: 1.55, color: "#9aa4b6" }}>
+         style={{ fontSize: 13, lineHeight: 1.55, color: "var(--mid)" }}>
       {text}
     </div>
   );
@@ -449,15 +479,15 @@ function ChatSidebar({
   return (
     <aside style={{ ...Aside, width: 372, padding: 0, gap: 0, overflow: "hidden" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px",
-                    borderBottom: "1px solid rgba(255,255,255,.07)" }}>
+                    borderBottom: "1px solid var(--line)" }}>
         <span style={{ width: 22, height: 22, borderRadius: 10, display: "grid", placeItems: "center",
                        background: "rgba(90,162,255,.14)", border: "1px solid rgba(90,162,255,.35)",
-                       color: "#5aa2ff", flexShrink: 0 }}>
+                       color: "var(--blue-ink)", flexShrink: 0 }}>
           <Film size={12} />
         </span>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>Director</div>
-          <div className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>{subtitle}</div>
+          <div className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>{subtitle}</div>
         </div>
       </div>
       <div ref={scroll} className="ns-scroll"
@@ -466,20 +496,20 @@ function ChatSidebar({
         {(messages ?? []).slice(-8).map((m) => <Turn key={m.id} m={m} />)}
         {live && <LiveTurn live={live} />}
         {!messages?.length && !live && (
-          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a" }}>{hint}</div>
+          <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--low)" }}>{hint}</div>
         )}
       </div>
-      <div style={{ padding: "10px 14px 14px", borderTop: "1px solid rgba(255,255,255,.07)",
+      <div style={{ padding: "10px 14px 14px", borderTop: "1px solid var(--line)",
                     display: "flex", flexDirection: "column", gap: 9 }}>
         {notice && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#e8c268" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--st-generating-ink)" }}>
             <AlertTriangle size={11} style={{ flexShrink: 0 }} />
             <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
                            whiteSpace: "nowrap" }}>{notice}</span>
           </div>
         )}
         {err && (
-          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#ff8080" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--red-ink)" }}>
             <AlertTriangle size={11} style={{ flexShrink: 0 }} />
             <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
                            whiteSpace: "nowrap" }} title={err}>{err}</span>
@@ -513,8 +543,8 @@ function Field({ label, value, tone }: { label: string; value?: string; tone?: s
   if (!value?.trim()) return null;
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 3 }}>{label}</div>
-      <div style={{ fontSize: 12.5, lineHeight: 1.5, color: tone ?? "#dfe4ec" }}>{value}</div>
+      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)", marginBottom: 3 }}>{label}</div>
+      <div style={{ fontSize: 12.5, lineHeight: 1.5, color: tone ?? "var(--text-soft)" }}>{value}</div>
     </div>
   );
 }
@@ -593,7 +623,7 @@ function RoomNotes({ notes }: { notes: [string, string][] }) {
           const e = EXPERTS.find((x: { id: string }) => x.id === id) as { label?: string; tone?: string } | undefined;
           return (
             <div key={id} className="bp-note">
-              <dt><i style={{ background: e?.tone ?? "#9aa4b6" }} aria-hidden="true" />{e?.label ?? id}</dt>
+              <dt><i style={{ background: e?.tone ?? "var(--mid)" }} aria-hidden="true" />{e?.label ?? id}</dt>
               <dd>{note}</dd>
             </div>
           );
@@ -630,7 +660,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
   if (!items?.length) return null;
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 4 }}>
+      <div className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)", marginBottom: 4 }}>
         {label} · {items.length}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -653,7 +683,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
                          title={`${r.label ?? "attached reference"} — the planner uses this as ` +
                                 `${it.name}'s reference sheet instead of drawing one`}
                          style={{ width: 34, height: 34, borderRadius: 8, overflow: "hidden",
-                                  background: "#080a0f", border: `1px solid ${tone}55` }}>
+                                  background: "var(--bg)", border: `1px solid ${tone}55` }}>
                       {r.url
                         ? <img src={r.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         : <div style={{ width: "100%", height: "100%", display: "grid",
@@ -678,7 +708,7 @@ function NamedCards({ label, items, tone, onDrop, pictures }:
                   </button>
                 </div>
                 {detail && (
-                  <div style={{ fontSize: 11.5, lineHeight: 1.45, color: "#9aa4b6", marginTop: 2,
+                  <div style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--mid)", marginTop: 2,
                                 display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical",
                                 overflow: "hidden" }}>
                     {detail}
@@ -786,11 +816,11 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
   return (
     <div className="wz-score">
       <div className="wz-score-head">
-        <Music size={12} style={{ color: "#5aa2ff", flexShrink: 0 }} />
-        <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#9aa4b6", flex: 1 }}>
+        <Music size={12} style={{ color: "var(--blue-ink)", flexShrink: 0 }} />
+        <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--mid)", flex: 1 }}>
           {isMV ? "Original master track" : "Original score"}
         </span>
-        <button style={{ color: "#7d869a" }} title="Don't generate a track" aria-label="Remove the score"
+        <button style={{ color: "var(--low)" }} title="Don't generate a track" aria-label="Remove the score"
                 onClick={() => setScore(null)}><X size={11} /></button>
       </div>
 
@@ -849,7 +879,7 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
 
       {ace && (
         <div className="wz-score-row">
-          <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", width: 54 }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", width: 54 }}>
             {score.bpm} BPM
           </span>
           <input type="range" min={50} max={180} step={1} value={score.bpm} aria-label="Tempo"
@@ -889,11 +919,11 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
     <div
       style={fullSize ? {
         position: "absolute", inset: 0, zIndex: 25,
-        background: "rgba(10,13,20,.98)", backdropFilter: "blur(14px)",
+        background: "rgba(var(--rgb-10-13-20), 0.98)", backdropFilter: "blur(14px)",
         display: "flex", flexDirection: "column",
       } : {
-        flexShrink: 0, borderTop: "1px solid rgba(255,255,255,.07)",
-        background: "rgba(7,9,14,.35)",
+        flexShrink: 0, borderTop: "1px solid var(--line)",
+        background: "rgba(var(--rgb-7-9-14), 0.35)",
       }}
     >
       <div
@@ -907,25 +937,25 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
         style={{
           display: "flex", alignItems: "center", gap: 10, width: "100%", padding: "9px 28px",
           cursor: "pointer", color: "inherit", background: "none", border: "none", userSelect: "none",
-          borderBottom: fullSize ? "1px solid rgba(255,255,255,.08)" : undefined,
+          borderBottom: fullSize ? "1px solid var(--press)" : undefined,
         }}
       >
-        <span className="ws-mlabel" style={{ fontSize: 10.5, color: empty ? "#7d869a" : "#9aa4b6" }}>
+        <span className="ws-mlabel" style={{ fontSize: 10.5, color: empty ? "var(--low)" : "var(--mid)" }}>
           Picked up so far
         </span>
         <span style={{ display: "flex", gap: 3 }}>
           {r.checks.map((c: { key: string; ok: boolean }) => (
             <span key={c.key} title={c.key}
                   style={{ width: 14, height: 4, borderRadius: 2,
-                           background: c.ok ? "#6fd08c" : "rgba(255,255,255,.12)" }} />
+                           background: c.ok ? "var(--st-generated)" : "var(--a12)" }} />
           ))}
         </span>
         {r.ready ? (
-          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#6fd08c" }}>
+          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "var(--st-generated-ink)" }}>
             READY TO DRAFT
           </span>
         ) : !empty ? (
-          <span style={{ fontSize: 11.5, color: "#7d869a", overflow: "hidden", textOverflow: "ellipsis",
+          <span style={{ fontSize: 11.5, color: "var(--low)", overflow: "hidden", textOverflow: "ellipsis",
                          whiteSpace: "nowrap" }}>
             still need {r.missing.join(", ")}
           </span>
@@ -962,7 +992,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
           <ChevronDown
             size={14}
             style={{
-              color: "#7d869a",
+              color: "var(--low)",
               flexShrink: 0,
               transform: open || fullSize ? "none" : "rotate(-90deg)",
               transition: "transform .15s",
@@ -980,7 +1010,7 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
           }}
         >
           {empty ? (
-            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "#7d869a", padding: fullSize ? "24px 0" : 0 }}>
+            <div style={{ fontSize: 12.5, lineHeight: 1.6, color: "var(--low)", padding: fullSize ? "24px 0" : 0 }}>
               Nothing yet — this fills in as we talk, and it's exactly what gets handed to the planner.
             </div>
           ) : (
@@ -1027,8 +1057,8 @@ function BriefPanel({ brief, open, setOpen, onDrop, pictures }:
 }
 
 const Aside: React.CSSProperties = {
-  flex: "0 0 auto", width: 290, padding: "22px 20px", background: "rgba(7,9,14,.4)",
-  borderLeft: "1px solid rgba(255,255,255,.07)", display: "flex", flexDirection: "column", gap: 16,
+  flex: "0 0 auto", width: 290, padding: "22px 20px", background: "rgba(var(--rgb-7-9-14), 0.4)",
+  borderLeft: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 16,
   maxHeight: "100%", minHeight: 0, overflowY: "auto", boxSizing: "border-box",
 };
 
@@ -1071,29 +1101,6 @@ const RES_HINT: Record<keyof typeof RES_DIMS, string> = {
   "720p": "Generate at 720p, upscale in post — cheaper than native and usually sharper.",
   "1080p": "Native 1080p — no upscale pass needed, at H3's own per-second render cost.",
 };
-
-/** The pipeline model a queued plan should carry, given the backend it will
- *  run on — and NOTHING when that backend cannot resolve the name.
- *
- *  `llm_model` used to be an openai-compat-only knob, so sending it beside any
- *  backend was harmless. It is not any more: `_complete_backend`'s Claude
- *  branch reads the same argument (`model or ANTHROPIC_MODEL`) so the take
- *  reviewer can run on Haiku — which makes an OpenAI model name sent with a
- *  Claude backend a 404 on the plan's FIRST call, and an absent `backend`
- *  resolves through `pick_backend` to Claude whenever the worker holds an
- *  Anthropic key. That is the "backend and llm_model must be set TOGETHER"
- *  rule, which the Haiku default made sharper rather than moot.
- *  Ollama ignores it either way (its branch sends `OLLAMA_MODEL`). */
-//
-// GPT-6 LUNA since COSTU-60 (2026-09-23): measured equal to GPT-5.6 Luna on a
-// real script import at half its price (and a twentieth of GPT-5.6 Terra,
-// which this named until then), and the worker re-runs any stage whose
-// answer is not readable JSON once on GPT-5.6 Luna (`llm.complete_stage`).
-// Keep it in step with the worker's DEFAULT_PIPELINE_MODEL.
-const PIPELINE_MODEL = "gpt-6-luna";
-const pipelineModel = (id: string | undefined): string | undefined =>
-  (id ?? "").startsWith("openai-compat") ? PIPELINE_MODEL : undefined;
-
 
 /** DEV fixture only: mounts the real render step over an already seeded local
  * storyboard. Production ignores this prop, and no fixture may enqueue work. */
@@ -1205,13 +1212,14 @@ export default function WizardModal({ project, episode, renderFixture }: {
   }, [sideDraft, project.id, threadId]);
 
   const [experts, setExperts] = useState<string[]>(["writing", "directing", "vfx"]);
-  // openai-compat (GPT-6 Luna, see PIPELINE_MODEL) is the studio default for
+  // openai-compat (GPT-6 Luna, see pipelineLlmModel) is the studio default for
   // pipeline LLM work; the fallback chain still walks Claude and the pod when
   // it is down.
   // A row the menu LISTS: "openai-compat" was the studio's direct key, which
   // the picker no longer offers, so the closed control named a model that
   // was not in its own list.
   const [backend, setBackend] = useState("studio-gpt-6-luna");
+  const reasoningEffort = useOpenaiReasoningEffort();
   /** Where the plan will run — see the effect beside `imageModel`. */
   const [planWhere, setPlanWhere] = useState<{ why: string; pod: string[] } | null>(null);
   /** This project's rows are a file on this machine, so nothing it queues can
@@ -1286,7 +1294,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * and reaches exactly one place, `planLanesHere`, which is what decides the
    * lane the blocks are queued on.
    */
-  const [videoPlane, setVideoPlane] = useState<"local" | "cloud">("cloud");
+  const [videoPlane, setVideoPlane] = useState<ModelTier>("cloud");
+  // A byok pick renders here: the key is on this machine. `planLanesHere`
+  // only knows local and cloud.
+  const renderLane: "local" | "cloud" = videoPlane === "cloud" ? "cloud" : "local";
   /** Where the dialogue is RECORDED — `dialogueProvider`'s other half, and up
    *  here beside its twin because the plan-where effect below reads both in
    *  its dependency list, which a `const` declared later cannot be in.
@@ -1325,7 +1336,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
           why: here.why,
           pod: podStillNeeded(await planLanesHere(
             imageModel, project.id, key,
-            { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
+            { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })),
         }
         : null);
     })();
@@ -1351,6 +1362,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  take one (OpenAI's). Null is the model's own default. */
   const [sheetQuality, setSheetQuality] = useState<Quality | null>(null);
   const imageQTiers = qualityTiers(sheetModels.find((m) => m.id === imageModel));
+  /** What Re-draw actually queues. The storyboard step has no picker, so the
+   *  name has to sit on the button or the click is a guess. */
+  const panelModelName = sheetModels.find((m) => m.id === imageModel)?.display_name ?? imageModel;
   const imageQuality: Quality | undefined = imageQTiers.length
     ? (sheetQuality ?? undefined) : undefined;
   // Wrapped so a hub-downloaded adapter on this machine survives `validLoras`,
@@ -1414,6 +1428,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
     void qwenStatus().then(setQwenSvc);
   }, []);
   const byok = useByok();
+  const grokCli = useGrokCliEnabled();
+  const grokCliStatus = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
+  const klingMcp = useKlingMcpEnabled();
+  const klingMcpStatus = useSyncExternalStore(subscribeKlingMcp, klingMcpSnapshot, klingMcpSnapshot);
+  useEffect(() => { if (klingMcp) void refreshKlingMcp(); }, [klingMcp]);
   /**
    * WHERE EACH PICK WOULD ACTUALLY RUN, on this machine and this account.
    *
@@ -1443,9 +1463,18 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // `unlocks: ["speak"]` is the declaration, and `speechProvidersHere`
     // filters the same way for the plan this picker is choosing for.
     speechKeys: providersFor("speak").map((p) => p.id).filter((id) => byok.keyed.has(id)),
+    providerKeys: [...byok.keyed],
+    grokCli,
+    grokCliWhy: !grokCli || !grokCliProbed() ? null
+      : !grokCliStatus.installed ? "the grok command is not installed"
+      : !grokCliStatus.loggedIn ? "Grok CLI is not signed in — run grok login"
+      : null,
+    klingMcp,
+    klingMcpWhy: klingMcpWhy(klingMcp, klingMcpStatus, klingMcpProbed()),
   }), [engine.desktop, engine.videoModels, engine.planner, engine.status?.ffmpeg,
        engine.status?.nodes, engine.status?.nodes_broken,
-       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed]);
+       cloudOpen, localProject, breezeSvc, qwenSvc, byok.keyed,
+       grokCli, grokCliStatus, klingMcp, klingMcpStatus]);
   const videoRows = useMemo(() => videoOffers(VIDEO_CHOICES, facts), [facts]);
   const voiceRows = useMemo(() => voiceOffers(VOICE_CHOICES, facts), [facts]);
   const videoValue = pickOf(videoModel, videoPlane);
@@ -1462,7 +1491,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
    * decides where it renders today is whether anything is still missing.
    */
   const whyNotHere = videoPick ? localReason(videoPick, facts) : { why: "" };
-  const renderHere = videoPlane === "local" && !!videoPick && !videoPick.blocked;
+  const renderHere = renderLane === "local" && !!videoPick && !videoPick.blocked;
+  const grokEpisode = isGrokEpisodeModel(videoModel);
+  const klingEpisode = isKlingEpisodeModel(videoModel);
   /**
    * A HARDWARE BLOCK CAP, stated rather than applied silently. On a machine
    * that cannot hold a full 15-second pass at this size, the launch packs
@@ -1473,7 +1504,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    */
   const hw = useHardware();
   const hwCap = useMemo(() => {
-    if (!renderHere) return null;
+    // Grok is an API call. This machine's VRAM says nothing about how long a
+    // clip it will accept — 15s is the provider's own ceiling, applied when
+    // the episode is packed.
+    if (!renderHere || grokEpisode || klingEpisode) return null;
     const { w, h } = RES_DIMS[res];
     const cap = blockCap(modelKeyOf(videoModel) ?? videoModel, w, h, hw,
                          { passFrames: MAX_FRAMES, warmupF: DEFAULT_WARMUP_F });
@@ -1484,7 +1518,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     }
     return { ms: cap.ms, note: `This machine renders up to ${(cap.ms / 1000).toFixed(1)}s per `
       + `block at ${w}×${h}, so the episode is cut into more, shorter blocks — same film.` };
-  }, [renderHere, videoModel, res, hw]);
+  }, [renderHere, grokEpisode, klingEpisode, videoModel, res, hw]);
   /** A VIDEO pick that cannot be queued at all — a member on the studio's
    *  cloud, a project on this disk the pod cannot see, weights that are not
    *  down. Every one of those is an episode whose blocks each fail a minute
@@ -1517,7 +1551,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     if (!next || next === videoValue) return;
     const { id, tier } = parsePick(next);
     setVideoModel(id);
-    setVideoPlane(tier === "local" ? "local" : "cloud");
+    setVideoPlane(tier);
   }, [videoRows, videoValue]);
   useEffect(() => {
     const next = defaultChoice(voiceRows, voiceValue);
@@ -1535,6 +1569,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
    *  storyboards.md §2.2. Rides the plan job AND the launch, because blocks
    *  exist only once launch_render has planned them. */
   const [boards, setBoards] = useState(false);
+  /** Whole storyboard, or the scenes named on the review step. The worker
+   *  queues a subset when `render_scenes` is set and leaves the rest planned. */
+  const [renderScope, setRenderScope] = useState<"all" | "scenes">("all");
+  const [pickedScenes, setPickedScenes] = useState<Set<string>>(() => new Set());
   // The block-shaping flags, in ONE place. They have to reach two different
   // enqueues (the plan job, which tier 1 forwards to its own launch_render,
   // and the wizard's own launch_render), and keeping two hand-written spread
@@ -1586,7 +1624,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
   const droppedLoras = renderHere ? 0 : hubLoras.length;
 
   const episodeParams: Record<string, unknown> = {
-    ...(videoModel.endsWith("-local")
+    ...(grokEpisode || klingEpisode
+      ? { model_id: videoModel }
+      : videoModel.endsWith("-local")
       ? { model_key: modelKeyOf(videoModel),
           ...(sentLoras.length ? { loras: sentLoras } : {}) }
       : {}),
@@ -2270,6 +2310,20 @@ export default function WizardModal({ project, episode, renderFixture }: {
   // used to scale is gone with the rest of the estimate card.
   const isTurbo = videoModel.includes("turbo");
   const isLtx = videoModel.startsWith("ltx");
+  /** What "Selected scenes" will actually queue. Null on a whole-project launch.
+   *  Block membership follows the current plan; a launch re-packs, so the count
+   *  is the plan on screen, which is the one the worker filters. */
+  const launchScope = useMemo(() => {
+    if (renderScope !== "scenes") return null;
+    const scenes = world?.scenes ?? [];
+    const picked = scenes.filter((s) => pickedScenes.has(s.id));
+    const ids = picked.map((s) => s.id);
+    return {
+      ids,
+      pilot: pilotBlocks(world?.blocks ?? [], new Set(ids)),
+      durMs: picked.reduce((n, s) => n + s.duration_ms, 0),
+    };
+  }, [renderScope, pickedScenes, world]);
 
   useEffect(() => {
     if (step !== 4) return;
@@ -2341,7 +2395,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     // computed from `renderableHere` alone would overrule the card they chose.
     const lanes = here
       ? await planLanesHere(imageModel, project.id, modelKeyOf(videoModel),
-                            { render: videoPlane,
+                            { render: renderLane,
                               speech: voicePlane === "cloud" ? "cloud" : "local" })
       : {};
     // A SPEECH KEY IS SPENT BY THE PLAN ITSELF, not only by the voice jobs it
@@ -2353,7 +2407,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     const providers = here
       ? [...new Set([...here.providers, ...(await speechProvidersHere())])] : [];
     const planBackend = pipelineBackendId(backend);
-    const planModel = pipelineModel(planBackend);
+    const planModel = pipelineLlmModel(backend);
     // WHAT THIS PLAN DRAWS ON ITS OWN. Split across the payload and the brief
     // because that is where the worker reads each one — see `planAutoFlags`,
     // which is pinned against `llm.py` precisely because a flag on the wrong
@@ -2458,7 +2512,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
     try {
       const compiled = briefToPlan(brief, { lengthS, experts, medium });
       const planBackend = pipelineBackendId(backend);
-      const planModel = pipelineModel(planBackend);
+      const planModel = pipelineLlmModel(backend);
       const j = await enqueueJob(replanJob({
         note: choice.note,
         previousStoryboardId: world.storyboard.id,
@@ -2502,6 +2556,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
   const queueEpisode = async () => {
     if (fixtureMode || !world || !ep || launchJobId || !launchGateRef.current.start()) return;
+    if (launchScope && launchScope.ids.length === 0) { launchGateRef.current.release(); return; }
     setLaunching(true);
     setLaunchError(null);
     try {
@@ -2524,6 +2579,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
         payload: {
           storyboard_id: world.storyboard.id, dims: RES_DIMS[res],
           model_id: videoModel,
+          // A pilot: only blocks that touch these scenes are queued. Absent,
+          // the launch renders the whole storyboard, as it always has.
+          ...(launchScope && launchScope.ids.length ? { render_scenes: launchScope.ids } : {}),
           // Sent BOTH ways: the worker composes boards unless told not to.
           block_sheets: boards,
           // `launch_render` copies these onto every generation_block it plans,
@@ -3167,7 +3225,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
       // step is a reaction to, one kind over.
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = lanes.tts ?? "cpu";
       const presetOf = (r: SpeakingRole): string => {
@@ -3203,7 +3261,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
 
       const lanes = await planLanesHere(
         imageModel, project.id, modelKeyOf(videoModel),
-        { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
+        { render: renderLane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = (lanes.tts ?? "cpu") as JobLane;
 
@@ -3269,14 +3327,14 @@ export default function WizardModal({ project, episode, renderFixture }: {
    */
   if (localProject && canPlanHere === false) {
     return (
-      <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)", padding: 34 }}
+      <div className="ws-scrim" style={{ zIndex: 95, background: "rgba(var(--rgb-4-6-10), 0.88)", padding: 34 }}
            onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
         <div className="ns-rise ws-card" style={{ maxWidth: 460, margin: "auto", padding: 22,
-                                                  background: "rgba(13,17,25,.96)" }}>
+                                                  background: "rgba(var(--rgb-13-17-25), 0.96)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 15, fontWeight: 600 }}>
             <HardDrive size={15} /> This project is on this computer
           </div>
-          <p style={{ fontSize: 13, lineHeight: 1.6, color: "#c8cfdb", margin: "12px 0 16px" }}>
+          <p style={{ fontSize: 13, lineHeight: 1.6, color: "var(--body-dim)", margin: "12px 0 16px" }}>
             One-shot can plan an episode here — the writer, the cinematographer, the character
             sheets — but local planning runs as Python, and this build has not installed one yet.
             Where a project is stored is separate from where its generations run.
@@ -3302,18 +3360,18 @@ export default function WizardModal({ project, episode, renderFixture }: {
   }
 
   return (
-    <div className="ws-scrim wz-modal-scrim" style={{ zIndex: 95, background: "rgba(4,6,10,.88)" }}
+    <div className="ws-scrim wz-modal-scrim" style={{ zIndex: 95, background: "rgba(var(--rgb-4-6-10), 0.88)" }}
          onClick={(e) => e.target === e.currentTarget && ws.closeModal()}>
       <div className="ns-rise wz-modal-frame" ref={frameRef} role="dialog" aria-modal="true"
            aria-label="One-shot episode wizard" tabIndex={-1}
            style={{ width: "100%", maxWidth: 1180, height: "100%", display: "flex",
                                         flexDirection: "column", borderRadius: 26, overflow: "hidden",
-                                        background: "rgba(13,17,25,.94)", border: "1px solid rgba(255,255,255,.1)",
+                                        background: "rgba(var(--rgb-13-17-25), 0.94)", border: "1px solid var(--a10)",
                                         boxShadow: "0 40px 110px -30px rgba(0,0,0,.95)" }}>
         <div className="wz-head" style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 16, padding: "15px 20px",
-                      borderBottom: "1px solid rgba(255,255,255,.07)" }}>
+                      borderBottom: "1px solid var(--line)" }}>
           <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 600 }}>
-            <Sparkles size={15} style={{ color: "#c97aff" }} aria-hidden /><span className="wz-headname">One-shot</span>
+            <Sparkles size={15} style={{ color: "var(--purple-ink)" }} aria-hidden /><span className="wz-headname">One-shot</span>
           </span>
           <Stepper step={step} setStep={setStep} maxStep={maxStep} />
           <Dropdown width={330} align="right" maxHeight={420}
@@ -3337,23 +3395,23 @@ export default function WizardModal({ project, episode, renderFixture }: {
             {(close) => (
               <>
                 <button className="ws-menu-row" onClick={() => { close(); startFresh(); }}>
-                  <Plus size={13} style={{ color: "#5aa2ff", flex: "none" }} />
+                  <Plus size={13} style={{ color: "var(--blue-ink)", flex: "none" }} />
                   <span style={{ flex: 1, fontSize: 12.5 }}>New brief</span>
                 </button>
                 {/* "no drafts" and "couldn't load your drafts" look identical
                     from here, and one of them means don't start over. */}
                 {sessionsErr ? (
-                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#ff8080" }}>
+                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "var(--red-ink)" }}>
                     Couldn't load your drafts ({sessionsErr.message}) — they're safe, this is
                     just the list.
                   </div>
                 ) : !sessions ? (
                   <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 12px",
-                                fontSize: 12, color: "#7d869a" }}>
+                                fontSize: 12, color: "var(--low)" }}>
                     <Loader2 size={12} className="ns-spin" />loading…
                   </div>
                 ) : !sessions.length ? (
-                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
+                  <div style={{ padding: "9px 12px", fontSize: 12, lineHeight: 1.5, color: "var(--low)" }}>
                     Drafts save themselves from your first message — close the wizard whenever,
                     they'll be here.
                   </div>
@@ -3369,11 +3427,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
                               style={{ flex: 1, minWidth: 0, textAlign: "left", cursor: "pointer",
                                        color: "inherit", background: "none", border: "none", padding: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5, lineHeight: 1.45,
-                                       color: on ? "#eaeef6" : "#c8cfdb" }}>
+                                       color: on ? "var(--hi)" : "var(--body-dim)" }}>
                           {sessionTitle(t)}
                         </span>
                         <span className="mono" style={{ display: "flex", gap: 7, marginTop: 3,
-                                                        fontSize: 10.5, color: "#7d869a" }}>
+                                                        fontSize: 10.5, color: "var(--low)" }}>
                           <span style={{ color: st.tone }}>{st.label}</span>
                           <span>·</span><span>{ago(t.updated_at)}</span>
                           {t.turns > 0 && <><span>·</span><span>{t.turns} turns</span></>}
@@ -3381,7 +3439,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       </button>
                       <button title="Delete this draft — including any cast and locations it invented"
                               aria-label={`Delete the draft “${sessionTitle(t)}”`}
-                              style={{ flex: "none", color: "#7d869a", cursor: "pointer", marginTop: 2 }}
+                              style={{ flex: "none", color: "var(--low)", cursor: "pointer", marginTop: 2 }}
                               onClick={async () => {
                                 clearWizardDraft(project.id, t.id);
                                 clearWizardSideDraft(project.id, t.id);
@@ -3440,8 +3498,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   style={{
                     position: "absolute", inset: 12, borderRadius: 20,
                     display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-                    gap: 12, color: "#8fc2ff",
-                    background: "rgba(8,12,20,.90)", border: "2px dashed rgba(90,162,255,.75)",
+                    gap: 12, color: "var(--blue-soft)",
+                    background: "rgba(var(--rgb-8-12-20), 0.90)", border: "2px dashed rgba(90,162,255,.75)",
                     zIndex: 50, backdropFilter: "blur(8px)", pointerEvents: "none",
                     boxShadow: "0 0 50px rgba(90,162,255,.15)",
                   }}
@@ -3449,15 +3507,15 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{
                     width: 56, height: 56, borderRadius: "50%",
                     background: "rgba(90,162,255,.15)", border: "1px solid rgba(90,162,255,.4)",
-                    display: "grid", placeItems: "center", color: "#5aa2ff",
+                    display: "grid", placeItems: "center", color: "var(--blue-ink)",
                   }}>
                     <Upload size={26} />
                   </div>
                   <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 16, fontWeight: 600, color: "#eaeef6", marginBottom: 4 }}>
+                    <div style={{ fontSize: 16, fontWeight: 600, color: "var(--hi)", marginBottom: 4 }}>
                       Drop files or images to attach to your brief
                     </div>
-                    <div style={{ fontSize: 12.5, color: "#8b93a7" }}>
+                    <div style={{ fontSize: 12.5, color: "var(--st-queued)" }}>
                       PDF, TXT, MD, DOCX, CSV, JSON, and images
                     </div>
                   </div>
@@ -3470,7 +3528,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   {openingLine({ ...project, medium })}
                 </div>
                 {restoring && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--low)" }}>
                     <Loader2 size={13} className="ns-spin" />looking for your last draft…
                   </div>
                 )}
@@ -3504,12 +3562,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   </div>
                 </section>
               )}
-              <div className="wz-composer" style={{ flexShrink: 0, padding: "12px 28px 18px", borderTop: "1px solid rgba(255,255,255,.07)" }}>
+              <div className="wz-composer" style={{ flexShrink: 0, padding: "12px 28px 18px", borderTop: "1px solid var(--line)" }}>
                 {notice && (
                   <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8,
                                 padding: "5px 9px", borderRadius: 10, fontSize: 12,
                                 border: "1px solid rgba(232,194,104,.3)", background: "rgba(232,194,104,.08)",
-                                color: "#e8c268" }}>
+                                color: "var(--st-generating-ink)" }}>
                     <AlertTriangle size={12} style={{ flexShrink: 0 }} />
                     <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
                                    whiteSpace: "nowrap" }}>{notice}</span>
@@ -3523,7 +3581,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8,
                                 padding: "5px 9px", borderRadius: 10, fontSize: 12,
                                 border: "1px solid rgba(255,90,90,.3)", background: "rgba(255,90,90,.07)",
-                                color: "#ff8080" }}>
+                                color: "var(--red-ink)" }}>
                     <AlertTriangle size={12} style={{ flexShrink: 0 }} />
                     <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
                                    whiteSpace: "nowrap" }} title={chatErr}>{chatErr}</span>
@@ -3549,7 +3607,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                             {url ? (
                               <img src={url} alt={a.label ?? ""} loading="lazy" />
                             ) : (
-                              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#5aa2ff" }}>
+                              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "var(--blue-ink)" }}>
                                 <ImageIcon size={18} />
                               </div>
                             )}
@@ -3585,7 +3643,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       );
                     })}
                     {uploading != null && (
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 12, background: "rgba(90,162,255,.1)", border: "1px solid rgba(90,162,255,.3)", fontSize: 11.5, color: "#8fc2ff" }}>
+                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 12, background: "rgba(90,162,255,.1)", border: "1px solid rgba(90,162,255,.3)", fontSize: 11.5, color: "var(--blue-soft)" }}>
                         <Loader2 size={12} className="ns-spin" />
                         <span className="mono">{Math.round(uploading * 100)}%</span>
                       </div>
@@ -3624,7 +3682,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       aria-label="Attach images or documents"
                       title="Attach images or documents (PDF, TXT, MD, DOCX, CSV, JSON)"
                       disabled={!!live || uploading != null}
-                      style={{ position: "absolute", right: 8, bottom: 7, width: 30, height: 30, borderRadius: 10, display: "grid", placeItems: "center", cursor: "pointer", background: "none", border: "none", color: "#8b93a7", transition: "color .15s" }}
+                      style={{ position: "absolute", right: 8, bottom: 7, width: 30, height: 30, borderRadius: 10, display: "grid", placeItems: "center", cursor: "pointer", background: "none", border: "none", color: "var(--st-queued)", transition: "color .15s" }}
                       onMouseEnter={(e) => (e.currentTarget.style.color = "#5aa2ff")}
                       onMouseLeave={(e) => (e.currentTarget.style.color = "#8b93a7")}
                       onClick={() => fileInputRef.current?.click()}
@@ -3670,7 +3728,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   </button>
                 </div>
                 <div className="wz-composer-hint" style={{ marginTop: 7, display: "flex", alignItems: "center", gap: 12,
-                              fontSize: 11.5, color: "#7d869a" }}>
+                              fontSize: 11.5, color: "var(--low)" }}>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     {readiness.ready
                       ? "Enough to plan — keep refining if you like, the button won't move."
@@ -3711,19 +3769,24 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   behind "Advanced", where it was the one setting in there
                   that changes the conversation already on screen. */}
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Director model</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>Director model</span>
                 <Dropdown width={360} align="left"
                   trigger={({ toggle }) => (
                     // Full width like every other control in this column —
                     // the chat header's 210px cap cut the name mid-word here.
                     <button className="ws-threadbtn" onClick={toggle}
                             style={{ maxWidth: "none", width: "100%", height: 34, padding: "0 11px" }}
-                            title="Which model runs the interview">
+                            title={byokBackendProvider(backend) === "openai"
+                              ? `Which model runs the interview. Reasoning: ${reasoningEffort}.`
+                              : "Which model runs the interview"}>
                       <span className="t">
                         {ranOn && ranOn !== backend ? `${backendLabel(ranOn)} (fell back)`
                           : backendLabel(backend)}
                       </span>
-                      <ChevronDown size={12} style={{ flex: "none", color: "#7d869a" }} />
+                      {byokBackendProvider(backend) === "openai" && (
+                        <span className="n">{reasoningEffortLabel(reasoningEffort)}</span>
+                      )}
+                      <ChevronDown size={12} style={{ flex: "none", color: "var(--low)" }} />
                     </button>
                   )}>
                   {/* THE DOCK'S OWN MENU, not a second copy of it. This list
@@ -3738,7 +3801,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                 </Dropdown>
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Making a</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>Making a</span>
                 {/* The medium decides how the director thinks — a music video
                     asks about the track and cuts to sections, a series honours
                     the show bible — so it is a choice here, not a label. The
@@ -3762,7 +3825,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   ))}
                 </div>
                 {medium !== project.medium && (
-                  <span style={{ fontSize: 11.5, lineHeight: 1.45, color: "#e8c268" }}>
+                  <span style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--st-generating-ink)" }}>
                     This project is a {project.medium.replace("_", " ")} — just this one is
                     a {MEDIA.find((m: { id: string }) => m.id === medium)?.label.toLowerCase()}.
                   </span>
@@ -3771,7 +3834,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                     {[project.style, ...(project.genre ?? [])].filter(Boolean).map((g) => (
                       <span key={g} style={{ padding: "4px 9px", borderRadius: 10, background: "rgba(90,162,255,.1)",
-                                             border: "1px solid rgba(90,162,255,.28)", fontSize: 12.5, color: "#8fc2ff" }}>
+                                             border: "1px solid rgba(90,162,255,.28)", fontSize: 12.5, color: "var(--blue-soft)" }}>
                         {g}
                       </span>
                     ))}
@@ -3780,13 +3843,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Duration</span>
+                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>Duration</span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                   <input type="range" min={DUR_MIN_S} max={DUR_MAX_S} step={DUR_STEP_S} value={lengthS}
                          title={`Target length — ${lengthS}s`}
                          onChange={(e) => setLengthS(+e.target.value)} style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: 12, color: "#9aa4b6", width: 44, textAlign: "right" }}>
+                  <span className="mono" style={{ fontSize: 12, color: "var(--mid)", width: 44, textAlign: "right" }}>
                     {durLabel(Math.min(lengthS, DUR_MAX_S))}
                   </span>
                 </div>
@@ -3813,7 +3876,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   audio ? (
                     <div className="ws-pill" style={{ justifyContent: "space-between" }}>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}><Music size={11} /> {audio.name}</span>
-                      <button style={{ color: "#7d869a" }} onClick={() => setAudio(null)}><X size={11} /></button>
+                      <button style={{ color: "var(--low)" }} onClick={() => setAudio(null)}><X size={11} /></button>
                     </div>
                   ) : (
                     <label className="ws-dashbtn" style={{ height: 36, fontSize: 12, cursor: "pointer" }}>
@@ -3857,7 +3920,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <PlanAutoCard on={auto} tier={tier} disabled={!!planJobId}
                                 onToggle={(k) => setAuto((cur) => toggleAuto(cur, k))} />
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Experts on this brief</span>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>Experts on this brief</span>
                     <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                       {(EXPERTS as { id: string; label: string; tone: string }[]).map((e) => {
                         const on = experts.includes(e.id);
@@ -3867,14 +3930,14 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                  onClick={() => setExperts((x) => on ? x.filter((y) => y !== e.id) : [...x, e.id])}
                                  style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 9px", borderRadius: 12,
                                           cursor: "pointer",
-                                          border: on ? `1px solid ${e.tone}4d` : "1px solid rgba(255,255,255,.07)",
-                                          background: on ? `${e.tone}12` : "rgba(255,255,255,.03)" }}>
+                                          border: on ? `1px solid ${e.tone}4d` : "1px solid var(--line)",
+                                          background: on ? `${e.tone}12` : "var(--a03)" }}>
                             <span style={{ width: 14, height: 14, borderRadius: 4, display: "grid", placeItems: "center",
                                            ...(on ? { border: `1px solid ${e.tone}`, background: `${e.tone}4d`, color: e.tone }
-                                                  : { border: "1px solid #222a39" }) }}>
+                                                  : { border: "1px solid var(--line2)" }) }}>
                               {on && <Check size={10} />}
                             </span>
-                            <span style={{ fontSize: 13, flex: 1, color: on ? "#eaeef6" : "#9aa4b6" }}>{e.label}</span>
+                            <span style={{ fontSize: 13, flex: 1, color: on ? "var(--hi)" : "var(--mid)" }}>{e.label}</span>
                             {note && <Check size={11} style={{ color: e.tone, flexShrink: 0 }} />}
                           </label>
                         );
@@ -3896,7 +3959,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   {planStopped ? (
                     <>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: 520,
-                                    color: planCanceled ? "#9aa4b6" : "#ff8080", fontSize: 14, lineHeight: 1.5 }}>
+                                    color: planCanceled ? "var(--mid)" : "var(--red-ink)", fontSize: 14, lineHeight: 1.5 }}>
                         {planCanceled
                           ? <Ban size={15} style={{ flexShrink: 0 }} />
                           : <AlertTriangle size={15} style={{ flexShrink: 0 }} />}
@@ -3920,7 +3983,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     </>
                   ) : (
                     <>
-                      <Loader2 size={22} className="ns-spin" style={{ color: "#5aa2ff" }} />
+                      <Loader2 size={22} className="ns-spin" style={{ color: "var(--blue-ink)" }} />
                       {/* The studio, staffed: each pipeline stage owns one
                           artifact, and the note's prefix says whose desk the
                           plan is on right now. */}
@@ -3942,13 +4005,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
                               return (
                                 <div key={prefix} style={{ display: "flex", alignItems: "center", gap: 8,
                                   fontSize: 12.5,
-                                  color: state === "on" ? "#dfe5f1" : state === "done" ? "#6fd08c" : "#7d869a" }}>
+                                  color: state === "on" ? "#dfe5f1" : state === "done" ? "var(--st-generated-ink)" : "var(--low)" }}>
                                   {state === "done" ? <Check size={12} />
                                     : state === "on" ? <Loader2 size={12} className="ns-spin" />
                                     : <span style={{ width: 12, textAlign: "center" }}>·</span>}
                                   <span style={{ minWidth: 118 }}>{label}</span>
                                   {state === "on" && (
-                                    <span className="mono" style={{ fontSize: 11, color: "#9aa4b6" }}>
+                                    <span className="mono" style={{ fontSize: 11, color: "var(--mid)" }}>
                                       {note.includes(":") ? note.slice(note.indexOf(":") + 1).trim() : "working…"}
                                     </span>
                                   )}
@@ -3958,7 +4021,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                           })()}
                         </div>
                       )}
-                      <div style={{ fontSize: 13, color: "#9aa4b6" }}>
+                      <div style={{ fontSize: 13, color: "var(--mid)" }}>
                         {planCanceling
                           ? "canceling — waiting for the worker to stop this run"
                           : plan?.status === "running"
@@ -3967,9 +4030,9 @@ export default function WizardModal({ project, episode, renderFixture }: {
                             : "waiting for the worker — the studio cloud must be up"}
                       </div>
                       {!planCanceling && plan?.progress != null && plan.progress > 0 && (
-                        <div style={{ width: 260, height: 4, borderRadius: 2, background: "rgba(255,255,255,.08)" }}>
+                        <div style={{ width: 260, height: 4, borderRadius: 2, background: "var(--press)" }}>
                           <div style={{ width: `${Math.round(plan.progress * 100)}%`, height: "100%",
-                                        borderRadius: 2, background: "#5aa2ff" }} />
+                                        borderRadius: 2, background: "var(--blue)" }} />
                         </div>
                       )}
                       {/* Stopping the run was only ever possible from the queue
@@ -3987,7 +4050,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         </button>
                       )}
                       {typeof canceling === "string" && (
-                        <div style={{ fontSize: 12.5, color: "#ff8080", maxWidth: 420, textAlign: "center" }}>
+                        <div style={{ fontSize: 12.5, color: "var(--red-ink)", maxWidth: 420, textAlign: "center" }}>
                           Could not cancel — {canceling}
                         </div>
                       )}
@@ -4002,7 +4065,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", alignItems: "flex-end", gap: 14 }}>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 19, fontWeight: 600, letterSpacing: "-.02em" }}>Who's in it, where, and with what</div>
-                      <div style={{ fontSize: 13, lineHeight: 1.6, color: "#9aa4b6", marginTop: 6, maxWidth: 520 }}>
+                      <div style={{ fontSize: 13, lineHeight: 1.6, color: "var(--mid)", marginTop: 6, maxWidth: 520 }}>
                         Pulled from the bible where they exist, drafted where they don't. Every identity line
                         here is what gets repeated verbatim into every shot — fix them now, not after {blockCount} blocks render.
                       </div>
@@ -4012,7 +4075,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     // The plan is done but its storyboard hasn't come back yet.
                     // Saying so beats rendering an empty cast, which reads as
                     // "the planner produced nobody".
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#7d869a" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--low)" }}>
                       <Loader2 size={13} className="ns-spin" />loading the cast the planner drafted…
                     </div>
                   )}
@@ -4068,7 +4131,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="ws-mlabel">Cast · {world?.bible.filter((b) => b.kind === "character").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
+                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--a12), transparent)" }} />
                     </div>
                     {/* `stretch`, not `start`: with `start` every card sizes to
                         its own identity line and the row comes out staggered.
@@ -4085,23 +4148,23 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const inflight = sheetInFlight(c.id);
                         const ready = refs.length >= 2 && !inflight;
+                        const refHint = !ready && !inflight ? castRefHint(refs.map((l) => l.role)) : null;
                         const vAsset = c.voice_ref_asset_id ? world?.assets.get(c.voice_ref_asset_id) : null;
                         const vUrl = vAsset ? assetUrl(vAsset) : null;
                         const vInflight = voiceInFlight(c.id) || voiceQueuingId === c.id;
                         const isPlayingVoice = playingVoiceId === c.id;
                         return (
-                          <div key={c.id} className="ws-card"
-                               style={{ display: "flex", gap: 13,
-                                        borderColor: ready ? "rgba(111,208,140,.28)" : inflight ? "rgba(232,194,104,.3)" : "rgba(201,122,255,.3)",
-                                        background: ready ? "rgba(111,208,140,.05)" : inflight ? "rgba(232,194,104,.05)" : "rgba(201,122,255,.04)" }}>
-                            <div style={{ width: 74, flexShrink: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div key={c.id}
+                               className={"ws-card " + (ready ? "tone-ready" : inflight ? "tone-busy" : "tone-need")}
+                               style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "flex", gap: 13, minWidth: 0 }}>
                               <button title={`Open ${c.name} — every reference, and the fields that drive them`}
                                       onClick={() => setEntryModal(c.id)}
                                       style={{ position: "relative", aspectRatio: "1", borderRadius: 15,
-                                               overflow: "hidden",
-                                               background: "#0b0e14", padding: 0, width: "100%",
+                                               overflow: "hidden", flexShrink: 0, width: 74,
+                                               background: "var(--well)", padding: 0,
                                                cursor: "pointer",
-                                               border: own ? "1px solid rgba(90,162,255,.5)" : "1px solid rgba(255,255,255,.08)" }}>
+                                               border: own ? "1px solid rgba(90,162,255,.5)" : "1px solid var(--press)" }}>
                                 {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                                 {own && (
                                   <span className="mono"
@@ -4112,15 +4175,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   </span>
                                 )}
                               </button>
-                              <span className="mono" style={{ fontSize: 10.5, fontWeight: 500, textAlign: "center",
-                                                              color: ready ? "#6fd08c" : inflight ? "#e8c268" : "#c97aff" }}>
-                                {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
-                              </span>
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                              <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
                               <div style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
                                 <span style={{ fontSize: 14.5, fontWeight: 600, letterSpacing: "-.01em" }}>{c.name}</span>
-                                <span className="mono" style={{ fontSize: 11.5, color: "#7d869a" }}>
+                                <span className="mono" style={{ fontSize: 11.5, color: "var(--low)" }}>
                                   {c.status === "confirmed" ? `bible v${c.version}` : "new"}
                                 </span>
                               </div>
@@ -4128,15 +4186,35 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                         onBlur={(e) => e.target.value !== (c.identity_line ?? "") &&
                                           supabase.from("bible_entries").update({ identity_line: e.target.value })
                                             .eq("id", c.id).then(() => reloadWorld())} />
-                              {/* The card is a summary you click INTO — "more
-                                  refs" spent a render from a surface that
-                                  cannot show you what it drew, and the entry
-                                  modal has the same action next to every
-                                  existing sheet, the slots and the fields the
-                                  render reads. What stays here is the pair that
-                                  is about this card: redraw the set, drop the
-                                  draft. */}
-                              <div style={{ display: "flex", gap: 7, marginTop: "auto", flexWrap: "wrap", alignItems: "center" }}>
+                              </div>
+                            </div>
+                            {/* "needs refs" stays under the picture. The hint
+                                sits beside it, on the same line, because the
+                                picture column is only wide enough for the two
+                                words. */}
+                            <div style={{ display: "flex", alignItems: "baseline", gap: 13, minWidth: 0 }}>
+                              <span className="mono" style={{ flex: "none", width: 74, textAlign: "center",
+                                                              whiteSpace: refHint ? "nowrap" : undefined,
+                                                              fontSize: 10.5, fontWeight: 500,
+                                                              color: ready ? "var(--st-generated-ink)" : inflight ? "var(--st-generating-ink)" : "var(--purple-ink)" }}>
+                                {ready ? `ready · ${refs.length} refs` : inflight ? "generating sheet" : "needs refs"}
+                              </span>
+                              {refHint && (
+                                <span title="The picture opens the sheet. Generate adds the missing plate and keeps the one already there."
+                                      style={{ fontSize: 11.5, lineHeight: 1.35, color: "var(--low)", minWidth: 0 }}>
+                                  {refHint}
+                                </span>
+                              )}
+                            </div>
+                            {/* The card is a summary you click INTO — "more
+                                refs" spent a render from a surface that
+                                cannot show you what it drew, and the entry
+                                modal has the same action next to every
+                                existing sheet, the slots and the fields the
+                                render reads. What stays here is the pair that
+                                is about this card: redraw the set, drop the
+                                draft. */}
+                            <div style={{ display: "flex", gap: 7, marginTop: "auto", paddingLeft: 87, flexWrap: "wrap", alignItems: "center" }}>
                                 {vUrl ? (
                                   <>
                                     <button
@@ -4169,7 +4247,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 ) : vInflight ? (
                                   <span
                                     className="ws-microbtn ghost"
-                                    style={{ height: 28, padding: "0 8px", gap: 5, color: "#e8c268", borderColor: "rgba(232,194,104,.3)", cursor: "default" }}
+                                    style={{ height: 28, padding: "0 8px", gap: 5, color: "var(--st-generating-ink)", borderColor: "rgba(232,194,104,.3)", cursor: "default" }}
                                     title="Voice reference is generating..."
                                   >
                                     <Loader2 size={11} className="ns-spin" />
@@ -4199,7 +4277,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 )}
                                 {c.status !== "confirmed" && (
                                   <button className="ws-microbtn" title="Drop this draft"
-                                          style={{ height: 28, padding: "0 9px", fontSize: 11.5, color: "#7d869a" }}
+                                          style={{ height: 28, padding: "0 9px", fontSize: 11.5, color: "var(--low)" }}
                                           onClick={async () => {
                                             await deleteDraftEntry(c.id).catch((e: Error) => setChatErr(e.message));
                                             reloadWorld();
@@ -4208,7 +4286,6 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   </button>
                                 )}
                               </div>
-                            </div>
                           </div>
                         );
                       })}
@@ -4218,7 +4295,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="ws-mlabel">World · {world?.bible.filter((b) => b.kind === "environment").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
+                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--a12), transparent)" }} />
                     </div>
                     <div style={{ display: "grid", gap: 12, alignItems: "stretch",
                                   gridTemplateColumns: "repeat(auto-fill, minmax(158px, 1fr))" }}>
@@ -4227,16 +4304,17 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const own = userSupplied(refs, world?.assets);
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const isNew = !refs.length;
+                        const inflight = sheetInFlight(e.id);
                         return (
                           <div key={e.id} style={{ display: "flex", flexDirection: "column", gap: 8,
                                                    height: "100%" }}>
                             <button title={`Open ${e.name} — every plate, and the fields that drive them`}
                                     onClick={() => setEntryModal(e.id)}
                                     style={{ position: "relative", aspectRatio: "16/10", borderRadius: 16,
-                                             overflow: "hidden", background: "#0b0e14", padding: 0, width: "100%",
+                                             overflow: "hidden", background: "var(--well)", padding: 0, width: "100%",
                                              cursor: "pointer",
                                              border: own ? "1px solid rgba(90,162,255,.5)"
-                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid rgba(255,255,255,.08)" }}>
+                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid var(--press)" }}>
                               {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                               {(own || isNew) && (
                                 <span className="mono" style={{ position: "absolute", left: 8, top: 8, padding: "3px 8px",
@@ -4247,6 +4325,12 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 </span>
                               )}
                             </button>
+                            {(isNew || inflight) && (
+                              <span style={{ fontSize: 11.5, lineHeight: 1.35,
+                                             color: inflight ? "var(--st-generating-ink)" : "var(--low)" }}>
+                                {inflight ? "generating sheet" : missingPictureHint("environment")}
+                              </span>
+                            )}
                             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600,
@@ -4254,7 +4338,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   {e.name}
                                 </span>
                                 {e.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
+                                  <button title="Drop this draft" style={{ color: "var(--low)", cursor: "pointer", flexShrink: 0 }}
                                           onClick={async () => {
                                             await deleteDraftEntry(e.id).catch((err: Error) => setChatErr(err.message));
                                             reloadWorld();
@@ -4267,7 +4351,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   someone to another page to fix six words is how wrong
                                   identity lines end up in every block. */}
                               <textarea rows={2} className="ws-noborder" defaultValue={e.identity_line ?? e.summary ?? ""}
-                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "#9aa4b6", marginTop: 2, width: "100%" }}
+                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "var(--mid)", marginTop: 2, width: "100%" }}
                                         placeholder="What it looks like — materials, light, weather"
                                         onBlur={(ev) => ev.target.value !== (e.identity_line ?? "") &&
                                           supabase.from("bible_entries").update({ identity_line: ev.target.value })
@@ -4304,7 +4388,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="ws-mlabel">Props · {world?.bible.filter((b) => b.kind === "prop").length ?? 0}</span>
-                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, rgba(255,255,255,.12), transparent)" }} />
+                      <span style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--a12), transparent)" }} />
                     </div>
                     <div style={{ display: "grid", gap: 12, alignItems: "stretch",
                                   gridTemplateColumns: "repeat(auto-fill, minmax(142px, 1fr))" }}>
@@ -4313,6 +4397,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         const own = userSupplied(refs, world?.assets);
                         const a = (own ?? refs[0]) ? world?.assets.get((own ?? refs[0]).asset_id) : null;
                         const isNew = !refs.length;
+                        const inflight = sheetInFlight(p.id);
                         // The exact printed text is the one field that renders
                         // ON the sheet, so it is captioned ON the sheet —
                         // reading "Remember this love, Rei." across the picture
@@ -4330,10 +4415,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
                             <button title={`Open ${p.name} — its sheet, and the text and anchors that drive it`}
                                     onClick={() => setEntryModal(p.id)}
                                     style={{ position: "relative", aspectRatio: "1", borderRadius: 16,
-                                             overflow: "hidden", background: "#0b0e14", padding: 0, width: "100%",
+                                             overflow: "hidden", background: "var(--well)", padding: 0, width: "100%",
                                              cursor: "pointer",
                                              border: own ? "1px solid rgba(90,162,255,.5)"
-                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid rgba(255,255,255,.08)" }}>
+                                               : isNew ? "1px solid rgba(201,122,255,.3)" : "1px solid var(--press)" }}>
                               {a && <img src={assetUrl(a) ?? undefined} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
                               {(own || isNew) && (
                                 <span className="mono" style={{ position: "absolute", left: 7, top: 7, padding: "3px 7px",
@@ -4348,12 +4433,18 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                       style={{ position: "absolute", left: 0, right: 0, bottom: 0,
                                                padding: "5px 7px", textAlign: "left", fontSize: 10.5,
                                                lineHeight: 1.35, color: "#ffcf8a",
-                                               background: "linear-gradient(transparent, rgba(6,8,12,.9) 55%)",
+                                               background: "linear-gradient(transparent, rgba(var(--rgb-6-8-12), 0.9) 55%)",
                                                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                   “{reads}”
                                 </span>
                               )}
                             </button>
+                            {(isNew || inflight) && (
+                              <span style={{ fontSize: 11.5, lineHeight: 1.35,
+                                             color: inflight ? "var(--st-generating-ink)" : "var(--low)" }}>
+                                {inflight ? "generating sheet" : missingPictureHint("prop")}
+                              </span>
+                            )}
                             <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600,
@@ -4362,7 +4453,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   {p.name}
                                 </span>
                                 {p.status !== "confirmed" && (
-                                  <button title="Drop this draft" style={{ color: "#7d869a", cursor: "pointer", flexShrink: 0 }}
+                                  <button title="Drop this draft" style={{ color: "var(--low)", cursor: "pointer", flexShrink: 0 }}
                                           onClick={async () => {
                                             await deleteDraftEntry(p.id).catch((err: Error) => setChatErr(err.message));
                                             reloadWorld();
@@ -4372,7 +4463,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                 )}
                               </div>
                               <textarea rows={2} className="ws-noborder" defaultValue={p.identity_line ?? p.summary ?? ""}
-                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "#9aa4b6", marginTop: 2, width: "100%" }}
+                                        style={{ fontSize: 11.5, lineHeight: 1.5, color: "var(--mid)", marginTop: 2, width: "100%" }}
                                         placeholder="What it is — material, size, wear"
                                         onBlur={(ev) => ev.target.value !== (p.identity_line ?? p.summary ?? "") &&
                                           supabase.from("bible_entries").update({ identity_line: ev.target.value })
@@ -4409,7 +4500,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     Review the storyboard<ChevronRight size={14} />
                   </button>
                   {!!world?.sheetJobs.length && (
-                    <div className="mono" style={{ fontSize: 10.5, color: "#e8c268", textAlign: "center" }}>
+                    <div className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)", textAlign: "center" }}>
                       {world!.sheetJobs.length} sheet{world!.sheetJobs.length > 1 ? "s" : ""} generating
                     </div>
                   )}
@@ -4424,8 +4515,8 @@ export default function WizardModal({ project, episode, renderFixture }: {
             does — and an empty modal reads as a lost draft. */}
         {step === 3 && !world && (
           <div style={{ flex: 1, display: "grid", placeItems: "center" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 14, color: "#9aa4b6" }}>
-              <Loader2 size={16} className="ns-spin" style={{ color: "#5aa2ff" }} />
+            <div style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 14, color: "var(--mid)" }}>
+              <Loader2 size={16} className="ns-spin" style={{ color: "var(--blue-ink)" }} />
               {planDone ? "loading the storyboard…" : "the storyboard isn't planned yet"}
             </div>
           </div>
@@ -4436,7 +4527,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
               <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 16 }}>
                 <div>
                   <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>Here's the episode. Change anything.</div>
-                  <div style={{ fontSize: 13.5, color: "#9aa4b6", marginTop: 5 }}>
+                  <div style={{ fontSize: 13.5, color: "var(--mid)", marginTop: 5 }}>
                     {world.scenes.length} scenes · ~{blockCount} blocks · {totalS.toFixed(1)}s ·
                     drag a scene by its grip to re-order; every field is editable in the
                     scene editor, and edits re-plan the blocks.
@@ -4487,7 +4578,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                               padding: "7px 11px", borderRadius: 12, fontSize: 12,
                               border: `1px solid ${replan.status === "error" ? "rgba(255,90,90,.3)" : "rgba(90,162,255,.3)"}`,
                               background: replan.status === "error" ? "rgba(255,90,90,.07)" : "rgba(90,162,255,.07)",
-                              color: replan.status === "error" ? "#ff8080" : "#9dc4ff" }}>
+                              color: replan.status === "error" ? "var(--red-ink)" : "#9dc4ff" }}>
                   {replanRunning
                     ? <Loader2 size={12} className="ns-spin" style={{ flexShrink: 0 }} />
                     : <AlertTriangle size={12} style={{ flexShrink: 0 }} />}
@@ -4523,7 +4614,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                 <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 10,
                               padding: "5px 9px", borderRadius: 10, fontSize: 12,
                               border: "1px solid rgba(255,90,90,.3)", background: "rgba(255,90,90,.07)",
-                              color: "#ff8080" }}>
+                              color: "var(--red-ink)" }}>
                   <AlertTriangle size={12} style={{ flexShrink: 0 }} />
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
                                  whiteSpace: "nowrap" }} title={drag.error}>
@@ -4584,7 +4675,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                            + (drag.dragId && last && drag.gap === drag.ids.length ? " dropafter" : "")}
                          style={{ display: "flex", gap: 12, padding: 11, borderRadius: 16,
                                   textAlign: "left", color: "inherit", cursor: "pointer",
-                                  border: "1px solid rgba(255,255,255,.08)", background: "rgba(255,255,255,.025)" }}>
+                                  border: "1px solid var(--press)", background: "var(--a025)" }}>
                       <button className="ws-grip" {...drag.handleProps(s.id)}
                               title="Drag to re-order — or focus and press ↑ / ↓">
                         <GripVertical size={13} />
@@ -4622,7 +4713,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   style={{ height: 26, fontSize: 10.5, flex: 1, justifyContent: "center" }}
                                   disabled={panelJob || queuingSceneId === s.id || !shots.length}
                                   title={shots.length
-                                    ? "One panel per shot, anchored on this scene's cast and location sheets"
+                                    ? `One panel per shot on ${panelModelName}, anchored on this scene's cast and location sheets`
                                     : "This scene has no shots to draw yet"}
                                   onClick={() => void generatePanels(s)}>
                             {panelJob || queuingSceneId === s.id
@@ -4642,6 +4733,13 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   onClick={() => void generateStill(s)}>
                             {stillJob ? <Loader2 size={10} className="ns-spin" /> : <ImagePlus size={11} />}
                           </button>
+                        </div>
+                        {/* The model this button queues. One line: the column is
+                            176px, and a wrapped name shoves the shot count
+                            down. The title keeps the full name when it clips. */}
+                        <div className="sb-stillnote" title={panelModelName}
+                             style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {panelModelName}
                         </div>
                         {/* No "· key still kept" tail here, unlike the page's
                             200px column: at 176px it wraps the 9px note onto a
@@ -4670,7 +4768,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                     : "No shots planned for this scene"}
                                   onClick={() => toggleShots(s.id)}
                                   style={{ display: "flex", alignItems: "center", gap: 5, padding: 0,
-                                           fontSize: 11.5, color: shotsOpen ? "#c8cfdb" : "#7d869a",
+                                           fontSize: 11.5, color: shotsOpen ? "var(--body-dim)" : "var(--low)",
                                            cursor: beats.length ? "pointer" : "default" }}>
                             {(s.duration_ms / 1000).toFixed(1)}s · {beats.length} beats
                             {!!beats.length && (
@@ -4691,10 +4789,10 @@ export default function WizardModal({ project, episode, renderFixture }: {
                               so it goes, rather than being printed twice. */}
                           {firstDlg && !shotsOpen && (
                             <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexShrink: 0 }}>
-                              <span className="mono" style={{ fontSize: 11, fontWeight: 600, color: "#ffb454", flexShrink: 0 }}>
+                              <span className="mono" style={{ fontSize: 11, fontWeight: 600, color: "var(--amber-ink)", flexShrink: 0 }}>
                                 {(speaker?.name ?? firstDlg.speaker ?? "?").toUpperCase()}
                               </span>
-                              <span style={{ fontSize: 13, lineHeight: 1.5, color: "#dfe4ec", fontStyle: "italic",
+                              <span style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-soft)", fontStyle: "italic",
                                              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                 "{firstDlg.line}"
                               </span>
@@ -4711,21 +4809,21 @@ export default function WizardModal({ project, episode, renderFixture }: {
                           // beside it — which knows these ids (storyboardContext
                           // sends beat_id) and writes to a published table, so
                           // an edit lands in this list without a reload.
-                          <div style={{ marginTop: 2, borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                          <div style={{ marginTop: 2, borderTop: "1px solid var(--line)" }}>
                             {beats.map((b, bi) => (
                               <div key={b.id}
                                    style={{ display: "grid", gridTemplateColumns: "34px minmax(0, 1fr)",
                                             gap: 10, padding: "8px 0",
-                                            borderTop: bi ? "1px solid rgba(255,255,255,.05)" : undefined }}>
+                                            borderTop: bi ? "1px solid var(--a05)" : undefined }}>
                                 <div className="mono" style={{ display: "flex", flexDirection: "column", gap: 3,
-                                                               fontSize: 10.5, color: "#7d869a", paddingTop: 1 }}>
-                                  <span style={{ color: "#9aa4b6", fontWeight: 600 }}>{bi + 1}</span>
+                                                               fontSize: 10.5, color: "var(--low)", paddingTop: 1 }}>
+                                  <span style={{ color: "var(--mid)", fontWeight: 600 }}>{bi + 1}</span>
                                   <span>{(b.duration_ms / 1000).toFixed(1)}s</span>
                                 </div>
                                 <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
                                   {b.camera && (
                                     <div className="mono" style={{ fontSize: 10.5, letterSpacing: ".04em",
-                                                                   color: "#7d869a", overflow: "hidden",
+                                                                   color: "var(--low)", overflow: "hidden",
                                                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                                          title={b.camera}>
                                       {b.camera}
@@ -4739,15 +4837,15 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                   </button>
                                   {(b.dialogue ?? []).map((d, di) => (
                                     <div key={di} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                                      <span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: "#ffb454",
+                                      <span className="mono" style={{ fontSize: 10.5, fontWeight: 600, color: "var(--amber-ink)",
                                                                       flexShrink: 0 }}>
                                         {nameOf(d).toUpperCase()}
                                       </span>
                                       <span style={{ minWidth: 0, fontSize: 12.5, lineHeight: 1.5,
-                                                     color: "#dfe4ec", fontStyle: "italic" }}>
+                                                     color: "var(--text-soft)", fontStyle: "italic" }}>
                                         "{d.line}"
                                         {d.delivery && (
-                                          <span className="mono" style={{ fontStyle: "normal", color: "#7d869a",
+                                          <span className="mono" style={{ fontStyle: "normal", color: "var(--low)",
                                                                           fontSize: 10.5 }}> · {d.delivery}</span>
                                         )}
                                       </span>
@@ -4758,7 +4856,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                                     // gives sfx: it is ambient detail, and a
                                     // tinted line on a review screen reads as a
                                     // status about the shot.
-                                    <div className="mono" style={{ fontSize: 10.5, color: "#7d869a",
+                                    <div className="mono" style={{ fontSize: 10.5, color: "var(--low)",
                                                                    overflow: "hidden", textOverflow: "ellipsis",
                                                                    whiteSpace: "nowrap" }} title={b.sfx}>
                                       sfx · {b.sfx}
@@ -4788,7 +4886,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       onClick={() => setStep(4)}>
                 Approve &amp; pick models<ChevronRight size={14} />
               </button>
-              <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", textAlign: "center" }}>
+              <div className="mono" style={{ fontSize: 10.5, color: "var(--low)", textAlign: "center" }}>
                 {world.scenes.length} scenes · {blockCount} blocks · {totalS.toFixed(1)}s
               </div>
             </ChatSidebar>
@@ -4857,7 +4955,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   minute apart. */}
               {!renderHere && !queueBlocked && whyNotHere?.why && (
                 <div className="ws-card" style={{ marginTop: 8, fontSize: 11.5,
-                                                  color: "#ffb454", lineHeight: 1.6 }}>
+                                                  color: "var(--amber-ink)", lineHeight: 1.6 }}>
                   <b>The blocks will render in the studio cloud</b> — {whyNotHere.why}.
                   {droppedLoras > 0 && (
                     <>
@@ -4872,10 +4970,11 @@ export default function WizardModal({ project, episode, renderFixture }: {
               {finalPhase === "models" && <div className="wz-model-grid">
                 <WizardModelPicker
                   label="Video model" offers={videoRows} value={videoValue}
+                  appleSilicon={machineHost(hw).mps}
                   onPick={(p) => {
                     const { id, tier } = parsePick(p);
                     setVideoModel(id);
-                    setVideoPlane(tier === "local" ? "local" : "cloud");
+                    setVideoPlane(tier);
                   }}
                   cloudOpen={cloudOpen}
                   onFix={(tab) => ws.openModal({ kind: "engine", tab })} />
@@ -4916,7 +5015,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     this chooses a path for is never built there. */}
                 {!isMV && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)", marginTop: 6 }}>
                       Dialogue
                     </span>
                     <DialogueModePicker value={dialogueMode} onPick={setDialogueMode} />
@@ -4925,7 +5024,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         the card says it before the click, where it can change
                         the choice. */}
                     {renderHere && dialogueMode === "locked_fx" && (
-                      <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "#ffb454" }}>
+                      <span style={{ fontSize: 11.5, lineHeight: 1.5, color: "var(--amber-ink)" }}>
                         This episode renders on this machine, which has no voice-stripping
                         step for the effects bed yet — the recorded lines will play over
                         room tone, as with "Recorded voices only".
@@ -4941,17 +5040,17 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     would double a picker that already has six of them. */}
                 {refineOk && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Refinement</span>
+                    <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)", marginTop: 6 }}>Refinement</span>
                     <div style={{ padding: "10px 11px", borderRadius: 14,
-                                  border: refine ? "1px solid rgba(255,180,84,.32)" : "1px solid rgba(255,255,255,.08)",
-                                  background: refine ? "rgba(255,180,84,.06)" : "rgba(255,255,255,.025)",
+                                  border: refine ? "1px solid rgba(255,180,84,.32)" : "1px solid var(--press)",
+                                  background: refine ? "rgba(255,180,84,.06)" : "var(--a025)",
                                   display: "flex", flexDirection: "column", gap: 7 }}>
                       <div className="ws-toggrow">
-                        <span style={{ color: refine ? "#ffb454" : "#7d869a", display: "grid", placeItems: "center" }}>
+                        <span style={{ color: refine ? "var(--amber-ink)" : "var(--low)", display: "grid", placeItems: "center" }}>
                           <Sparkles size={13} />
                         </span>
                         <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
-                                       color: refine ? "#eaeef6" : "#9aa4b6" }}>
+                                       color: refine ? "var(--hi)" : "var(--mid)" }}>
                           Second pass on every block
                         </span>
                         <button className={"ws-switch-t" + (refine ? " on" : "")}
@@ -4961,7 +5060,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                           <i />
                         </button>
                       </div>
-                      <span style={{ fontSize: 12, lineHeight: 1.5, color: "#9aa4b6" }}>
+                      <span style={{ fontSize: 12, lineHeight: 1.5, color: "var(--mid)" }}>
                         {refine
                           ? "Each block renders as usual, then its picture is upscaled 1.25x and "
                             + "sampled again for 4 steps at low denoise. The soundtrack is carried "
@@ -4982,19 +5081,55 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     </button>
                   </div>
                   <dl>
-                    <div><dt>Duration</dt><dd>{totalS.toFixed(1)} seconds</dd></div>
-                    <div><dt>Scenes</dt><dd>{world?.scenes.length ?? 0} scenes · {blockCount} blocks</dd></div>
+                    <div><dt>Duration</dt><dd>{((launchScope && launchScope.ids.length) ? launchScope.durMs / 1000 : totalS).toFixed(1)} seconds</dd></div>
+                    <div><dt>Scenes</dt><dd>{launchScope && launchScope.ids.length
+                      ? `${launchScope.ids.length} of ${world?.scenes.length ?? 0} scenes`
+                        + ((world?.blocks.length ?? 0) > 0
+                          ? ` · ${launchScope.pilot.queued.length} of ${world?.blocks.length ?? 0} blocks`
+                          : "")
+                      : `${world?.scenes.length ?? 0} scenes · ${blockCount} blocks`}</dd></div>
                     <div><dt>Video model</dt><dd>{videoPick?.name ?? videoModel} · {renderHere ? "this machine" : "studio cloud"}</dd></div>
                     <div><dt>Resolution</dt><dd>{res}</dd></div>
                   </dl>
                   <fieldset className="wz-scope">
                     <legend>Submission scope</legend>
-                    <label><input type="radio" name="render-scope" checked readOnly /> Whole project</label>
                     <label>
-                      <input type="radio" name="render-scope" disabled /> Selected scenes
+                      <input type="radio" name="render-scope" checked={renderScope === "all"}
+                             onChange={() => setRenderScope("all")} /> Whole project
                     </label>
-                    <p>Selected scenes cannot be queued from this wizard yet. Use Whole project to submit the approved storyboard.</p>
-                    <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    <label>
+                      <input type="radio" name="render-scope" checked={renderScope === "scenes"}
+                             onChange={() => setRenderScope("scenes")} /> Selected scenes
+                    </label>
+                    {renderScope === "scenes" && (
+                      <div className="wz-scope-scenes">
+                        {(world?.scenes ?? []).map((s) => {
+                          const name = (s.slug ?? "").replace(/[_-]+/g, " ").trim();
+                          return (
+                            <label key={s.id}>
+                              <input type="checkbox" checked={pickedScenes.has(s.id)}
+                                     onChange={() => setPickedScenes((prev) => {
+                                       const next = new Set(prev);
+                                       if (!next.delete(s.id)) next.add(s.id);
+                                       return next;
+                                     })} />
+                              <span className="wz-scope-name">{name ? `S${s.idx + 1} ${name}` : `Scene ${s.idx + 1}`}</span>
+                              <span className="mono">{(s.duration_ms / 1000).toFixed(1)}s</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {renderScope === "all" ? (
+                      <p>This launch queues the approved storyboard as one project. Finished outputs remain available if later jobs fail or are cancelled.</p>
+                    ) : launchScope && launchScope.ids.length > 0 ? (
+                      <p>Queues every block that touches a checked scene. Unchecked scenes are planned and not rendered. Launching the whole project afterwards replaces this plan, including takes from this pass.</p>
+                    ) : (
+                      <p>Check the scenes to queue. The whole plan is still written; unchecked scenes stay planned and are not rendered.</p>
+                    )}
+                    {launchScope && launchScope.pilot.opensCold.length > 0 && (
+                      <p>{formatBlockRefs(launchScope.pilot.opensCold)} {launchScope.pilot.opensCold.length === 1 ? "opens" : "open"} without the previous block's last frame, because that block is outside this launch.</p>
+                    )}
                   </fieldset>
                 </section>
               )}
@@ -5005,7 +5140,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   them is the two model choices. */}
               {finalPhase === "models" && (
                 <div className="wz-final-settings" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>Resolution</span>
+                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>Resolution</span>
                   <div className="ws-seg">
                     {(["480p", "704p", "720p", "1080p"] as const).map((r) => (
                       <button key={r} className={"mono" + (res === r ? " on" : "")} style={{ fontSize: 12.5 }}
@@ -5014,23 +5149,23 @@ export default function WizardModal({ project, episode, renderFixture }: {
                       </button>
                     ))}
                   </div>
-                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "#7d869a" }}>
+                  <span style={{ fontSize: 12, lineHeight: 1.5, color: "var(--low)" }}>
                     {RES_HINT[res]}
                   </span>
                 {/* Segment storyboards. One numbered board per block, staged into
                     the render as ONE reference in place of two loose panels. */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a", marginTop: 6 }}>Segment storyboards</span>
+                  <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)", marginTop: 6 }}>Segment storyboards</span>
                   <div style={{ padding: "10px 11px", borderRadius: 14,
-                                border: boards ? "1px solid rgba(111,208,140,.32)" : "1px solid rgba(255,255,255,.08)",
-                                background: boards ? "rgba(111,208,140,.06)" : "rgba(255,255,255,.025)",
+                                border: boards ? "1px solid rgba(111,208,140,.32)" : "1px solid var(--press)",
+                                background: boards ? "rgba(111,208,140,.06)" : "var(--a025)",
                                 display: "flex", flexDirection: "column", gap: 7 }}>
                     <div className="ws-toggrow">
-                      <span style={{ color: boards ? "#6fd08c" : "#7d869a", display: "grid", placeItems: "center" }}>
+                      <span style={{ color: boards ? "var(--st-generated-ink)" : "var(--low)", display: "grid", placeItems: "center" }}>
                         <Sparkles size={13} />
                       </span>
                       <span style={{ flex: 1, fontSize: 12.5, fontWeight: 600,
-                                     color: boards ? "#eaeef6" : "#9aa4b6" }}>
+                                     color: boards ? "var(--hi)" : "var(--mid)" }}>
                         One board per block
                       </span>
                       <button className={"ws-switch-t" + (boards ? " on" : "")}
@@ -5040,7 +5175,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                         <i />
                       </button>
                     </div>
-                    <span style={{ fontSize: 12, lineHeight: 1.5, color: "#9aa4b6" }}>
+                    <span style={{ fontSize: 12, lineHeight: 1.5, color: "var(--mid)" }}>
                       {boards
                         ? "Each block's panels are laid into one numbered board and every shot is "
                           + "bound to its panel, so the render sees all of the block's shots in one "
@@ -5073,10 +5208,14 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   hidden while every number here was a constant (no master pass
                   had ever recorded a size). Per block, per model, and it says
                   how sure it is. */}
-              <RenderTimeCard eta={eta} blocks={blockCount} cap={hwCap?.note ?? null}
+              <RenderTimeCard eta={eta} blocks={launchScope && launchScope.ids.length
+                ? ((world?.blocks.length && launchScope.pilot.queued.length)
+                  ? launchScope.pilot.queued.length
+                  : Math.max(1, Math.round(blockCount * launchScope.durMs / Math.max(1, totalS * 1000))))
+                : blockCount} cap={hwCap?.note ?? null}
                               where={renderHere ? "on this machine" : "in the studio cloud"} />
               <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "#7d869a" }}>How much should it decide?</span>
+                <span className="ws-mlabel" style={{ fontSize: 10.5, color: "var(--low)" }}>How much should it decide?</span>
                 {([[1, "Full auto", "render everything, tell me when it's done."],
                    [2, "Stop at first pass", "one take per block, then I pick."]] as const).map(([t, name, blurb]) => {
                   const on = tier === t;
@@ -5084,16 +5223,16 @@ export default function WizardModal({ project, episode, renderFixture }: {
                     <label key={t} onClick={() => setTier(t)}
                            style={{ display: "flex", gap: 9, alignItems: "flex-start", padding: "9px 10px", borderRadius: 14,
                                     cursor: "pointer",
-                                    border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid rgba(255,255,255,.08)",
-                                    background: on ? "rgba(90,162,255,.07)" : "rgba(255,255,255,.025)" }}>
+                                    border: on ? "1px solid rgba(90,162,255,.4)" : "1px solid var(--press)",
+                                    background: on ? "rgba(90,162,255,.07)" : "var(--a025)" }}>
                       <span style={{ width: 14, height: 14, borderRadius: "50%", marginTop: 2, flexShrink: 0,
                                      display: "grid", placeItems: "center",
-                                     border: on ? "1px solid #5aa2ff" : "1px solid #2a3346",
+                                     border: on ? "1px solid var(--blue)" : "1px solid #2a3346",
                                      background: on ? "rgba(90,162,255,.25)" : "none" }}>
-                        {on && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#5aa2ff" }} />}
+                        {on && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--blue)" }} />}
                       </span>
-                      <span style={{ fontSize: 12.5, lineHeight: 1.5, color: "#9aa4b6" }}>
-                        <b style={{ color: on ? "#eaeef6" : "#c8cfdb", fontWeight: 600 }}>{name}</b> — {blurb}
+                      <span style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--mid)" }}>
+                        <b style={{ color: on ? "var(--hi)" : "var(--body-dim)", fontWeight: 600 }}>{name}</b> — {blurb}
                       </span>
                     </label>
                   );
@@ -5108,7 +5247,7 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   inside `resolve()`. The sentence is the picker's own, so the
                   refusal and the row that caused it read the same. */}
               {queueBlocked && (
-                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#ffb454" }}>
+                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--amber-ink)" }}>
                   {queueBlocked.why} — pick another above.
                 </div>
               )}
@@ -5124,13 +5263,19 @@ export default function WizardModal({ project, episode, renderFixture }: {
                   it was amber, the colour everything else here uses for a
                   warning. Disabled (not faded) when it cannot run, and the
                   reason is said above it in words. */}
+              {launchScope && launchScope.ids.length === 0 && (
+                <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--amber-ink)" }}>
+                  Check at least one scene.
+                </div>
+              )}
               <button className="ws-primary"
-                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId}
+                      disabled={fixtureMode || launching || !world || !!queueBlocked || !!launchJobId
+                        || (!!launchScope && launchScope.ids.length === 0)}
                       onClick={() => void queueEpisode()}
                       title={queueBlocked?.why}
                       style={{ justifyContent: "center", gap: 8, height: 42, fontSize: 14.5 }}>
                 {launching ? <Loader2 size={15} className="ns-spin" aria-hidden /> : <Clapperboard size={15} aria-hidden />}
-                {launching ? "Queueing…" : "Queue the episode"}
+                {launching ? "Queueing…" : launchScope ? "Queue selected scenes" : "Queue the episode"}
               </button>
               </>}
             </aside>

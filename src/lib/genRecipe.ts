@@ -124,3 +124,99 @@ export async function recipeFor(asset: Asset): Promise<GenPreset> {
     lostRefs: ids.length - refs.length,
   };
 }
+
+/** What the composer already knows how to apply, built from a saved preset.
+ *  Reference inputs are not stored with a preset. */
+export async function presetToGenPreset(p: {
+  id: string;
+  kind: "image" | "video";
+  name: string;
+  prompt: string;
+  negative: string | null;
+  recipe?: {
+    model_id?: string | null;
+    model_key?: string | null;
+    mode?: string | null;
+    width?: number | null;
+    height?: number | null;
+    seed?: number | null;
+    duration_ms?: number | null;
+    loras?: { key: string; strength: number }[];
+  };
+}): Promise<GenPreset> {
+  const recipe = p.recipe ?? {};
+  return {
+    token: `${p.id}:${Date.now()}`,
+    kind: p.kind,
+    modelId: recipe.model_id ?? null,
+    modelKey: recipe.model_key ?? null,
+    mode: recipe.mode ?? null,
+    prompt: p.prompt,
+    negative: p.negative,
+    width: recipe.width ?? null,
+    height: recipe.height ?? null,
+    seed: recipe.seed ?? null,
+    durationMs: recipe.duration_ms ?? null,
+    loras: recipe.loras ?? [],
+    refs: [],
+    start: null,
+    end: null,
+    label: p.name,
+    lostRefs: 0,
+  };
+}
+
+/** The preset fields a generated card or take can fill in. The caller still
+ *  names it and decides which samples to keep. */
+export async function presetFromAsset(asset: Asset): Promise<{
+  name: string;
+  prompt: string;
+  negative: string | null;
+  kind: "image" | "video";
+  recipe: {
+    model_id?: string | null;
+    model_key?: string | null;
+    mode?: string | null;
+    width?: number | null;
+    height?: number | null;
+    seed?: number | null;
+    duration_ms?: number | null;
+    loras?: { key: string; strength: number }[];
+  };
+  source_asset_id: string;
+  source_job_id: string | null;
+  source: "generated_asset" | "take" | "manual";
+}> {
+  const kind: "image" | "video" =
+    asset.kind === "video" || asset.kind === "render" ? "video" : "image";
+  const name = asset.b2_key.split("/").pop() ?? "Preset";
+  try {
+    const g = await recipeFor(asset);
+    return {
+      name: g.label || name,
+      prompt: g.prompt,
+      negative: g.negative,
+      kind: g.kind,
+      recipe: {
+        model_id: g.modelId, model_key: g.modelKey, mode: g.mode,
+        width: g.width, height: g.height, seed: g.seed, duration_ms: g.durationMs,
+        loras: g.loras,
+      },
+      source_asset_id: asset.id,
+      source_job_id: asset.source_job_id,
+      source: "generated_asset",
+    };
+  } catch {
+    const prompt = typeof asset.meta?.prompt === "string" ? asset.meta.prompt : "";
+    return {
+      name,
+      prompt,
+      negative: null,
+      kind,
+      recipe: {},
+      source_asset_id: asset.id,
+      source_job_id: asset.source_job_id,
+      source: asset.source_job_id ? "take" : "manual",
+    };
+  }
+}

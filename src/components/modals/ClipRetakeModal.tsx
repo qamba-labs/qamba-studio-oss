@@ -477,13 +477,13 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                           onClick={() => setIntent(m)}
                           style={{ flex: 1, height: "auto", padding: "9px 12px",
                                    flexDirection: "column", alignItems: "flex-start", gap: 2,
-                                   ...(on ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
+                                   ...(on ? { borderColor: "rgba(90,162,255,.55)", color: "var(--blue-soft)",
                                               background: "rgba(90,162,255,.10)" } : {}) }}>
                     <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                       {m === "edit" ? <Layers size={13} /> : <RefreshCw size={13} />}
                       {COPY[m].tab}
                     </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", fontWeight: 500 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", fontWeight: 500 }}>
                       {m === "edit"
                         // "nothing to hold yet" is a claim about the BLOCK, and
                         // it is only true once the takes have been read. With
@@ -509,7 +509,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#7d869a" }}>
+                                                textTransform: "uppercase", color: "var(--low)" }}>
                   {editing ? copy.briefLabel : "Prompt"}
                 </span>
                 <span style={{ flex: 1 }} />
@@ -599,13 +599,13 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
             {editing && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".08em",
-                                                textTransform: "uppercase", color: "#7d869a" }}>
+                                                textTransform: "uppercase", color: "var(--low)" }}>
                   {copy.refsLabel}
                 </span>
                 <RefTiles refs={editRefs} cap={EDIT_REF_CAP} addLabel="add"
                           onAdd={() => setPicker(true)}
                           onRemove={(a) => setEditRefs((c) => c.filter((x) => x.id !== a.id))} />
-                <span className="mono" style={{ fontSize: 11, color: "#7d869a", lineHeight: 1.5 }}>
+                <span className="mono" style={{ fontSize: 11, color: "var(--low)", lineHeight: 1.5 }}>
                   {editRefs.length
                     ? `${editRefs.length}/${EDIT_REF_CAP} · name them in the brief — “put the coat `
                       + `from Picture 1 on her” — or they are staged and never referred to.`
@@ -617,12 +617,12 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                     to choose between and a picker there is furniture. */}
                 {takes.filter(isUsableAnchor).length > 1 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                    <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>anchor</span>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--low)" }}>anchor</span>
                     {takes.map((t, i) => isUsableAnchor(t) && (
                       <button key={t.id} type="button" className="ws-ghost" style={{
                         ...MINI,
                         ...(anchor.take?.id === t.id
-                          ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
+                          ? { borderColor: "rgba(90,162,255,.55)", color: "var(--blue-soft)",
                               background: "rgba(90,162,255,.10)" } : {}),
                       }} onClick={() => setAnchorId(t.id)}>
                         take {i + 1}
@@ -631,7 +631,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                   </div>
                 )}
                 {anchor.fellBack && (
-                  <span className="mono" style={{ fontSize: 11, color: "#e8c268" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--st-generating-ink)" }}>
                     The take you had anchored is gone — holding take {anchor.index} instead.
                   </span>
                 )}
@@ -644,14 +644,14 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
                   <button key={v} type="button" className="ws-ghost"
                           onClick={() => setActivate(v)} title={hint}
                           style={{ flex: 1, justifyContent: "center",
-                                   ...(activate === v ? { borderColor: "rgba(90,162,255,.55)", color: "#8fc2ff",
+                                   ...(activate === v ? { borderColor: "rgba(90,162,255,.55)", color: "var(--blue-soft)",
                                                           background: "rgba(90,162,255,.10)" } : {}) }}>
                     {label}
                   </button>
                 ))}
             </div>
             {note && <div className="mono" style={{ fontSize: 12,
-                          color: note.startsWith("Couldn't") ? "#ff8a8a" : "#8fc2ff" }}>{note}</div>}
+                          color: note.startsWith("Couldn't") ? "#ff8a8a" : "var(--blue-soft)" }}>{note}</div>}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button className="ws-ghost" onClick={() => ws.closeModal()}>Close</button>
               <button className="ws-primary"

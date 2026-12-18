@@ -1,7 +1,8 @@
 // The local storage plane: projects that live on this machine.
 //
 // WHAT IT IS. A project whose rows are a file under the app's data directory
-// and whose media is a folder beside it, instead of rows in Supabase and
+// and whose media is a folder beside it — or, when this machine's preference
+// says so, the user's own S3 bucket — instead of rows in Supabase and
 // objects in B2. Everything else about it is the same project — same tables,
 // same shapes, same screens — which is why the storyboard, the timeline, the
 // bible and the queue all work on one without knowing it is local.
@@ -29,9 +30,13 @@ import { saveDueAt } from "./localSaveCadence.ts";
 import { localFrom } from "./localQuery.ts";
 import { localRpc } from "./localRpc.ts";
 import { LOCAL_TABLES, LOCAL_TABLE_SET } from "./localSchema.ts";
+import { studioFrom } from "./studioPlane.ts";
+import { bootStudioLibrary, flushStudio, onStudioChange, retargetStudioAssets, STUDIO_TABLE_SET } from "./studioLibrary.ts";
+import { bindProjectAccess } from "./projectAccess.ts";
 import { diag } from "./playbackDiag.ts";
 import { LocalStore, uuid, type Row, type StoreSnapshot } from "./localStore.ts";
 import { installPlane } from "./planeRouter.ts";
+import { currentBucket, refreshStoredStorage, s3Uri, stampAssetMeta } from "./assetStorage.ts";
 import { projectIdFromPath } from "./localScope.ts";
 import type { JobIO } from "./jobIO.ts";
 
@@ -220,6 +225,7 @@ export async function bootLocalPlane(): Promise<number> {
   if (booted || !isDesktop()) return entries.size;
   booted = true;
   root = await invoke<string>("local_store_root");
+  await refreshStoredStorage();
   // Where this machine will serve media from. Asked for ONCE and up front,
   // because `localMediaUrl` is synchronous and called from render paths — and
   // null is a legitimate answer (an older binary with no such command), which
@@ -237,7 +243,11 @@ export async function bootLocalPlane(): Promise<number> {
       console.error(`[local] could not open project ${p.id}`, e);
     }
   }
+  // Rows that predate the bucket stay unnamed until the user copies them.
+  // A row inserted after this point is already in the bucket, so it is stamped.
+  holdUnstampedAssets();
   installRouter();
+  await bootStudioLibrary();
   return entries.size;
 }
 
@@ -263,6 +273,9 @@ export function __adoptLocalStore(store: LocalStore, mediaBytes = 0): void {
 function installRouter(): void {
   installPlane({
     from(table: string) {
+      // Studio collections are not part of any project. They answer even when
+      // a project is open, and they answer on /library with none open.
+      if (STUDIO_TABLE_SET.has(table)) return studioFrom(table);
       const store = activeLocalStore();
       if (!store) return null;
       if (!LOCAL_TABLE_SET.has(table)) return null;
@@ -281,6 +294,51 @@ function installRouter(): void {
   });
 }
 
+let stampingBucket = false;
+// Assets that were on disk when the bucket was turned on. Their rows keep
+// their old reference until the copy into the bucket finishes. A row that
+// arrives later was written straight to the bucket, so it is not in this set.
+const awaitingSync = new Set<string>();
+
+function awaitKey(projectId: string, id: unknown): string {
+  return `${projectId}\0${id}`;
+}
+
+/** Freeze the current assets so a later edit does not claim they are in S3 yet. */
+export function holdUnstampedAssets(): void {
+  awaitingSync.clear();
+  const bucket = currentBucket();
+  if (!bucket) return;
+  for (const [projectId, e] of entries) {
+    for (const row of e.store.rows("assets")) {
+      const key = row.b2_key as string | undefined;
+      if (!key || /^https?:\/\//.test(key)) continue;
+      const meta = (row.meta ?? {}) as Record<string, unknown>;
+      if (meta.s3_uri === s3Uri(bucket, projectId, key)) continue;
+      awaitingSync.add(awaitKey(projectId, row.id));
+    }
+  }
+}
+
+/** Name the bucket on asset rows written after the bucket was turned on. */
+function stampBucketOnRows(store: LocalStore): void {
+  const bucket = currentBucket();
+  if (!bucket || stampingBucket) return;
+  stampingBucket = true;
+  try {
+    const projectId = store.projectId;
+    for (const row of store.rows("assets")) {
+      if (awaitingSync.has(awaitKey(projectId, row.id))) continue;
+      const key = row.b2_key as string | undefined;
+      if (!key || /^https?:\/\//.test(key)) continue;
+      const meta = (row.meta ?? {}) as Record<string, unknown>;
+      store.update("assets", [row], { meta: stampAssetMeta(meta, bucket, projectId, key) });
+    }
+  } finally {
+    stampingBucket = false;
+  }
+}
+
 function adopt(store: LocalStore, mediaBytes: number): void {
   const entry: Entry = {
     store, mediaBytes, timer: null, dueAt: 0, lastSaveAt: 0, saving: Promise.resolve(),
@@ -290,6 +348,7 @@ function adopt(store: LocalStore, mediaBytes: number): void {
   void refreshMediaKeys(store.projectId);
   store.onChange((c) => {
     if (c.tables.includes("assets")) {
+      stampBucketOnRows(store);
       keyIndex = null;
       // The rows changed, so the DISK may have too — the pipeline's Python
       // writes media straight into the folder (media.py, folder mode) and
@@ -353,6 +412,11 @@ export function saveNow(projectId: string): Promise<void> {
       await invokeBytes("local_store_save", body, { "qamba-project": projectId });
       if (import.meta.env.DEV) diag(`SAVE bytes=${body.length} stringify=${Math.round(t1 - t0)}ms ipc=${Math.round(performance.now() - t1)}ms`);
     } catch (err) {
+      const msg = String((err as Error).message ?? err);
+      if (msg.includes("revision-conflict")) {
+        await reconcileExternalSave(projectId);
+        return;
+      }
       console.error(`[local] could not save ${projectId}`, err);
     }
   });
@@ -374,6 +438,27 @@ if (typeof window !== "undefined") {
 
 /** Flush every pending write. Called before a sync reads the file, and worth
  *  calling before anything that might end the process. */
+/** The file on disk is newer than the document this save was about to write.
+ *  Merge by record id and save again. The user is told on the console; the
+ *  rows they still had, and the rows the outside writer added, both remain. */
+async function reconcileExternalSave(projectId: string): Promise<void> {
+  const e = entries.get(projectId);
+  if (!e) return;
+  const { invokeStrict } = await import("./desktop.ts");
+  const json = await invokeStrict<string>("local_store_read", { projectId });
+  const disk = JSON.parse(json) as StoreSnapshot;
+  const merged = LocalStore.mergeSnapshots(e.store.snapshot(), disk);
+  const store = LocalStore.fromSnapshot(merged, e.store.ownerId);
+  const mediaBytes = e.mediaBytes;
+  if (e.timer) clearTimeout(e.timer);
+  entries.delete(projectId);
+  adopt(store, mediaBytes);
+  installRouter();
+  console.warn(`[local] ${projectId} changed outside the app; merged and reloaded`);
+  await saveNow(projectId);
+  invalidateTables([...LOCAL_TABLES]);
+}
+
 export async function flushLocalPlane(): Promise<void> {
   await Promise.all([...entries.keys()].map((id) => {
     const e = entries.get(id)!;
@@ -549,8 +634,12 @@ export async function writeLocalMedia(
   let append = false;
   do {
     const slice = buf.subarray(sent, sent + CHUNK);
+    const last = sent + slice.length >= buf.length;
+    // `done` on the last chunk only. When S3 is on, Rust uploads that file
+    // and removes it from the project folder. Earlier chunks are still the
+    // file being assembled, and publishing one of them would upload a prefix.
     await invokeStrictLocal("local_media_write", {
-      projectId, key, data: base64(slice), append,
+      projectId, key, data: base64(slice), append, done: last,
     });
     sent += slice.length;
     append = true;
@@ -595,10 +684,43 @@ export async function deleteLocalMedia(keys_: string[]): Promise<{ deleted: stri
  * clear-then-repopulate window would resolve everything to the CDN for a
  * frame. A failed walk leaves whatever was known rather than blanking it.
  */
-export async function refreshMediaKeys(projectId: string): Promise<void> {
+/**
+ * Record, on every asset row, which bucket holds its bytes.
+ *
+ * The `b2_key` is left alone. It is what the pipeline opens, and an `s3://`
+ * URL in that column would be refused as a path. `meta.s3_uri` is the
+ * reference a person reads. `null` clears it, which is turning the bucket off
+ * after the bytes are back on disk — or after the user said not to copy them.
+ */
+export async function retargetAssetStorage(bucket: string | null): Promise<number> {
+  awaitingSync.clear();
+  let n = 0;
+  for (const [projectId, e] of entries) {
+    for (const row of e.store.rows("assets")) {
+      const key = row.b2_key as string | undefined;
+      if (!key || /^https?:\/\//.test(key)) continue;
+      const meta = stampAssetMeta(
+        (row.meta ?? {}) as Record<string, unknown>, bucket, projectId, key,
+      );
+      e.store.update("assets", [row], { meta });
+      n += 1;
+    }
+  }
+  n += retargetStudioAssets(bucket);
+  await flushLocalPlane();
+  await flushStudio();
+  await Promise.all([...entries.keys()].map((id) => refreshMediaKeys(id)));
+  await Promise.all([...entries.keys()].map((id) => refreshLocalUsage(id)));
+  return n;
+}
+
+/** True when the list came back. False leaves the previous set alone: a failed
+ *  walk is not the same fact as an empty folder, and a caller that then
+ *  attached takes off the old set would file a video that is no longer there. */
+export async function refreshMediaKeys(projectId: string): Promise<boolean> {
   const list = await invoke<string[]>("local_media_list", { projectId });
   const e = entries.get(projectId);
-  if (!e || !list) return;
+  if (!e || !list) return false;
   const before = e.mediaKeys;
   e.mediaKeys = new Set(list);
   // A SCAN THAT CHANGED THE ANSWER HAS TO REACH THE SURFACES, or it is a fact
@@ -614,6 +736,14 @@ export async function refreshMediaKeys(projectId: string): Promise<void> {
       || [...e.mediaKeys].some((k) => !before.has(k))) {
     invalidateTables(["assets"]);
   }
+  return true;
+}
+
+/** Keys the last successful scan recorded for this project. Null until that
+ *  scan has landed — an empty list and "not scanned" are different answers. */
+export function knownMediaKeys(projectId: string): string[] | null {
+  const keys = entries.get(projectId)?.mediaKeys;
+  return keys ? [...keys] : null;
 }
 
 function scheduleMediaScan(projectId: string): void {
@@ -667,3 +797,6 @@ async function invokeStrictLocal<T>(cmd: string, args: Record<string, unknown>):
   if (!t) throw new Error(`${cmd} is only available in the desktop app`);
   return await t.core.invoke(cmd, args);
 }
+
+bindProjectAccess(() => localStores(), (id) => localStoreFor(id));
+onStudioChange((tables) => invalidateTables(tables));

@@ -1488,6 +1488,22 @@ def _block_params(payload):
     return params
 
 
+def grok_block_limits(payload):
+    """Grok Imagine has no frame grid. An episode is still cut into blocks,
+    and 15s is the longest clip that API will make.
+
+    The id arrives either as the launch's own `model_id` (the wizard's queue)
+    or inside `params` (the plan job forwards those onto the launch). A
+    checkpoint id is not this, and returns None so the frame-grid contract
+    stays in charge.
+    """
+    params = payload.get("params") if isinstance((payload or {}).get("params"), dict) else {}
+    mid = str((payload or {}).get("model_id") or params.get("model_id") or "")
+    if not (mid.startswith("grok-imagine-video") or mid == "grok-cli-video"):
+        return None
+    return {"block_max_ms": 15000, "grid": "grok"}
+
+
 # How many PICTURES one block may stage. Nine is H3's ceiling and slot 1 is
 # reserved for the chain anchor, so eight.
 PICTURE_CAP = 8
@@ -2364,21 +2380,32 @@ def handle_launch_render(job):
     # model is resolved HERE, before packing, by the same rule the block
     # params use below; a model with no frame grid cannot be planned at all,
     # and says so rather than borrowing H3's.
+    #
+    # Grok Imagine is the exception that is not a checkpoint: it has no frame
+    # grid, and borrowing H3's would plan blocks the API cannot make and then
+    # render them on H3. 15s is that API's own ceiling.
     import video_capabilities as VC
-    _launch_model = (_block_params(payload).get("model_key")
-                     or _project_video_key(ep["project_id"]) or H3_MODEL)
-    _map_state, _entry = VC.model_entry(_launch_model)
-    if _map_state == "unreadable":
-        # No model map on this machine (a test harness): the H3 ceiling every
-        # launch used before the contract, said out loud.
-        _limits = VC.grid_limits("h3", extended=_ext)
-        log(f"launch_render: model map unreadable — packing to H3's {_limits['block_max_ms']}ms")
+    _grok_limits = grok_block_limits(payload)
+    if _grok_limits:
+        _launch_model = str(payload.get("model_id")
+                            or (_block_params(payload).get("model_id")))
+        _limits = _grok_limits
+        log(f"launch_render: packing to Grok's {_limits['block_max_ms']}ms clip ceiling")
     else:
-        _limits = VC.block_limits(_entry, extended=_ext) if _entry else None
-    if _limits is None:
-        raise ValueError(f"{_launch_model} has no frame grid in the video capability "
-                         f"contract ({VC.VERSION}); episodes are planned on MiniMax H3 "
-                         f"or LTX 2.5 — pick one of those for this episode")
+        _launch_model = (_block_params(payload).get("model_key")
+                         or _project_video_key(ep["project_id"]) or H3_MODEL)
+        _map_state, _entry = VC.model_entry(_launch_model)
+        if _map_state == "unreadable":
+            # No model map on this machine (a test harness): the H3 ceiling every
+            # launch used before the contract, said out loud.
+            _limits = VC.grid_limits("h3", extended=_ext)
+            log(f"launch_render: model map unreadable — packing to H3's {_limits['block_max_ms']}ms")
+        else:
+            _limits = VC.block_limits(_entry, extended=_ext) if _entry else None
+        if _limits is None:
+            raise ValueError(f"{_launch_model} has no frame grid in the video capability "
+                             f"contract ({VC.VERSION}); episodes are planned on MiniMax H3 "
+                             f"or LTX 2.5 — pick one of those for this episode")
     if _ext and _limits["grid"] != "h3":
         log(f"launch_render: extended_duration is H3-only — {_launch_model} packs to "
             f"its own {_limits['block_max_ms']}ms ceiling")
@@ -2482,7 +2509,13 @@ def handle_launch_render(job):
     # so an episode launched from chat silently ignored the picker the whole
     # project was set to (PDD, measured on the COSTU stress-test project).
     # Same resolver the rerender tools use: a pod row only.
-    if not _bp.get("model_key"):
+    if _grok_limits:
+        # NOT a model_key. That column is a checkpoint, and an absent one
+        # falls back to H3 — which is how a Grok episode used to render on
+        # the wrong model and say nothing about it. The id rides `model_id`,
+        # and the desktop worker draws the block from it.
+        _bp["model_id"] = _launch_model
+    elif not _bp.get("model_key"):
         # Resolved once, before packing (`_launch_model`), so the blocks are
         # sized for the model they are then stamped with.
         _picked = _launch_model if _launch_model != H3_MODEL else _project_video_key(ep["project_id"])
@@ -2602,7 +2635,8 @@ def handle_launch_render(job):
         selected, notes = pilot_selection(rows, scenes, payload["render_scenes"])
         for n in notes:
             log(f"launch_render pilot: {n}")
-    model_id = payload.get("model_id") or _job_model_id(_bp, ep["project_id"])
+    model_id = (payload.get("model_id") or _bp.get("model_id")
+                or _job_model_id(_bp, ep["project_id"]))
     for row in rows:
         if selected is not None and row["id"] not in selected:
             prev_master_job = None
@@ -2915,6 +2949,17 @@ def handle_master_pass(job):
     if payload.get("persist_params") and params != (block.get("params") or {}):
         sb.patch(f"generation_blocks?id=eq.{block['id']}", {"params": params})
         block["params"] = params
+
+    # Grok is not a checkpoint. Reaching the graph builder from here falls
+    # through `_block_model` to H3, and the episode renders on a model nobody
+    # picked. The desktop worker claims these jobs before they get here; this
+    # is the refusal for every other caller.
+    _hosted_video = str(job.get("model_id") or params.get("model_id") or "")
+    if (_hosted_video.startswith("grok-imagine-video")
+            or _hosted_video == "grok-cli-video"):
+        raise ValueError(
+            f"{_hosted_video} is drawn by the xAI key on this machine, not by "
+            "a local checkpoint")
 
     # WHICH FAMILY renders this block, decided before anything is staged.
     # The prompt format, the reference topology, the frame grid and whether

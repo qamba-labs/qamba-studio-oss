@@ -19,6 +19,9 @@ import { isDesktop } from "./desktop.ts";
 import { pingComfy, DEFAULT_COMFY } from "./comfyLocal.ts";
 import { attachLocalJob, runLocalJob, LocalRenderError } from "./localRender.ts";
 import { runByokJob } from "./byokRender.ts";
+import { isGrokEpisodeModel, runGrokMasterPass } from "./grokMaster.ts";
+import { isKlingEpisodeModel, runKlingMasterPass } from "./klingMcp.ts";
+import { runHostedImageJob } from "./hostedImage.ts";
 import { isLocalId } from "./localModels.ts";
 import { PY_KINDS, RENDER_KINDS, runJobHere, speechEngineOf, speechNeedOf }
   from "./desktopPlanner.ts";
@@ -154,7 +157,20 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
     // substitution the model pickers exist to prevent, one layer down.
     const pickedLocal = isLocalId(
       job.model_id ?? ((job.payload ?? {}) as { model_key?: string }).model_key);
-    if (PY_KINDS.has(job.kind) && !pickedLocal) {
+    // A hosted image is the user's own key. The bundled Python reaches for
+    // `providers`, which this build does not contain, so the call goes through
+    // the same adapter a composer BYOK render uses, then lands on the bible
+    // slot or beat the payload named.
+    const hostedImage = job.kind === "image_gen"
+      && ((job.payload ?? {}) as { runner?: string }).runner === "hosted";
+    // A Grok episode block is planned by the Python and DRAWN here. Sending
+    // the master pass into that Python builds a ComfyUI graph, and a Grok id
+    // is not a checkpoint — the fallback there is MiniMax H3.
+    const grokMaster = job.kind === "master_pass" && isGrokEpisodeModel(job.model_id);
+    // A Kling episode block is the same case. An API id and a subscription id
+    // are both not checkpoints, and the Python master pass would draw MiniMax H3.
+    const klingMaster = job.kind === "master_pass" && isKlingEpisodeModel(job.model_id);
+    if (PY_KINDS.has(job.kind) && !pickedLocal && !hostedImage && !grokMaster && !klingMaster) {
       const providers = ((job.payload ?? {}) as { byok_providers?: string[] })
         .byok_providers ?? [];
       // The project travels with the job, never read off the URL: a voice
@@ -191,18 +207,27 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
     // because the GPU is — so it never touches ComfyUI, has no
     // `comfy_prompt_id` and cannot be reattached to. It shares the lane, the
     // hooks and the tail, and nothing else.
-    const byok = job.kind === "byok_gen";
+    const byok = job.kind === "byok_gen" || hostedImage || grokMaster || klingMaster;
     // A ComfyUI render here wants the card the same way a Python one does.
     if (!byok) await parkForRender();
-    const res = byok
+    const res = grokMaster
+      ? await runGrokMasterPass(job, hooks, io)
+      : klingMaster
+      ? await runKlingMasterPass(job, hooks, io)
+      : hostedImage
+      ? await runHostedImageJob(job, hooks, io)
+      : byok
       ? await runByokJob(job, hooks, io)
       : attachTo
       ? await attachLocalJob(job, attachTo, hooks, undefined, io)
       : await runLocalJob(job, hooks, io);
+    const hostedName = job.model_id
+      ?? ((job.payload ?? {}) as { model_key?: string }).model_key
+      ?? "a hosted provider";
     await patch(io, job.id, {
       status: "done", progress: 1,
       progress_note: byok
-        ? `${res.seconds}s on ${job.model_id ?? "a hosted provider"}`
+        ? `${res.seconds}s on ${hostedName}`
         : `${res.seconds}s on this machine`,
       output_asset_id: res.assets[0]?.id ?? null,
       // A local render costs electricity, not money, and 0 is what makes the
@@ -219,9 +244,31 @@ async function execute(io: JobIO, job: Job, attachTo?: string) {
       progress_note: null,
     });
     if (!(e instanceof LocalRenderError)) console.error("[local] render failed", e);
+    // The Python child does this itself. A hosted image never enters that
+    // child, and a body sheet queued behind a dead face would otherwise spend
+    // a second call with no plate to anchor on.
+    await failDependents(io, job.id).catch((err) =>
+      console.warn("[local] could not fail dependents", err));
   } finally {
     setState({ running: false, jobId: null });
-    invalidateTables(["jobs", "assets"]);
+    invalidateTables(["jobs", "assets", "bible_assets"]);
+  }
+}
+
+/** Queued rows that were waiting on `id`, and the rows waiting on those.
+ *
+ *  The same walk `sb.fail_dependents` does, so one dead face plate does not
+ *  leave a full-body job sitting in the queue until something else claims it. */
+async function failDependents(io: JobIO, id: string, depth = 0): Promise<void> {
+  if (depth > 20) return;
+  const { data } = await io.from("jobs").select("id")
+    .eq("status", "queued").contains("depends_on", [id]);
+  for (const row of (data ?? []) as { id: string }[]) {
+    await io.from("jobs").update({
+      status: "error",
+      error_msg: `dependency ${id} failed`,
+    }).eq("id", row.id).eq("status", "queued");
+    await failDependents(io, row.id, depth + 1);
   }
 }
 
@@ -380,7 +427,10 @@ export function startLocalWorker(base = DEFAULT_COMFY): void {
       // project back here would be a database round trip on every poll. An
       // unreachable engine leaves the row QUEUED rather than failing it, which
       // is the difference between "waiting for your engine" and a dead render.
-      const needsComfy = next.job.kind !== "byok_gen"
+      // A hosted image is an API call. Waiting on ComfyUI for it left the
+      // row queued forever on a machine whose only runner is the key.
+      const hosted = (next.job.payload as { runner?: string } | null)?.runner === "hosted";
+      const needsComfy = !hosted && next.job.kind !== "byok_gen"
         && (RENDER_KINDS.has(next.job.kind) || !PY_KINDS.has(next.job.kind)
             || (next.job.payload as { needs_engine?: boolean } | null)?.needs_engine === true);
       if (needsComfy && !(await pingComfy(base)).reachable) continue;

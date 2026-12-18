@@ -46,7 +46,10 @@ def _loader(graph):
                 if n.get("class_type") in ("UNETLoader", "UnetLoaderGGUF"))
 
 
-@pytest.mark.parametrize("model", ["minimax-h3-q3", "minimax-h3-q4", "minimax-h3-q5"])
+@pytest.mark.parametrize("model", [
+    "minimax-h3-q3", "minimax-h3-q4", "minimax-h3-q5",
+    "ltx-25-q3", "ltx-25-q4", "ltx-25-q5",
+])
 @pytest.mark.parametrize("mode", ["t2v", "i2v", "flf", "r2v"])
 def test_the_gguf_loader_carries_the_entry_s_checkpoint(monkeypatch, mm, model, mode):
     monkeypatch.setattr(R, "TIER", "desktop")

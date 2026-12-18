@@ -33,7 +33,7 @@ export default function RenderTimeDemo() {
     <div style={{ display: "flex", flexWrap: "wrap", gap: 18, padding: 20 }}>
       {CASES.map(([name, props]) => (
         <div key={name} data-case={name} style={{ width: 296 }}>
-          <div className="mono" style={{ fontSize: 10.5, color: "#7d869a", marginBottom: 6 }}>{name}</div>
+          <div className="mono" style={{ fontSize: 10.5, color: "var(--low)", marginBottom: 6 }}>{name}</div>
           <RenderTimeCard {...props} />
         </div>
       ))}

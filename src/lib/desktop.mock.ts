@@ -384,6 +384,10 @@ export function installDesktopMock(search = window.location.search): boolean {
     (opts.byokKeys ?? []).map((p) => [p, `sk-mock-${p}-0000${p.slice(0, 4)}`]));
   const byokAccount = new Map<string, string>();
 
+  let assetStorage = { mode: "local", profile: "", bucket: "", region: "" };
+  let localAssetFiles = 4;
+  let localAssetBytes = 48_000_000;
+
   const commands: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
     // `?disk=<mb>` overrides free space, so the engine window's "not enough
     // room" refusal is reviewable without filling a real disk.
@@ -426,6 +430,17 @@ export function installDesktopMock(search = window.location.search): boolean {
       else byokAccount.delete(provider);
       return null;
     },
+    // The harness has no Kling CLI and must not open a browser login.
+    kling_mcp_status: async () => ({
+      installed: false, path: "", version: "", loggedIn: false, account: "",
+    }),
+    kling_mcp_login: async () => {
+      throw new Error("mock: Kling subscription login is not available in the harness");
+    },
+    kling_mcp_run: async () => {
+      throw new Error("mock: Kling subscription does not generate from the harness");
+    },
+
     byok_fetch: async (a) => {
       // NEVER a real request. A harness that could spend a real key would make
       // opening a review screen cost money — the same rule `/ui/blockaudio`
@@ -900,6 +915,82 @@ export function installDesktopMock(search = window.location.search): boolean {
       delete partials[name];
       (String(a.dest).includes("/loras/") ? loras : checkpoints).push(name);
       return a.dest;
+    },
+
+    asset_storage_get: async () => ({
+      mode: assetStorage.mode,
+      profile: assetStorage.profile,
+      bucket: assetStorage.bucket,
+      region: assetStorage.region,
+      localFiles: localAssetFiles,
+      localBytes: localAssetBytes,
+    }),
+
+    asset_storage_profiles: async () => ([
+      { name: "default", region: "us-east-1" },
+      { name: "studio", region: "ap-southeast-1" },
+    ]),
+
+    asset_storage_preview: async (a) => {
+      const name = String(a.profile ?? "");
+      const region = name === "studio" ? "ap-southeast-1" : "us-east-1";
+      const named = String(a.bucket ?? "").trim();
+      return {
+        region,
+        account: "123456789012",
+        bucket: named || "qamba-studio-123456789012",
+        exists: false,
+      };
+    },
+
+    asset_storage_save: async (a) => {
+      const mode = String(a.mode ?? "local");
+      if (mode === "local") {
+        assetStorage = { mode: "local", profile: "", bucket: "", region: "" };
+      } else if (mode === "s3") {
+        const profile = String(a.profile ?? "");
+        const bucket = String(a.bucket ?? "").trim();
+        const region = String(a.region ?? "").trim();
+        if (!profile || !bucket || !region) {
+          throw new Error("choose a profile. The bucket and region come from it.");
+        }
+        assetStorage = { mode: "s3", profile, bucket, region };
+      } else {
+        throw new Error("storage is either local or s3");
+      }
+      return {
+        mode: assetStorage.mode,
+        profile: assetStorage.profile,
+        bucket: assetStorage.bucket,
+        region: assetStorage.region,
+        localFiles: localAssetFiles,
+        localBytes: localAssetBytes,
+      };
+    },
+
+    asset_storage_sync: async (a) => {
+      const direction = String(a.direction ?? "up");
+      const total = direction === "up" ? Math.max(localAssetFiles, 1) : 4;
+      const bytesTotal = direction === "up" ? Math.max(localAssetBytes, 1) : 48_000_000;
+      for (let i = 1; i <= total; i++) {
+        const step = {
+          direction, phase: "running", done: i, total,
+          bytesDone: Math.round(bytesTotal * (i / total)),
+          bytesTotal, current: `images/take-${i}.png`, error: null,
+        };
+        emit("asset-storage://progress", step);
+        await sleep(opts.stepMs / 2);
+      }
+      if (direction === "up") {
+        localAssetFiles = 0;
+        localAssetBytes = 0;
+      }
+      const done = {
+        direction, phase: "done", done: total, total,
+        bytesDone: bytesTotal, bytesTotal, current: "", error: null,
+      };
+      emit("asset-storage://progress", done);
+      return done;
     },
   };
 

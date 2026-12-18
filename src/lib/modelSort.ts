@@ -179,14 +179,15 @@ export function defaultTtsModel<T extends { id: string; family?: string | null; 
   );
 }
 
-export type BackendProviderKey = "google" | "openai" | "anthropic" | "ollama" | "other";
+export type BackendProviderKey = "google" | "openai" | "anthropic" | "xai" | "ollama" | "other";
 
 const PROVIDER_META: Record<BackendProviderKey, { label: string; order: number }> = {
   google: { label: "Google Gemini", order: 0 },
   openai: { label: "OpenAI GPT", order: 1 },
   anthropic: { label: "Anthropic Claude", order: 2 },
-  ollama: { label: "Local", order: 3 },
-  other: { label: "Other", order: 4 },
+  xai: { label: "xAI Grok", order: 3 },
+  ollama: { label: "Local", order: 4 },
+  other: { label: "Other", order: 5 },
 };
 
 /** Resolve a canonical provider key for grouping Director LLM backends. */
@@ -195,6 +196,7 @@ export function backendProviderKey(id: string): BackendProviderKey {
   if (s.includes("gemini") || s.includes("google")) return "google";
   if (s.includes("gpt") || s.includes("openai")) return "openai";
   if (s.includes("claude") || s.includes("anthropic")) return "anthropic";
+  if (s.includes("grok") || s.includes("xai")) return "xai";
   if (s.includes("ollama")) return "ollama";
   return "other";
 }

@@ -29,6 +29,7 @@ import { supabase } from "../../lib/supabase";
 import { assetUrl, loadAssets, registerAsset } from "../../lib/db/assets";
 import { probedUploadMeta, probeElementFor } from "../../lib/mediaProbe";
 import { loadBible, loadBibleAssets } from "../../lib/db/director";
+import { importLibraryEntryDetailed, loadLibraryBible } from "../../lib/db/libraryBible";
 import { enqueueJob } from "../../lib/db/jobs";
 import { uploadMedia } from "../../lib/upload";
 import type { Asset, AssetKind, BibleAsset, BibleEntry } from "../../lib/db/types";
@@ -43,12 +44,13 @@ export interface Pick {
   label: string;
 }
 
-type Source = "all" | "project" | "bible" | "library" | "generated" | "uploaded" | "hidden";
+type Source = "all" | "project" | "bible" | "library" | "global" | "generated" | "uploaded" | "hidden";
 
 const BASE_SOURCES: { id: Source; label: string }[] = [
   { id: "all", label: "All" },
   { id: "project", label: "This project" },
   { id: "bible", label: "Bible" },
+  { id: "global", label: "Global Bible" },
   { id: "library", label: "Library" },
   { id: "generated", label: "Generated" },
   { id: "uploaded", label: "Uploaded" },
@@ -73,6 +75,8 @@ interface Entry {
   /** belongs to the project being worked on (ordering only, never a filter) */
   mine: boolean;
   bibleKind?: string;
+  /** Set when the image lives in the global Bible and must be copied in on pick. */
+  libraryEntryId?: string;
 }
 
 function formatAssetLabel(a: Asset): string {
@@ -235,7 +239,35 @@ export default function AssetPickerModal({
     }
   };
 
+  const { data: globalEntries } = useLiveQuery(
+    async () => {
+      if (source !== "global") return [] as Entry[];
+      const libs = await loadLibraryBible();
+      const { data: links } = await supabase.from("library_bible_assets").select("*");
+      const { data: assets } = await supabase.from("studio_assets").select("*");
+      const byId = new Map(((assets ?? []) as Asset[]).map((a) => [a.id, a]));
+      const byEntry = new Map(libs.map((e) => [e.id, e]));
+      const out: Entry[] = [];
+      for (const link of (links ?? []) as { entry_id: string; asset_id: string; role?: string }[]) {
+        const asset = byId.get(link.asset_id);
+        const entry = byEntry.get(link.entry_id);
+        if (!asset || !entry) continue;
+        if (asset.kind !== "image" && asset.kind !== "frame") continue;
+        out.push({
+          asset, fromBible: true, mine: false, bibleKind: entry.kind,
+          libraryEntryId: entry.id,
+          label: entry.name,
+          sub: `${entry.kind}${link.role ? ` · ${link.role}` : ""} · library`,
+          role: ROLE_FOR_KIND[entry.kind] ?? "look",
+        });
+      }
+      return out;
+    },
+    ["library_bible_entries", "library_bible_assets", "studio_assets"], [source],
+  );
+
   const entries = useMemo<Entry[]>(() => {
+    if (source === "global") return globalEntries ?? [];
     if (source === "hidden") {
       return (hidden ?? []).map((a) => ({
         asset: a, fromBible: false, mine: !projectId || a.project_id === projectId,
@@ -283,7 +315,7 @@ export default function AssetPickerModal({
     // the library. Sort is stable, so newest-first survives inside each group.
     return out.sort((x, y) => Number(y.fromBible) - Number(x.fromBible)
                             || Number(y.mine) - Number(x.mine));
-  }, [data, hidden, source, projectId]);
+  }, [data, hidden, source, projectId, globalEntries]);
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -306,6 +338,16 @@ export default function AssetPickerModal({
   const full = capacity != null && sel.size >= capacity;
 
   const toggle = (e: Entry) => {
+    if (e.libraryEntryId) {
+      if (!projectId) { setErr("Open a project to copy a library entry into it."); return; }
+      void importLibraryEntryDetailed(e.libraryEntryId, projectId, { onConflict: "rename" }).then((result) => {
+        const copy = result.copies.find((c) => c.from === e.asset.id)?.asset ?? result.copies[0]?.asset;
+        if (!copy) { setErr("That library entry has no picture to copy."); return; }
+        onPick([{ asset: copy, role: defaultRole || e.role, label: e.label }]);
+        onClose();
+      }).catch((err) => setErr(String((err as Error).message ?? err)));
+      return;
+    }
     if (used?.has(e.asset.id)) return;
     if (!multi) { onPick([{ asset: e.asset, role: defaultRole, label: e.label }]); onClose(); return; }
     setSel((m) => {
@@ -410,7 +452,7 @@ export default function AssetPickerModal({
             : multi
               ? `${sel.size} selected${capacity != null ? ` / ${capacity}` : ""}`
               : "Click an image to use it"}
-          {err && <span style={{ color: "#e8c268" }}> · {err}</span>}
+          {err && <span style={{ color: "var(--st-generating-ink)" }}> · {err}</span>}
         </span>
         <button className="ws-ghost" onClick={onClose}>Cancel</button>
         {multi && (
@@ -425,7 +467,7 @@ export default function AssetPickerModal({
         {/* search + sources + upload */}
         <div style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap" }}>
           <div style={{ position: "relative", flex: 1, minWidth: 210 }}>
-            <Search size={13} style={{ position: "absolute", left: 12, top: 11, color: "#7d869a" }} />
+            <Search size={13} style={{ position: "absolute", left: 12, top: 11, color: "var(--low)" }} />
             <input className="ws-input" autoFocus value={search}
                    placeholder="Search names, prompts, tags, filenames…"
                    onChange={(e) => setSearch(e.target.value)}
@@ -436,7 +478,7 @@ export default function AssetPickerModal({
                     onClick={() => setSource(s.id)}
                     style={{ height: 34, padding: "0 12px", fontSize: 12,
                              ...(source === s.id
-                               ? { borderColor: "rgba(90,162,255,.45)", background: "rgba(90,162,255,.1)", color: "#8fc2ff" }
+                               ? { borderColor: "rgba(90,162,255,.45)", background: "rgba(90,162,255,.1)", color: "var(--blue-soft)" }
                                : {}) }}>
               {s.label}
             </button>
@@ -445,7 +487,7 @@ export default function AssetPickerModal({
                   onClick={() => fileRef.current?.click()}
                   style={{ height: 34, padding: "0 12px", fontSize: 12,
                            borderColor: "rgba(201,122,255,.4)",
-                           background: "rgba(201,122,255,.09)", color: "#c97aff" }}>
+                           background: "rgba(201,122,255,.09)", color: "var(--purple-ink)" }}>
             {uploading != null
               ? <><Loader2 size={12} className="ns-spin" />{Math.round(uploading * 100)}%</>
               : <><Upload size={12} />Upload</>}
@@ -521,12 +563,12 @@ export default function AssetPickerModal({
                     <ImageIcon size={18} />
                   )}
                   {isVid && (
-                    <span className="badge" style={{ background: "rgba(7,9,14,0.75)", color: "#8fc2ff", top: 6, left: 6, right: "auto" }}>
+                    <span className="badge" style={{ background: "rgba(var(--rgb-7-9-14), 0.75)", color: "var(--blue-soft)", top: 6, left: 6, right: "auto" }}>
                       video
                     </span>
                   )}
                   {isAud && (
-                    <span className="badge" style={{ background: "rgba(7,9,14,0.75)", color: "#c97aff", top: 6, left: 6, right: "auto" }}>
+                    <span className="badge" style={{ background: "rgba(var(--rgb-7-9-14), 0.75)", color: "var(--purple-ink)", top: 6, left: 6, right: "auto" }}>
                       audio
                     </span>
                   )}
@@ -553,7 +595,7 @@ export default function AssetPickerModal({
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 8,
-                color: "#7d869a",
+                color: "var(--low)",
                 fontSize: 12,
                 padding: "10px 0",
               }}
@@ -579,9 +621,9 @@ export default function AssetPickerModal({
                 return (
                   <div key={id} style={{ display: "flex", alignItems: "center", gap: 9 }}>
                     <span style={{ width: 30, height: 30, borderRadius: 9, overflow: "hidden",
-                                   flex: "none", background: "#0b0e14", display: "grid", placeItems: "center" }}>
+                                   flex: "none", background: "var(--well)", display: "grid", placeItems: "center" }}>
                       {pickIsAudio ? (
-                        <Music size={14} style={{ color: "#c97aff" }} />
+                        <Music size={14} style={{ color: "var(--purple-ink)" }} />
                       ) : (
                         <img src={assetUrl(e.asset) ?? undefined} alt=""
                              style={{ width: "100%", height: "100%", objectFit: "cover" }} />
@@ -595,7 +637,7 @@ export default function AssetPickerModal({
                                 onClick={() => setSel((m) => new Map(m).set(id, r.id))}
                                 style={{ height: 24, fontSize: 10.5, padding: "0 8px",
                                          ...(role === r.id
-                                           ? { borderColor: "rgba(90,162,255,.5)", background: "rgba(90,162,255,.12)", color: "#8fc2ff" }
+                                           ? { borderColor: "rgba(90,162,255,.5)", background: "rgba(90,162,255,.12)", color: "var(--blue-soft)" }
                                            : {}) }}>
                           {r.label}
                         </button>

@@ -21,6 +21,7 @@ import Dropdown from "../ui/Dropdown";
 import Lightbox, { stepIndex } from "../ui/Lightbox";
 import ScenePanelGrid from "./ScenePanelGrid";
 import DeleteSceneDialog from "../modals/DeleteSceneDialog";
+import PromptPresetPicker from "../modals/PromptPresetPicker";
 import PanelRegenModal from "../modals/PanelRegenModal";
 import { ST } from "./ContextPanel";
 import { planBlockStatus } from "../../lib/staleBlocks";
@@ -108,7 +109,7 @@ function ScoreStrip({ job, asset, beats, locked }: {
         </>
       )}
       {failed && (
-        <span className="mono sb-scorenote" style={{ color: "#e46e6e" }}>
+        <span className="mono sb-scorenote" style={{ color: "var(--st-failed-ink)" }}>
           {(job!.error_msg ?? "failed").slice(0, 90)}
         </span>
       )}
@@ -734,7 +735,7 @@ export default function StoryboardView({ episode, projectId }: {
                                // rather than let you edit a superseded plan.
                                ...(storyboard.id === data.boards[0].id ? {} : {
                                  borderColor: "rgba(255,180,84,.45)",
-                                 background: "rgba(255,180,84,.1)", color: "#ffb454" }) }}>
+                                 background: "rgba(255,180,84,.1)", color: "var(--amber-ink)" }) }}>
                 <span className="mono" style={{ fontSize: 11 }}>
                   v{storyboard.version}{storyboard.id === data.boards[0].id
                     ? "" : ` of ${data.boards[0].version}`}
@@ -748,14 +749,14 @@ export default function StoryboardView({ episode, projectId }: {
                   <button key={b.id} className="ws-menu-row"
                           onClick={() => { setSbId(b.id); setOpen(new Set()); close(); }}>
                     <span className="mono" style={{ width: 26, flexShrink: 0,
-                                                    color: b.id === storyboard.id ? "#c97aff" : "#7d869a" }}>
+                                                    color: b.id === storyboard.id ? "var(--purple-ink)" : "var(--low)" }}>
                       v{b.version}
                     </span>
                     <span style={{ flex: 1, minWidth: 0, overflow: "hidden",
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {String((b.brief as { title?: string })?.title ?? "").trim() || b.status}
                     </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flexShrink: 0 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", flexShrink: 0 }}>
                       {new Date(b.created_at).toLocaleDateString()}
                     </span>
                   </button>
@@ -934,7 +935,7 @@ export default function StoryboardView({ episode, projectId }: {
         locked={!!storyboard.audio_asset_id && data.medium === "music_video"} />
 
       {note && (
-        <div className="ws-inlinewarn" style={{ marginBottom: 10, color: "#6fd08c",
+        <div className="ws-inlinewarn" style={{ marginBottom: 10, color: "var(--st-generated-ink)",
                                                 borderColor: "rgba(111,208,140,.3)",
                                                 background: "rgba(111,208,140,.07)" }}>
           {note}
@@ -1052,7 +1053,7 @@ export default function StoryboardView({ episode, projectId }: {
                 <span className="blocks" aria-hidden="true"
                       style={{ ["--n" as string]: sceneBlocks.length }}>
                   {sceneBlocks.map((b) => (
-                    <i key={b.id} style={{ background: ST[planBlockStatus(b.status, !!b.active_take_id)] ?? "#7d869a" }} />
+                    <i key={b.id} style={{ background: ST[planBlockStatus(b.status, !!b.active_take_id)] ?? "var(--low)" }} />
                   ))}
                 </span>
                 {/* The time range is what places the scene in the episode and
@@ -1134,7 +1135,7 @@ export default function StoryboardView({ episode, projectId }: {
                   <StageLine c={stageCounts(mine, sceneBlocks)} compact />
                   <QuoteSlot projectId={projectId} scope="scene" id={s.id} stage="video" />
                   <span style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--low)" }}>
                     {fmtAt(win.t0)}–{fmtAt(win.t1)}s · {fmtS(s.duration_ms)}
                   </span>
                   <div className="sb-headacts">
@@ -1239,6 +1240,12 @@ export default function StoryboardView({ episode, projectId }: {
                   </div>
                 </div>
 
+                <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+                  <PromptPresetPicker sceneId={s.id} current={s.scene_prompt ?? ""}
+                    sceneType={typeof s.meta?.type === "string" ? s.meta.type : null}
+                    meta={s.meta}
+                    onApplied={() => reload()} />
+                </div>
                 <EditField value={s.scene_prompt ?? ""} placeholder="Scene intent, mood, light…"
                            cls="sb-prompt" rows={2} disabled={locked}
                            open={editing === `s:${s.id}`}
@@ -1274,7 +1281,7 @@ export default function StoryboardView({ episode, projectId }: {
                             BLOCK {blockRef(g.block.idx)}
                           </button>
                         ) : (
-                          <span className="sb-blockid" style={{ color: "#9aa4b6" }}
+                          <span className="sb-blockid" style={{ color: "var(--mid)" }}
                                 title="Added after the block plan was made — it renders once the render is re-launched">
                             NOT YET PLANNED{g.after ? ` · after shot ${g.after.idx + 1}` : ""}
                           </span>
@@ -1286,7 +1293,7 @@ export default function StoryboardView({ episode, projectId }: {
                           {fmtS(dur)} of {fmtS(CAP_MS)} cap · {g.items.length} beat{g.items.length === 1 ? "" : "s"}
                         </span>
                         {dur > CAP_MS && (
-                          <span className="sb-blockmeta" style={{ color: "#ff8080" }}>
+                          <span className="sb-blockmeta" style={{ color: "var(--red-ink)" }}>
                             over cap — the render is trimmed
                           </span>
                         )}
@@ -1337,7 +1344,7 @@ export default function StoryboardView({ episode, projectId }: {
                                 <div className="sb-chips">
                                   {sizeOf(b.camera) && (
                                     <span className="sb-chip" title="Shot size">
-                                      <Camera size={11} style={{ color: "#7d869a" }} />
+                                      <Camera size={11} style={{ color: "var(--low)" }} />
                                       {sizeOf(b.camera)!.toUpperCase()}
                                     </span>
                                   )}
@@ -1365,7 +1372,7 @@ export default function StoryboardView({ episode, projectId }: {
                                     <b>{bibleById.get(d.speaker_id)?.name ?? d.speaker ?? "?"}</b>
                                     “{d.line}”
                                     {d.delivery && (
-                                      <span className="mono" style={{ color: "#7d869a", fontSize: 11 }}> · {d.delivery}</span>
+                                      <span className="mono" style={{ color: "var(--low)", fontSize: 11 }}> · {d.delivery}</span>
                                     )}
                                   </div>
                                 ))}
@@ -1384,7 +1391,7 @@ export default function StoryboardView({ episode, projectId }: {
 
                 {!mine.length && (
                   <div className="sb-blockmeta" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                    <AlertTriangle size={12} style={{ color: "#e8c268" }} />
+                    <AlertTriangle size={12} style={{ color: "var(--st-generating-ink)" }} />
                     No beats yet — open the scene editor to write them.
                   </div>
                 )}

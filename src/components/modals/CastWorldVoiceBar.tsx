@@ -69,16 +69,14 @@ export default function CastWorldVoiceBar({
   if (!total) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
-      <div className={`ws-wizard-refs${n && !blocked ? " warn" : ""}`}
-           style={blocked ? { borderColor: "rgba(255,128,128,.32)",
-                              background: "rgba(255,128,128,.07)" } : undefined}>
+      <div className={"ws-wizard-refs" + (blocked ? " bad" : n ? " warn" : "")}>
         <div className="ws-wizard-refs-say">
-          {blocked ? <AlertTriangle size={15} className="ic" style={{ color: "#ff8080" }} />
+          {blocked ? <AlertTriangle size={15} className="ic" style={{ color: "var(--red-ink)" }} />
             : n > 0 ? <Mic size={15} className="ic" />
             : drawing > 0 ? <Loader2 size={15} className="ic ns-spin" />
             : <Check size={15} className="ic" />}
           <div className="ws-wizard-refs-copy">
-            <div className="t" style={blocked ? { color: "#ffb3b3" } : undefined}>
+            <div className="t">
               {n > 0
                 ? `${n} of ${total} speaking character${total === 1 ? "" : "s"} `
                   + `${n === 1 ? "has" : "have"} no voice yet`
@@ -152,15 +150,15 @@ export default function CastWorldVoiceBar({
       </div>
       {openPick && (
         <div style={{ marginTop: 10, padding: "14px 15px", borderRadius: 16,
-                      border: "1px solid rgba(255,255,255,.07)",
-                      background: "rgba(255,255,255,.02)" }}>
+                      border: "1px solid var(--line)",
+                      background: "var(--a02)" }}>
           <WizardModelPicker label="Voice engine" offers={offers} value={engine}
                              onPick={(id) => { onPick(id); setOpenPick(false); }}
                              onFix={onFix} cloudOpen={cloudOpen} blurbs={blurbs} />
           {/* Said here rather than only on the Models step, because this is
               where it is spent: the same pick records these clips AND casts
               every line of dialogue, so changing it later re-records both. */}
-          <div style={{ marginTop: 10, fontSize: 11.5, lineHeight: 1.5, color: "#7d869a" }}>
+          <div style={{ marginTop: 10, fontSize: 11.5, lineHeight: 1.5, color: "var(--low)" }}>
             This is the same choice as the Models step's Dialogue voice — one engine
             records the whole cast, so every take is compared against a baseline that
             means the same thing.

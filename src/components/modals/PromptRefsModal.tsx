@@ -33,7 +33,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle, Check, ChevronDown, ChevronRight, FolderOpen, Image as ImageIcon,
-  Layers, Lock, MessageSquare, Plus, RefreshCw, Settings2, Sparkles, Trash2, Undo2, Wand2,
+  Layers, Lock, MessageSquare, Plus, RefreshCw, Settings2, Sparkles, Terminal, Trash2, Undo2, Wand2,
 } from "lucide-react";
 import ModalShell from "./ModalShell";
 import AssetPickerModal, { type Pick as RefPick } from "./AssetPickerModal";
@@ -62,6 +62,10 @@ import type {
 } from "../../lib/db/types";
 import { asArray } from "../../lib/jsonb";
 import { blockRef } from "../../../director/refs.js";
+import { cliManualPrompt, grokCliSpec } from "../../lib/grokCli";
+import { currentBucket, s3Uri } from "../../lib/assetStorage";
+import { localKeyOwner, localMediaPath } from "../../lib/localPlane";
+import CliPromptSheet from "../ui/CliPromptSheet";
 
 
 /** The roles the compiler understands. Wording matches what each one actually
@@ -106,6 +110,8 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
   /** Second sampler pass for this block (`params.refine`). */
   const [refine, setRefine] = useState(false);
   const [modelId, setModelId] = useState<string | null>(null);
+  /** The note shown for a CLI model, so a person can paste it into grok. */
+  const [cliPrompt, setCliPrompt] = useState<string | null>(null);
   const [resId, setResId] = useState<string | null>(null);
   const [refs, setRefs] = useState<RefSlot[] | null>(null);
   /** EDIT's references are its own, and they start EMPTY.
@@ -303,6 +309,10 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
     loadTimings().then((ts) => setEta(fmtEstimate(estimateRender(ts, q))))
       .catch(() => setEta(fmtEstimate(estimateRender([], q))));
   }, [block?.id, durMs, modelId, isLocal, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!grokCliSpec(modelId)) setCliPrompt(null);
+  }, [modelId]);
 
   // NO COST ESTIMATE — see GenComposer. The ETA below is the half of this
   // that answered a question.
@@ -659,15 +669,15 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
     return (
       <div key={role} style={{ width: 224, display: "flex", flexDirection: "column", gap: 7 }}>
         <div style={{ position: "relative", aspectRatio: "16/9", borderRadius: 16, overflow: "hidden",
-                      background: "#0b0e14",
+                      background: "var(--well)",
                       border: chained ? "1px solid rgba(90,162,255,.4)"
-                        : filled ? `1px solid ${tone}66` : "1px dashed rgba(255,255,255,.13)" }}>
+                        : filled ? `1px solid ${tone}66` : "1px dashed var(--a13)" }}>
           {asset
             ? <img src={assetUrl(asset) ?? undefined} alt=""
                    style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             : <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center",
                              gap: 6, alignContent: "center", justifyItems: "center",
-                             color: chained ? "#8fc2ff" : "#3d4658" }}>
+                             color: chained ? "var(--blue-soft)" : "#3d4658" }}>
                 <ImageIcon size={20} />
                 <span className="mono" style={{ fontSize: 10.5 }}>
                   {chained ? "block " + (data.chainParent?.idx ?? "?") + "'s final frame" : "not set"}
@@ -696,7 +706,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             {filled ? "change" : "choose"}
           </button>
         </div>
-        <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" }}>
+        <span className="mono" style={{ fontSize: 10.5, lineHeight: 1.5, color: "var(--low)" }}>
           {chained ? "Continues the previous block. Choose an image to override it." : hint}
         </span>
       </div>
@@ -723,7 +733,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
       || (a.content_type && a.content_type.startsWith("video/")));
     if (!a) {
       return <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%",
-                            color: "#7d869a", fontSize: 11 }}>Take {idx + 1}</span>;
+                            color: "var(--low)", fontSize: 11 }}>Take {idx + 1}</span>;
     }
     return isVid
       ? <video src={assetUrl(a) ?? undefined} muted preload="metadata" playsInline
@@ -748,18 +758,86 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
       icon={<Wand2 size={16} />}
       title="Prompt & references"
       context={`${blockRef(block.idx)} · ${(durMs / 1000).toFixed(1)}s · ${modelName} · ${mode === "edit" ? "r2v edit" : block.mode}`}
-      footer={<>
+      footer={
+        <div className="pr-foot">
+          {cliPrompt && (
+            <CliPromptSheet
+              text={cliPrompt}
+              onHide={() => setCliPrompt(null)}
+              onCopied={(ok) => setNote(ok
+                ? { text: "CLI prompt copied — paste it into grok." }
+                : { text: "Could not copy — the text is selected, so copy it from there.", bad: true })}
+            />
+          )}
+          <div className="pr-foot-row">
         <span className="sum">
           {footerSummary({ mode, anchorNo: anchor.index, refCount: shownRefs.length,
                            seedMode, seed, width: size.w, height: size.h })}
         </span>
         {note && (
-          <span className="mono" style={{ fontSize: 12, color: note.bad ? "#ff8080" : "#6fd08c",
+          <span className="mono" style={{ fontSize: 12, color: note.bad ? "var(--red-ink)" : "var(--st-generated-ink)",
                                           maxWidth: 340, textAlign: "right", lineHeight: 1.4 }}>
             {note.text}
           </span>
         )}
         <button className="ws-ghost" onClick={ws.closeModal}>Cancel</button>
+        {grokCliSpec(modelId) && (
+          <button
+            type="button"
+            className="ws-ghost"
+            onClick={() => {
+              const bucket = currentBucket();
+              const fileFor = (asset: Asset | undefined | null): string | null => {
+                const key = asset?.b2_key;
+                if (!key) return null;
+                // The CLI is assumed to be able to read the bucket, so a
+                // project whose bytes live there is named s3:// rather than
+                // as a path in the project folder. That folder may already
+                // be empty.
+                if (bucket && data.projectId) return s3Uri(bucket, data.projectId, key);
+                // Only a key this machine's index holds is a file we can name.
+                // Anything else would be a path that was never written.
+                const owner = localKeyOwner(key);
+                return owner ? localMediaPath(owner, key) : null;
+              };
+              const description = typeof compiled?.description === "string" ? compiled.description : "";
+              const files = shownRefs.map((r) => {
+                const asset = r.asset_id !== "prev_last_frame" ? data.assets.get(r.asset_id) : undefined;
+                const purpose = roleOf(r);
+                return {
+                  slot: (purpose === "start_frame" ? "first_frame"
+                    : purpose === "end_frame" ? "last_frame" : "image") as "first_frame" | "last_frame" | "image",
+                  role: isChain(r) ? "previous block's last frame" : roleLabel(purpose),
+                  label: r.label || asset?.b2_key?.split("/").pop() || "",
+                  path: fileFor(asset),
+                };
+              });
+              const anchorAsset = mode === "edit" && anchor.take
+                ? data.assets.get(anchor.take.asset_id) : null;
+              setCliPrompt(cliManualPrompt({
+                prompt: mode === "edit"
+                  ? (brief.trim() || description || "Hold the take and change only what is named.")
+                  : (description || brief.trim() || "Animate the reference images."),
+                change: mode === "edit" ? "" : brief.trim(),
+                seconds: durMs / 1000,
+                width: size?.w, height: size?.h,
+                files,
+                outputPath: data.projectId
+                  ? (bucket
+                    ? s3Uri(bucket, data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`)
+                    : localMediaPath(data.projectId, `manual/${blockRef(block.idx)}-take-${nextTake}.mp4`))
+                  : null,
+                sourceVideo: mode === "edit" && anchor.take
+                  ? { label: `take ${anchor.index}`, path: fileFor(anchorAsset) }
+                  : null,
+              }));
+            }}
+            style={{ display: "flex", alignItems: "center", gap: 6 }}
+            title="Show a prompt you can paste into the Grok CLI. It names the shot, where the images are, and where to write the video."
+          >
+            <Terminal size={14} /> CLI prompt
+          </button>
+        )}
         <button
           className="ws-ghost"
           onClick={() =>
@@ -778,7 +856,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
           {mode === "edit" ? <Layers size={15} /> : <RefreshCw size={15} />}
           {copy.primary(nextTake)}
         </button>
-      </>}
+          </div>
+        </div>
+      }
     >
       {/* ── mode tabs ──────────────────────────────────────────────────────
           Radio semantics, not a segmented control: each carries a second line,
@@ -844,12 +924,12 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                               onClick={() => { close(); setAnchorTakeId(t.id); }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
                           <span style={{ display: "block", fontSize: 12.5 }}>Take {i + 1}</span>
-                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                             {t.id === block.active_take_id ? "active" : t.state ?? "pending"}
                             {t.kind ? ` · ${t.kind}` : ""}
                           </span>
                         </span>
-                        {t.id === anchor.take?.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                        {t.id === anchor.take?.id && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                       </button>
                     ))}
                   </>
@@ -932,7 +1012,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 to discover afterwards. */}
             {brief.trim() && (
               <span className="pr-meta" style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
-                <Sparkles size={11} style={{ flex: "none", marginTop: 2, color: "#c97aff" }} />
+                <Sparkles size={11} style={{ flex: "none", marginTop: 2, color: "var(--purple-ink)" }} />
                 <span>
                   {mode === "regenerate"
                     ? "The director rewrites this block's shots — action, camera, who's in "
@@ -971,7 +1051,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               <button className={"pr-disc" + (showDialogue ? " open" : "")}
                       onClick={() => setShowDialogue((v) => !v)}>
                 <ChevronRight size={12} />
-                <MessageSquare size={13} style={{ flex: "none", color: "#c97aff" }} />
+                <MessageSquare size={13} style={{ flex: "none", color: "var(--purple-ink)" }} />
                 Dialogue in this block
                 <span className="pr-grow" />
                 <span className="pr-meta" style={{ fontSize: 10.5 }}>
@@ -1022,7 +1102,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                     </div>
                     {exchange && (
                       <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "7px 0 2px" }}>
-                        <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "none" }}>
+                        <span className="mono" style={{ fontSize: 10.5, color: "var(--blue-soft)", flex: "none" }}>
                           conversation clip
                         </span>
                         {xchgAsset
@@ -1039,9 +1119,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                         return (
                           <div key={r.n} style={{ display: "flex", alignItems: "center", gap: 9,
                                                   padding: "7px 10px", borderRadius: 12,
-                                                  background: "rgba(7,9,14,.45)",
-                                                  border: "1px solid rgba(255,255,255,.06)" }}>
-                            <span className="mono" style={{ fontSize: 10.5, color: "#7d869a", flex: "none" }}>
+                                                  background: "rgba(var(--rgb-7-9-14), 0.45)",
+                                                  border: "1px solid var(--a06)" }}>
+                            <span className="mono" style={{ fontSize: 10.5, color: "var(--low)", flex: "none" }}>
                               S{r.shot}
                             </span>
                             <span style={{ flex: "none", fontSize: 12, fontWeight: 600, maxWidth: 110,
@@ -1051,17 +1131,17 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                             {vname && (
                               <span className="mono" style={{ flex: "none", fontSize: 10.5, padding: "2px 6px",
                                                               borderRadius: 7, background: "rgba(201,122,255,.12)",
-                                                              color: "#c97aff" }}>
+                                                              color: "var(--purple-ink)" }}>
                                 {vname}
                               </span>
                             )}
-                            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "#c8cfdb",
+                            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "var(--body-dim)",
                                            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                                   title={r.line + (r.delivery ? ` — ${r.delivery}` : "")}>
                               “{r.line}”
                             </span>
                             {s?.at_ms != null && (
-                              <span className="mono" style={{ flex: "none", fontSize: 10.5, color: "#6fd08c" }}
+                              <span className="mono" style={{ flex: "none", fontSize: 10.5, color: "var(--st-generated-ink)" }}
                                     title="Measured placement: where this line begins inside its shot">
                                 @{(s.at_ms / 1000).toFixed(1)}s
                               </span>
@@ -1074,7 +1154,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                         );
                       })}
                     </div>
-                    <div style={{ fontSize: 11, lineHeight: 1.55, color: "#7d869a", marginTop: 9 }}>
+                    <div style={{ fontSize: 11, lineHeight: 1.55, color: "var(--low)", marginTop: 9 }}>
                       Line edits and voice recasts re-synthesize automatically on the next take
                       (clips are content-addressed). Shot lengths follow the recorded audio; a
                       cut-off line's shot is auto-extended inside the block by QA. Character
@@ -1095,7 +1175,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   : block.mode === "i2v" ? "Opening frame" : "Inputs"}
               </span>
               {showGrid && (
-                <span className="pr-meta" style={{ color: overRefs ? "#ff8080" : undefined }}>
+                <span className="pr-meta" style={{ color: overRefs ? "var(--red-ink)" : undefined }}>
                   {shownRefs.length}/{maxRefs}
                 </span>
               )}
@@ -1157,10 +1237,10 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                                         onClick={() => { close(); setRole(i, opt.id); }}>
                                   <span style={{ flex: 1, minWidth: 0 }}>
                                     <span style={{ display: "block", fontSize: 12.5 }}>{opt.label}</span>
-                                    <span style={{ display: "block", fontSize: 10.5, color: "#7d869a",
+                                    <span style={{ display: "block", fontSize: 10.5, color: "var(--low)",
                                                    lineHeight: 1.45, whiteSpace: "normal" }}>{opt.hint}</span>
                                   </span>
-                                  {opt.id === role && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                                  {opt.id === role && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                                 </button>
                               ))}
                             </>
@@ -1197,9 +1277,9 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                   return (
                     <div style={{ flex: 1, minWidth: 170, alignSelf: "stretch", display: "flex",
                                   flexDirection: "column", gap: 7, padding: "11px 13px", borderRadius: 16,
-                                  border: "1px dashed rgba(255,255,255,.1)" }}>
+                                  border: "1px dashed var(--a10)" }}>
                       <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".1em",
-                                                      textTransform: "uppercase", color: "#7d869a" }}>
+                                                      textTransform: "uppercase", color: "var(--low)" }}>
                         not used in {block.mode}
                       </span>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -1208,7 +1288,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                           return (
                             <span key={r.asset_id} title={`${r.label ?? "reference"} · ${roleLabel(roleOf(r))}`}
                                   style={{ width: 34, height: 34, borderRadius: 9, overflow: "hidden",
-                                           background: "#0b0e14", border: "1px solid rgba(255,255,255,.08)",
+                                           background: "var(--well)", border: "1px solid var(--press)",
                                            opacity: 0.5 }}>
                               {a && <img src={assetUrl(a) ?? undefined} alt=""
                                          style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
@@ -1216,7 +1296,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                           );
                         })}
                       </div>
-                      <span style={{ fontSize: 11, lineHeight: 1.5, color: "#7d869a" }}>
+                      <span style={{ fontSize: 11, lineHeight: 1.5, color: "var(--low)" }}>
                         {spare.length} reference{spare.length === 1 ? "" : "s"} kept on the block —
                         r2v uses them, {block.mode} doesn't.
                       </span>
@@ -1405,11 +1485,11 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                               onClick={() => { close(); setResId(s.id); }}>
                         <span style={{ flex: 1, minWidth: 0 }}>
                           <span style={{ display: "block", fontSize: 12.5 }}>{s.label}</span>
-                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                          <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                             {megapixels(s)} MP{s.maxFrames ? ` · max ${s.maxFrames}f` : ""}
                           </span>
                         </span>
-                        {size.id === s.id && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                        {size.id === s.id && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                       </button>
                     ))}
                   </>
@@ -1435,11 +1515,11 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                             onClick={() => { close(); setSeedMode("roll"); setSeed(rollSeed()); }}>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 12.5 }}>Roll a new one</span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "var(--low)", lineHeight: 1.45 }}>
                           A genuinely different take. Written on queue.
                         </span>
                       </span>
-                      {seedMode === "roll" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "roll" && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                     <button className={"ws-menu-row" + (seedMode === "hold" ? " on" : "")}
                             onClick={() => { close(); setSeedMode("hold"); setSeed(block.seed ?? 42); }}>
@@ -1447,11 +1527,11 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                         <span style={{ display: "block", fontSize: 12.5 }}>
                           Hold the block's ({block.seed ?? 42})
                         </span>
-                        <span style={{ display: "block", fontSize: 10.5, color: "#7d869a", lineHeight: 1.45 }}>
+                        <span style={{ display: "block", fontSize: 10.5, color: "var(--low)", lineHeight: 1.45 }}>
                           Same roll — only your changes move.
                         </span>
                       </span>
-                      {seedMode === "hold" && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                      {seedMode === "hold" && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                     </button>
                     <div className="ws-menu-label">or type one</div>
                     <div style={{ padding: "0 8px 8px" }}>
@@ -1478,7 +1558,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 it belongs with the other render parameters rather than under
                 the grid it does not describe. */}
             <div style={{ display: "flex", flexDirection: "column", gap: 7, paddingTop: 10,
-                          borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                          borderTop: "1px solid var(--line)" }}>
               <div className="pr-row" style={{ gap: 8 }}>
                 <span className="pr-meta" style={{ flex: 1 }}>reference strength</span>
                 <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{strength.toFixed(2)}</span>
@@ -1492,13 +1572,13 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                 only where the model declares a recipe. */}
             {refineOk && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 10,
-                            borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                            borderTop: "1px solid var(--line)" }}>
                 <label className="pr-row" style={{ gap: 8, cursor: "pointer" }}>
                   <input type="checkbox" checked={refine}
                          onChange={(e) => setRefine(e.target.checked)} />
                   <span className="pr-meta" style={{ flex: 1 }}>refinement pass</span>
                   <span className="mono" style={{ fontSize: 12, fontWeight: 600,
-                                                  color: refine ? "#ffb454" : "#6b7385" }}>
+                                                  color: refine ? "var(--amber-ink)" : "#6b7385" }}>
                     {refine ? "2-pass" : "1-pass"}
                   </span>
                 </label>
@@ -1512,7 +1592,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
             )}
 
             {model && model.provider !== "local" && (
-              <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "#e8c268" }}>
+              <div style={{ fontSize: 11.5, lineHeight: 1.55, color: "var(--st-generating-ink)" }}>
                 Hosted — runs on {model.provider}&rsquo;s API as an{" "}
                 <span className="mono">api_generate</span> job rather than on a GPU.
               </div>
@@ -1529,7 +1609,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               <Settings2 size={12} style={{ flex: "none" }} />
               Block mode
               <span className="pr-grow" />
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>{block.mode}</span>
+              <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>{block.mode}</span>
             </button>
             {showAdvanced && (
               <>
@@ -1570,7 +1650,7 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
               <span className="pr-st">Takes</span>
               <span className="pr-grow" />
               <button className="mono" onClick={() => ws.openModal({ kind: "takes", blockId })}
-                      style={{ fontSize: 11, color: "#5aa2ff", background: "none", border: 0,
+                      style={{ fontSize: 11, color: "var(--blue-ink)", background: "none", border: 0,
                                cursor: "pointer", padding: "2px 4px" }}>
                 manage ({data.takes.length})
               </button>
@@ -1661,14 +1741,14 @@ export default function PromptRefsModal({ blockId }: { blockId: string }) {
                        onLoadedMetadata={poster}
                        style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3,
-                              background: "rgba(255,255,255,.16)" }}>
+                              background: "var(--a16)" }}>
                   <span data-bar style={{ display: "block", height: "100%", width: "35%",
-                                          background: "#eaeef6" }} />
+                                          background: "var(--hi)" }} />
                 </div>
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9,
                                                 padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(var(--rgb-7-9-14), 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 10.5, fontWeight: 600, color: "var(--hi)" }}>
                   {hover.label} · scrub to preview
                 </span>
               </div>

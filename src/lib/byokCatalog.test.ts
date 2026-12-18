@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   BYOK_PREFIX, EMPTY_CONFIG, HOSTED_SPECS, OFFER_PREFIX, byokOfferings,
-  byokOfferRows, byokRows, customId,
+  byokOfferRows, byokRows, customId, pickerGroups, pickerRows,
   customRow, endpointAlreadyOffered, endpointError, isByokRow, parseByokId,
   markSpeechRows, readConfig, specFor,
   writeConfig, type ByokConfig, type CustomModel,
 } from "./byokCatalog.ts";
 import {
-  BYOK_PROVIDERS, providersFor, visibleProviders,
+  BYOK_BASE, BYOK_PROVIDERS, providersFor, visibleProviders,
 } from "./byokProviders.ts";
 import type { ModelCatalogRow } from "./db/types.ts";
 
@@ -173,6 +173,37 @@ test("the row comes back enabled and marked, without mutating the catalog", () =
   // `enabled` back onto it would enable the row for every surface, key or no.
   assert.equal(CATALOG[0].enabled, false);
   assert.deepEqual(CATALOG[0].capabilities, {});
+});
+
+test("a menu drops an unticked model and still names the one already chosen", () => {
+  const rows = [row("a", "openai"), row("b", "openai")];
+  assert.deepEqual(pickerRows(rows, ["a"]).map((r) => r.id), ["b"]);
+  assert.deepEqual(pickerRows(rows, ["a"], "a").map((r) => r.id), ["a", "b"]);
+  assert.deepEqual(pickerRows(rows, []).map((r) => r.id), ["a", "b"]);
+});
+
+test("models group under the API key that would add them, and checkpoints stay on this machine", () => {
+  const groups = pickerGroups(CATALOG, [], [
+    { id: "openai", label: "OpenAI" },
+    { id: "google", label: "Google Gemini" },
+    { id: "minimax", label: "MiniMax" },
+    { id: "fal", label: "fal.ai" },
+  ]);
+  assert.equal(groups[0].id, "machine");
+  assert.equal(groups[0].apiKey, false);
+  assert.deepEqual(groups[0].rows.map((r) => r.id), ["krea2-local"]);
+  const openai = groups.find((g) => g.id === "openai");
+  assert.equal(openai?.apiKey, true);
+  assert.equal(openai?.label, "OpenAI");
+  assert.deepEqual(openai?.rows.map((r) => r.id), ["gpt-image-2.6-flare"]);
+  // A director model is not a menu row.
+  const withLlm = pickerGroups(
+    [row("gpt-4", "openai", { kind: "llm" }), row("gpt-image-2.6-flare", "openai")],
+    [row("grok-cli-image", "xai", { display_name: "Grok CLI · Image", kind: "image" })],
+    [{ id: "openai", label: "OpenAI" }, { id: "xai", label: "Grok" }],
+  );
+  assert.deepEqual(withLlm.map((g) => g.id), ["openai", "xai"]);
+  assert.equal(withLlm[1].rows[0].name, "Grok CLI · Image");
 });
 
 test("hiding a model removes it from the picker and keeps it in the keys tab", () => {
@@ -403,6 +434,7 @@ test("every provider is offered, and each says what a key there buys", () => {
   for (const p of all) {
     assert.ok(p.unlocks.length, `${p.id} unlocks nothing — the card would say why not`);
     assert.ok(p.keysUrl.startsWith("https://"), `${p.id} has nowhere to get a key`);
+    assert.ok(BYOK_BASE[p.id]?.startsWith("https://"), `${p.id} has no base url — a stored key could not be spent`);
   }
 });
 

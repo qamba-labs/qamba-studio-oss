@@ -3,11 +3,12 @@
 // all data state stays in the existing stores + useLiveQuery.
 import { create } from "zustand";
 import type { GenPreset } from "../lib/genRecipe";
+import type { PromptPreset } from "../lib/db/types";
 import type { WsView } from "../components/shell/TopBar";
 
 const LS_KEY = "qamba.ws";
 
-export type PanelKind = "shots" | "refs" | "audio" | "queue" | "models" | "library";
+export type PanelKind = "shots" | "refs" | "audio" | "queue" | "models" | "library" | "file";
 export type Tool = "select" | "blade" | "ripple";
 
 interface Persisted {
@@ -44,7 +45,7 @@ function loadPersisted(): Persisted {
     // nobody's snapping changes under them. After that they are independent.
     const autoAlign = loaded.autoAlign ?? loaded.snap ?? DEFAULTS.autoAlign;
     const snap = loaded.snap ?? autoAlign;
-    const panel = loaded.panel && ["shots", "refs", "audio", "queue", "models", "library"].includes(loaded.panel)
+    const panel = loaded.panel && ["shots", "refs", "audio", "queue", "models", "library", "file"].includes(loaded.panel)
       ? loaded.panel : DEFAULTS.panel;
     return { ...DEFAULTS, ...loaded, autoAlign, snap, panel };
   } catch {
@@ -89,7 +90,9 @@ export type Modal =
   // `tab` lets a caller land on the screen that answers its own
   // refusal — "add your openai key" opens the keys tab, not the
   // engine installer.
-  | { kind: "engine"; tab?: "engine" | "models" | "llm" | "speech" | "keys" };
+  | { kind: "engine"; tab?: "engine" | "models" | "llm" | "speech" | "keys" | "preferences" }
+  | { kind: "promptPreset"; presetId?: string; projectId?: string | null; draft?: Partial<PromptPreset>; sampleAssetId?: string }
+  | { kind: "libraryImport"; projectId: string; bibleKind?: string };
 
 interface WorkspaceState extends Persisted {
   queueOpen: boolean;

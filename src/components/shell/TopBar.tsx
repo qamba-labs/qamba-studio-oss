@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BookOpen, Check, ChevronDown, Clapperboard, Cpu, Eye, Globe, Images, LayoutList,
-  ListVideo, Music, PanelRight, Pencil, Plus, Share2, Sparkles, Tv, Wallet, Workflow,
+  ListVideo, Music, PanelRight, Pencil, Plus, RefreshCw, Share2, Sparkles, Tv, Wallet, Workflow,
 } from "lucide-react";
 import { useIsAdmin } from "../../lib/auth";
 import { isDesktop } from "../../lib/desktop";
@@ -13,10 +13,11 @@ import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { useLiveQuery } from "../../hooks/useLiveQuery";
 import { supabase } from "../../lib/supabase";
 import { createEpisode, loadEpisodes, loadProjects, mainEpisode } from "../../lib/db/projects";
+import { adoptManualVideos, refreshSummary } from "../../lib/manualMedia";
 import type { Episode, Project } from "../../lib/db/types";
 
 export type WsView =
-  | "timeline" | "storyboard" | "bible" | "library" | "workflows" | "projects";
+  | "timeline" | "storyboard" | "bible" | "library" | "workflows" | "costs" | "projects";
 
 const TABS: {
   id: WsView; label: string; icon: React.ReactNode;
@@ -32,6 +33,7 @@ const TABS: {
   // can resolve. It names checkpoint and LoRA filenames — all of them files
   // the user downloaded themselves, onto the engine they run.
   { id: "workflows", label: "Workflows", icon: <Workflow size={16} />, studioWide: true },
+  { id: "costs", label: "Costs", icon: <Wallet size={16} />, studioWide: true },
 ];
 
 const MEDIUM_CHIP: Record<string, string> = { series: "SERIES", film: "FILM", music_video: "MV" };
@@ -57,7 +59,9 @@ function Menu({ open, onClose, children, width = 260 }: {
     };
   }, [open, onClose]);
   if (!open) return null;
-  return <div className="ws-menu ns-l2 ns-pop" style={{ width }} ref={ref}>{children}</div>;
+  // The bar around this menu moves the window. A press on the menu itself
+  // must not: "false" stops the drag walk before it reaches the bar.
+  return <div className="ws-menu ns-l2 ns-pop" data-tauri-drag-region="false" style={{ width }} ref={ref}>{children}</div>;
 }
 
 export default function TopBar({
@@ -74,6 +78,39 @@ export default function TopBar({
   const downloads = useActiveDownloads();
   const role = useProjectRole(project?.id ?? null);
   const [menu, setMenu] = useState<"project" | "episode" | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<{ label: string; title: string } | null>(null);
+  const refreshLock = useRef(false);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
+
+  const showRefresh = (note: { label: string; title: string }) => {
+    setRefreshNote(note);
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = setTimeout(() => setRefreshNote(null), 6000);
+  };
+
+  // The CLI prompt tells the user where to put a video they rendered by hand.
+  // Dropping the file there does not write a take, so the block stays Planned
+  // until something looks. This is that look: the folder and the bucket, then
+  // a take for every manual/bN-take-M.mp4 that has landed.
+  const checkVideos = async () => {
+    if (!project || refreshLock.current || (role.isShared && !role.canEdit)) return;
+    refreshLock.current = true;
+    setRefreshing(true);
+    try {
+      const result = await adoptManualVideos(project.id, episode?.id ?? null);
+      showRefresh(refreshSummary(result));
+    } catch (e) {
+      showRefresh({
+        label: "Failed",
+        title: e instanceof Error ? e.message : "Could not attach the video.",
+      });
+    } finally {
+      refreshLock.current = false;
+      setRefreshing(false);
+    }
+  };
 
   const isProjectSelected = hasProject ?? Boolean(project);
 
@@ -135,7 +172,7 @@ export default function TopBar({
   };
 
   return (
-    <header className="ws-top">
+    <header className="ws-top" data-tauri-drag-region="deep">
       {/* The identity cluster is the only part that carries user-supplied text,
           so it is the only part allowed to shrink. Everything to its right is
           fixed-size chrome that used to get squeezed by a long episode title. */}
@@ -149,12 +186,12 @@ export default function TopBar({
       <div style={{ position: "relative", minWidth: 0 }}>
         <button className="ws-switch" title={project?.title ?? "Switch project"}
                 onClick={() => setMenu((m) => (m === "project" ? null : "project"))}>
-          {project?.medium === "music_video" ? <Music size={13} style={{ color: "#9aa4b6" }} />
-            : project?.medium === "film" ? <Clapperboard size={13} style={{ color: "#9aa4b6" }} />
-            : <Tv size={13} style={{ color: "#9aa4b6" }} />}
+          {project?.medium === "music_video" ? <Music size={13} style={{ color: "var(--mid)" }} />
+            : project?.medium === "film" ? <Clapperboard size={13} style={{ color: "var(--mid)" }} />
+            : <Tv size={13} style={{ color: "var(--mid)" }} />}
           <span className="t">{project?.title ?? "Projects"}</span>
           {project && <span className="chip">{MEDIUM_CHIP[project.medium] ?? project.medium}</span>}
-          <ChevronDown size={13} style={{ color: "#7d869a" }} />
+          <ChevronDown size={13} style={{ color: "var(--low)" }} />
         </button>
         <Menu open={menu === "project"} onClose={() => setMenu(null)} width={300}>
           <div className="ws-menu-label">Projects</div>
@@ -169,16 +206,16 @@ export default function TopBar({
                 {p.title}
               </span>
               <span className="chip mono">{MEDIUM_CHIP[p.medium] ?? p.medium}</span>
-              {p.id === project?.id && <Check size={13} style={{ color: "#5aa2ff" }} />}
+              {p.id === project?.id && <Check size={13} style={{ color: "var(--blue-ink)" }} />}
             </button>
           ))}
           {projects && !projects.length && <div className="ws-menu-empty">No projects yet.</div>}
           <div className="ws-menu-sep" />
           <button className="ws-menu-row" onClick={() => { setMenu(null); nav("/"); }}>
-            <LayoutList size={13} style={{ color: "#7d869a" }} />All projects
+            <LayoutList size={13} style={{ color: "var(--low)" }} />All projects
           </button>
           <button className="ws-menu-row" onClick={() => { setMenu(null); ws.openModal({ kind: "newProject" }); }}>
-            <Plus size={13} style={{ color: "#7d869a" }} />New project…
+            <Plus size={13} style={{ color: "var(--low)" }} />New project…
           </button>
         </Menu>
       </div>
@@ -189,7 +226,7 @@ export default function TopBar({
                   title={`Switch episode — ${episode.code}${episode.title ? ` · ${episode.title}` : ""}`}
                   onClick={() => setMenu((m) => (m === "episode" ? null : "episode"))}>
             <span className="ep-badge">{episode.code}</span>
-            <ChevronDown size={13} style={{ color: "#7d869a", flex: "none" }} />
+            <ChevronDown size={13} style={{ color: "var(--low)", flex: "none" }} />
           </button>
           <Menu open={menu === "episode"} onClose={() => setMenu(null)} width={280}>
             <div className="ws-menu-label">Episodes</div>
@@ -200,7 +237,7 @@ export default function TopBar({
                 <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {ep.title || `Episode ${ep.code}`}
                 </span>
-                {ep.id === episode.id && <Check size={13} style={{ color: "#5aa2ff", flex: "none" }} />}
+                {ep.id === episode.id && <Check size={13} style={{ color: "var(--blue-ink)", flex: "none" }} />}
               </button>
             ))}
             {project?.medium === "series" && role.canEdit && (
@@ -216,7 +253,7 @@ export default function TopBar({
                     nav(`/project/${project.id}/ep/${newEp.id}/${view === "projects" ? "timeline" : view}`);
                   }}
                 >
-                  <Plus size={13} style={{ color: "#7d869a" }} />New episode…
+                  <Plus size={13} style={{ color: "var(--low)" }} />New episode…
                 </button>
               </>
             )}
@@ -281,6 +318,25 @@ export default function TopBar({
                   aria-label="Civitai hub"
                   onClick={() => ws.openModal({ kind: "civitai", projectId: project?.id ?? null })}>
             <Globe size={14} />
+          </button>
+        )}
+
+        {/* A hand-rendered video sits at the path the CLI prompt named until
+            this asks for it. Desktop only: the folder and the bucket are read
+            through the bridge, and a browser tab has neither. */}
+        {isDesktop() && project && view !== "projects" && (
+          <button
+            className="ws-btn-blue"
+            onClick={() => { void checkVideos(); }}
+            disabled={refreshing || (role.isShared && !role.canEdit)}
+            aria-label="Check for videos at the expected path"
+            title={role.isShared && !role.canEdit
+              ? "Read-only — ask the project owner for editor access"
+              : refreshNote?.title
+                ?? "Look for manual/bN-take-M.mp4 on this machine or in the bucket, and attach any that have landed"}
+          >
+            <RefreshCw size={13} className={refreshing ? "ns-spin" : undefined} />
+            {refreshing ? "Checking" : refreshNote?.label ?? "Refresh"}
           </button>
         )}
 

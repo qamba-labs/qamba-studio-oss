@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { FFMPEG_KINDS, LOCAL_PROJECT_KINDS, PY_KINDS, RENDER_KINDS,
+import { decideImageLane, FFMPEG_KINDS, LOCAL_PROJECT_KINDS, PY_KINDS, RENDER_KINDS,
          planLanes, podStillNeeded, speechNeedOf } from "./desktopPlanner.ts";
 
 test("a plan's lanes are claimed per KIND, and only when this machine can serve one", () => {
@@ -140,12 +140,54 @@ test("a sheet is a Python kind because a sheet is not one picture", () => {
   assert.ok(!FFMPEG_KINDS.has("image_gen"));
 });
 
+test("an image job follows the model: local, ready, hosted, or a named refusal", () => {
+  assert.deepEqual(decideImageLane({
+    localId: true, modelKey: "", desktop: null,
+    hostedProvider: null, hasHostedKey: false,
+  }), { lane: "local" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "ready", why: "krea2, on this machine" },
+    hostedProvider: null, hasHostedKey: false,
+  }), { lane: "local" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "unready", why: "krea2 is not downloaded yet — missing weights" },
+    hostedProvider: null, hasHostedKey: false,
+  }), { error: "krea2 is not downloaded yet — missing weights" });
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "absent", why: "not in the map" },
+    hostedProvider: "openai", hasHostedKey: true,
+  }), { lane: "local", hostedProvider: "openai" });
+  const nokey = decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "absent", why: "not in the map" },
+    hostedProvider: "openai", hasHostedKey: false,
+  });
+  assert.match("error" in nokey ? nokey.error : "", /openai key/);
+  // The adapter is TypeScript. A missing pipeline does not refuse a keyed
+  // hosted row — there is no `providers` package for that Python to import.
+  assert.deepEqual(decideImageLane({
+    localId: false, modelKey: "gpt-image-2.6-flare",
+    desktop: { status: "blocked", why: "the local engine's Python is not installed" },
+    hostedProvider: "openai", hasHostedKey: true,
+  }), { lane: "local", hostedProvider: "openai" });
+  // A local checkpoint still needs the pipeline. The key does not stand in for it.
+  const blocked = decideImageLane({
+    localId: false, modelKey: "krea2",
+    desktop: { status: "blocked", why: "the local engine's Python is not installed" },
+    hostedProvider: null, hasHostedKey: false,
+  });
+  assert.match("error" in blocked ? blocked.error : "", /Python is not installed/);
+});
+
 test("a LOCAL project's image job is decided by the MODEL, not by the kind", () => {
   // The one exception to `LOCAL_PROJECT_KINDS = PY_KINDS`, and it is not a
   // tidy-up: whether an image job can run here depends on which model was
   // picked. A desktop-map row with its weights down renders through the
   // bundled Python, a `local:` id through the TypeScript runner, a
-  // studio-hosted row through the `hosted` edge function — and a pod-only
+  // hosted row the user holds a key for through the provider adapter — and a pod-only
   // row (Krea 2 among
   // them, whose abliterated encoder the engine window cannot fetch) through
   // none of them. On the kind list that last case stops being a refusal at

@@ -559,6 +559,73 @@ row("flux-3-video", "flux3", "FLUX 3 Video", "video", "fal",
         "audio_flag": "generate_audio", "seed": False}},
     enabled=False, sort=27)
 
+# Grok Imagine video (xAI, read 2026-12-16). One endpoint for every mode:
+# a still is the first frame, reference images select reference-to-video, and
+# there is no last-frame field — a chain is not something this row can claim.
+# 1.5 takes up to 14 reference images and 3 voice clips. Lite is text or one
+# still. The ledger books `usage.cost_in_usd_ticks` (10 billion ticks = $1);
+# `usd` is the 720p quote for the picker.
+_GROK_VIDEO = {"adapter": "xai_video",
+               "note": "480p / 720p / 1080p, 1–15 seconds. No closing-frame pin.",
+               "blocked": _NO_KEY}
+row("grok-imagine-video-1.5", "grok", "Grok Imagine Video 1.5", "video", "xai",
+    modes=["t2v", "i2v", "r2v"], max_seconds=15, fps=24,
+    pricing={"unit": "second", "usd": 0.14, "estimate": True,
+             "by_resolution": {"480p": 0.08, "720p": 0.14, "1080p": 0.25},
+             "note": "$0.08/s 480p, $0.14/s 720p, $0.25/s 1080p, plus $0.01 "
+                     "per input image. The response's cost_in_usd_ticks is booked."},
+    capabilities={**_GROK_VIDEO, "multiRef": 14, "refAudios": 3},
+    local_files={"adapter": "xai_video", "model": "grok-imagine-video-1.5"},
+    enabled=False, sort=28)
+row("grok-imagine-video-1.5-lite", "grok", "Grok Imagine Video 1.5 Lite", "video", "xai",
+    modes=["t2v", "i2v"], max_seconds=15, fps=24,
+    pricing={"unit": "second", "usd": 0.03, "estimate": True,
+             "by_resolution": {"480p": 0.02, "720p": 0.03, "1080p": 0.14},
+             "note": "$0.02/s 480p, $0.03/s 720p, $0.14/s 1080p. Text or one still."},
+    capabilities=_GROK_VIDEO,
+    local_files={"adapter": "xai_video", "model": "grok-imagine-video-1.5-lite"},
+    enabled=False, sort=29)
+
+# Kling's own API (kling.ai, read 2026-12-18). Text-to-video is a prompt;
+# image-to-video is keyframes; references (images and videos, not audio clips)
+# go to omni-video. Flash publishes 720p and 20 seconds, and its image-to-video
+# endpoint takes a first frame only — a closing frame there is a 1201.
+# A reference video is billed on top of the output (doubled when it is no
+# longer than the result). `usd` is the no-reference quote.
+_KLING_CAPS = {"audio": True, "multiRef": 10, "refVideos": 5,
+               "adapter": "kling_video", "blocked": _NO_KEY,
+               "note": "Official Kling API. References are images and videos; "
+                       "a reference video is billed on top of the output."}
+_KLING_720 = {"id": "720p", "label": "720p", "dims": {
+    "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [720, 720],
+    "4:3": [960, 720], "3:4": [720, 960], "21:9": [1680, 720]}}
+_KLING_1080 = {"id": "1080p", "label": "1080p", "dims": {
+    "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080],
+    "4:3": [1440, 1080], "3:4": [1080, 1440], "21:9": [2520, 1080]}}
+_KLING_4K = {"id": "4k", "label": "4K", "dims": {
+    "16:9": [3840, 2160], "9:16": [2160, 3840], "1:1": [2160, 2160],
+    "4:3": [2880, 2160], "3:4": [2160, 2880], "21:9": [5040, 2160]}}
+row("kling-4.0", "kling", "Kling 4.0", "video", "kling",
+    modes=["t2v", "i2v", "flf", "r2v"], max_seconds=30, fps=24,
+    sizes=[_KLING_720, _KLING_1080, _KLING_4K],
+    pricing={"unit": "second", "usd": 0.235, "estimate": True,
+             "by_resolution": {"720p": 0.157, "1080p": 0.235, "4k": 0.549},
+             "note": "no reference video. 720p $0.157/s, 1080p $0.235/s, "
+                     "4K $0.549/s. A reference video doubles the billed seconds "
+                     "when it is no longer than the result."},
+    capabilities={**_KLING_CAPS, "flf": True},
+    local_files={"adapter": "kling_video", "model": "kling-4.0"},
+    enabled=False, sort=32)
+row("kling-4.0-flash", "kling", "Kling 4.0 Flash", "video", "kling",
+    modes=["t2v", "i2v", "r2v"], max_seconds=20, fps=24,
+    sizes=[_KLING_720],
+    pricing={"unit": "second", "usd": 0.094, "estimate": True,
+             "by_resolution": {"720p": 0.094},
+             "note": "720p only, up to 20s. A reference video is billed on top."},
+    capabilities=_KLING_CAPS,
+    local_files={"adapter": "kling_video", "model": "kling-4.0-flash"},
+    enabled=False, sort=33)
+
 # Gemini Omni Flash (Google direct, never verified live) was retired
 # 2026-11-22: Omni 1.2 Flash runs through Atlas (billing/atlas_catalog.json).
 # providers/gemini_video.py stays for a user's own Google key.
@@ -842,6 +909,34 @@ row("gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", "openai",
     capabilities={"multiRef": 8, "edit": True,
                   "note": "the faster 2.6 variant; holds a staged cast and follows the written camera"},
     local_files={"model": "gpt-image-2.6-flare"}, sort=60)
+# Grok Imagine Image 2.0 (xAI, 2026-12-16). Medium is what a request serves
+# when `quality` is left off — and the published request has no quality field,
+# so the quote is the medium 1K rate. Edits take up to 5 source images.
+# `cost_in_usd_ticks` on the reply is the figure that gets booked.
+row("grok-imagine-image-2.0", "grok", "Grok Imagine Image 2.0", "image", "xai",
+    modes=["t2i", "edit"],
+    pricing={"unit": "image", "usd": 0.06, "estimate": True,
+             "note": "medium quality: $0.06 at 1K, $0.07 at 1.5K, $0.08 at 2K, "
+                     "plus $0.01 per input image"},
+    capabilities={"multiRef": 5, "edit": True, "adapter": "xai_image",
+                  "blocked": _NO_KEY,
+                  "note": "up to 5 reference images. The response's "
+                          "cost_in_usd_ticks is what gets booked."},
+    local_files={"adapter": "xai_image", "model": "grok-imagine-image-2.0"},
+    enabled=False, sort=61)
+# Kling Image 4.0. One endpoint: a still, or the same call with up to 10
+# reference images (there is no separate edit path). 2K is the floor.
+row("kling-image-4.0", "kling", "Kling Image 4.0", "image", "kling",
+    modes=["t2i", "edit"],
+    pricing={"unit": "image", "usd": 0.063, "estimate": True,
+             "by_resolution": {"2k": 0.063, "4k": 0.094, "8k": 0.157},
+             "note": "$0.063 at 2K, $0.094 at 4K, $0.157 at 8K, "
+                     "plus $0.003 per reference image"},
+    capabilities={"multiRef": 10, "edit": True, "adapter": "kling_image",
+                  "blocked": _NO_KEY,
+                  "note": "references ride the same call as a still, up to 10"},
+    local_files={"adapter": "kling_image", "model": "kling-image-4.0"},
+    enabled=False, sort=62)
 # ---- Gemini image (Nano Banana) -------------------------------------------
 #
 # WHY: measured on Rei E3's storyboard, CITY_CAPTURE_2 b5, one variable changed

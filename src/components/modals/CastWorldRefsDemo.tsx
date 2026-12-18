@@ -100,13 +100,13 @@ function VoiceCase({ title, why, pending, drawing, done, blocked }: {
     <section data-case="voices" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span className="mono" style={{ fontSize: 11, letterSpacing: ".08em",
-                                        textTransform: "uppercase", color: "#5aa2ff" }}>
+                                        textTransform: "uppercase", color: "var(--blue-ink)" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#7d869a" }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "var(--low)" }}>{why}</span>
         {presses > 0 && (
           <span className="mono" data-vpresses={presses}
-                style={{ fontSize: 11, color: "#6fd08c" }}>
+                style={{ fontSize: 11, color: "var(--st-generated-ink)" }}>
             record pressed x{presses}
           </span>
         )}
@@ -135,10 +135,10 @@ function AutoCase() {
     <section data-case="auto" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span className="mono" style={{ fontSize: 11, letterSpacing: ".08em",
-                                        textTransform: "uppercase", color: "#5aa2ff" }}>
+                                        textTransform: "uppercase", color: "var(--blue-ink)" }}>
           what the plan draws
         </span>
-        <span style={{ fontSize: 11.5, color: "#7d869a" }}>
+        <span style={{ fontSize: 11.5, color: "var(--low)" }}>
           step 1's aside — panels are refused until sheets are on, and full auto
           overrides all three
         </span>
@@ -170,19 +170,19 @@ function Case({ title, why, pending, drawing }: {
     <section data-case="sheets" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span className="mono" style={{ fontSize: 11, letterSpacing: ".08em",
-                                        textTransform: "uppercase", color: "#5aa2ff" }}>
+                                        textTransform: "uppercase", color: "var(--blue-ink)" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#7d869a" }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "var(--low)" }}>{why}</span>
         {presses > 0 && (
           <span className="mono" data-presses={presses}
-                style={{ fontSize: 11, color: "#6fd08c" }}>
+                style={{ fontSize: 11, color: "var(--st-generated-ink)" }}>
             generate pressed ×{presses}
           </span>
         )}
         {redraws > 0 && (
           <span className="mono" data-redraws={redraws}
-                style={{ fontSize: 11, color: "#ffb454" }}>
+                style={{ fontSize: 11, color: "var(--amber-ink)" }}>
             redraw pressed ×{redraws}
           </span>
         )}
@@ -240,10 +240,10 @@ export default function CastWorldRefsDemo() {
       {/* `.ws-card` is also the harness's mount signal — `open()` in
           scripts/ui-test.mjs waits for one of four shells before it asserts
           anything, and this screen is otherwise a bare scroll column. */}
-      <div className="ws-card" style={{ fontSize: 13, color: "#8b93a7", lineHeight: 1.6 }}>
+      <div className="ws-card" style={{ fontSize: 13, color: "var(--st-queued)", lineHeight: 1.6 }}>
         The two bars at the top of the wizard's <b>cast &amp; world</b> step, and the
         card on <b>step 1</b> that decides whether either has anything to do.
-        <span className="mono" style={{ color: "#7d869a" }}> ?refs=0…{NAMES.length}</span> sets
+        <span className="mono" style={{ color: "var(--low)" }}> ?refs=0…{NAMES.length}</span> sets
         how many sheets are missing.
       </div>
       <Case title="something missing" pending={pending}

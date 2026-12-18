@@ -32,7 +32,7 @@ export default function CueSheetDemo() {
         }} />
       {queued.length > 0 && (
         <div data-testid="queued" className="mono"
-             style={{ position: "fixed", left: 12, bottom: 36, fontSize: 11, color: "#8fc2ff", zIndex: 400 }}>
+             style={{ position: "fixed", left: 12, bottom: 36, fontSize: 11, color: "var(--blue-soft)", zIndex: 400 }}>
           would queue: {queued.join(", ")}
         </div>)}
     </>

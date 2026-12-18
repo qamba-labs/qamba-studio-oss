@@ -35,7 +35,7 @@ export function ModalLoading({ label = "Loading…", minH = 180, error = null }:
   // forever and reads as a hang. Say what happened instead.
   if (error) {
     return (
-      <div className="ws-modalload" style={{ minHeight: minH, color: "#e46e6e" }}>
+      <div className="ws-modalload" style={{ minHeight: minH, color: "var(--st-failed-ink)" }}>
         <span>Couldn't load — {String(error.message ?? error).slice(0, 140)}</span>
       </div>
     );

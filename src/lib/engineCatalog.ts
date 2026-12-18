@@ -2253,17 +2253,39 @@ export function primeMirror(index: MirrorIndex | null): void {
   mirrorCache = index ? Promise.resolve(index) : null;
 }
 
+const HF_HOST = "https://huggingface.co/";
+
+/** The model card for a Hugging Face file URL — the page where a gated
+ *  repo's licence is accepted. Anything that is not `org/repo/...` is null. */
+export function hfModelPage(url: string): string | null {
+  if (!url.startsWith(HF_HOST)) return null;
+  const [org, repo] = url.slice(HF_HOST.length).split("/");
+  if (!org || !repo) return null;
+  return `${HF_HOST}${org}/${repo}`;
+}
+
 /**
  * Where a file should actually be fetched from, and whether it can be at all.
  *
- * The mirror WINS when it has the file — it is nearer, it is not rate-limited,
- * and for a gated file it is the only source there is. A gated file with no
- * mirror is `url: null`: the caller must refuse rather than start a download
- * that answers 401 after the progress bar has appeared.
+ * A HUGGING FACE TOKEN DOWNLOADS THAT FILE DIRECTLY. It is the user's own
+ * acceptance of an upstream licence, so the catalogue URL is used and the
+ * mirror is not. The token rides back on `token` for the caller to send as
+ * a bearer; it is never attached to a mirror URL.
+ *
+ * WITHOUT A TOKEN THE MIRROR WINS when it has the file — it is nearer, it is
+ * not rate-limited, and for a gated file it is the only source there is. A
+ * gated file with no mirror and no token is `url: null`: the caller must
+ * refuse rather than start a download that answers 401 after the progress
+ * bar has appeared. A token does not unlock a non-Hugging-Face gate (Civitai
+ * has its own).
  */
 export function resolveSource(
-  f: EngineFile, mirror: MirrorIndex | null,
-): { url: string | null; via: "mirror" | "upstream"; why?: string } {
+  f: EngineFile, mirror: MirrorIndex | null, hfToken?: string | null,
+): { url: string | null; via: "mirror" | "upstream"; why?: string; token?: string } {
+  const token = hfToken?.trim() ?? "";
+  if (token && f.url.startsWith(HF_HOST)) {
+    return { url: f.url, via: "upstream", token };
+  }
   const m = mirror?.files.has(f.filename) ? mirrorUrl(f, mirror.base) : null;
   if (m) return { url: m, via: "mirror" };
   if (f.gated) return { url: null, via: "upstream", why: f.gated };
@@ -2273,9 +2295,10 @@ export function resolveSource(
 /** Files of a variant that nothing can fetch right now, with the reason. */
 export function blockedFiles(
   fam: ModelFamily, v: ModelVariant, mirror: MirrorIndex | null,
+  hfToken?: string | null,
 ): { file: EngineFile; why: string }[] {
   return variantFiles(fam, v)
-    .map((f) => ({ file: f, src: resolveSource(f, mirror) }))
+    .map((f) => ({ file: f, src: resolveSource(f, mirror, hfToken) }))
     .filter((x) => !x.src.url)
     .map((x) => ({ file: x.file, why: x.src.why ?? "no source" }));
 }

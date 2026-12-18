@@ -223,6 +223,34 @@ class LLMError(RuntimeError):
 
 
 # ---------------------------------------------------------------- backends ---
+def _planner_backend(want):
+    """Collapse a picker id to a backend this module can call.
+
+    The chat picker names models (`studio-gpt-6-luna`, `claude-api-sonnet`,
+    `byok:openai:gpt-6-luna`). An id the checks below do not know falls through
+    to whichever credential is configured — Claude, whenever an Anthropic key
+    is present — while the plan still carries the pipeline's OpenAI model.
+    Anthropic then 404s on `gpt-6-luna`, and a 404 is not a reason to try the
+    next backend. `byok:google` is left alone: there is no Gemini planner
+    backend, and inventing one here would spend a different key.
+    """
+    if not isinstance(want, str) or not want:
+        return want
+    if want in ("claude-oauth", "claude-api", "openai-compat", "ollama-local"):
+        return want
+    if want.startswith(("claude-api", "studio-claude-")):
+        return "claude-api"
+    if want.startswith(("openai-compat", "studio-gpt-")):
+        return "openai-compat"
+    if want.startswith("byok:"):
+        prov = want.split(":")[1] if want.count(":") >= 1 else ""
+        if prov == "anthropic":
+            return "claude-api"
+        if prov == "openai":
+            return "openai-compat"
+    return want
+
+
 def pick_backend(job=None, payload=None):
     """model_id > payload.backend > first configured (oauth, api key, openai,
     ollama). Raises with a setup hint when nothing is configured."""
@@ -231,6 +259,7 @@ def pick_backend(job=None, payload=None):
         want = job["model_id"]
     elif payload and payload.get("backend"):
         want = payload["backend"]
+    want = _planner_backend(want)
     if want in ("claude-oauth", "claude-api"):
         if not (_oauth(job) or _key("ANTHROPIC_API_KEY", "anthropic", job)):
             raise LLMError("Claude backend requested but neither CLAUDE_CODE_OAUTH_TOKEN "
@@ -326,6 +355,20 @@ _PROVIDER_OF = {"claude-oauth": "anthropic", "claude-api": "anthropic",
                 "openai-compat": "openai", "ollama-local": "ollama"}
 
 
+def _model_provider(model):
+    """Which vendor a model id belongs to, or None when the name does not say.
+
+    Prefixes only. An Ollama tag, or an id this table has not met, stays
+    unclassified so a hop that stays on the requested backend still sends it.
+    """
+    m = (model or "").strip().lower()
+    if m.startswith("gpt-"):
+        return "openai"
+    if m.startswith("claude-"):
+        return "anthropic"
+    return None
+
+
 def hop_model(requested, backend, model):
     """The model to send to `backend` when the chain was asked for `requested`.
 
@@ -334,14 +377,25 @@ def hop_model(requested, backend, model):
     carrying `gpt-5.6-terra`, Anthropic answered 404, and a 404 is not
     transient — so the fallback that exists to save the plan ended it, on the
     one hop that would have worked. Same in reverse for the reviewer's Haiku
-    id reaching OpenAI. A hop to another provider sends no model, which means
-    that provider's own configured default (ANTHROPIC_MODEL / OPENAI_MODEL /
-    OLLAMA_MODEL); the two Claude ids share a provider, so a model survives
-    that hop."""
-    if not model or backend == requested:
+    id reaching OpenAI.
+
+    The same 404 happens with no fallback at all. The pipeline default is an
+    OpenAI name, and a plan whose backend resolved to Claude — the picker, or
+    `pick_backend` preferring an Anthropic key — still asked for `gpt-6-luna`
+    on the FIRST call. Dropping a model that does not belong to the backend
+    it is about to be sent to means that backend's own configured default
+    (ANTHROPIC_MODEL / OPENAI_MODEL / OLLAMA_MODEL). A hop to another provider
+    drops the id even when its vendor cannot be told from the name. The two
+    Claude ids share a provider, so a Claude model survives that hop."""
+    if not model:
+        return None
+    owned = _model_provider(model)
+    here = _PROVIDER_OF.get(backend)
+    if owned and here and owned != here:
+        return None
+    if backend == requested:
         return model
-    prov = _PROVIDER_OF.get(backend)
-    return model if prov and prov == _PROVIDER_OF.get(requested) else None
+    return model if here and here == _PROVIDER_OF.get(requested) else None
 
 
 _TRANSIENT = re.compile(r"\b(408|409|429|5\d\d)\b|rate.?limit|overload|capacity|"
@@ -2183,6 +2237,18 @@ def confirm_draft_entries(project_id, session):
     return len(rows)
 
 
+def _ref_belongs(asset_project, project_id):
+    """A sheet may be this project's, or global (no project_id).
+
+    Import copies studio references into the project, so the normal path is a
+    matching project_id. A null project_id is a studio-owned asset attached
+    directly and is accepted. Another project's id is still refused.
+    """
+    if not asset_project:
+        return True
+    return str(asset_project) == str(project_id)
+
+
 def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_model=None):
     """Stage the interview's attachments as sheets. Returns {entry_id: {roles}}.
 
@@ -2215,7 +2281,7 @@ def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_
     by_id = {r["id"]: r for r in rows}
     usable = {r["id"] for r in rows
               if r.get("kind") in ("image", "frame") and not r.get("deleted_at")
-              and str(r.get("project_id")) == str(project_id)}
+              and _ref_belongs(r.get("project_id"), project_id)}
     for bad in [i for i in all_ids if i not in usable]:
         log(f"user ref {bad} ignored — missing, binned, not an image, or another project's")
 
@@ -2321,6 +2387,18 @@ def _reconcile_identity(entry, image_url, vision_model):
     return _apply_identity(entry, seen)
 
 
+def _ref_belongs(asset_project, project_id):
+    """A sheet may be this project's, or global (no project_id).
+
+    Import copies studio references into the project, so the normal path is a
+    matching project_id. A null project_id is a studio-owned asset attached
+    directly and is accepted. Another project's id is still refused.
+    """
+    if not asset_project:
+        return True
+    return str(asset_project) == str(project_id)
+
+
 def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_model=None):
     """Stage the interview's attachments as sheets. Returns {entry_id: {roles}}.
 
@@ -2353,7 +2431,7 @@ def attach_user_refs(structured, bible, project_id, *, read_sheets=True, vision_
     by_id = {r["id"]: r for r in rows}
     usable = {r["id"] for r in rows
               if r.get("kind") in ("image", "frame") and not r.get("deleted_at")
-              and str(r.get("project_id")) == str(project_id)}
+              and _ref_belongs(r.get("project_id"), project_id)}
     for bad in [i for i in all_ids if i not in usable]:
         log(f"user ref {bad} ignored — missing, binned, not an image, or another project's")
 
@@ -2600,6 +2678,24 @@ def more_room(meta, max_tokens):
     return room if room > int(max_tokens) else None
 
 
+def pipeline_model(backend, payload=None):
+    """The model a planner stage should name, or None for the backend's own.
+
+    `DEFAULT_PIPELINE_MODEL` is an OpenAI id. Using it for every stage
+    (`llm_model or DEFAULT_PIPELINE_MODEL`) is what asked Anthropic for
+    `gpt-6-luna` the moment a plan ran on Claude — a 404 on the first call,
+    which `is_transient` will not walk past. An explicit `llm_model` is kept
+    when it belongs to this backend; a foreign one is dropped. Only
+    `openai-compat` with nothing named gets the pipeline default, which is
+    the model that default exists for."""
+    explicit = str((payload or {}).get("llm_model") or "").strip()
+    if explicit:
+        return hop_model(backend, backend, explicit)
+    if backend == "openai-compat":
+        return DEFAULT_PIPELINE_MODEL
+    return None
+
+
 def complete_stage(system, messages, *, backend, max_tokens, payload=None,
                    job=None, cancel_check=None, on_fallback=None,
                    on_escalate=None, constraint=None, effort=None):
@@ -2614,7 +2710,7 @@ def complete_stage(system, messages, *, backend, max_tokens, payload=None,
     payload = payload or {}
     text, m = complete(system, messages, backend=backend, max_tokens=max_tokens,
                        cancel_check=cancel_check,
-                       model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
+                       model=pipeline_model(backend, payload),
                        on_fallback=on_fallback, job=job,
                        constraint=constraint, effort=effort)
     calls = [m]
@@ -3694,7 +3790,9 @@ def plan_storyboard(job):
             treatment, m1 = complete(
                 t_system, t_msgs,
                 backend=backend, max_tokens=4000, cancel_check=cancel,
-                model=payload.get("llm_model") or DEFAULT_PIPELINE_MODEL,
+                # Same rule as `complete_stage`: the pipeline default is an
+                # OpenAI name, and this call is the plan's first one.
+                model=pipeline_model(backend, payload),
                 on_fallback=note_fallback, job=job)
             meta.update(model=m1["model"])
             meta["cost_usd"] += m1.get("cost_usd", 0)

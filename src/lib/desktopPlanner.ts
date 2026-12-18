@@ -22,6 +22,8 @@
 // plan may spend and Rust reads those keys from the keychain itself, straight
 // into the child's environment — the same "used in Rust, never handed to
 // JavaScript" shape every other BYOK path has.
+import { modelKeyOf } from "../../director/model_keys.js";
+import { isLocalId } from "./localModels.ts";
 import { engineStatus, invoke, invokeStrict, isDesktop } from "./desktop.ts";
 import { LOCAL_ENGINES } from "./speechProviders.ts";
 import { byokBackendProvider } from "./byokChat.ts";
@@ -209,8 +211,8 @@ export function speechEngineOf(job: {
  * THAT DAY IS `image_gen`, and it is the one exception. Whether an image job
  * can run here is a question about the MODEL, not the kind: a desktop-map row
  * with its weights on disk renders through the bundled Python, a `local:` id
- * through the TypeScript runner, a studio-hosted row through the `hosted`
- * edge function —
+ * through the TypeScript runner, a hosted row the user holds a key for
+ * through the same provider adapter a composer render uses —
  * and a pod-only row (Krea 2 among them, whose abliterated encoder the engine
  * window cannot fetch) through none of them. Listing the kind here would turn
  * that last case from a refusal at the queue, naming the fix, into a job that
@@ -511,15 +513,22 @@ export async function desktopRenderModels(): Promise<DesktopRenderModel[]> {
   return (await invoke<DesktopRenderModel[]>("desktop_render_models")) ?? [];
 }
 
+export type RenderHereStatus = "ready" | "unready" | "absent" | "blocked";
+
 /** Can this machine render a block on `modelKey` right now? Null when it
- *  cannot, with the reason; the model itself when it can. */
+ *  cannot, with the reason; the model itself when it can.
+ *
+ *  `status` is which of those it was, so a caller can tell "this key is not
+ *  in the map" (`absent` — a hosted row may still run) from "the pipeline
+ *  itself is missing" (`blocked`) and from "the weights are not here"
+ *  (`unready`). */
 export async function renderableHere(
   modelKey: string | null | undefined,
   kind: "video" | "image" = "video",
-): Promise<{ model: DesktopRenderModel | null; why: string }> {
-  if (!modelKey) return { model: null, why: "no model was picked" };
+): Promise<{ model: DesktopRenderModel | null; why: string; status: RenderHereStatus }> {
+  if (!modelKey) return { model: null, status: "blocked", why: "no model was picked" };
   if (!(await plannerInstalled())) {
-    return { model: null, why: "the local engine's Python is not installed" };
+    return { model: null, status: "blocked", why: "the local engine's Python is not installed" };
   }
   // FFMPEG IS A PRECONDITION OF A BLOCK RENDER, not only of a timeline one:
   // `plan_cli.KINDS` marks `master_pass` as "render", which wants ffmpeg AND
@@ -527,9 +536,13 @@ export async function renderableHere(
   // every take runs through it. Asked here for the same reason the weights
   // are: an episode queued without it is twenty blocks that each die a minute
   // apart, and the fix is one button in a window nobody was sent to.
-  if (!(await engineStatus())?.ffmpeg) {
+  //
+  // NOT for an image. `image_gen` is "comfy", not "render": it never shells
+  // out, and demanding ffmpeg here refused a sheet on a machine that could
+  // draw it.
+  if (kind !== "image" && !(await engineStatus())?.ffmpeg) {
     return {
-      model: null,
+      model: null, status: "blocked",
       why: "ffmpeg is not installed \u2014 the engine window has it under "
         + "\u201cUtilities only\u201d",
     };
@@ -540,24 +553,28 @@ export async function renderableHere(
   const rows = all.filter((r) => (r.kind ?? "video") === kind);
   const m = rows.find((r) => r.key === modelKey);
   if (!m) {
+    // THREE DIFFERENT SENTENCES, because they have three different fixes.
+    // An empty list ENTIRELY is the bundling failure the desktop map has
+    // already had once (the resource landed as a file literally named
+    // `infra`, and every render kind was quietly refused); an empty list for
+    // this KIND is the generator having pruned the section; and a list that
+    // simply does not name this key is a pick to change.
+    if (!all.length) {
+      return { model: null, status: "blocked", why: "this build carries no desktop model map" };
+    }
     return {
-      model: null,
-      // THREE DIFFERENT SENTENCES, because they have three different fixes.
-      // An empty list ENTIRELY is the bundling failure the desktop map has
-      // already had once (the resource landed as a file literally named
-      // `infra`, and every render kind was quietly refused); an empty list for
-      // this KIND is the generator having pruned the section; and a list that
-      // simply does not name this key is a pick to change.
-      why: !all.length
-        ? "this build carries no desktop model map"
-        : rows.length
+      model: null, status: "absent",
+      why: rows.length
         ? `this build cannot render ${modelKey} on your own machine — it can render `
           + rows.map((r) => r.key).join(", ")
         : `this build's model map carries no ${kind} models`,
     };
   }
   if (m.unrunnable) {
-    return { model: null, why: `${modelKey} cannot render on this machine — ${m.unrunnable}` };
+    return {
+      model: null, status: "unready",
+      why: `${modelKey} cannot render on this machine — ${m.unrunnable}`,
+    };
   }
   if (!m.ready) {
     // Nothing to name means the weight scan could see none of its files — a
@@ -565,18 +582,122 @@ export async function renderableHere(
     // send someone to a download that does not exist.
     if (!m.missing.length) {
       return {
-        model: null,
+        model: null, status: "unready",
         why: `this build cannot tell which files ${modelKey} needs — its weights `
           + "are not in ComfyUI's model tree, so it runs on the studio's pod",
       };
     }
     return {
-      model: null,
+      model: null, status: "unready",
       why: `${modelKey} is not downloaded yet — the engine window is missing `
         + `${m.missing.length} file(s), starting with ${m.missing[0]}`,
     };
   }
-  return { model: m, why: `${modelKey}, on this machine` };
+  return { model: m, status: "ready", why: `${modelKey}, on this machine` };
+}
+
+/**
+ * Where one `image_gen` runs on a local project, or the sentence that refuses it.
+ *
+ * The kind is deliberately NOT in `LOCAL_PROJECT_KINDS`: a blanket rewrite
+ * would hand a pod-only checkpoint to `resolve.py` and the job would die
+ * after it had been claimed. This is the per-model decision `enqueueJob`
+ * makes first.
+ *
+ *   a `local:` id          the TypeScript runner
+ *   a ready desktop-map key the bundled Python
+ *   a hosted row with a key  the TypeScript provider adapter, no Python and
+ *                            no ComfyUI — the bundled worker has no `providers`
+ *   anything else            refused here, naming the model
+ */
+export function decideImageLane(o: {
+  localId: boolean;
+  modelKey: string;
+  desktop: { status: RenderHereStatus; why: string } | null;
+  hostedProvider: string | null;
+  hasHostedKey: boolean;
+}): { lane: "local"; hostedProvider?: string } | { error: string } {
+  if (o.localId) return { lane: "local" };
+  if (o.desktop?.status === "ready") return { lane: "local" };
+  if (o.desktop?.status === "unready") return { error: o.desktop.why };
+  // A hosted row spends the user's key through the browser adapter. A missing
+  // pipeline used to refuse it, because the old branch was Python and that
+  // Python imports a package this build does not ship.
+  if (o.hasHostedKey && o.hostedProvider) {
+    return { lane: "local", hostedProvider: o.hostedProvider };
+  }
+  if (o.desktop?.status === "blocked") return { error: o.desktop.why };
+  if (o.hostedProvider) {
+    const name = o.modelKey || "this model";
+    return {
+      error: `${name} runs on ${o.hostedProvider}'s API — add your ${o.hostedProvider} `
+        + "key under API keys in the engine window",
+    };
+  }
+  if (o.desktop?.status === "absent") return { error: o.desktop.why };
+  if (!o.modelKey) {
+    return {
+      error: "this image job names no model — pick one that runs on this machine, "
+        + "or one you hold a key for",
+    };
+  }
+  return {
+    error: `${o.modelKey} has no runner on this machine — pick a model that runs `
+      + "here, or one you hold a provider key for",
+  };
+}
+
+/** `decideImageLane` with this machine's map and keychain filled in. */
+export async function imageLaneFor(job: {
+  model_id?: string | null;
+  payload?: Record<string, unknown> | null;
+}): Promise<{ lane: "local"; hostedProvider?: string; modelKey?: string } | { error: string }> {
+  const p = (job.payload ?? {}) as { model_key?: unknown; model_id?: unknown };
+  const modelId = String(
+    job.model_id || (typeof p.model_id === "string" ? p.model_id : ""),
+  ).trim();
+  // The grok command is not a catalog row and it does not spend the xAI key.
+  // A missing key must not refuse it, and a missing switch must not run it.
+  if (modelId === "grok-cli-image") {
+    const { grokCliEnabled } = await import("./grokCli.ts");
+    if (!grokCliEnabled()) {
+      return { error: "turn on Grok CLI under API keys to draw with the grok command" };
+    }
+    return { lane: "local", hostedProvider: "grok-cli" };
+  }
+  // The subscription image row is not a catalog checkpoint and it does not
+  // spend the Kling API key. A missing switch must not run it.
+  if (modelId === "kling-mcp-image-4.0") {
+    const { klingMcpEnabled } = await import("./klingMcp.ts");
+    if (!klingMcpEnabled()) {
+      return { error: "turn on the Kling subscription under API keys to draw with it" };
+    }
+    return { lane: "local", hostedProvider: "kling" };
+  }
+  const rawKey = typeof p.model_key === "string" ? p.model_key.trim() : "";
+  const localId = isLocalId(modelId) || isLocalId(rawKey);
+  const modelKey = !localId && rawKey && !isLocalId(rawKey)
+    ? rawKey
+    : (modelKeyOf(modelId) ?? "");
+  const desktop = !localId && modelKey
+    ? await renderableHere(modelKey, "image")
+    : null;
+  // Loaded here, not at the top: `catalog.ts` imports the generated catalogue
+  // without an extension, which `node --test` cannot resolve, and this
+  // module's other tests never need the rows.
+  const { catalogRows } = await import("./catalog.ts");
+  const { HOSTED_SPECS } = await import("./byokCatalog.ts");
+  const rows = catalogRows();
+  const row = rows.find((m) => m.id === modelId || m.id === rawKey || m.id === modelKey)
+    ?? rows.find((m) => !!modelKey && modelKeyOf(m.id) === modelKey && !!HOSTED_SPECS[m.id]);
+  const hostedProvider = row && HOSTED_SPECS[row.id] ? row.provider : null;
+  if (hostedProvider) await refreshByok();
+  const decided = decideImageLane({
+    localId, modelKey, desktop, hostedProvider,
+    hasHostedKey: !!hostedProvider && hasKey(hostedProvider),
+  });
+  if ("error" in decided || !modelKey) return decided;
+  return { ...decided, modelKey };
 }
 
 /**

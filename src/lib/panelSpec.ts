@@ -675,6 +675,7 @@ export function panelRefCap(modelKey: string | null | undefined): number {
   const k = (modelKey ?? "").toLowerCase();
   if (tenRefFamily(k)) return 9;
   if (k.includes("gpt-image") || k.includes("nano-banana")) return 6;
+  if (k.includes("grok-imagine")) return 5;
   if (k.includes("qwen")) return 3;
   return 4;
 }

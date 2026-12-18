@@ -23,6 +23,10 @@ import { localFrom, type LocalQueryBuilder } from "./localQuery.ts";
 import { LOCAL_TABLE_SET } from "./localSchema.ts";
 import { localRpc, type RpcResult } from "./localRpc.ts";
 import { catalogRows } from "./catalog.ts";
+import {
+  __resetStudioLibrary, studioFind, studioInsert, studioRemove,
+  studioRows, studioUpdate, STUDIO_TABLE_SET,
+} from "./studioLibrary.ts";
 
 const CATALOG_TABLES = new Set(["model_catalog", "model_catalog_visible"]);
 const TIMINGS_KEY = "qamba.studio.job_timings";
@@ -60,6 +64,7 @@ class StudioStore extends LocalStore {
   }
 
   override rows(table: string): Row[] {
+    if (STUDIO_TABLE_SET.has(table)) return studioRows(table);
     if (CATALOG_TABLES.has(table)) return catalogRows() as unknown as Row[];
     if (table === "job_timings") return (this.timings ??= readTimings());
     if (LOCAL_TABLE_SET.has(table)) {
@@ -74,11 +79,12 @@ class StudioStore extends LocalStore {
   }
 
   override find(table: string, id: string): Row | undefined {
+    if (STUDIO_TABLE_SET.has(table)) return studioFind(table, id);
     return this.rows(table).find((r) => String(r.id) === id);
   }
 
   override has(table: string): boolean {
-    return CATALOG_TABLES.has(table) || table === "job_timings" || LOCAL_TABLE_SET.has(table);
+    return STUDIO_TABLE_SET.has(table) || CATALOG_TABLES.has(table) || table === "job_timings" || LOCAL_TABLE_SET.has(table);
   }
 
   private refuse(table: string): never {
@@ -87,6 +93,7 @@ class StudioStore extends LocalStore {
   }
 
   override insert(table: string, input: Row[], _opts: { onConflict?: string } = {}): Row[] {
+    if (STUDIO_TABLE_SET.has(table)) return studioInsert(table, input);
     if (table !== "job_timings") this.refuse(table);
     const rows = this.rows(table);
     const now = new Date().toISOString();
@@ -98,6 +105,7 @@ class StudioStore extends LocalStore {
   }
 
   override update(table: string, targets: Row[], patch: Row): Row[] {
+    if (STUDIO_TABLE_SET.has(table)) return studioUpdate(table, targets, patch);
     if (table !== "job_timings") this.refuse(table);
     for (const row of targets) Object.assign(row, clone(patch));
     writeTimings(this.rows(table));
@@ -105,6 +113,7 @@ class StudioStore extends LocalStore {
   }
 
   override remove(table: string, targets: Row[]): Row[] {
+    if (STUDIO_TABLE_SET.has(table)) return studioRemove(table, targets);
     if (table !== "job_timings") this.refuse(table);
     const ids = new Set(targets.map((r) => r.id));
     const rows = this.rows(table);
@@ -189,4 +198,5 @@ export async function studioRpc(name: string, args: Record<string, unknown> = {}
 /** Test seam: forget the cached timings so a test can seed localStorage. */
 export function __resetStudioPlane(): void {
   (studio as unknown as { timings: Row[] | null }).timings = null;
+  __resetStudioLibrary();
 }

@@ -3,19 +3,18 @@
 All durations at this layer are seconds-as-float at the ffmpeg boundary;
 callers convert from the DB's milliseconds.
 
-ONE STORE: THE PROJECT'S OWN FOLDER. `QAMBA_MEDIA_ROOT` names the directory
-the app keeps this project's media in, and every `b2_*` call below is a file
-operation under it. No bucket, no credential, no network — a render reads and
-writes the same disk the rows live on.
+THE DEFAULT STORE IS THE PROJECT'S OWN FOLDER. `QAMBA_MEDIA_ROOT` names the
+directory the app keeps this project's media in, and every `b2_*` call below
+is a file operation under it unless the user has pointed this machine at
+their own S3 bucket.
 
-The `b2_` names are kept on purpose. Every handler in this package calls them,
-they are the object-store verbs rather than anyone's product name, and
-renaming them to `media_get`/`media_put` would touch ~60 call sites to say
-nothing new. What they no longer imply is a bucket: the cloud build had two
-more stores behind these functions (an S3 client with an app key, and a
-presigned PUT through a hosted route) and neither is part of this one. Both
-are gone rather than dormant — a code path that reaches for a write credential
-for somebody else's storage is not something to leave lying in a local app.
+THAT BUCKET IS THEIRS. `QAMBA_S3_BUCKET` plus the key pair the shell put in
+the environment (read from the AWS profile they picked, never from this
+file) makes `b2_put` upload and not keep a copy in the folder. There is no
+app key and no hosted route: a credential for somebody else's storage is
+not something this build carries. `s3io` is imported on first use, and only
+then, so a machine that never turns the bucket on still imports `media`
+with the stdlib alone.
 
 A KEY IS ATTACKER-ADJACENT DATA, which is what `safe_key` is for: it arrives
 on a row, and it is used to build a path.
@@ -37,12 +36,26 @@ def media_root():
     return os.environ.get(MEDIA_ROOT_ENV) or None
 
 
+def _s3_on():
+    """The user turned the bucket on for this process.
+
+    The shell sets the name only after it has read their profile. A bucket
+    with no key is still "on" here so the failure is the missing credential,
+    named by the caller, rather than a silent write into the project folder.
+    """
+    return bool(os.environ.get("QAMBA_S3_BUCKET"))
+
+
 def store_mode():
     """Whether this process has anywhere to put a render.
 
     Named rather than left to fail on the first write: finding out after the
-    sampling is the whole cost this avoids.
+    sampling is the whole cost this avoids. `s3` wins over the folder when
+    both are set, which they are on the desktop once the preference is on —
+    the folder remains so a file that has not moved yet can still be read.
     """
+    if _s3_on():
+        return "s3"
     return "folder" if media_root() else "none"
 
 
@@ -98,52 +111,98 @@ def b2_get(key, dest):
     nothing (`localMediaUrl` returns null and the player says so). The
     pipeline cannot, so it says which key and where it looked rather than
     failing somewhere further in on a file that is not there.
+
+    A file still in the project folder is used even when the bucket is on.
+    That is a sync that stopped halfway, and the bytes on disk are the ones
+    the job should read.
     """
-    src = local_path(key, _root())
-    if not os.path.exists(src):
-        raise RuntimeError(f"{key} is not in this project's media folder ({src})")
-    os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
-    shutil.copyfile(src, dest)
-    return dest
+    rel = safe_key(key)
+    root = media_root()
+    if root:
+        src = local_path(rel, root)
+        if os.path.exists(src):
+            os.makedirs(os.path.dirname(os.path.abspath(dest)) or ".", exist_ok=True)
+            shutil.copyfile(src, dest)
+            return dest
+    if _s3_on():
+        import s3io
+        s3io.get_file(rel, dest)
+        return dest
+    if root:
+        raise RuntimeError(f"{key} is not in this project's media folder ({local_path(rel, root)})")
+    raise RuntimeError(
+        f"{MEDIA_ROOT_ENV} is not set, so this process has no media folder "
+        "to read or write — the app sets it when it spawns the pipeline")
 
 
 def b2_put(local, key, content_type="video/mp4", *, ai=None):
     """Store one file under `key`.
 
-    `content_type` is a bucket concept and a no-op on a folder — the extension
-    carries it here, exactly as it does for every file the app itself writes.
+    `content_type` is carried for the bucket. On a folder the extension
+    carries it, exactly as it does for every file the app itself writes.
     Kept in the signature because ~30 call sites pass it and dropping it would
     be a rename with nothing behind it.
 
     `ai` ("generated" | "composite") marks the file as AI output first
     (EU AI Act Art. 50(2), see ai_marking). Opt-in per call site, because this
     function also writes trims, staging copies and frames of media a person
-    uploaded, and labelling those as AI-made would be false. Never raises."""
+    uploaded, and labelling those as AI-made would be false. Never raises.
+
+    When the bucket is on, the marked file is uploaded and not copied into
+    the project folder. The caller's own temp file is theirs to delete.
+    """
+    rel = safe_key(key)
     if ai:
         import ai_marking
         ai_marking.mark_file(local, ai)
-    dest = local_path(key, _root())
+    if _s3_on():
+        import s3io
+        s3io.put_file(local, rel, content_type)
+        return rel
+    dest = local_path(rel, _root())
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     shutil.copyfile(local, dest)
-    return key
+    return rel
 
 
 def b2_delete(key):
-    try:
-        os.remove(local_path(key, _root()))
-        return True
-    except OSError:
-        return False
+    rel = safe_key(key)
+    if not _s3_on() and not media_root():
+        _root()
+    gone = False
+    if _s3_on():
+        import s3io
+        gone = s3io.delete_key(rel) or gone
+    root = media_root()
+    if root:
+        try:
+            os.remove(local_path(rel, root))
+            gone = True
+        except OSError:
+            pass
+    return gone
 
 
 def b2_list(prefix=""):
     """Iterate every key under a prefix (the GC sweep)."""
-    root = _root()
+    if not _s3_on() and not media_root():
+        _root()
+    seen = set()
+    if _s3_on():
+        import s3io
+        for key, size, mtime in s3io.list_keys(prefix):
+            seen.add(key)
+            yield key, size, mtime
+    root = media_root()
+    if not root:
+        return
     for dirpath, _dirs, files in os.walk(root):
         for name in files:
             full = os.path.join(dirpath, name)
             key = os.path.relpath(full, root).replace(os.sep, "/")
             if prefix and not key.startswith(prefix):
+                continue
+            if key in seen:
                 continue
             st = os.stat(full)
             yield key, st.st_size, st.st_mtime

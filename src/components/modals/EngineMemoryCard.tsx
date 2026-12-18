@@ -10,7 +10,7 @@ import { Loader2, MemoryStick, RotateCcw } from "lucide-react";
 import { engineLaunchSettings, setEngineLaunch, type LaunchFlags, type LaunchView } from "../../lib/desktop";
 import { onLocalWorker } from "../../lib/localWorker";
 
-const MUTE = "#8a93a6";
+const MUTE = "var(--low)";
 const RESERVES = [0, 0.5, 1, 2, 4];
 
 function describe(f: LaunchFlags, extra: number): string {
@@ -66,7 +66,7 @@ export default function EngineMemoryCard({ running, onRestart }: {
         {view.args.length ? view.args.join(" ") : "no memory flags"}
       </span>
       {s.reserve_extra_gb > 0 && (
-        <span style={{ fontSize: 11.5, color: "#e8c268", display: "flex", gap: 8, alignItems: "center" }}>
+        <span style={{ fontSize: 11.5, color: "var(--st-generating-ink)", display: "flex", gap: 8, alignItems: "center" }}>
           +{s.reserve_extra_gb}GB reserved after an out-of-memory render
           <button className="ws-microbtn" disabled={busy} onClick={() => void save({ reserveExtraGb: 0 })}>
             reset
@@ -90,9 +90,9 @@ export default function EngineMemoryCard({ running, onRestart }: {
           <span style={{ color: MUTE }}>Auto would: {describe(view.recommended, 0)}</span>
         </div>
       )}
-      {err && <span style={{ fontSize: 11.5, color: "#ff8080" }}>{err}</span>}
+      {err && <span style={{ fontSize: 11.5, color: "var(--red-ink)" }}>{err}</span>}
       {view.restart_needed && running && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "#e8c268" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--st-generating-ink)" }}>
           The running engine started with other flags — they apply at the next start.
           <button className="ws-microbtn" disabled={busy || rendering}
                   title={rendering ? "A render is running on this engine — restart after it" : undefined}

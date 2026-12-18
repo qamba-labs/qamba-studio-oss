@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
-  Camera, Check, Clapperboard, ClipboardPaste, Columns2, CopyPlus, Eye, EyeOff, FileText, FileUp,
+  Bookmark, Camera, Check, Clapperboard, ClipboardPaste, Columns2, CopyPlus, Eye, EyeOff, FileText, FileUp,
   FolderOpen, Image as ImageIcon, Loader2, Maximize2, Music,
   Pause, Play, Plus, RotateCcw, PictureInPicture2, SkipBack, SkipForward,
   SlidersHorizontal, Sparkles, Trash2, Tv, Upload, X,
@@ -23,6 +23,7 @@ import InspectorRail from "../components/shell/InspectorRail";
 import PlayerDock from "../components/shell/PlayerDock";
 import StoryboardView from "../components/shell/StoryboardView";
 import ProjectsView from "../components/shell/ProjectsView";
+import CostsView from "../components/shell/CostsView";
 import BatchCompare from "../components/shell/BatchCompare";
 import { groupByBatch, outputContext } from "../lib/batchGen";
 import { BATCH_SCAN_MAX, loadBatchMembers } from "../lib/db/batchAssets";
@@ -38,6 +39,9 @@ import BlockAudioModal from "../components/modals/BlockAudioModal";
 import SceneEditorModal from "../components/modals/SceneEditorModal";
 import NewEntryModal from "../components/modals/NewEntryModal";
 import BibleEntryModal from "../components/modals/BibleEntryModal";
+import PromptPresetDialog from "../components/modals/PromptPresetDialog";
+import LibraryImportModal from "../components/modals/LibraryImportModal";
+import { BibleLibraryPanel, PromptLibraryPanel } from "../components/shell/StudioLibraryPanels";
 import LoreImportModal from "../components/modals/LoreImportModal";
 import LoreDocModal from "../components/modals/LoreDocModal";
 import ProjectSettingsModal from "../components/modals/ProjectSettingsModal";
@@ -78,7 +82,7 @@ import {
   setCollectionHidden,
 } from "../lib/db/collections";
 import { clipboardMediaFiles, isEditableTarget, pasteChord, readClipboardMedia } from "../lib/clipboardMedia";
-import { recipeFor } from "../lib/genRecipe";
+import { presetFromAsset, recipeFor } from "../lib/genRecipe";
 import { frameAtPlayhead } from "../lib/playheadFrame";
 import { extractAndSavePlayheadFrame } from "../lib/frameExtractor";
 import { enqueueJob, loadPendingGenerations, queueTimelineRender, videoClips } from "../lib/db/jobs";
@@ -415,7 +419,7 @@ function TimelineView({ episode, projectId }: { episode: Episode; projectId: str
                     </b>
                   )}
                   {selected && (
-                    <span style={{ color: "#7d869a", fontWeight: 400 }}>
+                    <span style={{ color: "var(--low)", fontWeight: 400 }}>
                       {" / "}{(selected.duration_ms / 1000).toFixed(1)}s
                     </span>
                   )}
@@ -548,7 +552,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 18 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
         <span style={{ fontSize: 14, fontWeight: 600 }}>Documents</span>
-        <span className="mono" style={{ fontSize: 11, color: "#7d869a" }}>
+        <span className="mono" style={{ fontSize: 11, color: "var(--low)" }}>
           {docs.length ? `${docs.length} · retrieved a passage at a time` : "retrieved a passage at a time"}
         </span>
         <span style={{ flex: 1 }} />
@@ -572,14 +576,14 @@ function LoreShelf({ projectId }: { projectId: string }) {
               <button key={d.id} className="ws-card ws-lorerow"
                       title="Open the document"
                       onClick={() => ws.openModal({ kind: "loreDoc", docId: d.id, projectId })}>
-                <FileText size={15} style={{ color: "#8fc2ff", flex: "0 0 auto" }} />
+                <FileText size={15} style={{ color: "var(--blue-soft)", flex: "0 0 auto" }} />
                 <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3,
                                textAlign: "left" }}>
                   <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden",
                                  textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {d.title}
                   </span>
-                  <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
                     {d.kind} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}
                     {d.source ? ` · ${d.source}` : ""}
                   </span>
@@ -588,20 +592,20 @@ function LoreShelf({ projectId }: { projectId: string }) {
                     surfacing here — it is a decision waiting on the user, not a
                     status. It outranks the index state for that reason. */}
                 {(data?.proposals.get(d.id) ?? 0) > 0 && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)", flex: "0 0 auto" }}>
                     {data!.proposals.get(d.id)} proposed
                   </span>
                 )}
                 {live ? (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#8fc2ff", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--blue-soft)", flex: "0 0 auto" }}>
                     indexing {d.embedded}/{d.chunks}
                   </span>
                 ) : pending > 0 ? (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#e8c268", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generating-ink)", flex: "0 0 auto" }}>
                     {d.embedded ? `${pending} not indexed` : "not indexed yet"}
                   </span>
                 ) : (
-                  <span className="mono" style={{ fontSize: 10.5, color: "#6fd08c", flex: "0 0 auto" }}>
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--st-generated-ink)", flex: "0 0 auto" }}>
                     indexed
                   </span>
                 )}
@@ -617,7 +621,7 @@ function LoreShelf({ projectId }: { projectId: string }) {
 /* ═════════════════════════════════════════════════════════ bible view ══ */
 export function BibleView({ projectId }: { projectId: string }) {
   const ws = useWorkspaceStore();
-  const [kind, setKind] = useState<"character" | "environment" | "prop" | "lore">("character");
+  const [kind, setKind] = useState<"character" | "environment" | "prop" | "style" | "lore">("character");
   const [selId, setSelId] = useState<string | null>(null);
 
   const { data, loading: bibleLoading, reload } = useLiveQuery(
@@ -641,10 +645,10 @@ export function BibleView({ projectId }: { projectId: string }) {
       <div className="ws-viewhead ws-biblehead">
         <span className="ws-h2">Bible</span>
         <div className="ws-nav" style={{ margin: 0 }}>
-          {(["character", "environment", "prop", "lore"] as const).map((k) => (
+          {(["character", "environment", "prop", "style", "lore"] as const).map((k) => (
             <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setSelId(null); }}>
               {/* "Lore", not "Lores": it is not a count noun. */}
-              {{ character: "Characters", environment: "Environments", prop: "Props", lore: "Lore" }[k]}
+              {{ character: "Characters", environment: "Environments", prop: "Props", style: "Styles", lore: "Lore" }[k]}
               <span className="mono" style={{ opacity: 0.6, fontSize: 11 }}>
                 {(data?.entries ?? []).filter((e) => e.kind === k).length}
               </span>
@@ -665,6 +669,10 @@ export function BibleView({ projectId }: { projectId: string }) {
               <FileUp size={13} /> Import document
             </button>
           )}
+          <button className="ws-ghost" title="Copy an entry from the global Bible into this project"
+                  onClick={() => ws.openModal({ kind: "libraryImport", projectId, bibleKind: kind })}>
+            Add from library
+          </button>
           <button className="ws-primary" onClick={() => ws.openModal({ kind: "newEntry", entryKind: kind })}>
             <Plus size={14} /> New entry
           </button>
@@ -710,12 +718,12 @@ export function BibleView({ projectId }: { projectId: string }) {
                     <span className="meta">
                       <span className="nm">
                         {e.name}
-                        <span className="mono tag" style={{ color: e.status === "confirmed" ? "#6fd08c" : "#e8c268" }}>
+                        <span className="mono tag" style={{ color: e.status === "confirmed" ? "var(--st-generated-ink)" : "var(--st-generating-ink)" }}>
                           v{e.version} · {e.status}
                         </span>
                       </span>
                       <span className="ln">{e.summary ?? "no summary — the planner sees this line"}</span>
-                      <span className="mono cnt" style={{ color: "#7d869a" }}>
+                      <span className="mono cnt" style={{ color: "var(--low)" }}>
                         {words ? `${words.toLocaleString()} words` : "summary only"}
                       </span>
                     </span>
@@ -757,12 +765,12 @@ export function BibleView({ projectId }: { projectId: string }) {
                   <span className="meta">
                     <span className="nm">
                       {e.name}
-                      <span className="mono tag" style={{ color: e.status === "confirmed" ? "#6fd08c" : "#e8c268" }}>
+                      <span className="mono tag" style={{ color: e.status === "confirmed" ? "var(--st-generated-ink)" : "var(--st-generating-ink)" }}>
                         v{e.version} · {e.status}
                       </span>
                     </span>
                     <span className="ln">{e.identity_line ?? e.summary ?? "no identity line yet"}</span>
-                    <span className="mono cnt" style={{ color: mine.length ? "#7d869a" : "#e8c268" }}>
+                    <span className="mono cnt" style={{ color: mine.length ? "var(--low)" : "var(--st-generating-ink)" }}>
                       {mine.length ? `${mine.length} ref${mine.length === 1 ? "" : "s"}`
                                    : "no refs — identity will drift"}
                     </span>
@@ -797,7 +805,7 @@ export function BibleView({ projectId }: { projectId: string }) {
             <div style={{ fontSize: 15, fontWeight: 600 }}>{sel.name}</div>
             <div className="ws-mlabel" style={{ margin: "12px 0 6px" }}>Identity line</div>
             <textarea className="ws-input" rows={4} defaultValue={sel.identity_line ?? ""}
-                      style={{ fontSize: 12.5, color: "#dfe4ec" }}
+                      style={{ fontSize: 12.5, color: "var(--text-soft)" }}
                       onBlur={async (e) => {
                         if (e.target.value !== (sel.identity_line ?? "")) {
                           await supabase.from("bible_entries").update({ identity_line: e.target.value }).eq("id", sel.id);
@@ -842,7 +850,9 @@ type LibSel =
   | { mode: "project" }
   | { mode: "kind"; kind: string | null }
   | { mode: "collection"; id: string }
-  | { mode: "trash" };
+  | { mode: "trash" }
+  | { mode: "prompts" }
+  | { mode: "bible" };
 
 /** Rows fetched per page — grown as the sentinel at the foot of the grid
  *  comes into view. See the IntersectionObserver effect in LibraryView. */
@@ -890,6 +900,8 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
   const selKey = sel.mode === "collection" ? `c:${sel.id}:${inHidden}`
     : sel.mode === "trash" ? "trash"
     : sel.mode === "project" ? `p:${projectId}`
+    : sel.mode === "prompts" ? "prompts"
+    : sel.mode === "bible" ? "bible"
     : `k:${sel.kind ?? ""}`;
   // A project SHARED with you scopes the library to that project; your own
   // library stays your own. Without this the two merge, and "my library"
@@ -923,6 +935,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
     () => sel.mode === "trash" ? loadAssets({ ...libScope, deleted: true, limit: visibleCount })
         : sel.mode === "collection" ? loadCollectionAssets(sel.id, { hidden: inHidden, limit: visibleCount })
         : sel.mode === "project" ? loadAssets({ projectId, limit: visibleCount })
+        : sel.mode === "prompts" || sel.mode === "bible" ? Promise.resolve([])
         : loadAssets({ ...libScope, kind: (sel.kind as Asset["kind"]) ?? undefined, limit: visibleCount }),
     ["assets", "collection_assets"], [selKey, scopeKey, visibleCount], 400, busy ? 2500 : 0);
   // Fewer rows back than were asked for means the list is exhausted — cheaper
@@ -1210,6 +1223,8 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
       <div className="ws-viewhead">
         <span className="ws-h2">
           {sel.mode === "trash" ? "Recycle bin"
+           : sel.mode === "prompts" ? "Prompt presets"
+           : sel.mode === "bible" ? "Bible library"
            : sel.mode === "project" ? "This project"
            : collName ?? "Library"}
         </span>
@@ -1222,7 +1237,12 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           {counts?.trashed ? ` · ${counts.trashed} binned` : ""}
         </span>
         <span style={{ flex: 1 }} />
-        {(batchGroups.length > 0 || batchOnly) && sel.mode !== "trash" && (
+        {sel.mode === "prompts" && (
+          <button className="ws-primary" onClick={() => ws.openModal({ kind: "promptPreset", projectId })}>
+            <Plus size={14} /> New preset
+          </button>
+        )}
+        {(batchGroups.length > 0 || batchOnly) && sel.mode !== "trash" && sel.mode !== "prompts" && sel.mode !== "bible" && (
           <button className={"ws-ghost" + (batchOnly ? " on" : "")} aria-pressed={batchOnly}
                   onClick={() => setBatchOnly((v) => !v)}
                   title="Show only outputs made in a batch; each has a Compare button">
@@ -1349,6 +1369,14 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
             <div className="ws-collhint">None yet — make one, then drag cards onto it.</div>
           )}
 
+          <div className="ws-libsechead"><span className="ws-mlabel">Studio library</span></div>
+          <button className={sel.mode === "prompts" ? "on" : ""} onClick={() => setSel({ mode: "prompts" })}>
+            <span>Prompts</span>
+          </button>
+          <button className={sel.mode === "bible" ? "on" : ""} onClick={() => setSel({ mode: "bible" })}>
+            <span>Bible library</span>
+          </button>
+
           <div className="ws-libsechead"><span className="ws-mlabel">Bin</span></div>
           <div className={"ws-collrow" + (over === "trash" ? " over" : "")}
                {...dropTarget("trash", sendToBin)}>
@@ -1365,6 +1393,9 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 back to the top — which it does whenever a facet change makes
                 the list shorter — is not read as the user scrolling. */
              onScroll={(e) => { if (e.currentTarget.scrollTop > 0) setDockFolded(true); }}>
+          {sel.mode === "prompts" ? <PromptLibraryPanel projectId={projectId} />
+            : sel.mode === "bible" ? <BibleLibraryPanel projectId={projectId} /> : (
+          <>
           {sel.mode !== "trash" && (
             <div className="ws-droprow">
               <label className="ws-drop">
@@ -1389,7 +1420,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           )}
           {pasteNote && <div className="ws-pastenote">{pasteNote}</div>}
           {reuseErr && (
-            <div className="mono" style={{ fontSize: 11.5, color: "#e8c268", padding: "0 2px" }}>
+            <div className="mono" style={{ fontSize: 11.5, color: "var(--st-generating-ink)", padding: "0 2px" }}>
               Couldn't reuse {reuseErr}
             </div>
           )}
@@ -1432,10 +1463,10 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                 </span>
                 <span style={{ display: "block", padding: "9px 11px 11px" }}>
                   <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, overflow: "hidden",
-                                 textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#8fc2ff" }}>
+                                 textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--blue-soft)" }}>
                     {p.payload?.prompt?.slice(0, 60) || "generating…"}
                   </span>
-                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                  <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                     {p.progress_note || p.model_id || p.kind}
                   </span>
                 </span>
@@ -1467,7 +1498,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                                    textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {a.b2_key.split("/").pop()}
                     </span>
-                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a", marginTop: 3 }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)", marginTop: 3 }}>
                       {a.kind}{a.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)}s` : ""}
                       {a.width ? ` · ${a.width}×${a.height}` : ""}
                     </span>
@@ -1489,6 +1520,16 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                     </button>
                   );
                 })()}
+                {a.origin === "generated" && a.source_job_id && !a.deleted_at && (
+                  <button className="ws-libreuse" disabled={reusing === a.id}
+                          title="Save this prompt and this image or video as a studio preset"
+                          onClick={() => void presetFromAsset(a as Asset).then((draft) => ws.openModal({
+                            kind: "promptPreset", projectId, draft, sampleAssetId: a.id,
+                          }))}>
+                    <Bookmark size={12} />
+                    <span>preset</span>
+                  </button>
+                )}
                 {a.origin === "generated" && a.source_job_id && !a.deleted_at && (
                   <button className="ws-libreuse" disabled={reusing === a.id}
                           title="Reuse this recipe — prompt, model, input type, references, LoRAs, size and seed, loaded into the composer below"
@@ -1540,7 +1581,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
           </div>
           {hasMore && (
             <div ref={sentinelRef} style={{ display: "flex", justifyContent: "center", padding: "10px 0" }}>
-              <span className="mono" style={{ fontSize: 10.5, color: "#7d869a",
+              <span className="mono" style={{ fontSize: 10.5, color: "var(--low)",
                                                display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <Loader2 size={12} className="ns-spin" />Loading more…
               </span>
@@ -1565,6 +1606,7 @@ export function LibraryView({ projectId }: { projectId: string | null }) {
                     : "No media here yet."}
             </div>
           )}
+          </>)}
         </div>
       </div>
       {sel.mode !== "trash" && (
@@ -1638,6 +1680,9 @@ export default function Workspace({ view }: { view: WsView }) {
           {view === "storyboard" && episode && pid && <StoryboardView episode={episode} projectId={pid} />}
           {view === "bible" && pid && <BibleView projectId={pid} />}
           {view === "library" && <LibraryView projectId={pid ?? null} />}
+          {view === "costs" && (
+            <CostsView projectId={pid ?? null} projectTitle={project?.title ?? null} />
+          )}
           {view === "workflows" && (
             <React.Suspense fallback={
               <div className="ws-empty" style={{ display: "flex", alignItems: "center",
@@ -1650,7 +1695,7 @@ export default function Workspace({ view }: { view: WsView }) {
           )}
           {/* the studio-wide views need no episode — without them here, the
               "Loading…" placeholder renders underneath the page forever */}
-          {view !== "projects" && view !== "workflows"
+          {view !== "projects" && view !== "workflows" && view !== "costs"
             && view !== "library" && !episode && (
             <div className="ws-empty" style={{ display: "flex", alignItems: "center",
                                                justifyContent: "center", gap: 9 }}>
@@ -1706,6 +1751,13 @@ export default function Workspace({ view }: { view: WsView }) {
       )}
       {ws.modal?.kind === "scene" && <SceneEditorModal sceneId={ws.modal.sceneId} />}
       {ws.modal?.kind === "entry" && <BibleEntryModal entryId={ws.modal.entryId} />}
+      {ws.modal?.kind === "promptPreset" && (
+        <PromptPresetDialog presetId={ws.modal.presetId} projectId={ws.modal.projectId}
+          draft={ws.modal.draft} sampleAssetId={ws.modal.sampleAssetId} />
+      )}
+      {ws.modal?.kind === "libraryImport" && (
+        <LibraryImportModal projectId={ws.modal.projectId} bibleKind={ws.modal.bibleKind} />
+      )}
       {ws.modal?.kind === "projectSettings" && <ProjectSettingsModal projectId={ws.modal.projectId} />}
       {ws.modal?.kind === "deleteProject" && (
         <DeleteProjectModal projectId={ws.modal.projectId} title={ws.modal.title} />

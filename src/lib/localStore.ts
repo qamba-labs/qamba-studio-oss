@@ -523,6 +523,50 @@ export class LocalStore {
     };
   }
 
+  /**
+   * Fold an external save into this one.
+   *
+   * A row only the disk has was written outside the app (qamba-mcp) and is
+   * kept. A row only memory has is a local edit and is kept. A row both have
+   * keeps the newer `updated_at`. A pending delete drops the disk copy, so
+   * an edit the user already removed is not resurrected by the merge.
+   */
+  static mergeSnapshots(memory: StoreSnapshot, disk: StoreSnapshot): StoreSnapshot {
+    const deleted = new Set(
+      (memory.pending ?? []).filter((p) => p.op === "delete").map((p) => `${p.table}\0${p.pk}`),
+    );
+    const names = new Set([
+      ...Object.keys(memory.tables ?? {}),
+      ...Object.keys(disk.tables ?? {}),
+    ]);
+    const tables: Record<string, Row[]> = {};
+    for (const t of names) {
+      if (!LOCAL_TABLE_SET.has(t)) continue;
+      const mem = new Map((memory.tables?.[t] ?? []).map((r) => [pkOf(t, r), r]));
+      const ext = new Map((disk.tables?.[t] ?? []).map((r) => [pkOf(t, r), r]));
+      const rows: Row[] = [];
+      for (const id of new Set([...mem.keys(), ...ext.keys()])) {
+        if (deleted.has(`${t}\0${id}`)) continue;
+        const a = mem.get(id);
+        const b = ext.get(id);
+        if (a && b) {
+          const ta = String(a.updated_at ?? a.created_at ?? "");
+          const tb = String(b.updated_at ?? b.created_at ?? "");
+          rows.push(ta >= tb ? a : b);
+        } else if (a || b) rows.push((a ?? b)!);
+      }
+      if (rows.length) tables[t] = rows;
+    }
+    return {
+      version: memory.version || disk.version || SNAPSHOT_VERSION,
+      project_id: memory.project_id || disk.project_id,
+      updated_at: new Date().toISOString(),
+      tables,
+      pending: memory.pending,
+      revision: Math.max(memory.revision ?? 0, disk.revision ?? 0) + 1,
+    };
+  }
+
   /** A detached copy of everything, for a caller that wants the object. */
   snapshot(): StoreSnapshot {
     return this.doc(false);

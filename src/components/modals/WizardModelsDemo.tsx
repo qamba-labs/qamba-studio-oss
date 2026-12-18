@@ -131,8 +131,9 @@ const CASES: { title: string; why: string; facts: WizardFacts }[] = [
     title: "project on this computer",
     why: "the pod cannot see these rows at all, so the studio's cards are "
       + "refused to an ADMIN too — while the local ones keep their own "
-      + "download, which is the section that can do anything about it",
-    facts: { ...DESKTOP, cloudOpen: true, localProject: true },
+      + "download, which is the section that can do anything about it. "
+      + "Grok CLI is on, so its video card is in the local section.",
+    facts: { ...DESKTOP, cloudOpen: true, localProject: true, grokCli: true },
   },
   {
     title: "the web build",
@@ -151,13 +152,13 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
     <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
         <span className="mono" style={{ fontSize: 11, letterSpacing: ".08em",
-                                        textTransform: "uppercase", color: "#5aa2ff" }}>
+                                        textTransform: "uppercase", color: "var(--blue-ink)" }}>
           {title}
         </span>
-        <span style={{ fontSize: 11.5, color: "#7d869a", flex: 1, minWidth: 160 }}>{why}</span>
+        <span style={{ fontSize: 11.5, color: "var(--low)", flex: 1, minWidth: 160 }}>{why}</span>
         {fixes.length > 0 && (
           <span className="mono" data-fixes={fixes.join(",")}
-                style={{ fontSize: 11, color: "#6fd08c" }}>
+                style={{ fontSize: 11, color: "var(--st-generated-ink)" }}>
             fix → {fixes.join(", ")}
           </span>
         )}
@@ -169,6 +170,7 @@ function Case({ title, why, facts }: { title: string; why: string; facts: Wizard
         <WizardModelPicker
           label="Video model" offers={videoOffers(VIDEO_CHOICES, facts)}
           value={video} onPick={setVideo} cloudOpen={facts.cloudOpen}
+          appleSilicon={facts.desktop}
           onFix={(tab) => setFixes((f) => [...f, tab])} />
         <WizardModelPicker
           label="Dialogue voice" offers={voiceOffers(VOICE_CHOICES, facts)}
@@ -193,7 +195,7 @@ export default function WizardModelsDemo() {
         <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-.015em" }}>
           Wizard step 4 — where each pick runs
         </div>
-        <div style={{ fontSize: 12, color: "#7d869a", lineHeight: 1.6, maxWidth: 760 }}>
+        <div style={{ fontSize: 12, color: "var(--low)", lineHeight: 1.6, maxWidth: 760 }}>
           Seven machines, one component. <span className="mono">?case=admin</span> narrows
           it to one. Nothing here queues, downloads or signs in — the tiers are
           computed by the shipped <span className="mono">wizardModels.ts</span> from

@@ -20,8 +20,14 @@ import React from "react";
 import { Check } from "lucide-react";
 import { TIER_META, TIER_ORDER, type ModelTier } from "../../lib/localModels";
 import { backendBlocked, availableBackends, type DirectorBackend } from "../../lib/director";
+import {
+  REASONING_EFFORTS, reasoningEffortLabel, setOpenaiReasoningEffort,
+  subscribeOpenaiReasoningEffort, openaiReasoningEffort, OPENAI_REASONING_EFFORT,
+  byokBackendProvider, type ReasoningEffort,
+} from "../../lib/byokChat";
 import { useIsAdmin } from "../../lib/auth";
-import { useByok } from "../../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { grokCliProbed, grokCliSnapshot, refreshGrokCli, subscribeGrokCli } from "../../lib/grokCli";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import { TierIcon } from "./TieredModelMenu";
 import BrandIcon from "./BrandIcon";
@@ -40,6 +46,27 @@ export function backendTierLabel(id: string | undefined): string {
   return availableBackends().find((b) => b.id === id)?.connection ?? "";
 }
 
+/** The closed chip's second word. An OpenAI model carries the reasoning
+ *  effort the next turn will send. Every other backend carries its connection. */
+export function backendChipLevel(id: string | undefined, effort: ReasoningEffort): string {
+  return byokBackendProvider(id) === "openai" ? reasoningEffortLabel(effort) : backendTierLabel(id);
+}
+
+const EFFORT_HINT: Record<ReasoningEffort, string> = {
+  low: "Less thinking. Faster and cheaper, for short edits and tool use.",
+  medium: "The usual level. Planning and multi-step edits.",
+  high: "More thinking. Slower, for a turn that has to judge.",
+};
+
+/** The effort stored on this machine, and a re-render when it changes. */
+export function useOpenaiReasoningEffort(): ReasoningEffort {
+  return React.useSyncExternalStore(
+    subscribeOpenaiReasoningEffort,
+    openaiReasoningEffort,
+    () => OPENAI_REASONING_EFFORT,
+  );
+}
+
 export default function BackendMenu({
   value, onPick, close, disabled,
 }: {
@@ -52,11 +79,17 @@ export default function BackendMenu({
 }) {
   const isAdmin = useIsAdmin();
   const { keyed } = useByok();
+  const grokCli = useGrokCliEnabled();
+  const cli = React.useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  React.useEffect(() => { if (grokCli) void refreshGrokCli(); }, [grokCli]);
   const ws = useWorkspaceStore();
-  const backends = availableBackends(keyed, { keep: value });
+  const backends = availableBackends(keyed, { keep: value, grokCli });
+  const effort = useOpenaiReasoningEffort();
 
   const row = (b: DirectorBackend) => {
-    const blocked = disabled ? { why: "" } : backendBlocked(b, { admin: isAdmin, keyed });
+    const blocked = disabled ? { why: "" } : backendBlocked(b, {
+      admin: isAdmin, keyed, grokCli, cli, cliProbed: grokCliProbed(),
+    });
     return (
       <button key={b.id} title={blocked?.why || b.hint}
               className={"ws-menu-row ws-modelpick" + (value === b.id ? " on" : "")}
@@ -110,6 +143,26 @@ export default function BackendMenu({
               {groupBackendsByProvider(group).map((pg) => (
                 <React.Fragment key={`k-${pg.provider}`}>
                   <div className="ws-menu-sub">{pg.label}</div>
+                  {pg.provider === "openai" && (
+                    <>
+                      <div className="gd-tierblurb">
+                        Reasoning — how long the model thinks before it answers.
+                      </div>
+                      <div className="tm-qrow" role="group" aria-label="Reasoning effort">
+                        {REASONING_EFFORTS.map((e) => (
+                          <button key={e} type="button"
+                                  className={"ws-pillbtn" + (e === effort ? " on" : "")}
+                                  title={EFFORT_HINT[e]}
+                                  onClick={(ev) => {
+                                    ev.preventDefault();
+                                    setOpenaiReasoningEffort(e);
+                                  }}>
+                            {e}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                   {pg.rows.map(row)}
                 </React.Fragment>
               ))}

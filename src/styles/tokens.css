@@ -130,6 +130,89 @@
   --blue-hover: #74b3ff;
 
   --dur-press: 140ms;
+
+  /* Same hue as --blue, used where the colour is TEXT or an icon. Fills
+     stay on --blue, which is light enough that the dark --on-blue still
+     reads on it. In the dark theme the two are the same hex. */
+  --blue-ink: #5aa2ff;
+  --blue-soft: #8fc2ff;
+  --amber-ink: #ffb454;
+  --red-ink: #ff8080;
+  --purple-ink: #c97aff;
+  --st-generated-ink: #6fd08c;
+  --st-failed-ink: #e46e6e;
+  --st-generating-ink: #e8c268;
+  /* The warning gold the engine cards were painted with. Not --amber. */
+  --warn: #e8a13a;
+  --bad: #e8734a;
+
+  /* Empty frames and letterbox. Dark theme matches the wells that were
+     painted #0b0e14. */
+  --well: #0b0e14;
+  --bg-2: #0e1420;
+
+  /* White at the alphas the sheets were painted with. Light theme points
+     the same slots at ink, so a hairline drawn for a dark page stays a
+     hairline. Dark values are the literals they replaced. */
+  --a02: rgba(255, 255, 255, 0.02);
+  --a025: rgba(255, 255, 255, 0.025);
+  --a03: rgba(255, 255, 255, 0.03);
+  --a035: rgba(255, 255, 255, 0.035);
+  --a04: rgba(255, 255, 255, 0.04);
+  --a05: rgba(255, 255, 255, 0.05);
+  --a06: rgba(255, 255, 255, 0.06);
+  --a09: rgba(255, 255, 255, 0.09);
+  --a10: rgba(255, 255, 255, 0.1);
+  --a12: rgba(255, 255, 255, 0.12);
+  --a13: rgba(255, 255, 255, 0.13);
+  --a14: rgba(255, 255, 255, 0.14);
+  --a16: rgba(255, 255, 255, 0.16);
+  --a18: rgba(255, 255, 255, 0.18);
+  --a20: rgba(255, 255, 255, 0.2);
+  --a22: rgba(255, 255, 255, 0.22);
+
+  /* THEME-RGB:START */
+  /* Dark-fill channels. Light theme points every one at white;
+     the alpha the rule was written with stays put, and the dark
+     theme keeps the channel it was painted with. */
+  --rgb-4-6-10: 4, 6, 10;
+  --rgb-5-7-12: 5, 7, 12;
+  --rgb-6-8-14: 6, 8, 14;
+  --rgb-6-9-14: 6, 9, 14;
+  --rgb-7-9-14: 7, 9, 14;
+  --rgb-8-11-17: 8, 11, 17;
+  --rgb-9-13-21: 9, 13, 21;
+  --rgb-10-12-18: 10, 12, 18;
+  --rgb-10-13-19: 10, 13, 19;
+  --rgb-10-13-20: 10, 13, 20;
+  --rgb-10-14-22: 10, 14, 22;
+  --rgb-10-14-24: 10, 14, 24;
+  --rgb-11-14-20: 11, 14, 20;
+  --rgb-11-14-21: 11, 14, 21;
+  --rgb-11-15-22: 11, 15, 22;
+  --rgb-11-15-24: 11, 15, 24;
+  --rgb-12-17-26: 12, 17, 26;
+  --rgb-13-17-25: 13, 17, 25;
+  --rgb-13-17-26: 13, 17, 26;
+  --rgb-14-15-24: 14, 15, 24;
+  --rgb-14-18-28: 14, 18, 28;
+  --rgb-14-28-54: 14, 28, 54;
+  --rgb-15-19-28: 15, 19, 28;
+  --rgb-16-20-30: 16, 20, 30;
+  --rgb-17-21-30: 17, 21, 30;
+  --rgb-18-24-38: 18, 24, 38;
+  --rgb-20-26-38: 20, 26, 38;
+  --rgb-20-32-54: 20, 32, 54;
+  --rgb-24-31-45: 24, 31, 45;
+  --rgb-26-33-47: 26, 33, 47;
+  --rgb-26-33-48: 26, 33, 48;
+  --rgb-26-36-55: 26, 36, 55;
+  --rgb-28-36-52: 28, 36, 52;
+  --rgb-30-38-55: 30, 38, 55;
+  --rgb-34-43-61: 34, 43, 61;
+  --rgb-35-37-50: 35, 37, 50;
+  --rgb-40-50-70: 40, 50, 70;
+  /* THEME-RGB:END */
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-fast: 0ms; --dur-med: 80ms; }
@@ -189,3 +272,119 @@
 .crash-alt:hover { color: #eaeef6; border-color: #7d869a; }
 .crash-id { margin: 14px 0 0; font-size: 11px; color: #7d869a; }
 .crash-id code { font-family: "JetBrains Mono", ui-monospace, monospace; color: #9aa4b6; }
+
+/* The page colour, once tokens exist. index.html paints a flat fallback
+   before this file loads; this replaces it, so a theme switch moves the
+   backdrop with the variables. */
+html { background: var(--bg); color: var(--hi); }
+
+/* Light theme. Fills that carry dark text (--blue, --amber, --red, the
+   status fills) stay the bright hex: --on-blue and the #07090e ink written
+   on those fills only work while the fill is light. Text tokens darken. */
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6fa;
+  --bg-2: #ffffff;
+  --surface: #ffffff;
+  --elev: #eef1f6;
+  --surface-2: #e6ebf3;
+  --well: #e7edf5;
+  --hi: #141820;
+  --mid: #3d4a5c;
+  --body-dim: #243044;
+  --text-soft: #1c2636;
+  --low: #5c677a;
+  --line: rgba(18, 24, 38, 0.10);
+  --line2: #d3dae6;
+  --line-ctl: #5e6b80;
+  --hover: rgba(18, 24, 38, 0.05);
+  --press: rgba(18, 24, 38, 0.08);
+  --blue-ink: #1859b8;
+  --blue-soft: #1859b8;
+  --blue-dim: rgba(24, 89, 184, 0.12);
+  --amber-ink: #8a4b00;
+  --amber-dim: rgba(138, 75, 0, 0.12);
+  --red-ink: #b42323;
+  --red-dim: rgba(180, 35, 35, 0.12);
+  --purple-ink: #7a35a8;
+  --st-planned: #5c677a;
+  --st-queued: #4a5568;
+  --st-generating: #8a5a00;
+  --st-generating-ink: #8a5a00;
+  --st-generated-ink: #157a32;
+  --st-failed: #b42323;
+  --st-failed-ink: #b42323;
+  --st-stale: #7a35a8;
+  --warn: #8a4b00;
+  --bad: #b42323;
+  --a02: rgba(18, 24, 38, 0.03);
+  --a025: rgba(18, 24, 38, 0.04);
+  --a03: rgba(18, 24, 38, 0.04);
+  --a035: rgba(18, 24, 38, 0.05);
+  --a04: rgba(18, 24, 38, 0.05);
+  --a05: rgba(18, 24, 38, 0.06);
+  --a06: rgba(18, 24, 38, 0.08);
+  --a09: rgba(18, 24, 38, 0.11);
+  --a10: rgba(18, 24, 38, 0.12);
+  --a12: rgba(18, 24, 38, 0.14);
+  --a13: rgba(18, 24, 38, 0.15);
+  --a14: rgba(18, 24, 38, 0.16);
+  --a16: rgba(18, 24, 38, 0.18);
+  --a18: rgba(18, 24, 38, 0.20);
+  --a20: rgba(18, 24, 38, 0.22);
+  --a22: rgba(18, 24, 38, 0.24);
+  /* THEME-RGB-LIGHT:START */
+  --rgb-10-12-18: 255, 255, 255;
+  --rgb-10-13-19: 255, 255, 255;
+  --rgb-10-13-20: 255, 255, 255;
+  --rgb-10-14-22: 255, 255, 255;
+  --rgb-10-14-24: 255, 255, 255;
+  --rgb-11-14-20: 255, 255, 255;
+  --rgb-11-14-21: 255, 255, 255;
+  --rgb-11-15-22: 255, 255, 255;
+  --rgb-11-15-24: 255, 255, 255;
+  --rgb-12-17-26: 255, 255, 255;
+  --rgb-13-17-25: 255, 255, 255;
+  --rgb-13-17-26: 255, 255, 255;
+  --rgb-14-15-24: 255, 255, 255;
+  --rgb-14-18-28: 255, 255, 255;
+  --rgb-14-28-54: 255, 255, 255;
+  --rgb-15-19-28: 255, 255, 255;
+  --rgb-16-20-30: 255, 255, 255;
+  --rgb-17-21-30: 255, 255, 255;
+  --rgb-18-24-38: 255, 255, 255;
+  --rgb-20-26-38: 255, 255, 255;
+  --rgb-20-32-54: 255, 255, 255;
+  --rgb-24-31-45: 255, 255, 255;
+  --rgb-26-33-47: 255, 255, 255;
+  --rgb-26-33-48: 255, 255, 255;
+  --rgb-26-36-55: 255, 255, 255;
+  --rgb-28-36-52: 255, 255, 255;
+  --rgb-30-38-55: 255, 255, 255;
+  --rgb-34-43-61: 255, 255, 255;
+  --rgb-35-37-50: 255, 255, 255;
+  --rgb-4-6-10: 255, 255, 255;
+  --rgb-40-50-70: 255, 255, 255;
+  --rgb-5-7-12: 255, 255, 255;
+  --rgb-6-8-14: 255, 255, 255;
+  --rgb-6-9-14: 255, 255, 255;
+  --rgb-7-9-14: 255, 255, 255;
+  --rgb-8-11-17: 255, 255, 255;
+  --rgb-9-13-21: 255, 255, 255;
+  /* THEME-RGB-LIGHT:END */
+}
+
+html[data-theme="light"] .boot-load {
+  background: #f4f6fa; color: #5c677a;
+}
+html[data-theme="light"] .crash {
+  background: #f4f6fa; color: #141820;
+}
+html[data-theme="light"] .crash-card {
+  border-color: #d3dae6; background: #ffffff;
+}
+html[data-theme="light"] .crash-card h1 { color: #141820; }
+html[data-theme="light"] .crash-alt { border-color: #d3dae6; color: #3d4a5c; }
+html[data-theme="light"] .crash-alt:hover { color: #141820; border-color: #5c677a; }
+html[data-theme="light"] .crash-id { color: #5c677a; }
+html[data-theme="light"] .crash-id code { color: #3d4a5c; }

@@ -34,6 +34,8 @@ import type { RenderableModel } from "./desktopRows.ts";
 export interface WizardBlock {
   why: string;
   fix?: "engine" | "models" | "speech" | "keys";
+  /** Button text when the shared label names the wrong thing to do. */
+  fixLabel?: string;
   /**
    * This refusal belongs to the whole SECTION rather than to the row.
    *
@@ -132,6 +134,17 @@ export interface WizardOffer extends WizardChoice {
    *  more, and two cards of one model must not both light up. */
   pick: string;
   blocked: WizardBlock | null;
+  /**
+   * This machine's GPU can execute the weights, for the Apple silicon filter.
+   *
+   * Set on local video cards only. `true` once the desktop map has a row and
+   * the planner did not mark it unrunnable (fp8 and int8 on Apple silicon).
+   * `false` when the row is missing or refused — Turbo, Sol, the int8 LTX
+   * checkpoint. `undefined` while `models` has not been read, so the filter
+   * does not blank the list for the length of one poll. Cloud cards leave it
+   * unset: they run on the studio's GPU.
+   */
+  runsOnGpu?: boolean;
 }
 
 /** `${id}@${tier}` — the value a picker stores and a caller takes apart. */
@@ -184,6 +197,30 @@ export interface WizardFacts {
   qwen?: QwenStatus | null;
   /** speech providers with a key on this machine */
   speechKeys: readonly string[];
+  /**
+   * Every provider with a key on this machine.
+   *
+   * Video rows that spend one (Grok) sit under "Needs a key" until the key is
+   * stored, then move to "Your API keys". Absent is the same as none — the
+   * voice list has its own field and must not be read as this.
+   */
+  providerKeys?: readonly string[];
+  /**
+   * Grok CLI is turned on under API keys. The video card is that command,
+   * not the xAI key: on desktop it stays listed either way, and it can be
+   * picked only while the switch is on.
+   */
+  grokCli?: boolean;
+  /** Why the command cannot run, once it has been checked. Null is usable. */
+  grokCliWhy?: string | null;
+  /**
+   * Kling's subscription is turned on under API keys. The video card spends
+   * that login, not the Kling API key: on desktop it stays listed either way,
+   * and it can be picked only while the connection is on.
+   */
+  klingMcp?: boolean;
+  /** Why the subscription cannot run, once it has been checked. Null is usable. */
+  klingMcpWhy?: string | null;
 }
 
 /** Word for word `rowBlocked`'s, because it is the same refusal — and the
@@ -422,7 +459,64 @@ export function videoOffers(
   for (const c of choices) {
     // A RUNG IS ONLY EVER OFFERED READY. See `WizardChoice.rung`.
     if (c.rung && !f.models?.some((r) => r.key === c.key && r.ready)) continue;
-    if (f.desktop && c.key) out.push(offerFor(c, f, "local", localReason));
+    // A hosted video model that spends a key on this machine. No checkpoint,
+    // so it never grows a local card, and it is not the studio's cloud: with
+    // no key it sits under "Needs a key", and with one it moves to "Your API
+    // keys". The web build does not draw these — a browser episode still
+    // renders on the pod, which has no such key to spend.
+    const ownKey = c.provider === "xai" || c.provider === "kling";
+    if (ownKey) {
+      if (!f.desktop) continue;
+      const keyed = (f.providerKeys ?? []).includes(c.provider);
+      out.push(keyed
+        ? offerFor(c, f, "byok", () => null)
+        : {
+          ...c, tier: "cloud", pick: pickOf(c.id, "cloud"),
+          blocked: {
+            why: c.provider === "kling" ? "add your Kling key" : "add your xAI key",
+            fix: "keys",
+          },
+        });
+      continue;
+    }
+    // Kling's subscription, through the MCP client on this machine. A stored
+    // API key does not stand in for it. Off, the card says to connect.
+    // On, it renders here and spends the subscription's credits.
+    if (c.provider === "kling-mcp") {
+      if (!f.desktop) continue;
+      const why = !f.klingMcp
+        ? "connect your Kling subscription under API keys"
+        : f.klingMcpWhy;
+      out.push(why
+        ? { ...c, tier: "cloud", pick: pickOf(c.id, "cloud"),
+            blocked: { why, fix: "keys" } }
+        : offerFor(c, f, "byok", () => null));
+      continue;
+    }
+    // The grok command, on this machine. A missing xAI key does not stand in
+    // for it, and neither does hiding the card: the switch lives on another
+    // screen, so an absent row reads as a model this build does not have.
+    // Off, the card says to turn the switch on. On, it renders here.
+    if (c.provider === "grok-cli") {
+      if (!f.desktop) continue;
+      const why = !f.grokCli
+        ? "turn on Grok CLI under API keys"
+        : f.grokCliWhy;
+      out.push(why
+        ? { ...c, tier: "local", pick: pickOf(c.id, "local"),
+            blocked: { why, fix: "keys", fixLabel: "API keys" } }
+        : offerFor(c, f, "local", () => null));
+      continue;
+    }
+    if (f.desktop && c.key) {
+      const row = f.models?.find((r) => r.key === c.key);
+      out.push({
+        ...offerFor(c, f, "local", localReason),
+        // Unknown until the probe lands. A missing row is a real answer
+        // (Turbo, Sol): this build has no graph for it here.
+        runsOnGpu: f.models == null ? undefined : !!row && !row.unrunnable,
+      });
+    }
     if (c.home === "cloud") out.push(offerFor(c, f, "cloud", localReason));
   }
   return out;
@@ -479,6 +573,19 @@ export function defaultChoice(
 
 /** The offer for an id, or null — so a caller reading `.blocked` cannot be
  *  reading it off the wrong row. */
+/**
+ * The cards the Apple silicon filter keeps.
+ *
+ * A local card whose weights this GPU can run, including one that still needs
+ * a download or a node pack. Cloud cards run on the studio's GPU, and a local
+ * card the planner called unrunnable — or that the desktop map does not carry
+ * — is the one the filter exists to take off the list. While the probe has
+ * not landed, local cards stay: hiding them would flash an empty picker.
+ */
+export function appleSiliconOffers(offers: readonly WizardOffer[]): WizardOffer[] {
+  return offers.filter((o) => o.tier === "local" && o.runsOnGpu !== false);
+}
+
 export function pickedOffer(
   offers: readonly WizardOffer[], pick: string | null | undefined,
 ): WizardOffer | null {
@@ -560,6 +667,44 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
   { id: "h3-api", home: "cloud",
     name: "MiniMax H3 · hosted", price: "per-second",
     blurb: "Same model via the official API — runs off the GPU entirely, 2K mastering." },
+  // xAI Imagine. No checkpoint and no studio account: the card is "Needs a
+  // key" until the xAI key is stored, then "Your API keys". The episode is
+  // cut into clips of at most 15s, which is as long as that API will make.
+  { id: "grok-imagine-video-1.5", provider: "xai", home: "cloud",
+    name: "Grok Imagine Video 1.5", price: "$0.14/s at 720p",
+    blurb: "Text, a still, or up to fourteen references. The block's shots and "
+      + "reference stills, on your xAI key. Up to 15 seconds a clip." },
+  { id: "grok-imagine-video-1.5-lite", provider: "xai", home: "cloud",
+    name: "Grok Imagine Video 1.5 Lite", price: "$0.03/s at 720p",
+    blurb: "The cheaper Grok video model. Text or one still, up to 15 seconds "
+      + "a clip. No reference set." },
+  // Kling's own API. Same shape as Grok: "Needs a key" until the key is
+  // stored. Flash has no closing frame and stops at 20 seconds.
+  { id: "kling-4.0", provider: "kling", home: "cloud",
+    name: "Kling 4.0", price: "$0.235/s at 1080p",
+    blurb: "Text, a still with an optional last frame, or up to ten images and "
+      + "five videos. Up to 30 seconds a clip, on your Kling key." },
+  { id: "kling-4.0-flash", provider: "kling", home: "cloud",
+    name: "Kling 4.0 Flash", price: "$0.094/s at 720p",
+    blurb: "The faster Kling video model. Text, one still, or references. "
+      + "720p, up to 20 seconds a clip." },
+  // The same two models on the Kling account, via Kling's MCP. A stored API
+  // key does not select these, and they do not spend the developer balance.
+  { id: "kling-mcp-4.0", provider: "kling-mcp", home: "cloud",
+    name: "Kling 4.0 · subscription", price: "subscription credits",
+    blurb: "Text, a still with an optional last frame, or up to ten images and "
+      + "five videos. Up to 30 seconds a clip, on your Kling subscription." },
+  { id: "kling-mcp-4.0-flash", provider: "kling-mcp", home: "cloud",
+    name: "Kling 4.0 Flash · subscription", price: "subscription credits",
+    blurb: "The faster Kling video model, on your Kling subscription. Text, one "
+      + "still, or references. 720p, up to 20 seconds a clip." },
+  // The local `grok` command. On the desktop it is always listed — see
+  // `videoOffers`. Pickable only while Grok CLI is turned on under API keys.
+  // A clip still needs the S3 bucket that command reads from ~/.grok/config.toml.
+  { id: "grok-cli-video", provider: "grok-cli", home: "local",
+    name: "Grok CLI · Video", price: "grok.com session",
+    blurb: "The grok command on this machine, signed in with grok login. A clip "
+      + "needs the S3 bucket in ~/.grok/config.toml. Up to 15 seconds." },
   // THE QUANTISED RUNGS. Desktop-only — see `WizardChoice.home` — and offered
   // only once downloaded, see `rung`.
   { id: "h3-q5-local", key: "minimax-h3-q5", home: "local", rung: true,
@@ -585,6 +730,24 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     blurb: "Lossy on a model whose whole point is fidelity, and the slowest of the "
       + "three — but the only one measured rendering inside a hard 6GB ceiling on "
       + "23GB of RAM." },
+  // LTX's int8 transformer is the collapsed "won't run here" row on Apple
+  // silicon. These GGUFs are the copies that GPU can run, and an episode
+  // block is r2v, so the MSR pack stays required the way it is on the int8 row.
+  { id: "ltx-25-q5-local", key: "ltx-25-q5", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q5_K_M", price: "GGUF · runs here",
+    blurb: "The same LTX 2.5 recipe on the Q5 GGUF, which is the copy Apple silicon's "
+      + "GPU can run. Episode blocks still need the MSR reference pack." },
+  { id: "ltx-25-q4-local", key: "ltx-25-q4", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q4_K_M", price: "GGUF · smaller",
+    blurb: "A smaller LTX 2.5 GGUF of the same recipe. Episode blocks still need the "
+      + "MSR reference pack." },
+  { id: "ltx-25-q3-local", key: "ltx-25-q3", home: "local", rung: true,
+    packs: ["ComfyUI-GGUF", "ComfyUI-LTX2.5-MSR"],
+    name: "LTX 2.5 · Q3_K_M", price: "GGUF · smallest",
+    blurb: "The smallest LTX 2.5 GGUF of the same recipe, and the softest. Episode "
+      + "blocks still need the MSR reference pack." },
 ];
 
 /**

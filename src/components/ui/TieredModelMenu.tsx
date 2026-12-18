@@ -23,6 +23,8 @@ import { ENGINE_ROWS_META, TIER_META, TIER_ORDER, isEngineRow, tierOf, qualityTi
 // the move — it is pure logic and lives beside `tierOf`, which it reads.
 export { rowBlocked };
 import type { ModelCatalogRow } from "../../lib/db/types";
+import { pickerRows } from "../../lib/byokCatalog";
+import { useByok } from "../../hooks/useByok";
 import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 
 // Re-exported so a caller needs one import for the menu and its knob.
@@ -142,6 +144,10 @@ export default function TieredModelMenu({
   // `.ns-l3`'s backdrop-filter causes elsewhere in this app.
   const [openQ, setOpenQ] = React.useState<string | null>(null);
   const ws = useWorkspaceStore();
+  // Preferences unticks models out of every menu. The one already chosen stays,
+  // so a project that uses it still shows the name rather than a raw id.
+  const { config } = useByok();
+  const listed = pickerRows(models, config.hidden, value);
   // MEMBERS GET THE CLEAN VIEW of the studio cloud: an icon tile, the name and
   // two or three plain chips, and none of the rows the studio cannot run (no
   // provider key, not wired yet) — those are a staff concern, not a choice.
@@ -158,16 +164,25 @@ export default function TieredModelMenu({
                  meta: { label: string; blurb: string; cost: string } };
   const grouped: Group[] = [];
   for (const t of TIER_ORDER) {
-    const rows = models.filter((m) => tierOf(m) === t && !isEngineRow(m)
+    const rows = listed.filter((m) => tierOf(m) === t && !isEngineRow(m)
       && !(clean && t === "cloud" && m.id !== value
            && (!m.enabled || !!m.capabilities?.blocked)));
     if (rows.length) grouped.push({ tier: t, key: t, meta: TIER_META[t], rows: sorted(rows) });
     if (t === "local") {
-      const engineRows = models.filter((m) => isEngineRow(m));
+      const engineRows = listed.filter((m) => isEngineRow(m));
       if (engineRows.length) {
         grouped.push({ tier: "local", key: "engine", meta: ENGINE_ROWS_META, rows: sorted(engineRows) });
       }
     }
+  }
+
+  if (!listed.length) {
+    if (!models.length) return null;
+    return (
+      <div className="gd-tierblurb">
+        Nothing in this menu is ticked under Preferences.
+      </div>
+    );
   }
 
   return (
@@ -237,7 +252,7 @@ export default function TieredModelMenu({
                           which one is in force — "GPT Image 2" and "GPT Image
                           2 · High" are a 6x price difference. */}
                       {qs.length > 0 && (
-                        <span style={{ color: "#ffb454" }}>
+                        <span style={{ color: "var(--amber-ink)" }}>
                           {" · "}{q[0].toUpperCase() + q.slice(1)}
                         </span>
                       )}
@@ -247,7 +262,7 @@ export default function TieredModelMenu({
                         {modelChips(m).map((c) => <span key={c} className="tm-chip">{c}</span>)}
                       </span>
                     ) : (
-                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "#7d869a" }}>
+                    <span className="mono" style={{ display: "block", fontSize: 10.5, color: "var(--low)" }}>
                       {/* A blocked row says ONE thing: what is wrong. The
                           caller's own note ("your key") beside "add your
                           openai key" is the same fact twice. */}
@@ -297,7 +312,7 @@ export default function TieredModelMenu({
                       <Download size={12} style={{ color: TIER_TINT.local }} />
                     </span>
                   )}
-                  {m.id === value && <Check size={12} style={{ color: "#5aa2ff", flex: "none" }} />}
+                  {m.id === value && <Check size={12} style={{ color: "var(--blue-ink)", flex: "none" }} />}
                 </button>
                 {openQ === m.id && qs.length > 0 && (
                   <div className="tm-qrow">

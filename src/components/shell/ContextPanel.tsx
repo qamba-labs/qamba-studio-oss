@@ -4,7 +4,8 @@
 // Audio & voice studio (TTS voiceover jobs into A1/A2/A3-ready assets),
 // Render queue (live jobs + retry), Project settings
 // (style presets, model defaults and the post-processing chain every clip
-// inherits), Quick media bin (recent assets, drag to lanes).
+// inherits), Quick media bin (recent assets, drag to lanes), the project log
+// (each row of the open local project's project.json, as an item).
 //
 // Mounted on every project view (Workspace.tsx), not just the timeline —
 // the panels that need an episode show an empty state when there isn't one.
@@ -35,6 +36,9 @@ import { useJobCancel } from "../../hooks/useJobCancel";
 import { useJobRetry, isRetryable } from "../../hooks/useJobRetry";
 import { useTimelineStore } from "../../stores/useTimelineStore";
 import { supabase } from "../../lib/supabase";
+import { appDataDir } from "../../lib/desktop";
+import { localStoreFor } from "../../lib/localPlane";
+import { projectLog, type LogSection } from "../../lib/projectLog";
 import { assetUrl, loadAssets } from "../../lib/db/assets";
 import { loadCatalog } from "../../lib/catalog";
 import { chunkIds, clipOf, shotAssetIds, shotTakeOf, shotTakePlan } from "../../lib/shotsRail";
@@ -79,7 +83,7 @@ function ThumbImg({ src }: { src: string | null | undefined }) {
   if (!src || failed) {
     return (
       <i title="This file could not be loaded"
-         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+         style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
         <ImageOff size={12} />
       </i>
     );
@@ -114,7 +118,7 @@ function MediaRow({
          title={onDragStart ? "Drag onto a timeline lane (A1–A3 for audio), or drop into the generate dock" : undefined}>
       <span className="th">
         {tk === "audio"
-          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+          ? <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
               {playing ? <Square size={10} /> : <Play size={10} />}
             </i>
           : tk === "still"
@@ -130,7 +134,7 @@ function MediaRow({
                      }} />
           : tk === "picture"
             ? <ThumbImg src={url} />
-            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#7d869a" }}>
+            : <i style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "var(--low)" }}>
                 <FileText size={12} />
               </i>}
       </span>
@@ -452,6 +456,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
     shots: `Shots${episode ? ` · ${episode.code}` : ""}`,
     refs: "Cast & references", audio: "Audio & voice studio",
     queue: "Render queue & GPU", models: "Project settings", library: "Quick media bin",
+    file: "Log",
   };
   const say = (msg: string, bad = true) => setNote({ msg, bad });
 
@@ -487,13 +492,13 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     number. */}
                 {shots ? (
                   <>
-                    <span style={{ fontSize: 12.5, color: "#9aa4b6" }}>
+                    <span style={{ fontSize: 12.5, color: "var(--mid)" }}>
                       {blocks.length} blocks · {(totalMs / 1000).toFixed(1)}s
                     </span>
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "#6fd08c" }}>{kept} kept</span>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 600, color: "var(--st-generated-ink)" }}>{kept} kept</span>
                   </>
                 ) : (
-                  <span style={{ fontSize: 12.5, color: "#9aa4b6" }} role="status">
+                  <span style={{ fontSize: 12.5, color: "var(--mid)" }} role="status">
                     {shotsErr ? "Shots unavailable" : "Loading shots…"}
                   </span>
                 )}
@@ -506,7 +511,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     : jobFor(b.id)?.status === "queued" ? "queued"
                     : displayBlockStatus(b.status, !!b.active_take_id);
                   return <span key={b.id} title={`${blockRef(b.idx)} · ${STATUS_WORD[st] ?? st}`}
-                               style={{ background: ST[st] ?? "#7d869a" }} />;
+                               style={{ background: ST[st] ?? "var(--low)" }} />;
                 })}
               </div>
             </div>
@@ -615,7 +620,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                       <span className="sr-txt" style={{ flex: 1, minWidth: 0 }}>
                         {/* "Extension 19", "Chain 17", "Block 20": the same noun
                             the lane and the director use. */}
-                        <span className="nm" style={st === "planned" ? { color: "#9aa4b6" } : undefined}>
+                        <span className="nm" style={st === "planned" ? { color: "var(--mid)" } : undefined}>
                           {blockLabel(blockKind(b), b.idx)}
                         </span>
                         <span className="mt">
@@ -629,7 +634,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                           <span className={"sr-st st-" + st}>
                             {st === "generating"
                               ? <Loader2 size={10} className="ns-spin" aria-hidden="true" />
-                              : <i aria-hidden="true" style={{ background: ST[st] ?? "#7d869a" }} />}
+                              : <i aria-hidden="true" style={{ background: ST[st] ?? "var(--low)" }} />}
                             {stWord}
                           </span>
                         </span>
@@ -705,7 +710,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                             {b.status === "failed" && (
                               <button type="button" role="menuitem" className="ws-menu-row"
                                       onClick={() => { close(); void retry(); }}>
-                                <RefreshCw size={13} aria-hidden style={{ color: "var(--red)", flex: "none" }} />
+                                <RefreshCw size={13} aria-hidden style={{ color: "var(--red-ink)", flex: "none" }} />
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                   <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>Render again</span>
                                   <span style={{ display: "block", fontSize: 11, color: "var(--mid)" }}>
@@ -786,7 +791,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                 </button>
               </div>
               {addErr && (
-                <div className="mono" style={{ margin: "0 4px", fontSize: 10.5, color: "#ff8080", lineHeight: 1.5 }}>
+                <div className="mono" style={{ margin: "0 4px", fontSize: 10.5, color: "var(--red-ink)", lineHeight: 1.5 }}>
                   {addErr}
                 </div>
               )}
@@ -807,7 +812,7 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                     </span>
                   );
                 })}
-                {!cast.length && <span style={{ fontSize: 12, color: "#7d869a" }}>No cast yet.</span>}
+                {!cast.length && <span style={{ fontSize: 12, color: "var(--low)" }}>No cast yet.</span>}
               </div>
             </div>
 
@@ -848,6 +853,9 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
 
           <button className="ws-refs-cta" onClick={() => ws.openModal({ kind: "newEntry", entryKind: "character" })}>
             <Plus size={13} /> New cast or world entry
+          </button>
+          <button className="ws-refs-link" onClick={() => ws.openModal({ kind: "libraryImport", projectId })}>
+            Add from library
           </button>
           <button className="ws-refs-link" onClick={() => nav(libraryHref)}>
             open the generate composer <span style={{ fontSize: 13 }}>→</span>
@@ -898,6 +906,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   onDrag={dragData} onOpen={(id) => ws.openModal({ kind: "asset", assetId: id })} />
       )}
 
+      {ws.panel === "file" && <ProjectFilePanel projectId={projectId} />}
+
       {shotHover && createPortal(
         (() => {
           const W = 300;
@@ -947,19 +957,19 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 )}
                 {isVid && (
-                  <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "rgba(255,255,255,.16)" }}>
-                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "#eaeef6" }} />
+                  <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 3, background: "var(--a16)" }}>
+                    <span data-bar style={{ display: "block", height: "100%", width: "35%", background: "var(--hi)" }} />
                   </div>
                 )}
                 <span className="mono" style={{ position: "absolute", left: 9, top: 9, padding: "4px 8px", borderRadius: 10,
-                                                background: "rgba(7,9,14,.72)", backdropFilter: "blur(12px)",
-                                                fontSize: 10.5, fontWeight: 600, color: "#eaeef6" }}>
+                                                background: "rgba(var(--rgb-7-9-14), 0.72)", backdropFilter: "blur(12px)",
+                                                fontSize: 10.5, fontWeight: 600, color: "var(--hi)" }}>
                   {shotHover.label}{isVid ? " · scrub to preview" : ""}
                 </span>
               </div>
               <div style={{ padding: 11, display: "flex", gap: 7 }}>
                 <button style={{ flex: 1, height: 34, borderRadius: 14, border: "1px solid rgba(90,162,255,.45)",
-                                 background: "rgba(90,162,255,.11)", color: "#5aa2ff",
+                                 background: "rgba(90,162,255,.11)", color: "var(--blue-ink)",
                                  fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -968,8 +978,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   Open takes
                 </button>
                 <button title="Prompt & references"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--press)",
+                                 background: "var(--a04)", color: "var(--mid)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -978,8 +988,8 @@ export default function ContextPanel({ episode, projectId }: { episode: Episode 
                   <Wand2 size={14} />
                 </button>
                 <button title="Choose take from library"
-                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid rgba(255,255,255,.08)",
-                                 background: "rgba(255,255,255,.04)", color: "#9aa4b6",
+                        style={{ width: 34, height: 34, borderRadius: 14, border: "1px solid var(--press)",
+                                 background: "var(--a04)", color: "var(--mid)",
                                  display: "grid", placeItems: "center", cursor: "pointer" }}
                         onClick={() => {
                           closeShotHover();
@@ -1099,11 +1109,11 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
             <div className="ws-jobhead">
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="k" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "#e8c268" }} />}
+                {j.status === "running" && <Loader2 size={12} className="ns-spin" style={{ color: "var(--st-generating-ink)" }} />}
                 {jobLabel(j)}
                 <span className="m">{j.model_id ?? ""}</span>
               </div>
-              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "#ff8080" : undefined }}>
+              <div className="m" style={{ marginTop: 2, color: j.status === "error" ? "var(--red-ink)" : undefined }}>
                 {stopping ? "cancelling…"
                   : j.status === "error" ? (j.error_msg ?? "failed").slice(0, 70)
                   : j.status === "running" ? (j.progress_note ?? `${pctv}%`)
@@ -1124,7 +1134,7 @@ function QueueList({ jobs, say }: { jobs: Job[]; say: (msg: string, bad?: boolea
                         : "Retry — requeues this job and anything that failed with it"}
                       onClick={() => void retry(j)}>
                 {retrying(j.id) ? <Loader2 size={11} className="ns-spin" />
-                  : retriedCount(j.id) ? <Check size={11} style={{ color: "#6fd08c" }} />
+                  : retriedCount(j.id) ? <Check size={11} style={{ color: "var(--st-generated-ink)" }} />
                   : <RotateCcw size={11} />}
               </button>
             )}
@@ -1186,7 +1196,7 @@ function ModelPickerDropdown({
           <span className="ws-model-select-title">
             {current?.display_name ?? value}
             {lorasCount > 0 && (
-              <span style={{ color: "#c97aff", marginLeft: 6, fontSize: 10.5 }}>
+              <span style={{ color: "var(--purple-ink)", marginLeft: 6, fontSize: 10.5 }}>
                 · {lorasCount} LoRA{lorasCount === 1 ? "" : "s"}
               </span>
             )}
@@ -1195,7 +1205,7 @@ function ModelPickerDropdown({
             size={13}
             style={{
               flex: "none",
-              color: "#7d869a",
+              color: "var(--low)",
               transform: open ? "rotate(180deg)" : "rotate(0deg)",
               transition: "transform 0.15s ease",
             }}
@@ -1406,7 +1416,7 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
                           {d.hint}
                         </span>
                       </span>
-                      {sel && <Check size={13} aria-hidden style={{ flex: "none", color: "var(--blue)" }} />}
+                      {sel && <Check size={13} aria-hidden style={{ flex: "none", color: "var(--blue-ink)" }} />}
                     </button>
                   );
                 })}
@@ -1440,8 +1450,8 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           <div style={{
             display: "flex", flexDirection: "column", gap: 6,
             padding: "8px 10px", borderRadius: 12,
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.06)",
+            background: "var(--a03)",
+            border: "1px solid var(--a06)",
             marginTop: 2, marginBottom: 2,
           }}>
             <LoraStack
@@ -1467,8 +1477,8 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
           <div style={{
             display: "flex", flexDirection: "column", gap: 6,
             padding: "8px 10px", borderRadius: 12,
-            background: "rgba(255, 255, 255, 0.03)",
-            border: "1px solid rgba(255, 255, 255, 0.06)",
+            background: "var(--a03)",
+            border: "1px solid var(--a06)",
             marginTop: 2, marginBottom: 2,
           }}>
             <LoraStack
@@ -1517,6 +1527,170 @@ function ModelsPanel({ projectId, settings: initialSettings, projectStyle: initi
         </div>
       </details>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------ project log --- */
+
+function byteLabel(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function projectFilePath(root: string | null, projectId: string): string {
+  const rel = ["local", projectId, "project.json"];
+  if (!root) return rel.join("/");
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return [root.replace(/[\\/]+$/, ""), ...rel].join(sep);
+}
+
+function whenLabel(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  return new Date(t).toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+/** The open project's `project.json`, from the in-memory store — the same
+ *  document the persister writes under `local/<id>/project.json`. Each row is
+ *  an item. The raw document is what Copy puts on the clipboard, and it is
+ *  not drawn: a real one has been measured at 11MB, and painting that into
+ *  this 288px column locks the webview. Mounted only while this rail panel
+ *  is open, and not subscribed to table ticks — stringifying the whole
+ *  project on every job progress write is the cost `local_store_list`
+ *  already refuses. Refresh reads it again. */
+function ProjectFilePanel({ projectId }: { projectId: string }) {
+  const [copyLabel, setCopyLabel] = useState<"Copy" | "Copied" | "Couldn't copy">("Copy");
+  const [open, setOpen] = useState<Set<string>>(() => new Set(["jobs"]));
+  const { data, loading, error, reload } = useLiveQuery(
+    async () => {
+      const store = localStoreFor(projectId);
+      if (!store) return null;
+      const raw = store.snapshotJson();
+      const where = projectFilePath(await appDataDir(), projectId);
+      let log = projectLog(null);
+      try { log = projectLog(JSON.parse(raw)); } catch { /* unreadable — Copy still has the file */ }
+      return { bytes: raw.length, where, log };
+    },
+    [],
+    [projectId],
+  );
+
+  // Jobs start open. A project with no jobs opens the first section instead,
+  // so the panel is a list of items rather than a stack of closed headings.
+  useEffect(() => {
+    const sections = data?.log.sections;
+    if (!sections?.length) return;
+    setOpen((cur) => {
+      if (sections.some((s) => cur.has(s.id))) return cur;
+      return new Set([sections[0].id]);
+    });
+  }, [data]);
+
+  const copy = async () => {
+    const raw = localStoreFor(projectId)?.snapshotJson();
+    if (!raw) return;
+    try {
+      await navigator.clipboard.writeText(raw);
+      setCopyLabel("Copied");
+    } catch (e) {
+      console.error("[project.json] copy failed", e);
+      setCopyLabel("Couldn't copy");
+    }
+    window.setTimeout(() => setCopyLabel("Copy"), 1500);
+  };
+
+  const toggle = (id: string) => setOpen((cur) => {
+    const next = new Set(cur);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  if (loading && !data) {
+    return (
+      <div style={{ padding: "11px 12px", display: "flex", gap: 8, alignItems: "center", color: "var(--low)", fontSize: 12 }}>
+        <Loader2 size={13} className="ns-spin" /> Reading the project log
+      </div>
+    );
+  }
+  if (error) {
+    return <div style={{ padding: "11px 12px", color: "var(--red-ink)", fontSize: 12 }}>{error.message}</div>;
+  }
+  if (!data) {
+    return (
+      <div style={{ padding: "11px 12px", color: "var(--low)", fontSize: 12, lineHeight: 1.45 }}>
+        Open a project stored on this computer to see its log.
+      </div>
+    );
+  }
+  const sections = data.log.sections;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px" }}>
+        <span className="mono" style={{ flex: 1, minWidth: 0, fontSize: 10.5, color: "var(--low)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={data.where}>
+          {byteLabel(data.bytes)}
+        </span>
+        <button type="button" className="ws-microbtn ghost" title="Copy project.json" onClick={() => void copy()}>
+          {copyLabel}
+        </button>
+        <button type="button" className="ws-microbtn ghost" title="Read the log again" onClick={() => reload()}>
+          <RefreshCw size={11} />
+        </button>
+      </div>
+      <div className="mono" style={{ padding: "0 12px 8px", fontSize: 10.5, lineHeight: 1.4, color: "var(--low)", wordBreak: "break-all" }}>
+        {data.where}
+      </div>
+      {!data.log.readable && (
+        <div style={{ padding: "0 12px 12px", fontSize: 12, lineHeight: 1.45, color: "var(--red-ink)" }}>
+          This project file could not be read. Copy still takes the file as it is.
+        </div>
+      )}
+      {data.log.readable && sections.length === 0 && (
+        <div style={{ padding: "0 12px 12px", fontSize: 12, lineHeight: 1.45, color: "var(--low)" }}>
+          Nothing has been recorded in this project yet.
+        </div>
+      )}
+      <div className="pjlog">
+        {sections.map((s) => (
+          <LogSectionView key={s.id} section={s} open={open.has(s.id)} onToggle={() => toggle(s.id)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LogSectionView({ section, open, onToggle }: {
+  section: LogSection; open: boolean; onToggle: () => void;
+}) {
+  const hidden = section.total - section.items.length;
+  return (
+    <section className="pjlog-sec">
+      <button type="button" className="pjlog-sum" aria-expanded={open} onClick={onToggle}>
+        <ChevronDown size={13} aria-hidden />
+        <span>{section.label}</span>
+        <span className="n">{section.total}</span>
+      </button>
+      {open && (
+        <ul className="pjlog-list">
+          {section.items.map((it) => (
+            <li key={it.key} className={"pjlog-item" + (it.tone === "neutral" ? "" : ` ${it.tone}`)}>
+              <div className="t">{it.title}</div>
+              {it.detail && <div className="d">{it.detail}</div>}
+              {it.when && <time className="w" dateTime={it.when}>{whenLabel(it.when)}</time>}
+            </li>
+          ))}
+          {hidden > 0 && (
+            <li className="pjlog-more">
+              {hidden} older {hidden === 1 ? "event is" : "events are"} not listed.
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
   );
 }
 

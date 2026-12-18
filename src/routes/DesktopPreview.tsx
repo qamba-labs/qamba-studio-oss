@@ -33,6 +33,7 @@ const NewProjectDemo = React.lazy(() => import("../components/modals/NewProjectD
 const CastWorldRefsDemo = React.lazy(() => import("../components/modals/CastWorldRefsDemo"));
 const WizardModelsDemo = React.lazy(() => import("../components/modals/WizardModelsDemo"));
 const DialogueModeDemo = React.lazy(() => import("../components/ui/DialogueModeDemo"));
+const CliPromptDemo = React.lazy(() => import("../components/ui/CliPromptDemo"));
 const RenderTimeDemo = React.lazy(() => import("../components/ui/RenderTimeDemo"));
 const PreflightDemo = React.lazy(() => import("../components/ui/PreflightDemo"));
 const OomDemo = React.lazy(() => import("../components/shell/OomDemo"));
@@ -209,6 +210,10 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // widths it renders at, with the block flags each pick stamps. Both real
   // surfaces are behind a sign-in; see the demo's own header.
   dialogue: () => <DialogueModeDemo />,
+  // The paste-into-CLI note on the regenerate footer. The real one sits on
+  // Prompt & references, which needs a signed-in project and a block. This
+  // copy uses the same sheet and the same prompt builder, and it queues nothing.
+  cliprompt: () => <CliPromptDemo />,
   // The wizard's render-time card in each state it may be in: a learned
   // estimate with its range and clock, "calibrating" with no history, and a
   // desktop that has not rendered the model yet (no number at all).

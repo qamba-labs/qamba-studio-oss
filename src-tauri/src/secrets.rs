@@ -53,6 +53,9 @@ fn allowed_hosts(provider: &str) -> Option<&'static [&'static str]> {
         "openai" => &["api.openai.com"],
         "anthropic" => &["api.anthropic.com"],
         "google" => &["generativelanguage.googleapis.com"],
+        // xAI. One host; the credential is a Bearer token, which is
+        // `auth_header`'s default, so this arm needs no header of its own.
+        "xai" => &["api.x.ai"],
         "fal" => &["fal.run", "queue.fal.run", "rest.alpha.fal.ai", "fal.media"],
         "minimax" => &["api.minimax.io", "api.minimaxi.com"],
         "elevenlabs" => &["api.elevenlabs.io"],
@@ -66,6 +69,9 @@ fn allowed_hosts(provider: &str) -> Option<&'static [&'static str]> {
         // below, and the pod, whose reads are not bound by this list, is where
         // a workspace host is reachable via WAN_BASE_URL.
         "atlas" => &["api.atlascloud.ai"],
+        // Kling's documented host for callers outside mainland China. Result
+        // files come back as URLs and are downloaded without this key.
+        "kling" => &["api-singapore.klingai.com"],
         "alibaba" => &["dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"],
         _ => return None,
     })
@@ -382,8 +388,8 @@ mod tests {
         // separately, so the failure they can have is a provider present in
         // one and absent from the other — which is a key sent with no header
         // (silent 401) or a header with nowhere legal to send it.
-        for p in ["openai", "anthropic", "google", "fal", "minimax", "elevenlabs",
-                  "fish", "alibaba"] {
+        for p in ["openai", "anthropic", "google", "xai", "fal", "minimax", "elevenlabs",
+                  "fish", "kling", "alibaba"] {
             assert!(allowed_hosts(p).is_some(), "{p} has no host list");
             let (h, _) = auth_header(p);
             assert!(!h.is_empty(), "{p} has no auth header");

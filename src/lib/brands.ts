@@ -12,7 +12,7 @@ export type Brand =
   | "minimax" | "bytedance" | "alibaba" | "qwen" | "gemini" | "openai" | "claude"
   | "lightricks" | "krea" | "bfl" | "sensenova" | "stability" | "ollama"
   | "elevenlabs" | "atlascloud" | "fal"
-  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep";
+  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep" | "grok";
 
 /** The file each brand renders from, and whether it is single-colour. A
  *  single-colour mark is drawn as a mask over `currentColor`, so it follows
@@ -40,6 +40,7 @@ export const BRAND_FILE: Record<Brand, { file: string; ext?: "svg" | "png"; mono
   suno: { file: "suno", mono: true, label: "Suno" },
   yue2: { file: "yue2-color", mono: false, label: "YuE2" },
   acestep: { file: "acestep", ext: "png", mono: false, label: "ACE-Step" },
+  grok: { file: "grok", mono: true, label: "Grok" },
 };
 
 /** First match wins, so a more specific prefix goes above a broader one. */
@@ -53,6 +54,7 @@ const BY_FAMILY: [string, Brand][] = [
   ["elevenlabs", "elevenlabs"],
   ["kling", "kling"], ["fish", "fish"], ["breeze", "breeze"],
   ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
+  ["grok", "grok"],
 ];
 
 /** The maker of a catalogue row: by family, then by provider. Null when the
@@ -69,6 +71,8 @@ export function brandForModel(m: { family?: string | null; provider?: string | n
   if (prov === "alibaba") return "alibaba";
   if (prov === "elevenlabs") return "elevenlabs";
   if (prov === "fish") return "fish";
+  if (prov === "kling") return "kling";
+  if (prov === "xai") return "grok";
   return null;
 }
 
@@ -82,5 +86,6 @@ export function brandForBackend(id: string | null | undefined): Brand | null {
   if (s.includes("claude") || s.includes("anthropic")) return "claude";
   if (s.includes("gemini") || s.includes("google")) return "gemini";
   if (s.includes("gpt") || s.includes("openai")) return "openai";
+  if (s.includes("grok") || s.includes("xai")) return "grok";
   return null;
 }

@@ -71,7 +71,7 @@ test("every button reset in workspace.css is zero-specificity", () => {
 test("the link base colour is zero-specificity too", () => {
   // Same failure for links: at (0,1,1) it beat `.ws-primary` and turned a
   // link-styled button's text blue on its own blue fill.
-  const sels = rulesMatching(/color:\s*#5aa2ff;\s*text-decoration:\s*none/);
+  const sels = rulesMatching(/color:\s*var\(--blue-ink\);\s*text-decoration:\s*none/);
   assert.ok(sels.length >= 2, `expected the .ws and portalled-surface link rules, found ${sels.length}`);
   for (const s of sels) {
     assert.match(outsideWhere(s).trim(), /^[\s>+~]*$/, `"${s}" carries specificity outside :where()`);

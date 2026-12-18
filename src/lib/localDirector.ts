@@ -204,10 +204,17 @@ interface OllamaMessage {
   thinking?: string;
   provider_state?: { model: string; parts: unknown[] };
   tool_calls?: OllamaToolCall[];
+  /** Present when the vendor reported tokens. `cached` is a subset of `prompt`. */
+  usage?: { prompt: number; completion: number; cached: number };
+  /** Dollars a CLI backend already computed, so the ledger does not reprice it. */
+  costUsd?: number;
 }
 
 export interface ChatTurnReq {
   system: string; messages: unknown[]; model: string; tools?: unknown[];
+  /** OpenAI only. `low` / `medium` / `high`. Anything else is ignored and the
+   *  stored choice, or medium, is what the request carries. */
+  reasoningEffort?: string | null;
 }
 
 /** One model call. The loop below is provider-agnostic and this is the only

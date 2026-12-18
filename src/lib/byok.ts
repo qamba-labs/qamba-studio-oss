@@ -147,22 +147,43 @@ export class ByokError extends Error {
  * host — and Rust checks it again anyway, because a check the caller performs
  * is a check the caller can skip.
  */
-export async function byokFetch(
-  provider: string,
-  path: string,
-  init: { method?: string; headers?: Record<string, string>; body?: unknown } = {},
-): Promise<ByokReply> {
+export interface ByokInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  /** A body that is not text. OpenAI's image edit is multipart, and a JSON
+   *  string cannot carry the plate. Rust decodes this and sends the bytes. */
+  bodyB64?: string;
+  contentType?: string;
+}
+
+/** The arguments `byok_fetch` receives. Pure so a missing field is a test
+ *  failure rather than a 400 from the provider after the picture was staged. */
+export function byokFetchArgs(provider: string, path: string, init: ByokInit = {}) {
   const base = BYOK_BASE[provider];
   if (!base) throw new ByokError(provider, 0, `'${provider}' is not a provider this build can call`);
   const url = path.startsWith("https://") ? path : `${base}${path}`;
   const headers = { ...(BYOK_HEADERS[provider] ?? {}), ...(init.headers ?? {}) };
-  return await invokeStrict<ByokReply>("byok_fetch", {
+  const hasBody = init.body !== undefined || init.bodyB64 !== undefined;
+  return {
     provider, url,
-    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    method: init.method ?? (hasBody ? "POST" : "GET"),
     headers,
-    body: init.body === undefined ? null
+    // The byte body wins. Sending both would let a JSON string ride beside
+    // the multipart and the provider would read one of them.
+    body: init.bodyB64 !== undefined || init.body === undefined ? null
       : typeof init.body === "string" ? init.body : JSON.stringify(init.body),
-  });
+    bodyB64: init.bodyB64 ?? null,
+    contentType: init.contentType ?? null,
+  };
+}
+
+export async function byokFetch(
+  provider: string,
+  path: string,
+  init: ByokInit = {},
+): Promise<ByokReply> {
+  return await invokeStrict<ByokReply>("byok_fetch", byokFetchArgs(provider, path, init));
 }
 
 /** byokFetch, but a non-2xx is an exception carrying the provider's own text.
@@ -171,7 +192,7 @@ export async function byokFetch(
  *  one of them ends up parsing an error body as a result. */
 export async function byokJson<T = unknown>(
   provider: string, path: string,
-  init: { method?: string; headers?: Record<string, string>; body?: unknown } = {},
+  init: ByokInit = {},
 ): Promise<T> {
   const r = await byokFetch(provider, path, init);
   if (!r.ok) throw new ByokError(provider, r.status, explainStatus(provider, r), r.body);
@@ -268,6 +289,18 @@ function saveConfig(next: ByokConfig) {
 export function setHidden(id: string, hidden: boolean) {
   const set = new Set(state.config.hidden);
   if (hidden) set.add(id); else set.delete(id);
+  saveConfig({ ...state.config, hidden: [...set] });
+}
+
+/** Show or hide a whole set in one write. A provider tick is every model that
+ *  key would add, and writing them one at a time republishes the menus once
+ *  per row. */
+export function setShown(ids: readonly string[], shown: boolean) {
+  const set = new Set(state.config.hidden);
+  for (const id of ids) {
+    if (shown) set.delete(id);
+    else set.add(id);
+  }
   saveConfig({ ...state.config, hidden: [...set] });
 }
 

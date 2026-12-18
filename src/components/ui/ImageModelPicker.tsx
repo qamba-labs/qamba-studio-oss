@@ -201,10 +201,10 @@ export function LoraStack({
     <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 7 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
         <span className="mono" style={{ fontSize: 10.5, letterSpacing: ".1em",
-                                        textTransform: "uppercase", color: "#7d869a" }}>
+                                        textTransform: "uppercase", color: "var(--low)" }}>
           LoRAs
         </span>
-        <span className="mono" style={{ fontSize: 10.5, color: "#7d869a" }}>
+        <span className="mono" style={{ fontSize: 10.5, color: "var(--low)" }}>
           {picks.length}/{max}
         </span>
         <span style={{ flex: 1 }} />
@@ -336,7 +336,7 @@ export function LoraStack({
 function TriggerNote({ defs }: { defs: LoraDef[] }) {
   const placed = defs.filter((d) => d.triggerPlaced !== false);
   const manual = defs.filter((d) => d.triggerPlaced === false);
-  const style: React.CSSProperties = { fontSize: 10.5, lineHeight: 1.5, color: "#7d869a" };
+  const style: React.CSSProperties = { fontSize: 10.5, lineHeight: 1.5, color: "var(--low)" };
   const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
   return (
     <>
@@ -347,7 +347,7 @@ function TriggerNote({ defs }: { defs: LoraDef[] }) {
         </div>
       )}
       {manual.length > 0 && (
-        <div className="mono" style={{ ...style, color: "#9aa4b6" }}>
+        <div className="mono" style={{ ...style, color: "var(--mid)" }}>
           Say {manual.map((d) => `"${d.trigger}"`).join(", ")} in your prompt — a downloaded
           LoRA gets the prompt exactly as written, so nothing adds {one(manual.length, "it", "them")} for you.
         </div>
@@ -391,10 +391,10 @@ export default function ImageModelPicker({
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {model?.display_name ?? value ?? "…"}
               {onQuality && quality && qualityTiers(model).length > 0 && (
-                <span style={{ color: "#ffb454" }}> · {quality[0].toUpperCase() + quality.slice(1)}</span>
+                <span style={{ color: "var(--amber-ink)" }}> · {quality[0].toUpperCase() + quality.slice(1)}</span>
               )}
               {picks.length > 0 && (
-                <span className="mono" style={{ color: "#c97aff" }}> · {picks.length} LoRA{picks.length === 1 ? "" : "s"}</span>
+                <span className="mono" style={{ color: "var(--purple-ink)" }}> · {picks.length} LoRA{picks.length === 1 ? "" : "s"}</span>
               )}
             </span>
             <ChevronDown size={12} style={{ flex: "none" }} />

@@ -37,6 +37,11 @@ def test_the_plan_stages_go_through_complete_stage():
     ("claude-api", "openai-compat", "claude-haiku-4-5", None),
     ("claude-oauth", "claude-api", "claude-opus-5", "claude-opus-5"),  # same provider
     ("openai-compat", "claude-api", None, None),
+    # The plan's FIRST call, not a fallback: Claude was asked for GPT-6 Luna.
+    ("claude-api", "claude-api", "gpt-6-luna", None),
+    ("claude-oauth", "claude-oauth", "gpt-6-luna", None),
+    ("openai-compat", "openai-compat", "claude-haiku-4-5", None),
+    ("claude-api", "claude-api", "claude-opus-5", "claude-opus-5"),
 ])
 def test_a_model_id_stays_with_its_provider(requested, backend, model, want):
     assert llm.hop_model(requested, backend, model) == want
@@ -122,3 +127,31 @@ def test_a_caller_named_model_is_what_runs_first(monkeypatch):
     llm.complete_stage("sys", [], backend="openai-compat", max_tokens=9,
                        payload={"llm_model": "gpt-6-sol"})
     assert calls[0]["model"] == "gpt-6-sol"
+
+
+def test_a_claude_stage_is_not_asked_for_gpt6_luna(monkeypatch):
+    """The 404 in the plan modal: Anthropic was asked for `gpt-6-luna`."""
+    fake, calls = scripted(('{"x": 1}', "claude-api"),
+                           ('{"x": 1}', "claude-api"),
+                           ('{"x": 1}', "claude-oauth"))
+    monkeypatch.setattr(llm, "complete", fake)
+    llm.complete_stage("sys", [], backend="claude-api", max_tokens=9, payload={})
+    llm.complete_stage("sys", [], backend="claude-api", max_tokens=9,
+                       payload={"llm_model": "gpt-6-luna"})
+    llm.complete_stage("sys", [], backend="claude-oauth", max_tokens=9,
+                       payload={"llm_model": "claude-opus-5"})
+    assert [c["model"] for c in calls] == [None, None, "claude-opus-5"]
+
+
+def test_the_first_hop_drops_a_foreign_model(monkeypatch):
+    sent = []
+
+    def once(system, messages, *, backend, model=None, **kw):
+        sent.append((backend, model))
+        return "ok", {"backend": backend, "model": model or "claude-opus-5-5"}
+
+    monkeypatch.setattr(llm, "backend_chain", lambda b, job=None: [b])
+    monkeypatch.setattr(llm, "_complete_once", once)
+    llm.complete("sys", [{"role": "user", "content": "x"}],
+                 backend="claude-api", model="gpt-6-luna")
+    assert sent == [("claude-api", None)]

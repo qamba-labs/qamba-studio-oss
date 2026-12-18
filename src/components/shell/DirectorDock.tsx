@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import Dropdown from "../ui/Dropdown";
 import TieredModelMenu, { TierIcon, type Quality } from "../ui/TieredModelMenu";
-import BackendMenu from "../ui/BackendMenu";
+import BackendMenu, { backendChipLevel, useOpenaiReasoningEffort } from "../ui/BackendMenu";
+import { byokBackendProvider } from "../../lib/byokChat";
 import { useLocalEngine, type LocalEngine } from "../../hooks/useLocalEngine";
 import { TIER_META, TIER_ORDER, tierOf, type ModelTier } from "../../lib/localModels";
 import { useIsAdmin } from "../../lib/auth";
@@ -269,11 +270,11 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onE
           );
         }
         if (b.type === "tool_use") {
-          return <div key={i} className="ws-tool-row"><Check size={12} style={{ color: "#6fd08c" }} /> {b.name}</div>;
+          return <div key={i} className="ws-tool-row"><Check size={12} style={{ color: "var(--st-generated-ink)" }} /> {b.name}</div>;
         }
         if (b.type === "tool_result") {
           if (b.result?.error) {
-            return <div key={i} className="ws-tool-row"><X size={12} style={{ color: "#ff8080" }} /> {b.name}</div>;
+            return <div key={i} className="ws-tool-row"><X size={12} style={{ color: "var(--red-ink)" }} /> {b.name}</div>;
           }
           // A question with its own answers attached. Clicking one posts the
           // pick as an ordinary user turn, so both backends see it in history.
@@ -318,7 +319,7 @@ function Msg({ m, onOpenAsset, onOpenBlock, onPickChoice, onRevert, onRetry, onE
         }
         return null;
       })}
-      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "#7d869a" }} />}
+      {m.streaming && <Loader2 size={13} className="ns-spin" style={{ color: "var(--low)" }} />}
       {/* Copy always; Revert only where the turn wrote something. The
           journal rides on the message, so a turn made in another tab or by
           the pod's own director is revertable here too. */}
@@ -447,6 +448,7 @@ export default function DirectorDock({
   }, [draft, project?.id, threadId]);
 
   const [backend, setBackend] = useState(DIRECTOR_BACKENDS[0].id);
+  const reasoningEffort = useOpenaiReasoningEffort();
   const isAdmin = useIsAdmin();
   const { keyed: byokKeys } = useByok();
   /** The session lapsed mid-turn. Named for what it now is — there is no key
@@ -1189,9 +1191,9 @@ export default function DirectorDock({
       </div>
 
       <div className="ws-thread ns-scroll" ref={scrollRef}>
-        {!project && <div className="ws-amsg" style={{ color: "#7d869a" }}>Open a project to talk to the director.</div>}
+        {!project && <div className="ws-amsg" style={{ color: "var(--low)" }}>Open a project to talk to the director.</div>}
         {project && !messages?.length && !live && (
-          <div className="ws-amsg" style={{ color: "#8b93a7" }}>
+          <div className="ws-amsg" style={{ color: "var(--st-queued)" }}>
             Brief me like a director. I can plan storyboards, design VFX frames,
             evolve the bible, and queue retakes or renders.
           </div>
@@ -1218,20 +1220,20 @@ export default function DirectorDock({
             {live.tools.map((t, i) => (
               <div key={i} className={"ws-tool-row" + (t.status === "run" ? " run" : "")}>
                 {t.status === "run" ? <Loader2 size={12} className="ns-spin" />
-                  : t.status === "err" ? <X size={12} style={{ color: "#ff8080" }} />
-                  : <Check size={12} style={{ color: "#6fd08c" }} />}
+                  : t.status === "err" ? <X size={12} style={{ color: "var(--red-ink)" }} />
+                  : <Check size={12} style={{ color: "var(--st-generated-ink)" }} />}
                 {t.name}
               </div>
             ))}
             {live.text && <div className="ws-amsg"><Markdown text={live.text} /></div>}
-            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "#7d869a" }} />}
+            {!live.text && <Loader2 size={14} className="ns-spin" style={{ color: "var(--low)" }} />}
           </>
         )}
         {notice && (
           <div className="ws-tool-row" role="status"
-               style={{ color: notice.tone === "info" ? "var(--mid)" : "#e8c268" }}>
+               style={{ color: notice.tone === "info" ? "var(--mid)" : "var(--st-generating-ink)" }}>
             {notice.tone === "info"
-              ? <Check size={12} aria-hidden style={{ color: "#6fd08c" }} />
+              ? <Check size={12} aria-hidden style={{ color: "var(--st-generated-ink)" }} />
               : <AlertTriangle size={12} aria-hidden />}
             {notice.text}
             <button type="button" aria-label="Dismiss"
@@ -1335,8 +1337,12 @@ export default function DirectorDock({
               the header with the checkpoints that render pictures. */}
           <Dropdown width={360} align="left"
             trigger={({ toggle }) => (
-              <LlmChip model={currentBackend.model} level={currentBackend.connection}
-                       title={currentBackend.label} onClick={toggle} />
+              <LlmChip model={currentBackend.model}
+                       level={backendChipLevel(currentBackend.id, reasoningEffort)}
+                       title={byokBackendProvider(currentBackend.id) === "openai"
+                         ? `${currentBackend.label}. Reasoning: ${reasoningEffort}.`
+                         : currentBackend.label}
+                       onClick={toggle} />
             )}>
             {(close) => (
               <>

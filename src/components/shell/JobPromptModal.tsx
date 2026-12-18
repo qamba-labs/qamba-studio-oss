@@ -128,14 +128,14 @@ export default function JobPromptModal({
     >
       <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {err && (
-          <div className="ws-card" style={{ borderColor: "rgba(255,90,90,.32)", color: "#ff8080",
+          <div className="ws-card" style={{ borderColor: "rgba(255,90,90,.32)", color: "var(--red-ink)",
                                             fontSize: 12.5, lineHeight: 1.5 }}>
             {err}
           </div>
         )}
 
         {!editable && blocker && (
-          <div className="ws-card" style={{ fontSize: 12.5, lineHeight: 1.55, color: "#9aa4b6" }}>
+          <div className="ws-card" style={{ fontSize: 12.5, lineHeight: 1.55, color: "var(--mid)" }}>
             {blocker}
           </div>
         )}
@@ -166,12 +166,12 @@ export default function JobPromptModal({
             ) : (
               <pre className="ws-card mono" style={{ margin: 0, whiteSpace: "pre-wrap",
                                                      wordBreak: "break-word", fontSize: 12,
-                                                     lineHeight: 1.55, color: "#c8cfdb" }}>
+                                                     lineHeight: 1.55, color: "var(--body-dim)" }}>
                 {f.value || "—"}
               </pre>
             )}
             {f.hint && (
-              <span style={{ fontSize: 11, lineHeight: 1.45, color: "#7d869a" }}>{f.hint}</span>
+              <span style={{ fontSize: 11, lineHeight: 1.45, color: "var(--low)" }}>{f.hint}</span>
             )}
           </div>
         ))}
@@ -182,14 +182,14 @@ export default function JobPromptModal({
                           fontSize: 12 }}>
               {view.facts.map((f) => (
                 <React.Fragment key={f.label}>
-                  <span style={{ color: "#7d869a" }}>{f.label}</span>
-                  <span className="mono" style={{ color: "#c8cfdb", wordBreak: "break-word" }}>
+                  <span style={{ color: "var(--low)" }}>{f.label}</span>
+                  <span className="mono" style={{ color: "var(--body-dim)", wordBreak: "break-word" }}>
                     {f.value}
                   </span>
                 </React.Fragment>
               ))}
             </div>
-            <span style={{ fontSize: 11, lineHeight: 1.45, color: "#7d869a" }}>
+            <span style={{ fontSize: 11, lineHeight: 1.45, color: "var(--low)" }}>
               Read-only. These are the shape of the render — a grid-legal frame count, a
               model key the worker can resolve — and every way of getting one wrong fails
               deep in the sampler rather than here.
@@ -198,8 +198,8 @@ export default function JobPromptModal({
         )}
 
         {editable && waiting > 0 && (
-          <div className="ws-card" style={{ fontSize: 12, lineHeight: 1.55, color: "#9aa4b6" }}>
-            <strong style={{ color: "#e8c268" }}>{waiting} queued job
+          <div className="ws-card" style={{ fontSize: 12, lineHeight: 1.55, color: "var(--mid)" }}>
+            <strong style={{ color: "var(--st-generating-ink)" }}>{waiting} queued job
             {waiting === 1 ? "" : "s"} wait{waiting === 1 ? "s" : ""} on this one.</strong>{" "}
             They are requeued with it, keeping their own priority — their{" "}
             <span className="mono">depends_on</span> names this row, and a dependency that

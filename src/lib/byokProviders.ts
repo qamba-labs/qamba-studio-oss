@@ -109,6 +109,16 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
     },
   },
   {
+    id: "xai",
+    label: "Grok",
+    blurb: "Grok as the director, and Imagine for stills and video.",
+    keysUrl: "https://console.x.ai/",
+    // The staged planner still has no xAI backend, so the card does not claim it.
+    unlocks: ["generate", "chat"],
+    looksLike: { prefix: ["xai-"], note: "xAI keys start with xai-" },
+    verify: { path: "/v1/models" },
+  },
+  {
     id: "elevenlabs",
     label: "ElevenLabs",
     blurb: "The voices the pipeline casts characters into — and the only clone that can be cast onto one.",
@@ -131,6 +141,19 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
     keysUrl: "https://fish.audio/go-api/",
     unlocks: ["speak"],
     verify: { path: "/model?page_size=1" },
+  },
+  {
+    id: "kling",
+    label: "Kling",
+    blurb: "Kling 4.0 and 4.0 Flash for video, and Kling Image 4.0 for stills.",
+    keysUrl: "https://kling.ai/dev/api-key",
+    unlocks: ["generate"],
+    verify: {
+      // No free identity endpoint. Asking after a task id that cannot exist
+      // is a 401 on a bad key and not a generation on a good one.
+      path: "/tasks?task_ids=byok-verify-does-not-exist",
+      okStatuses: [400, 404, 422],
+    },
   },
   {
     id: "minimax",
@@ -218,10 +241,14 @@ export const BYOK_BASE: Record<string, string> = {
   openai: "https://api.openai.com",
   anthropic: "https://api.anthropic.com",
   google: "https://generativelanguage.googleapis.com",
+  xai: "https://api.x.ai",
   fal: "https://queue.fal.run",
   elevenlabs: "https://api.elevenlabs.io",
   fish: "https://api.fish.audio",
   minimax: "https://api.minimax.io",
+  // Singapore is the host Kling documents for callers outside mainland China.
+  // The older api.klingai.com name now redirects, and a key is not sent there.
+  kling: "https://api-singapore.klingai.com",
   // Alibaba Model Studio IS DashScope's API. The international host is the
   // default; Model Studio also serves regional and workspace-scoped hosts
   // (`{WorkspaceId}.{region}.maas.aliyuncs.com`), which the desktop cannot

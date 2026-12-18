@@ -90,7 +90,7 @@ export default function BlockAudioDemo() {
   const [queued, setQueued] = useState<unknown[]>([]);
   const data = FIXTURES[which] ?? FIXTURES.default;
   return (
-    <div style={{ minHeight: "100vh", background: "#0b0e14" }}>
+    <div style={{ minHeight: "100vh", background: "var(--well)" }}>
       <BlockAudioModal
         blockId="b1"
         load={async () => data}
@@ -106,7 +106,7 @@ export default function BlockAudioDemo() {
           position: "fixed", left: 12, bottom: 12, right: 12, maxHeight: "26vh",
           overflow: "auto", zIndex: 9999, margin: 0, padding: 10,
           background: "#05070c", border: "1px solid #2a3242", borderRadius: 8,
-          color: "#8fc2ff", font: "400 11px/1.5 ui-monospace, monospace",
+          color: "var(--blue-soft)", font: "400 11px/1.5 ui-monospace, monospace",
         }}>{JSON.stringify(queued, null, 1)}</pre>
       )}
     </div>

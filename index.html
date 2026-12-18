@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#07090e" />
+    <!-- Paint the saved theme before the bundle. tokens.css owns the real
+         palette; these two colours only cover the gap, and they match
+         THEME_BG in src/lib/theme.ts. -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("qamba.theme") === "light" ? "light" : "dark";
+          document.documentElement.dataset.theme = t;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", t === "light" ? "#f4f6fa" : "#07090e");
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      html { background: #07090e; }
+      html[data-theme="light"] { background: #f4f6fa; color-scheme: light; }
+    </style>
     <!-- The glyph, not the tile: at 16px a dark tile with a small mark inside it
          is a smudge, while the glyph on the tab's own background stays legible
          in both light and dark browser chrome. -->
@@ -11,7 +28,7 @@
     <link rel="apple-touch-icon" href="/logo/tile.png" />
     <title>Qamba Studio</title>
   </head>
-  <body style="margin:0;background:#07090e">
+  <body style="margin:0">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

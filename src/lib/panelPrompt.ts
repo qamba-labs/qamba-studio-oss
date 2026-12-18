@@ -354,10 +354,11 @@ export function panelProse(spec: PanelSpecLike): string {
 }
 
 /** Families this file can compose for — the ones SHAPES marks "prose" AND
- *  that a hosted render can reach. `h3` and `sensenova` are prose too and are
- *  deliberately absent: they are local models, they go to the pod, and `h3`
- *  takes a different branch there (`_h3_panel`) that is not ported. */
-export const PROSE_FAMILIES = ["openai", "google"] as const;
+ *  that a hosted render can reach. `xai` is Grok Imagine, which reads the
+ *  same sentences. `h3` and `sensenova` are prose too and are deliberately
+ *  absent: they are local models, they go to the pod, and `h3` takes a
+ *  different branch there (`_h3_panel`) that is not ported. */
+export const PROSE_FAMILIES = ["openai", "google", "xai"] as const;
 
 /**
  * One panel prompt, or a refusal.

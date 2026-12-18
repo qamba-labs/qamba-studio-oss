@@ -22,7 +22,7 @@ export default function V2Shell({
 }) {
   return (
     <div className={"v2" + (wide ? " v2-wide" : "")}>
-      <header className="v2-bar">
+      <header className="v2-bar" data-tauri-drag-region="deep">
         {backTo != null && (
           <Link className="v2-back" to={backTo} aria-label="Back">
             <ChevronLeft size={18} />

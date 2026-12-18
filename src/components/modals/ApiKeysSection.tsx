@@ -13,7 +13,7 @@
 // four characters and the date it was stored, which is enough to answer "is
 // this the key I rotated" and nothing more. The input is write-only by the
 // same construction: what you type can be revealed, what is stored cannot.
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Check, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Plus, Trash2,
   TriangleAlert, X,
@@ -22,29 +22,34 @@ import {
   keyShapeWarning, visibleProviders, type ByokProvider,
 } from "../../lib/byokProviders";
 import {
-  byokOfferings, customId, endpointAlreadyOffered, endpointError,
+  customId, endpointAlreadyOffered, endpointError,
   type CustomModel,
 } from "../../lib/byokCatalog";
 import {
-  addCustomModel, removeCustomModel, removeKey, setHidden, setKey, verifyKey,
+  addCustomModel, removeKey, setKey, verifyKey,
 } from "../../lib/byok";
-import { useByok } from "../../hooks/useByok";
-import { loadCatalog } from "../../lib/catalog";
+import { setGrokCliEnabled, setKlingMcpEnabled, useByok, useGrokCliEnabled, useKlingMcpEnabled } from "../../hooks/useByok";
+import {
+  grokCliProbed, grokCliRun, grokCliSnapshot, parseGrokResult, refreshGrokCli, subscribeGrokCli,
+} from "../../lib/grokCli";
 import { openExternal } from "../../lib/desktop";
-import type { ModelCatalogRow } from "../../lib/db/types";
+import {
+  klingMcpLogin, klingMcpProbed, klingMcpSnapshot, refreshKlingMcp, subscribeKlingMcp,
+} from "../../lib/klingMcp";
 
-const INK = "#c7cddb";
-const MUTE = "#7d869a";
-const OK = "#6fd08c";
-const WARN = "#e8a13a";
-const BAD = "#e8734a";
-const ACCENT = "#5aa2ff";
+const INK = "var(--body-dim)";
+const MUTE = "var(--low)";
+const OK = "var(--st-generated-ink)";
+const WARN = "var(--warn)";
+const BAD = "var(--bad)";
+const ACCENT = "var(--blue-ink)";
 
 function Pill({ tone, children }: { tone: string; children: React.ReactNode }) {
+  const wash = (pct: number) => `color-mix(in srgb, ${tone} ${pct}%, transparent)`;
   return (
     <span className="mono" style={{
       fontSize: 10.5, padding: "2px 7px", borderRadius: 999, whiteSpace: "nowrap",
-      color: tone, background: `${tone}1a`, border: `1px solid ${tone}3d`,
+      color: tone, background: wash(10), border: `1px solid ${wash(24)}`,
     }}>{children}</span>
   );
 }
@@ -203,6 +208,202 @@ function ProviderCard({ p, onChanged }: {
   );
 }
 
+/* ── Grok CLI, as its own switch ────────────────────────────────────────── */
+
+function GrokCliCard() {
+  const on = useGrokCliEnabled();
+  const st = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: string; text: string } | null>(null);
+
+  useEffect(() => { void refreshGrokCli(); }, []);
+
+  const status = !grokCliProbed()
+    ? "Checking…"
+    : !st.installed
+      ? "Not installed"
+      : st.loggedIn
+        ? `Installed${st.version ? ` · ${st.version}` : ""} · signed in${st.account ? ` with ${st.account}` : ""}`
+        : `Installed${st.version ? ` · ${st.version}` : ""} · not signed in`;
+
+  const test = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const s = await refreshGrokCli(true);
+      if (!s.installed) {
+        setMsg({ tone: BAD, text: "The grok command is not installed." });
+        return;
+      }
+      if (!s.loggedIn) {
+        setMsg({
+          tone: WARN,
+          text: `Found ${s.version || "grok"}${s.path ? ` at ${s.path}` : ""}, but it is not signed in. Run grok login.`,
+        });
+        return;
+      }
+      const run = await grokCliRun({
+        kind: "chat",
+        prompt: "Reply with exactly the word pong and nothing else.",
+        model: s.defaultModel || "grok-4.7",
+        timeoutSecs: 90,
+        downloads: [],
+      });
+      const parsed = parseGrokResult(run.stdout);
+      const text = (parsed.text || parsed.structured?.content || "").trim();
+      if (parsed.error) {
+        setMsg({ tone: BAD, text: parsed.error });
+        return;
+      }
+      if (run.code !== 0 && !text) {
+        setMsg({ tone: BAD, text: run.stderr.trim() || `grok exited ${run.code}` });
+        return;
+      }
+      const cost = parsed.costUsd != null ? ` · $${parsed.costUsd.toFixed(4)}` : "";
+      setMsg({
+        tone: OK,
+        text: `Working. ${s.version || "grok"}, signed in${s.account ? ` with ${s.account}` : ""}. Replied “${text.slice(0, 80) || "ok"}”${cost}.`,
+      });
+    } catch (e) {
+      setMsg({ tone: BAD, text: String((e as Error)?.message ?? e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="ws-card" style={{ padding: "10px 12px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Grok CLI</span>
+        <Pill tone={on ? OK : MUTE}>{on ? "enabled" : "disabled"}</Pill>
+        <div style={{ flex: 1 }} />
+        <Pill tone={MUTE}>director</Pill>
+        <Pill tone={MUTE}>image</Pill>
+        <Pill tone={MUTE}>video</Pill>
+      </div>
+      <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
+        The grok command on this machine. Turn it on to pick Grok CLI for the
+        director, for stills, and for video. A clip from the CLI needs the S3
+        bucket in ~/.grok/config.toml under [tools.zdr_video_output_s3].
+      </p>
+      <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
+        <div role="group" aria-label="Grok CLI" style={{ display: "flex", gap: 6 }}>
+          <button type="button" className={"ws-btn h36" + (on ? " primary" : "")}
+                  aria-pressed={on} onClick={() => setGrokCliEnabled(true)}>
+            Enabled
+          </button>
+          <button type="button" className={"ws-btn h36" + (!on ? " primary" : "")}
+                  aria-pressed={!on} onClick={() => setGrokCliEnabled(false)}>
+            Disabled
+          </button>
+        </div>
+        <button type="button" className="ws-btn h36" disabled={busy}
+                title="Checks that grok is installed, signed in, and answers. A working check spends one short turn on your grok.com session."
+                onClick={() => void test()}>
+          {busy ? <><Loader2 size={13} className="ns-spin" /> Testing…</> : "Test"}
+        </button>
+        <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{status}</span>
+      </div>
+      {msg && (
+        <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
+          {msg.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Kling subscription, beside the API key ────────────────────────────── */
+
+function KlingSubscriptionCard() {
+  const on = useKlingMcpEnabled();
+  const st = useSyncExternalStore(subscribeKlingMcp, klingMcpSnapshot, klingMcpSnapshot);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: string; text: string } | null>(null);
+
+  useEffect(() => { void refreshKlingMcp(); }, []);
+
+  const status = !klingMcpProbed()
+    ? "Checking…"
+    : !st.installed
+      ? "Not installed"
+      : st.loggedIn
+        ? `Signed in${st.account ? ` · ${st.account}` : ""}`
+        : "Not signed in";
+
+  const connect = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const s = await refreshKlingMcp(true);
+      if (!s.installed) {
+        setMsg({
+          tone: WARN,
+          text: "Install the Kling MCP client first: npm i -g @klingai/plugin-global",
+        });
+        return;
+      }
+      const run = await klingMcpLogin();
+      if (run.code !== 0) {
+        setMsg({ tone: BAD, text: run.stderr.trim() || run.stdout.trim() || `kling-plugin login exited ${run.code}` });
+        return;
+      }
+      const next = await refreshKlingMcp(true);
+      if (!next.loggedIn) {
+        setMsg({ tone: WARN, text: "The browser login finished, but the account is not signed in yet." });
+        return;
+      }
+      setKlingMcpEnabled(true);
+      setMsg({ tone: OK, text: `Connected${next.account ? ` as ${next.account}` : ""}. Kling subscription models are in the menus.` });
+    } catch (e) {
+      setMsg({ tone: BAD, text: String((e as Error)?.message ?? e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="ws-card" style={{ padding: "10px 12px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Kling subscription</span>
+        <Pill tone={on ? OK : MUTE}>{on ? "enabled" : "disabled"}</Pill>
+        <div style={{ flex: 1 }} />
+        <Pill tone={MUTE}>image</Pill>
+        <Pill tone={MUTE}>video</Pill>
+      </div>
+      <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
+        Your Kling account, through Kling&rsquo;s MCP. This spends the subscription&rsquo;s
+        credits. The API key above spends the developer balance, and either one
+        is enough to pick Kling.
+      </p>
+      <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
+        <div role="group" aria-label="Kling subscription" style={{ display: "flex", gap: 6 }}>
+          <button type="button" className={"ws-btn h36" + (on ? " primary" : "")}
+                  aria-pressed={on} onClick={() => setKlingMcpEnabled(true)}>
+            Enabled
+          </button>
+          <button type="button" className={"ws-btn h36" + (!on ? " primary" : "")}
+                  aria-pressed={!on} onClick={() => setKlingMcpEnabled(false)}>
+            Disabled
+          </button>
+        </div>
+        <button type="button" className="ws-btn h36" disabled={busy}
+                onClick={() => void connect()}>
+          {busy ? <><Loader2 size={13} className="ns-spin" /> Connecting…</> : "Connect"}
+        </button>
+        <button type="button" className="ws-link" style={{ fontSize: 11 }}
+                onClick={() => void openExternal("https://kling.ai/app/mcp/guide")}>
+          setup guide
+        </button>
+        <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{status}</span>
+      </div>
+      {msg && (
+        <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
+          {msg.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ── the models a key turns on ──────────────────────────────────────────── */
 
 function AddFalModel({ onAdd, existing }: {
@@ -296,74 +497,11 @@ function AddFalModel({ onAdd, existing }: {
   );
 }
 
-function ModelList({ catalog }: { catalog: ModelCatalogRow[] }) {
-  const { keyed, config, loaded } = useByok();
-  // EXACTLY WHAT THE PICKERS WILL SHOW (`useByokRows` builds from the same two
-  // functions), because this list claims to be that. A second rule here is how
-  // it comes to list a model nothing offers — the control-that-changes-nothing
-  // this codebase keeps naming.
-  const offerings = useMemo(
-    () => byokOfferings(catalog, keyed, config), [catalog, keyed, config]);
-
-  if (!loaded) return null;
-  if (!keyed.size) return null;
-
-  return (
-    <div>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 8, margin: "2px 2px 8px" }}>
-        <span style={{ fontSize: 13, fontWeight: 600 }}>In your pickers</span>
-        <span style={{ fontSize: 11.5, color: MUTE }}>
-          untick anything you do not want to see
-        </span>
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 5, marginBottom: 8 }}>
-        {offerings.length === 0 && (
-          <p style={{ fontSize: 11, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
-            Nothing yet — this build has no adapter for that provider&rsquo;s models.
-            {keyed.has("fal") && " Add a fal endpoint below to start."}
-          </p>
-        )}
-        {offerings.map(({ row, hidden, custom }) => {
-          return (
-            <label key={row.id} className="ws-card"
-                   style={{ padding: "8px 11px", display: "flex", alignItems: "center",
-                            gap: 9, cursor: "pointer", opacity: hidden ? 0.5 : 1 }}>
-              <input type="checkbox" checked={!hidden}
-                     onChange={(e) => setHidden(row.id, !e.target.checked)} />
-              <span style={{ fontSize: 12, color: INK }}>{row.display_name}</span>
-              <Pill tone={MUTE}>{row.kind}</Pill>
-              {custom && <Pill tone={ACCENT}>yours</Pill>}
-              <div style={{ flex: 1 }} />
-              <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>
-                {(row.capabilities as { endpoint?: string }).endpoint ?? row.provider}
-              </span>
-              {custom && (
-                <button className="ws-link" title="Remove this model" style={{ color: MUTE }}
-                        onClick={(e) => { e.preventDefault(); removeCustomModel(row.id); }}>
-                  <Trash2 size={11} />
-                </button>
-              )}
-            </label>
-          );
-        })}
-      </div>
-
-      {keyed.has("fal") && (
-        <AddFalModel onAdd={addCustomModel}
-                     existing={new Set(config.custom.map((c) => c.endpoint))} />
-      )}
-    </div>
-  );
-}
-
 /* ── the tab ────────────────────────────────────────────────────────────── */
 
 export default function ApiKeysSection() {
-  const { reload, keys, keyed, loaded } = useByok();
+  const { reload, keyed, loaded, config } = useByok();
   const providers = useMemo(() => visibleProviders(), []);
-  const [catalog, setCatalog] = useState<ModelCatalogRow[]>([]);
-  useEffect(() => { void loadCatalog().then(setCatalog).catch(() => setCatalog([])); }, []);
   const onChanged = useCallback(() => reload(), [reload]);
 
   return (
@@ -382,16 +520,28 @@ export default function ApiKeysSection() {
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {providers.map((p) => (
-          <ProviderCard key={p.id} p={p} onChanged={onChanged} />
+          <React.Fragment key={p.id}>
+            <ProviderCard p={p} onChanged={onChanged} />
+            {p.id === "xai" && <GrokCliCard />}
+            {p.id === "kling" && <KlingSubscriptionCard />}
+          </React.Fragment>
         ))}
       </div>
 
-      {loaded && keyed.size > 0 && <ModelList catalog={catalog} />}
+      {loaded && keyed.has("fal") && (
+        <AddFalModel onAdd={addCustomModel}
+                     existing={new Set(config.custom.map((c) => c.endpoint))} />
+      )}
 
       <p style={{ fontSize: 10.5, color: MUTE, margin: "0 2px", lineHeight: 1.55 }}>
+        Which of these models a menu lists is chosen under Preferences.
+        {" "}
         A key here also decides which backends the director and the one-shot interview
-        offer: an Anthropic, OpenAI or Google key runs those chats on this machine, as
-        does the storyboard planner. With no key at all the director falls back to a
+        offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
+        Grok CLI is the switch on the Grok card. Turn it on to pick the CLI for the
+        director, stills, and video. Kling is either the API key or the subscription
+        connection on that card. Anthropic, OpenAI and Google also run the
+        storyboard planner. With no key, and with Grok CLI off, the director uses a
         local model through Ollama — see the Local LLM tab.
       </p>
     </div>

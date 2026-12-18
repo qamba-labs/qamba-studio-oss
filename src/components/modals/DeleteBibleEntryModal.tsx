@@ -73,7 +73,7 @@ export default function DeleteBibleEntryModal({
       }
     >
       <div className="ws-modal-body" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "16px 20px" }}>
-        <p style={{ fontSize: 13.5, color: "#c8cfdb", lineHeight: 1.6, margin: 0 }}>
+        <p style={{ fontSize: 13.5, color: "var(--body-dim)", lineHeight: 1.6, margin: 0 }}>
           Are you sure you want to delete <b style={{ color: "#fff" }}>“{name}”</b> from the story bible?
           {isLore
             ? " All associated lore text and search embeddings will be permanently removed."

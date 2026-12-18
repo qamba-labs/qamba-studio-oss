@@ -9,7 +9,7 @@ import {
   DIRECTOR_BACKENDS, availableBackends, queueLocalDirectorTurn, type DirectorEvent,
 } from "../lib/director";
 import { useIsAdmin } from "../lib/auth";
-import { useByok } from "../hooks/useByok";
+import { useByok, useGrokCliEnabled } from "../hooks/useByok";
 import { getChatDraft, setChatDraft, clearChatDraft } from "../lib/draftStore";
 import { mediaUrl } from "../lib/supabase";
 import type { ChatMessage } from "../lib/db/types";
@@ -95,7 +95,8 @@ export default function ChatPage() {
   const [backend, setBackend] = useState(DIRECTOR_BACKENDS[0].id);
   const isAdmin = useIsAdmin();
   const { keyed: byokKeys } = useByok();
-  const backends = availableBackends(byokKeys, { admin: isAdmin });
+  const grokCli = useGrokCliEnabled();
+  const backends = availableBackends(byokKeys, { admin: isAdmin, grokCli });
   const [live, setLive] = useState<{ text: string; tools: string[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [listening, setListening] = useState(false);

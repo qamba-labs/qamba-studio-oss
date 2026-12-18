@@ -174,7 +174,7 @@ export default function WorkspaceDemo() {
 
   return (
     <div className="ws">
-      <header className="ws-top">
+      <header className="ws-top" data-tauri-drag-region="deep">
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <span className="ws-mark"><img src="/logo/mark.png" alt="" /></span><span className="ws-brand">QAMBA</span>
         </div>
@@ -224,7 +224,7 @@ export default function WorkspaceDemo() {
             </div>
             {grab && (
               <div data-t="grabbed" style={{ display: "flex", gap: 10, alignItems: "center",
-                                             padding: "8px 12px", fontSize: 11.5, color: "#e8c268" }}>
+                                             padding: "8px 12px", fontSize: 11.5, color: "var(--st-generating-ink)" }}>
                 {grab.url && <img src={grab.url} alt="" style={{ height: 84, borderRadius: 8 }} />}
                 <span className="mono">{grab.note}</span>
               </div>

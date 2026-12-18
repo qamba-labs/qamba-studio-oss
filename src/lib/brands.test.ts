@@ -24,8 +24,10 @@ test("the studio's families map to their makers", () => {
     ["openai", "openai", "openai"], ["ltx-2.5", "local", "lightricks"],
     ["krea2", "local", "krea"], ["flux2", "local", "bfl"], ["qwen21", "local", "qwen"],
     ["sensenova", "local", "sensenova"],
-    ["kling", "atlas", "kling"], ["fish", "fish", "fish"], ["fish-drama", "local", "fish"],
+    ["kling", "atlas", "kling"], ["panel", "kling", "kling"],
+    ["fish", "fish", "fish"], ["fish-drama", "local", "fish"],
     ["breeze", "local", "breeze"], ["suno", "atlas", "suno"],
+    ["grok", "xai", "grok"],
     ["yue2", "local", "yue2"], ["acestep", "local", "acestep"],
     // A community finetune has no maker logo, so the picker draws its own glyph.
     ["anima", "local", null],
@@ -42,5 +44,6 @@ test("a director backend shows its model's maker, whoever's account it runs on",
   assert.equal(brandForBackend("openai-compat-astra"), "openai");
   assert.equal(brandForBackend("studio-gemini-flash"), "gemini");
   assert.equal(brandForBackend("ollama-local"), "ollama");
+  assert.equal(brandForBackend("byok:xai:grok-4.7"), "grok");
   assert.equal(brandForBackend("auto"), null);
 });

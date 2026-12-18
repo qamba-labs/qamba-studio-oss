@@ -48,7 +48,7 @@ test("a family this cannot compose for is REFUSED, never guessed at", () => {
 });
 
 test("it composes for exactly the families a hosted render can reach", () => {
-  assert.deepEqual([...PROSE_FAMILIES], ["openai", "google"]);
+  assert.deepEqual([...PROSE_FAMILIES], ["openai", "google", "xai"]);
 });
 
 // ── the helpers, where the two languages disagree most easily ─────────────

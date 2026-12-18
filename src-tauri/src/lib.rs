@@ -14,6 +14,7 @@
 //! place for the timeout, the error text and the "unreachable ≠ absent"
 //! distinction to be got wrong.
 
+pub mod aws_s3;
 pub mod breeze;
 pub mod qwen;
 pub mod datadir;
@@ -22,9 +23,14 @@ pub mod dbproxy;
 pub mod engine;
 pub mod hardware;
 pub mod launch_flags;
+pub mod filelock;
 pub mod localstore;
+pub mod studio_store;
+pub mod qamba_mcp;
 pub mod lorafile;
 pub mod mediaserver;
+pub mod grok_cli;
+pub mod kling_mcp;
 pub mod ollama;
 pub mod planner;
 pub mod secrets;
@@ -646,8 +652,20 @@ pub fn run() {
             engine::read_staged_workflow,
             localstore::local_store_list,
             localstore::local_store_save,
+            localstore::local_store_read,
             localstore::local_store_delete,
             localstore::local_store_root,
+            studio_store::studio_store_load,
+            studio_store::studio_store_save,
+            studio_store::studio_store_stat,
+            studio_store::studio_media_write,
+            studio_store::studio_media_delete,
+            studio_store::studio_mcp_get,
+            studio_store::studio_mcp_set,
+            studio_store::studio_heartbeat,
+            studio_store::studio_inbox_take,
+            studio_store::qamba_mcp_path,
+            aws_s3::studio_media_copy,
             localstore::local_media_write,
             localstore::local_media_delete,
             localstore::local_media_usage,
@@ -656,6 +674,11 @@ pub fn run() {
             mediaserver::local_media_origin,
             localstore::local_media_upload,
             localstore::local_media_download,
+            aws_s3::asset_storage_get,
+            aws_s3::asset_storage_profiles,
+            aws_s3::asset_storage_preview,
+            aws_s3::asset_storage_save,
+            aws_s3::asset_storage_sync,
             ollama::ollama_status,
             ollama::ollama_active,
             ollama::install_ollama,
@@ -664,6 +687,11 @@ pub fn run() {
             ollama::ollama_pull,
             ollama::ollama_remove,
             ollama::ollama_chat,
+            grok_cli::grok_cli_status,
+            grok_cli::grok_cli_run,
+            kling_mcp::kling_mcp_status,
+            kling_mcp::kling_mcp_login,
+            kling_mcp::kling_mcp_run,
             ollama::ollama_evict,
             secrets::byok_status,
             secrets::byok_set,

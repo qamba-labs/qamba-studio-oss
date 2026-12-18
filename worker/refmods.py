@@ -152,6 +152,8 @@ def validate_sources(assets, *, project_id, mode=DEFAULT_MODE,
         if a.get("deleted_at"):
             problems.append(f"{label}: is in the bin")
             continue
+        # A null project_id is global (a studio library asset attached directly)
+        # and is allowed. A different non-null id is another project.
         if project_id and a.get("project_id") and a["project_id"] != project_id:
             problems.append(f"{label}: belongs to another project")
             continue

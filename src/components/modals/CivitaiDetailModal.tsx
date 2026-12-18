@@ -484,8 +484,8 @@ export default function CivitaiDetailModal({
                 return (
                   <button key={v.id} onClick={() => setVerIdx(i)} style={{
                     textAlign: "left", padding: 9, borderRadius: 9,
-                    background: on ? "rgba(90,162,255,0.08)" : "rgba(255,255,255,0.02)",
-                    border: `1px solid ${on ? "rgba(90,162,255,0.4)" : "rgba(255,255,255,0.07)"}`,
+                    background: on ? "rgba(90,162,255,0.08)" : "var(--a02)",
+                    border: `1px solid ${on ? "rgba(90,162,255,0.4)" : "var(--line)"}`,
                   }}>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                       <span className="mono" style={{ fontSize: 11.5, flex: 1, minWidth: 0,
