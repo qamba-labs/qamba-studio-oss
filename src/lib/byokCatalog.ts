@@ -25,6 +25,7 @@
 // point rather than as the set.
 import type { ModelCatalogRow } from "./db/types.ts";
 import { grokCliSpec } from "./grokCli.ts";
+import { klingMcpSpec } from "./klingMcp.ts";
 import type { FalVideoSpec } from "./falVideo.ts";
 import type { FalImageSpec } from "./falImage.ts";
 import type { AtlasImageEndpoints, AtlasImagePolicy } from "./atlasImage.ts";
@@ -34,7 +35,8 @@ export interface HostedSpec {
   /** which adapter in `byokAdapters/` drives it */
   adapter: "openai-image" | "gemini-image" | "fal-queue"
     | "atlas-video" | "atlas-image" | "wan-queue" | "minimax-video" | "gemini-video"
-    | "xai-image" | "xai-video" | "grok-cli-image" | "grok-cli-video";
+    | "xai-image" | "xai-video" | "grok-cli-image" | "grok-cli-video"
+    | "kling-video" | "kling-image" | "kling-mcp";
   /** the provider's own name for the model (openai, google) */
   model?: string;
   /** the queue path (fal) — a single-endpoint model, or the fallback for a
@@ -178,6 +180,11 @@ export const HOSTED_SPECS: Record<string, HostedSpec> = {
   "grok-imagine-video-1.5-lite": { adapter: "xai-video", model: "grok-imagine-video-1.5-lite" },
   "h3-api-768p": { adapter: "minimax-video", model: "MiniMax-H3" },
   "h3-api-2k": { adapter: "minimax-video", model: "MiniMax-H3" },
+  // Kling's own API. The model string is the path segment (`kling-4.0`),
+  // and image generation is one endpoint for a still and an edit.
+  "kling-4.0": { adapter: "kling-video", model: "kling-4.0" },
+  "kling-4.0-flash": { adapter: "kling-video", model: "kling-4.0-flash" },
+  "kling-image-4.0": { adapter: "kling-image", model: "kling-image-4.0" },
   // `h3-api-regen2k` is deliberately ABSENT. It declares `v2v`, which no
   // picker offers and which `minimax_api.py` does not implement either — a
   // spec here would put a row in front of someone whose only outcome is a
@@ -520,6 +527,8 @@ export function pickerRows<T extends { id: string }>(
 export function specFor(row: Pick<ModelCatalogRow, "id">): HostedSpec | null {
   const cli = grokCliSpec(row.id);
   if (cli) return cli;
+  const mcp = klingMcpSpec(row.id);
+  if (mcp) return mcp;
   const known = HOSTED_SPECS[row.id];
   if (known) return known;
   const parsed = parseByokId(row.id);

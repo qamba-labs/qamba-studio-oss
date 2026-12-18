@@ -27,6 +27,7 @@ pub mod localstore;
 pub mod lorafile;
 pub mod mediaserver;
 pub mod grok_cli;
+pub mod kling_mcp;
 pub mod ollama;
 pub mod planner;
 pub mod secrets;
@@ -673,6 +674,9 @@ pub fn run() {
             ollama::ollama_chat,
             grok_cli::grok_cli_status,
             grok_cli::grok_cli_run,
+            kling_mcp::kling_mcp_status,
+            kling_mcp::kling_mcp_login,
+            kling_mcp::kling_mcp_run,
             ollama::ollama_evict,
             secrets::byok_status,
             secrets::byok_set,

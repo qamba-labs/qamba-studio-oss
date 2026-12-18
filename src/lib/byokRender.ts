@@ -32,6 +32,7 @@ import { markGeneratedImage } from "../../director/aiMarking.js";
 import { runAdapter, type ByokOutput, type ByokRequest, type Transport } from "./byokAdapters.ts";
 import { customRow, parseByokId, specFor } from "./byokCatalog.ts";
 import { grokCliRow } from "./grokCli.ts";
+import { klingMcpRow } from "./klingMcp.ts";
 import type { JobIO } from "./jobIO.ts";
 import type { Asset, Job, ModelCatalogRow } from "./db/types.ts";
 
@@ -151,6 +152,8 @@ export async function rowForJob(job: Job, lookup?: ByokDeps["lookup"]): Promise<
   }
   const cliRow = grokCliRow(id);
   if (cliRow) return cliRow;
+  const mcpRow = klingMcpRow(id);
+  if (mcpRow) return mcpRow;
   const row = lookup
     ? await lookup(id)
     : (await (await import("./catalog.ts")).loadCatalog()).find((m) => m.id === id);
@@ -186,14 +189,14 @@ export async function runByokJob(
   const refBytes: { name: string; contentType: string; b64: string }[] = [];
   // WHICH ADAPTERS WILL FETCH A URL, and which need the bytes handed over.
   //
-  // fal, Model Studio, MiniMax, Atlas and xAI all take a url and fetch it
-  // themselves — the delivery bucket is public, so nothing is re-uploaded and
-  // a 20MB plate never crosses this process. OpenAI's edit endpoint and both
-  // Gemini surfaces take inline data instead. Written as a SET rather than as
-  // `!== "fal-queue"`,
+  // fal, Model Studio, MiniMax, Atlas, xAI and Kling all take a url and fetch
+  // it themselves — the delivery bucket is public, so nothing is re-uploaded
+  // and a 20MB plate never crosses this process. OpenAI's edit endpoint and
+  // both Gemini surfaces take inline data instead. Written as a SET rather
+  // than as `!== "fal-queue"`,
   // which is what it was: the moment a second url-taking adapter landed, that
   // test silently started downloading every reference for it.
-  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video", "atlas-image", "xai-image", "xai-video", "grok-cli-image", "grok-cli-video"]);
+  const URL_ADAPTERS = new Set(["fal-queue", "wan-queue", "minimax-video", "atlas-video", "atlas-image", "xai-image", "xai-video", "grok-cli-image", "grok-cli-video", "kling-video", "kling-image", "kling-mcp"]);
   const wantsBytes = !URL_ADAPTERS.has(spec.adapter);
 
   /** One asset id -> its public url, or a failure that names WHICH one.

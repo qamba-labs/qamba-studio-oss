@@ -17,7 +17,7 @@ import os
 #: `src-tauri/src/secrets.rs::allowed_hosts` enforces on the way out — a
 #: provider absent from either is one nothing can reach.
 PROVIDERS = {"atlas", "openai", "anthropic", "google", "xai", "fal", "minimax",
-             "alibaba", "elevenlabs", "fish"}
+             "alibaba", "elevenlabs", "fish", "kling"}
 
 #: provider -> the variable its key arrives in.
 ENV_FOR = {
@@ -31,6 +31,7 @@ ENV_FOR = {
     "alibaba": "DASHSCOPE_API_KEY",
     "elevenlabs": "ELEVENLABS_API_KEY",
     "fish": "FISH_API_KEY",
+    "kling": "KLING_API_KEY",
 }
 
 

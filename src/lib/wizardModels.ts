@@ -213,6 +213,14 @@ export interface WizardFacts {
   grokCli?: boolean;
   /** Why the command cannot run, once it has been checked. Null is usable. */
   grokCliWhy?: string | null;
+  /**
+   * Kling's subscription is turned on under API keys. The video card spends
+   * that login, not the Kling API key: on desktop it stays listed either way,
+   * and it can be picked only while the connection is on.
+   */
+  klingMcp?: boolean;
+  /** Why the subscription cannot run, once it has been checked. Null is usable. */
+  klingMcpWhy?: string | null;
 }
 
 /** Word for word `rowBlocked`'s, because it is the same refusal — and the
@@ -451,20 +459,38 @@ export function videoOffers(
   for (const c of choices) {
     // A RUNG IS ONLY EVER OFFERED READY. See `WizardChoice.rung`.
     if (c.rung && !f.models?.some((r) => r.key === c.key && r.ready)) continue;
-    // A HOSTED VIDEO MODEL. No model_map key, so it never grows a local
-    // checkpoint card, and it is not the studio's cloud either: with no key
-    // it sits under "Needs a key", and with one it moves to "Your API keys".
-    // The web build does not draw these — a browser episode still renders on
-    // the pod, which has no xAI key to spend.
-    if (c.provider === "xai") {
+    // A hosted video model that spends a key on this machine. No checkpoint,
+    // so it never grows a local card, and it is not the studio's cloud: with
+    // no key it sits under "Needs a key", and with one it moves to "Your API
+    // keys". The web build does not draw these — a browser episode still
+    // renders on the pod, which has no such key to spend.
+    const ownKey = c.provider === "xai" || c.provider === "kling";
+    if (ownKey) {
       if (!f.desktop) continue;
-      const keyed = (f.providerKeys ?? []).includes("xai");
+      const keyed = (f.providerKeys ?? []).includes(c.provider);
       out.push(keyed
         ? offerFor(c, f, "byok", () => null)
         : {
           ...c, tier: "cloud", pick: pickOf(c.id, "cloud"),
-          blocked: { why: "add your xAI key", fix: "keys" },
+          blocked: {
+            why: c.provider === "kling" ? "add your Kling key" : "add your xAI key",
+            fix: "keys",
+          },
         });
+      continue;
+    }
+    // Kling's subscription, through the MCP client on this machine. A stored
+    // API key does not stand in for it. Off, the card says to connect.
+    // On, it renders here and spends the subscription's credits.
+    if (c.provider === "kling-mcp") {
+      if (!f.desktop) continue;
+      const why = !f.klingMcp
+        ? "connect your Kling subscription under API keys"
+        : f.klingMcpWhy;
+      out.push(why
+        ? { ...c, tier: "cloud", pick: pickOf(c.id, "cloud"),
+            blocked: { why, fix: "keys" } }
+        : offerFor(c, f, "byok", () => null));
       continue;
     }
     // The grok command, on this machine. A missing xAI key does not stand in
@@ -652,6 +678,26 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     name: "Grok Imagine Video 1.5 Lite", price: "$0.03/s at 720p",
     blurb: "The cheaper Grok video model. Text or one still, up to 15 seconds "
       + "a clip. No reference set." },
+  // Kling's own API. Same shape as Grok: "Needs a key" until the key is
+  // stored. Flash has no closing frame and stops at 20 seconds.
+  { id: "kling-4.0", provider: "kling", home: "cloud",
+    name: "Kling 4.0", price: "$0.235/s at 1080p",
+    blurb: "Text, a still with an optional last frame, or up to ten images and "
+      + "five videos. Up to 30 seconds a clip, on your Kling key." },
+  { id: "kling-4.0-flash", provider: "kling", home: "cloud",
+    name: "Kling 4.0 Flash", price: "$0.094/s at 720p",
+    blurb: "The faster Kling video model. Text, one still, or references. "
+      + "720p, up to 20 seconds a clip." },
+  // The same two models on the Kling account, via Kling's MCP. A stored API
+  // key does not select these, and they do not spend the developer balance.
+  { id: "kling-mcp-4.0", provider: "kling-mcp", home: "cloud",
+    name: "Kling 4.0 · subscription", price: "subscription credits",
+    blurb: "Text, a still with an optional last frame, or up to ten images and "
+      + "five videos. Up to 30 seconds a clip, on your Kling subscription." },
+  { id: "kling-mcp-4.0-flash", provider: "kling-mcp", home: "cloud",
+    name: "Kling 4.0 Flash · subscription", price: "subscription credits",
+    blurb: "The faster Kling video model, on your Kling subscription. Text, one "
+      + "still, or references. 720p, up to 20 seconds a clip." },
   // The local `grok` command. On the desktop it is always listed — see
   // `videoOffers`. Pickable only while Grok CLI is turned on under API keys.
   // A clip still needs the S3 bucket that command reads from ~/.grok/config.toml.

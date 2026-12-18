@@ -23,6 +23,9 @@ export const HOSTED_FIXTURE: ModelCatalogRow[] = ([
   ["grok-imagine-image-2.0", "xai", "Grok Imagine Image 2.0", "image", 0.06],
   ["grok-imagine-video-1.5", "xai", "Grok Imagine Video 1.5", "video", 0.14],
   ["grok-imagine-video-1.5-lite", "xai", "Grok Imagine Video 1.5 Lite", "video", 0.03],
+  ["kling-image-4.0", "kling", "Kling Image 4.0", "image", 0.063],
+  ["kling-4.0", "kling", "Kling 4.0", "video", 0.235],
+  ["kling-4.0-flash", "kling", "Kling 4.0 Flash", "video", 0.094],
 ] as const).map(([id, provider, display_name, kind, usd]) => ({
   id, family: "demo", display_name, kind: kind as "image" | "video", provider,
   modes: kind === "video" ? ["t2v", "i2v"] : ["t2i", "edit"],

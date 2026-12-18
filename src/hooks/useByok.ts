@@ -22,6 +22,10 @@ import {
   grokCliEnabled, grokCliProbed, grokCliSnapshot, refreshGrokCli,
   setGrokCliEnabled, subscribeGrokCli, subscribeGrokCliEnabled, withGrokCliRows,
 } from "../lib/grokCli";
+import {
+  klingMcpEnabled, klingMcpProbed, klingMcpSnapshot, refreshKlingMcp,
+  setKlingMcpEnabled, subscribeKlingMcp, subscribeKlingMcpEnabled, withKlingMcpRows,
+} from "../lib/klingMcp";
 import type { ModelCatalogRow } from "../lib/db/types";
 
 export interface Byok {
@@ -83,13 +87,20 @@ export function useGrokCliEnabled(): boolean {
   return useSyncExternalStore(subscribeGrokCliEnabled, grokCliEnabled, grokCliEnabled);
 }
 
-export { setGrokCliEnabled };
+export { setGrokCliEnabled, setKlingMcpEnabled };
+
+export function useKlingMcpEnabled(): boolean {
+  return useSyncExternalStore(subscribeKlingMcpEnabled, klingMcpEnabled, klingMcpEnabled);
+}
 
 export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): ModelCatalogRow[] {
   const { keyed, config } = useByok();
   const cliOn = useGrokCliEnabled();
   const cli = useSyncExternalStore(subscribeGrokCli, grokCliSnapshot, grokCliSnapshot);
+  const mcpOn = useKlingMcpEnabled();
+  const mcp = useSyncExternalStore(subscribeKlingMcp, klingMcpSnapshot, klingMcpSnapshot);
   useEffect(() => { if (cliOn) void refreshGrokCli(); }, [cliOn]);
+  useEffect(() => { if (mcpOn) void refreshKlingMcp(); }, [mcpOn]);
   return useMemo(
     () => {
       const rows = catalog?.length
@@ -102,8 +113,13 @@ export function useByokRows(catalog: ModelCatalogRow[] | null | undefined): Mode
         : [];
       // Grok CLI is its own rows, present only while the option is on.
       // A signed-in `grok` does not turn the xAI API models on.
-      return withGrokCliRows(rows, cliOn, cli, grokCliProbed());
+      // Kling's subscription is the same shape: it does not turn the API
+      // rows on, and an API key does not turn the subscription rows on.
+      return withKlingMcpRows(
+        withGrokCliRows(rows, cliOn, cli, grokCliProbed()),
+        mcpOn, mcp, klingMcpProbed(),
+      );
     },
-    [catalog, keyed, config, cliOn, cli],
+    [catalog, keyed, config, cliOn, cli, mcpOn, mcp],
   );
 }

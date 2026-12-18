@@ -71,6 +71,7 @@ export function brandForModel(m: { family?: string | null; provider?: string | n
   if (prov === "alibaba") return "alibaba";
   if (prov === "elevenlabs") return "elevenlabs";
   if (prov === "fish") return "fish";
+  if (prov === "kling") return "kling";
   if (prov === "xai") return "grok";
   return null;
 }

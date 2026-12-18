@@ -28,11 +28,14 @@ import {
 import {
   addCustomModel, removeKey, setKey, verifyKey,
 } from "../../lib/byok";
-import { setGrokCliEnabled, useByok, useGrokCliEnabled } from "../../hooks/useByok";
+import { setGrokCliEnabled, setKlingMcpEnabled, useByok, useGrokCliEnabled, useKlingMcpEnabled } from "../../hooks/useByok";
 import {
   grokCliProbed, grokCliRun, grokCliSnapshot, parseGrokResult, refreshGrokCli, subscribeGrokCli,
 } from "../../lib/grokCli";
 import { openExternal } from "../../lib/desktop";
+import {
+  klingMcpLogin, klingMcpProbed, klingMcpSnapshot, refreshKlingMcp, subscribeKlingMcp,
+} from "../../lib/klingMcp";
 
 const INK = "var(--body-dim)";
 const MUTE = "var(--low)";
@@ -309,6 +312,98 @@ function GrokCliCard() {
   );
 }
 
+/* ── Kling subscription, beside the API key ────────────────────────────── */
+
+function KlingSubscriptionCard() {
+  const on = useKlingMcpEnabled();
+  const st = useSyncExternalStore(subscribeKlingMcp, klingMcpSnapshot, klingMcpSnapshot);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: string; text: string } | null>(null);
+
+  useEffect(() => { void refreshKlingMcp(); }, []);
+
+  const status = !klingMcpProbed()
+    ? "Checking…"
+    : !st.installed
+      ? "Not installed"
+      : st.loggedIn
+        ? `Signed in${st.account ? ` · ${st.account}` : ""}`
+        : "Not signed in";
+
+  const connect = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const s = await refreshKlingMcp(true);
+      if (!s.installed) {
+        setMsg({
+          tone: WARN,
+          text: "Install the Kling MCP client first: npm i -g @klingai/plugin-global",
+        });
+        return;
+      }
+      const run = await klingMcpLogin();
+      if (run.code !== 0) {
+        setMsg({ tone: BAD, text: run.stderr.trim() || run.stdout.trim() || `kling-plugin login exited ${run.code}` });
+        return;
+      }
+      const next = await refreshKlingMcp(true);
+      if (!next.loggedIn) {
+        setMsg({ tone: WARN, text: "The browser login finished, but the account is not signed in yet." });
+        return;
+      }
+      setKlingMcpEnabled(true);
+      setMsg({ tone: OK, text: `Connected${next.account ? ` as ${next.account}` : ""}. Kling subscription models are in the menus.` });
+    } catch (e) {
+      setMsg({ tone: BAD, text: String((e as Error)?.message ?? e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="ws-card" style={{ padding: "10px 12px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: INK }}>Kling subscription</span>
+        <Pill tone={on ? OK : MUTE}>{on ? "enabled" : "disabled"}</Pill>
+        <div style={{ flex: 1 }} />
+        <Pill tone={MUTE}>image</Pill>
+        <Pill tone={MUTE}>video</Pill>
+      </div>
+      <p style={{ fontSize: 11, color: MUTE, margin: "6px 0 8px", lineHeight: 1.55 }}>
+        Your Kling account, through Kling&rsquo;s MCP. This spends the subscription&rsquo;s
+        credits. The API key above spends the developer balance, and either one
+        is enough to pick Kling.
+      </p>
+      <div style={{ display: "flex", gap: 7, alignItems: "center", flexWrap: "wrap" }}>
+        <div role="group" aria-label="Kling subscription" style={{ display: "flex", gap: 6 }}>
+          <button type="button" className={"ws-btn h36" + (on ? " primary" : "")}
+                  aria-pressed={on} onClick={() => setKlingMcpEnabled(true)}>
+            Enabled
+          </button>
+          <button type="button" className={"ws-btn h36" + (!on ? " primary" : "")}
+                  aria-pressed={!on} onClick={() => setKlingMcpEnabled(false)}>
+            Disabled
+          </button>
+        </div>
+        <button type="button" className="ws-btn h36" disabled={busy}
+                onClick={() => void connect()}>
+          {busy ? <><Loader2 size={13} className="ns-spin" /> Connecting…</> : "Connect"}
+        </button>
+        <button type="button" className="ws-link" style={{ fontSize: 11 }}
+                onClick={() => void openExternal("https://kling.ai/app/mcp/guide")}>
+          setup guide
+        </button>
+        <span className="mono" style={{ fontSize: 10.5, color: MUTE }}>{status}</span>
+      </div>
+      {msg && (
+        <div style={{ fontSize: 10.5, color: msg.tone, marginTop: 6, lineHeight: 1.5 }}>
+          {msg.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ── the models a key turns on ──────────────────────────────────────────── */
 
 function AddFalModel({ onAdd, existing }: {
@@ -428,6 +523,7 @@ export default function ApiKeysSection() {
           <React.Fragment key={p.id}>
             <ProviderCard p={p} onChanged={onChanged} />
             {p.id === "xai" && <GrokCliCard />}
+            {p.id === "kling" && <KlingSubscriptionCard />}
           </React.Fragment>
         ))}
       </div>
@@ -443,7 +539,8 @@ export default function ApiKeysSection() {
         A key here also decides which backends the director and the one-shot interview
         offer: an Anthropic, OpenAI, Google or xAI key runs those chats on this machine.
         Grok CLI is the switch on the Grok card. Turn it on to pick the CLI for the
-        director, stills, and video. Anthropic, OpenAI and Google also run the
+        director, stills, and video. Kling is either the API key or the subscription
+        connection on that card. Anthropic, OpenAI and Google also run the
         storyboard planner. With no key, and with Grok CLI off, the director uses a
         local model through Ollama — see the Local LLM tab.
       </p>
