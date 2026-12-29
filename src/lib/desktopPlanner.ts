@@ -145,7 +145,7 @@ export function speechNeedOf(job: {
   // `voice_clone`, and both refuse without a live service. ANY local engine —
   // named rather than assumed, because a `tts` job carrying `provider: "qwen"`
   // returned null here and the service was never brought up, so `handle_tts`
-  // resolved nothing and fell through to the OpenAI chain: a stock voice where
+  // resolved nothing and fell through to a stock engine: a stock voice where
   // a cast one was asked for, logged and otherwise silent.
   if ((job.kind === "tts" || job.kind === "voice_clone")
       && isLocalSpeech(p.provider)) {

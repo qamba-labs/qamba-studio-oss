@@ -306,7 +306,7 @@ export const sheetFor = (kind: string): Sheet =>
  *  it is sent to any model as writing, and rendering it as a textarea beside
  *  a character's biography is what made the sheet unreadable. */
 export const OPAQUE_KEYS = new Set([
-  "sheet_kind", "sheet_read_by", "draft_session", "el_voice_id", "variant_of",
+  "sheet_kind", "sheet_read_by", "draft_session", "el_voice_id", "el_voice_was", "variant_of",
   "from_document", "from_document_title", "v1_kind", "prompt", "singer",
   "scenes", "when", "voice_provider", "openai_voice", "breeze_voice",
 ]);

@@ -878,8 +878,12 @@ def handle_image_gen(job):
     # builder's `refs` argument was missing, which is exactly the silent
     # failure the diversion existed to prevent.
     flux2_refs = fam == "flux2" and bool((imodels.get(model) or {}).get("max_refs"))
-    if (not custom_id and fam in ("krea2", "flux", "flux2", "anima") and has_refs
-            and not krea2_refs and not flux2_refs and not kontext):
+    # MOSS-Image reads a picture only through its edit adapter, one at a time:
+    # an EDIT of one picture is its own path, a reference SET is not.
+    moss_edit = (fam == "moss" and editing and len(ref_ids) == 1
+                 and bool((imodels.get(model) or {}).get("edit_lora")))
+    if (not custom_id and fam in ("krea2", "flux", "flux2", "anima", "moss") and has_refs
+            and not krea2_refs and not flux2_refs and not kontext and not moss_edit):
         # What is left here has no reference path at all — plain Flux 2 in
         # particular has none, and it used to STAGE the references and render
         # without them, which is invisible from the outside. Identity anchors
@@ -1177,6 +1181,22 @@ def handle_image_gen(job):
             comfy.fetch_output(outs, list(outs.keys()), png)
             if _flatten_near_opaque(png):
                 log("image_gen qwen21: near-opaque alpha flattened to RGB")
+        elif fam == "moss" and imodels.get(model):
+            if not _has_node("TextEncodeMOSSImageEdit"):
+                raise RuntimeError(
+                    "MOSS-Image needs ComfyUI 0.46 or later — this engine has no "
+                    "TextEncodeMOSSImageEdit node")
+            ms = imodels[model]
+            log(f"image_gen {model}: '{prompt[:60]}' "
+                f"{'EDIT at the source size' if moss_edit else f'{width}x{height}'}{loras_note}")
+            pid = comfy.submit(graphs.moss_graph(
+                ms, prompt, seed, width, height, refs=ref_names, edit=moss_edit,
+                negative=payload.get("negative"), steps=payload.get("steps"),
+                cfg=payload.get("cfg"), loras=lora_stack,
+                node_spec=_node_spec("TextEncodeMOSSImageEdit")))
+            sb.job_patch(jid, {"comfy_prompt_id": pid})
+            outs = comfy.wait(pid, on_tick=tick)
+            comfy.fetch_output(outs, list(outs.keys()), png)
         elif fam == "qwen" and imodels.get(model):
             qe = imodels[model]
             neg_ref_names, _ = _stage_refs(
@@ -1547,8 +1567,15 @@ def _attach_block_sheet(block_id, asset_id):
         scenes = sb.get(f"scenes?storyboard_id=eq.{block['storyboard_id']}&order=idx")
         beats = [b for s_ in scenes
                  for b in sb.get(f"beats?scene_id=eq.{s_['id']}&order=idx")]
+        # The SAME audio rule the launch and a re-render use. `audio_mode ==
+        # "locked"` alone reads a dialogue-spine block on the reference path as
+        # having no audio slots, and the recompute then drops its voice-timbre
+        # entries — harmless while boards were opt-in, and every multi-shot
+        # block's plan now that they are the default.
         ctx = B.ref_plan_ctx(scenes, beats, ep["project_id"],
-                             locked=block.get("audio_mode") == "locked")
+                             locked=B.audio_slots_spoken_for(
+                                 block.get("audio_mode"), params.get("locked_kind"),
+                                 params.get("dialogue_audio")))
         patch["ref_plan"] = B.ref_plan_for({**block, "params": params}, ctx, params)
     except Exception as e:  # noqa: BLE001 — the sheet still lands; the plan is advisory
         log(f"segment storyboard: ref plan not recomputed for block {block_id}: {e}")
@@ -1557,61 +1584,57 @@ def _attach_block_sheet(block_id, asset_id):
     return True
 
 
-def handle_sheet_compose(job):
-    """Compose a block's per-shot panels into ONE numbered board and attach it.
+def block_panel_ids(beat_ids):
+    """One picture id (or None) per shot of a block, in shot order.
 
-    The Krea 2 route to a segment storyboard: the panels were rendered one
-    per shot (identity-edited from the same sheet, same seed ladder, same
-    style clause) and this lays them into the labelled grid `h3_prompt`'s
-    `block_sheet` grammar reads — no model, no GPU, PIL only.
-
-    Refuses rather than tiles when the panels disagree: `boardsheet.
-    grade_spread` measures hue and brightness agreement first, and a board
-    past the ceiling is NOT attached — the block keeps rendering on its two
-    panels as before, and the numbers go in the log. Rei E3 b13's four panels
-    (95.6deg of hue) tiled into one `fully_preserved` sheet handed H3 four
-    films; a missing sheet is recoverable and a confidently wrong one is
-    canon for every chained block downstream.
-
-    A beat with no panel (a breath beat, a failed draw) becomes a BLACK cell
-    so the numbering stays 1:1 with the shots — the envelope binds shot k to
-    panel k, and dropping a cell would shift every later binding.
-    """
-    from PIL import Image
-    import boardsheet
-    jid = job["id"]
-    payload = job.get("payload") or {}
-    block_id = payload.get("block_id")
-    if not block_id:
-        raise ValueError("sheet_compose needs block_id")
-    rows = sb.get(f"generation_blocks?id=eq.{block_id}&select=id,beat_ids,idx,params")
-    if not rows:
-        raise ValueError(f"block {block_id} is gone")
-    block = rows[0]
-    beat_ids = list(block.get("beat_ids") or [])
-    if len(beat_ids) < 2:
-        log(f"sheet_compose: block {block_id} has {len(beat_ids)} shot(s) — nothing to board")
-        sb.job_done(jid)
-        return
-    # `beats` has no still column: BOTH keys live in `meta` (`still_asset_id`
-    # is the user's own pick, `panel_asset_id` the auto panel). Selecting a
-    # column that does not exist is a PostgREST 400 — which is what the first
-    # live launch got, on every block, with `fail_dependents` then taking the
-    # whole episode's master passes down behind it (NIGHT SHIFT, 2026-09-02).
+    `beats` has no still column: BOTH keys live in `meta` (`still_asset_id`
+    is the user's own pick, `panel_asset_id` the auto panel). Selecting a
+    column that does not exist is a PostgREST 400 — which is what the first
+    live launch got, on every block, with `fail_dependents` then taking the
+    whole episode's master passes down behind it (NIGHT SHIFT, 2026-09-02).
+    A user's own still outranks the auto panel, the same precedence every
+    surface reads (`beatImageId` in the browser)."""
     beats = {b["id"]: b for b in sb.get(
         f"beats?id=in.({','.join(beat_ids)})&select=id,meta")}
-    panel_ids = []
+    out = []
     for bid in beat_ids:
-        b = beats.get(bid) or {}
-        meta = b.get("meta") or {}
-        # A user's own still outranks the auto panel, the same precedence
-        # every surface reads (`beatImageId` in the browser).
-        panel_ids.append(meta.get("still_asset_id") or meta.get("panel_asset_id"))
+        meta = (beats.get(bid) or {}).get("meta") or {}
+        out.append(meta.get("still_asset_id") or meta.get("panel_asset_id"))
+    return out
+
+
+def block_sheet_stale(sheet_asset_id, panel_ids):
+    """Is a block's COMPOSED page built from other pictures than its shots
+    hold now? A panel redrawn after the page was made leaves the page showing
+    the old one. A page with no `composed_from` was drawn whole (the gpt-image
+    sheet) and is never judged against the panels."""
+    a = sb.asset_by_id(sheet_asset_id)
+    if not a:
+        return True
+    made_from = (a.get("meta") or {}).get("composed_from")
+    if not isinstance(made_from, list):
+        return False
+    return list(made_from) != list(panel_ids)
+
+
+def compose_block_sheet(block_id, jid, project_id, panel_ids, *, block_idx=None,
+                        on_progress=None):
+    """Lay a block's panels into ONE numbered page and register it. -> the
+    asset row, or None when the block has no panel at all.
+
+    PIL only — no model, no GPU. A shot with no panel (a breath beat, a failed
+    draw) becomes a BLACK cell so the numbering stays 1:1 with the shots: the
+    envelope binds shot k to panel k, and dropping a cell would shift every
+    later binding. Shared by the `sheet_compose` job and by a render that
+    finds its block has no page (`blocks._ensure_block_sheet`), so the two
+    cannot compose differently."""
+    from PIL import Image
+    import boardsheet
     if not any(panel_ids):
         log(f"sheet_compose: block {block_id} has no panels at all — no board")
-        sb.job_done(jid)
-        return
-    sb.job_progress(jid, 0.2, note="fetching panels")
+        return None
+    if on_progress:
+        on_progress(0.2, "fetching panels")
     tmp, images = [], []
     try:
         for i, aid in enumerate(panel_ids):
@@ -1628,32 +1651,79 @@ def handle_sheet_compose(job):
             images.append(Image.open(dest).convert("RGB"))
         spread = boardsheet.grade_spread(images)
         drawn = sum(1 for im in images if im is not None)
-        if not boardsheet.coherent(spread):
-            log(f"sheet_compose: block {block_id} panels DISAGREE — hue spread "
-                f"{spread['hue_spread']}deg (ceiling {boardsheet.MAX_HUE_SPREAD}), "
-                f"val range {spread['val_range']} — NOT attaching a board; the block "
-                f"renders on its panels")
-            sb.job_done(jid)
-            return
+        # PANELS THAT DISAGREE ARE REPORTED, NOT REFUSED (2026-12-16). The gate
+        # dated from a board staged `fully_preserved`, palette and rendering
+        # included: four panels spanning 95.6deg of hue handed H3 four films.
+        # The board is a shot plan now (h3_prompt FMT 32) — its colour and
+        # style defer to the reference sheets — and refusing it meant the block
+        # fell back to two of the SAME disagreeing panels as loose pictures,
+        # which is no better and covers only two shots. The numbers ride the
+        # asset and the log, so a board built from a bad set is findable.
+        agree = boardsheet.coherent(spread)
+        if not agree:
+            log(f"sheet_compose: block {block_id} panels disagree in colour — hue "
+                f"spread {spread['hue_spread']}deg (ceiling {boardsheet.MAX_HUE_SPREAD}), "
+                f"val range {spread['val_range']}. The board is still composed: it is "
+                f"staged as a shot plan, and its colour is not followed. Redraw the "
+                f"panels on one model if the take inherits the difference.")
         out = f"/tmp/sheet_{jid}_board.png"
         bw, bh = boardsheet.compose(images, out)
         key = f"stills/sheets/{block_id}/{jid}.png"
         media.b2_put(out, key, content_type="image/png", ai="generated")
         tmp.append(out)
         asset = sb.register_asset(
-            key, "image", project_id=job.get("project_id"), content_type="image/png",
+            key, "image", project_id=project_id, content_type="image/png",
             source_job_id=jid, width=bw, height=bh, origin="generated",
             meta={"kind": "block_sheet", "composed_from": panel_ids,
-                  "grade_spread": spread, "panels": len(panel_ids),
+                  "grade_spread": spread, "panels_agree": bool(agree),
+                  "panels": len(panel_ids),
                   "target": {"block_id": block_id, "as": "sheet"}},
             tags=["block-sheet", "composed"])
-        _attach_block_sheet(block_id, asset["id"])
-        sb.job_done(jid, output_key=key, output_asset_id=asset["id"])
-        log(f"JOB DONE sheet_compose {jid}: block {block.get('idx')} -> {len(panel_ids)} "
+        log(f"storyboard page composed for block "
+            f"{block_idx if block_idx is not None else block_id}: {len(panel_ids)} "
             f"cells ({drawn} drawn) {bw}x{bh}, hue spread {spread['hue_spread']}deg")
+        return {**asset, "b2_key": key}
     finally:
         for p_ in tmp:
             try:
                 os.remove(p_)
             except OSError:
                 pass
+
+
+def handle_sheet_compose(job):
+    """Compose a block's per-shot panels into ONE numbered board and attach it.
+
+    The panels were rendered one per shot and this lays them into the labelled
+    grid `h3_prompt`'s `block_sheet` grammar reads (`compose_block_sheet`).
+
+    `boardsheet.grade_spread` measures hue and brightness agreement first. A
+    set past the ceiling is still composed (it was refused until 2026-12-16)
+    and marked `panels_agree: false` on the asset, with the numbers in the
+    log — see the note at the check for why, and for what that reversal has
+    not been measured against.
+    """
+    jid = job["id"]
+    payload = job.get("payload") or {}
+    block_id = payload.get("block_id")
+    if not block_id:
+        raise ValueError("sheet_compose needs block_id")
+    rows = sb.get(f"generation_blocks?id=eq.{block_id}&select=id,beat_ids,idx,params")
+    if not rows:
+        raise ValueError(f"block {block_id} is gone")
+    block = rows[0]
+    beat_ids = list(block.get("beat_ids") or [])
+    if len(beat_ids) < 2:
+        log(f"sheet_compose: block {block_id} has {len(beat_ids)} shot(s) — nothing to board")
+        sb.job_done(jid)
+        return
+    asset = compose_block_sheet(
+        block_id, jid, job.get("project_id"), block_panel_ids(beat_ids),
+        block_idx=block.get("idx"),
+        on_progress=lambda p, note: sb.job_progress(jid, p, note=note))
+    if not asset:
+        sb.job_done(jid)
+        return
+    _attach_block_sheet(block_id, asset["id"])
+    sb.job_done(jid, output_key=asset["b2_key"], output_asset_id=asset["id"])
+    log(f"JOB DONE sheet_compose {jid}: block {block.get('idx')}")

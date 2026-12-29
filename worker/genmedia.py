@@ -1,25 +1,23 @@
 """
 genmedia.py — storyboard stills (OpenAI gpt-image-1.5) and dialogue audio
-(Fish Audio primary, OpenAI TTS fallback) for the worker.
+(Fish Audio, or a stock narration voice) for the worker.
 
 Keys come from the environment (OPENAI_API_KEY, FISH_API_KEY) — the pod's
 own env, or, on the desktop, the key Rust places into the child from the
-keychain. Fish is used first per
-project preference; if it errors (e.g. 402 no-credit) or the voice has no Fish
-reference, we fall back to OpenAI TTS so the pipeline still produces audio.
+keychain. The v1 studio's lines use Fish first per project preference; if it
+errors (e.g. 402 no-credit) or the voice has no Fish reference, the line is
+read in a stock voice (`stock_voices`) so the pipeline still produces audio.
 """
-import os, subprocess, tempfile
+import json, os, subprocess, tempfile, urllib.error, urllib.request
 
 IMG_STYLE = ("dark sci-fi cyberpunk anime style, Ghost-in-the-Shell mood, "
              "cinematic lighting, atmospheric, highly detailed, 16:9 film still")
 
-#: OpenAI's own product endpoint, HARDCODED rather than read from
-#: `OPENAI_BASE_URL`. That variable points the CHAT backend at whichever
-#: OpenAI-compatible provider a deployment uses, and most of those serve no
-#: `/audio/speech` at all — borrowing it here would post a character's voice
-#: reference to a chat proxy and fail somewhere that names neither. Same
-#: convention as `providers/openai_image.py`'s `API`.
-OPENAI_API = "https://api.openai.com/v1"
+FISH_API = "https://api.fish.audio"
+#: The hosted Fish model, NAMED on every request. The header is optional and
+#: an absent or misspelt one is not an error: Fish serves and bills it as
+#: `s3-pro`. `s2-pro` is what the catalogue's `fish-s2` row says it is.
+FISH_MODEL = "s2-pro"
 
 
 def _openai():
@@ -74,83 +72,50 @@ def _mp3_duration(data):
         except OSError: pass
 
 
-def _fish_tts(text, reference_id):
-    from fish_audio_sdk import Session, TTSRequest
-    s = Session(os.environ["FISH_API_KEY"])
-    req = TTSRequest(text=text, reference_id=reference_id, format="mp3")
-    return b"".join(s.tts(req))
+def fish_tts(text, reference_id):
+    """One line in a registered Fish Audio voice -> mp3 bytes. Raises.
 
-
-def _openai_tts(text, voice, instructions):
-    """One `/v1/audio/speech` call -> mp3 bytes, over plain urllib.
-
-    DELIBERATELY NOT THE `openai` PACKAGE, and that is the whole point of this
-    function. That package is in `worker/requirements.txt`, i.e. THE POD ONLY:
-    the desktop ships this same tree to the engine's own bundled Python, which
-    has `requests` and nothing else — pinned by
-    `test_the_planner_needs_ONLY_requests`, which passes because `_openai`'s
-    import is inside a function. So the import was legal and the CALL was
-    impossible, and every local voice-reference job died on `No module named
-    'openai'` MINUTES AFTER a one-shot plan had already written its
-    storyboard. Nothing about the failure named a package the user had never
-    been asked to install.
-
-    The shape is `handlers/tts._voxtral_synth`'s, one endpoint over: this API
-    is OpenAI-shaped by definition, so a JSON POST is the entire client.
+    Over plain urllib, NOT `fish_audio_sdk`: that package is in no requirements
+    file here, so the import failed on every machine and the caller's fallback
+    then read the line in OpenAI's stock voice — a cloned voice that was never
+    once the clone, with only a log line to say so.
     """
-    import json
-    import urllib.error
-    import urllib.request
-    key = os.environ.get("OPENAI_API_KEY")
+    key = os.environ.get("FISH_API_KEY")
     if not key:
-        # Named as the missing SETTING rather than the missing variable: on the
-        # desktop this is a key the user pastes into the engine window, and on
-        # this path there are four other engines that would have worked.
-        raise RuntimeError(
-            "OpenAI text-to-speech needs an OpenAI key — add one under API "
-            "keys in the engine window, or pick a different voice engine")
-    body = {"model": "gpt-4o-mini-tts", "voice": voice or "alloy",
-            "input": text, "response_format": "mp3"}
-    # Omitted rather than sent empty: `instructions` is what carries a
-    # delivery note, and a blank one is not the same request as none.
-    if instructions:
-        body["instructions"] = instructions
+        raise RuntimeError("Fish Audio needs a Fish Audio key — add one under "
+                           "API keys")
     req = urllib.request.Request(
-        f"{OPENAI_API}/audio/speech", data=json.dumps(body).encode(),
-        method="POST", headers={"Content-Type": "application/json",
-                                "Authorization": f"Bearer {key}"})
+        f"{FISH_API}/v1/tts", method="POST",
+        data=json.dumps({"text": text, "reference_id": reference_id,
+                         "format": "mp3"}).encode(),
+        headers={"Content-Type": "application/json", "model": FISH_MODEL,
+                 "Authorization": f"Bearer {key}"})
     try:
         with urllib.request.urlopen(req, timeout=180) as r:
             return r.read()
     except urllib.error.HTTPError as e:
-        # The provider's own sentence, because on this endpoint it is the one
-        # that names the fix — out of credit, a revoked key, an unknown voice.
-        try:
-            detail = (e.read() or b"")[:300].decode("utf-8", "replace")
-        except Exception:                       # noqa: BLE001 — best effort
-            detail = ""
-        raise RuntimeError(f"openai tts failed ({e.code}) {detail}".strip()) from None
+        # Their own sentence: out of credit (402), a deleted voice (400).
+        detail = (e.read() or b"")[:300].decode("utf-8", "replace")
+        raise RuntimeError(f"Fish Audio refused the line ({e.code}) {detail}".strip()) from None
 
 
-def generate_audio(text, *, emotion=None, fish_reference_id=None, openai_voice="alloy"):
+def generate_audio(text, *, emotion=None, fish_reference_id=None, stock_voice="alloy"):
     """
-    Return (mp3_bytes, duration_sec, provider). Tries Fish Audio first (per
-    project preference) when a key + reference exist, else falls back to OpenAI.
+    The v1 studio's line -> (mp3_bytes, duration_sec, provider). Fish Audio
+    first (per project preference) when a key + reference exist, else a stock
+    voice. `stock_voice` is a preset name off `voices.openai_voice`; the column
+    keeps its name and `stock_voices` says who reads it now.
+
+    A CLONE never comes through here: it calls `fish_tts` and fails when Fish
+    does, because a stranger's voice sounds exactly like a clone gone wrong.
     """
     line = text.strip() or "..."
-    provider = None
-    data = None
     if os.environ.get("FISH_API_KEY") and fish_reference_id:
         try:
-            tagged = f"[{emotion}] {line}" if emotion else line
-            data = _fish_tts(tagged, fish_reference_id)
-            provider = "fish"
-        except Exception as e:
-            print(f"[genmedia] Fish TTS failed ({e}); falling back to OpenAI", flush=True)
-    if data is None:
-        instr = "natural, expressive delivery for a cyberpunk anime character"
-        if emotion:
-            instr = f"{emotion} delivery; cyberpunk anime character"
-        data = _openai_tts(line, openai_voice, instr)
-        provider = "openai"
+            data = fish_tts(f"[{emotion}] {line}" if emotion else line, fish_reference_id)
+            return data, _mp3_duration(data), "fish"
+        except Exception as e:  # noqa: BLE001 — a stock read beats no audio here
+            print(f"[genmedia] Fish TTS failed ({e}); using a stock voice", flush=True)
+    import stock_voices
+    data, provider, _voice = stock_voices.speak(line, stock_voice, emotion)
     return data, _mp3_duration(data), provider

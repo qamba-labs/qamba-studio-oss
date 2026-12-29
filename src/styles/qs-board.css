@@ -125,6 +125,21 @@
 .qb-board .qb-scenehead .qb-scenedel:hover { color: var(--bad, #e5736b); }
 .qb-board .qb-scenehead .qb-scenedel:disabled { opacity: 0.4; pointer-events: none; }
 .qb-board .qb-headquote:empty { display: none; }
+/* One group, so a long scene name wraps all of it rather than half. */
+.qb-board .qb-sceneacts { display: inline-flex; align-items: center; gap: 12px; align-self: center; min-width: 0; }
+.qb-board .qb-scenemodel { min-width: 0; }
+.qb-board .qb-modelbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 210px; padding: 0 9px;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink3); font-size: 13px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.qb-board .qb-modelbtn > svg { flex: none; }
+.qb-board .qb-modelbtn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qb-board .qb-modelbtn:hover, .qb-board .qb-modelbtn.on { background: var(--raise); color: var(--ink); }
+/* A scene with its own model says so at rest; one on the episode's stays quiet. */
+.qb-board .qb-modelbtn.own { border-color: var(--line); color: var(--ink2); }
+.qb-board .qb-modelbtn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+.qb-board .qb-modelbtn:disabled { opacity: 0.5; }
 .qb-board .qb-pick { display: inline-flex; align-items: center; align-self: center; }
 .qb-board .qb-pick input { width: 16px; height: 16px; accent-color: var(--acc); cursor: pointer; }
 .qb-board .qb-phonestatus { display: none; }
@@ -315,6 +330,9 @@
   .qb-board .qb-scenehead { padding: 6px 2px 0; gap: 8px; flex-wrap: nowrap; }
   .qb-board .qb-scenename { flex: 1; font-size: 22px; line-height: 1.15; }
   .qb-board .qb-sceneno { display: inline; }
+  .qb-board .qb-sceneacts { gap: 4px; flex: none; }
+  .qb-board .qb-modelbtn { width: 38px; height: 38px; margin: -6px 0; padding: 0; justify-content: center; }
+  .qb-board .qb-modelbtn > span, .qb-board .qb-modelbtn > svg:last-child { display: none; }
   .qb-board .qb-where, .qb-board .qb-scenestatus { display: none; }
   .qb-board .qb-scenemeta { font-size: 12px; white-space: nowrap; }
   .qb-board .qb-phonestatus { display: block; font-size: 13px; color: var(--ink2); padding: 0 2px; margin-top: -8px; }

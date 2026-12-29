@@ -556,10 +556,6 @@ export const VIDEO_CHOICES: readonly WizardChoice[] = [
     blurb: "Follows stated shot sizes and camera moves far more reliably, with native "
       + "audio. Four character refs + a dedicated background slot. No cast-voice "
       + "refs, so dialogue is generated rather than in your character's voice." },
-  // No `key`: there is no model_map entry to render locally, by construction.
-  { id: "h3-api", home: "cloud",
-    name: "MiniMax H3 · hosted", price: "per-second",
-    blurb: "Same model via the official API — runs off the GPU entirely, 2K mastering." },
   // THE QUANTISED RUNGS. Desktop-only — see `WizardChoice.home` — and offered
   // only once downloaded, see `rung`.
   { id: "h3-q5-local", key: "minimax-h3-q5", home: "local", rung: true,

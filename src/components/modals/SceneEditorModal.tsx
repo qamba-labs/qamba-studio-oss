@@ -30,9 +30,11 @@ import {
   combatByModelKey, fightPatch, sceneFightState, type FightBlock,
 } from "../../lib/sceneFight";
 import {
-  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, MODEL_OF, modelNameByKey, modelPatch,
-  sceneModelState, type ModelBlock,
+  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, modelNameByKey, sceneModelState, type ModelBlock,
 } from "../../lib/blockModel";
+import { blockCapMs, blockLengthNote, pickReceipt, restampScene, scenePick, type TimedBlock }
+  from "../../lib/sceneModel";
+import { pickSceneModel } from "../../lib/db/sceneModel";
 import TieredModelMenu from "../ui/TieredModelMenu";
 import { useMarkedCatalog } from "../../hooks/useSheetModels";
 import { isDesktop } from "../../lib/desktop";
@@ -60,8 +62,6 @@ import { blockRef } from "../../../director/refs.js";
 
 const fmtT = (ms: number) => (ms / 1000).toFixed(1);
 
-/** H3 renders 15s at most (invariant #5) — the ruler draws it as a width. */
-const BLOCK_CAP_MS = 15000;
 /** Adjacent blocks alternate so the ruler and the beat gutter agree on which
  *  render a beat belongs to. Two colours; a third would look like a meaning. */
 const BLOCK_ACCENTS = ["#F2C14E", "#D2D0C8"];
@@ -522,7 +522,8 @@ export default function SceneEditorModal({ sceneId, onClose }: {
   /** How much more scene the current blocks can hold before one more is
    *  needed — the pacing question the old "blocks cap at 15s" sentence made
    *  you do in your head. */
-  const room = blocks.length * BLOCK_CAP_MS - scene.duration_ms;
+  const caps = blocks.map((b) => blockCapMs(b as { params?: Record<string, unknown> | null }, videoRows));
+  const room = caps.reduce((n, ms) => n + ms, 0) - scene.duration_ms;
   const still = scene.still_asset_id ? data.stills.get(scene.still_asset_id) : null;
   const drawn = beats.filter((b) => beatImageId(b).id).length;
   /** Do the blocks this scene touches already carry a segment storyboard?
@@ -593,29 +594,21 @@ export default function SceneEditorModal({ sceneId, onClose }: {
    *  the old checkpoint without saying so. See `src/lib/blockModel.ts`. */
   const projModelId = resolveDefaults(settings).video_model;
   const projModelKey = modelKeyOf(projModelId);
-  const vmodel = sceneModelState(scene, blocks as unknown as ModelBlock[], projModelKey);
+  const ownModel = scenePick(scene);
+  const vmodel = sceneModelState(scene, blocks as unknown as ModelBlock[], modelKeyOf(ownModel) ?? projModelKey);
   const nameOfKey = (k: string) => videoNames.get(k) ?? k;
 
-  /** Re-stamp this scene's blocks onto a checkpoint — the picker's pick, or
-   *  the project default. Both keys move together (blockModel.modelPatch). */
-  const stampModel = async (catalogId: string) => {
-    const key = modelKeyOf(catalogId);
-    if (vmBusy || !key) return;
+  /** Give the scene its own model, or (null) the episode's again. */
+  const stampModel = async (id: string | null) => {
+    if (vmBusy || id === ownModel) return;
     setVmBusy(true);
     setVmNote(null);
     try {
-      const mine = (blocks as unknown as ModelBlock[])
+      const mine = (blocks as unknown as TimedBlock[])
         .filter((b) => (b.scene_ids ?? []).includes(scene.id));
-      // The receipt counts CHECKPOINT changes. A patch may also just record
-      // the catalog id beside a key that was already right (bookkeeping, see
-      // modelPatch) — reporting that as "moved" would claim a change in what
-      // renders that did not happen.
-      const moving = mine.filter((b) => MODEL_OF(b) !== key).length;
-      await setBlocksParams(modelPatch(scene, mine, key, catalogId));
-      setVmNote(moving === 0
-        ? `Already on ${nameOfKey(key)} — nothing to change.`
-        : `${moving} block${moving === 1 ? "" : "s"} moved to ${nameOfKey(key)}. `
-          + "Retake the scene to render on it.");
+      const r = await pickSceneModel(scene, id, { blocks: mine, rows: videoRows, episodeModel: projModelId });
+      const to = id ?? projModelId;
+      setVmNote(pickReceipt(videoRows.find((m) => m.id === to)?.display_name ?? to, r, mine.length, blockRef));
       reload();
     } catch (e) {
       setVmNote(`Couldn't save: ${String((e as Error)?.message ?? e).slice(0, 100)}`);
@@ -623,8 +616,24 @@ export default function SceneEditorModal({ sceneId, onClose }: {
       setVmBusy(false);
     }
   };
-  const vmCurrentId = vmodel.mixed || !vmodel.byKey.length
-    ? null : catalogIdForKey(videoRows, vmodel.byKey[0].key);
+  /** The blocks were planned on another model than the project's: move them,
+   *  without giving the scene a model of its own. */
+  const restampToProject = async () => {
+    setVmBusy(true);
+    try {
+      const mine = blocks as unknown as TimedBlock[];
+      const r = restampScene(scene, mine, projModelId, videoRows, false);
+      await setBlocksParams(r.patches);
+      setVmNote(pickReceipt(nameOfKey(projModelKey ?? projModelId), r, mine.length, blockRef));
+      reload();
+    } catch (e) {
+      setVmNote(`Couldn't save: ${String((e as Error)?.message ?? e).slice(0, 100)}`);
+    } finally {
+      setVmBusy(false);
+    }
+  };
+  const vmCurrentId = ownModel ?? (vmodel.mixed || !vmodel.byKey.length
+    ? null : catalogIdForKey(videoRows, vmodel.byKey[0].key));
 
   const savePalette = (next: string[]) =>
     void saveScene(scene.id, { meta: { ...(scene.meta ?? {}), palette: next } }).then(reload);
@@ -976,7 +985,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
           </button>
         </>}
       >
-        {/* The block plan as a ruler: the 15s cap is a width, and the room left
+        {/* The block plan as a ruler: the model's longest pass is a width, and the room left
             before another block is a gap you can see. Beats are written above
             it; this is what they compile into. */}
         <div className="ws-blockruler">
@@ -1009,7 +1018,9 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               </div>
             ) : null}
           </div>
-          <span className="cap">cap {fmtT(BLOCK_CAP_MS)}s / block</span>
+          <span className="cap">cap {[...new Set(caps.length ? caps
+            : [blockCapMs({ params: { model_key: modelKeyOf(ownModel ?? resolveDefaults(settings).video_model) } }, videoRows)])]
+            .map(fmtT).join(" or ")}s / block</span>
         </div>
 
         {/* Two columns on a desktop; one scrolling column below 900px, brief
@@ -1586,16 +1597,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               </button>
             </div>
 
-            {/* VIDEO MODEL, just above the image model and the same kind of
-                picker: the grouped menu every other model picker uses. What it
-                sets is the BLOCKS' checkpoint, not the project's —
-                `handle_launch_render` copies the wizard's pick onto every block
-                once, at plan time, so an episode cannot switch checkpoints
-                shot to shot, and `_block_model` reads it back off the block on
-                every render, retakes included. So picking here re-stamps this
-                scene's blocks (both keys, blockModel.modelPatch) for their
-                next retake. A row a block cannot render on — a hosted model,
-                a composer recipe — stays listed, greyed, with the reason. */}
+            {/* VIDEO MODEL: this scene's own, or the episode's. The same pick
+                the storyboard's scene header makes (lib/sceneModel): the next
+                launch plans the scene's blocks to the model's pass length, and
+                the blocks it already has move now where they can. */}
             <div className="ws-card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <span className="ws-mlabel">Video model</span>
@@ -1606,7 +1611,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                     : "no blocks yet"}
                 </span>
               </div>
-              {vmodel.total > 0 ? (
+              {(
                 <Dropdown width={330}
                   trigger={({ toggle }) => (
                     <button type="button" className="ws-ghost" onClick={toggle} disabled={vmBusy}
@@ -1614,9 +1619,10 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                             style={{ height: 30, width: "100%", justifyContent: "space-between",
                                      padding: "0 11px", fontSize: 11.5 }}>
                       <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {vmodel.mixed
-                          ? `${vmodel.byKey.length} models · mixed`
-                          : nameOfKey(vmodel.byKey[0].key)}
+                        {ownModel ? nameOfKey(modelKeyOf(ownModel) ?? ownModel)
+                          : vmodel.mixed ? `${vmodel.byKey.length} models · mixed`
+                          : vmodel.byKey.length ? nameOfKey(vmodel.byKey[0].key)
+                          : `Same as the episode${projModelKey ? ` · ${nameOfKey(projModelKey)}` : ""}`}
                       </span>
                       {vmBusy
                         ? <Loader2 size={12} className="ns-spin" style={{ flex: "none" }} />
@@ -1628,18 +1634,19 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                       <TieredModelMenu models={videoRows} value={vmCurrentId} close={close}
                                        onPick={(id) => void stampModel(id)}
                                        refuse={blockRenderRefusal}
-                                       noteFor={(m) => (m.id === projModelId ? "project default" : null)} />
+                                       noteFor={(m) => [blockLengthNote(m.id, videoRows),
+                                         m.id === projModelId ? "project default" : null].filter(Boolean).join(" · ") || null} />
+                      {ownModel && (
+                        <button className="ws-menu-row" onClick={() => { close(); void stampModel(null); }}>
+                          Same as the episode
+                        </button>
+                      )}
                       <div className="ws-menu-empty" style={{ fontSize: 11 }}>
-                        Sets what this scene's blocks render on at their next retake.
+                        This scene's own video model. The next launch plans its blocks to that model's length.
                       </div>
                     </>
                   )}
                 </Dropdown>
-              ) : (
-                <span className="mono" style={{ fontSize: 11, lineHeight: 1.5, color: "var(--ink3)" }}>
-                  Blocks are planned on the project's video model
-                  {projModelKey ? ` — ${nameOfKey(projModelKey)}` : ""}.
-                </span>
               )}
 
               {/* Mixed: which block is on what, since the trigger cannot say. */}
@@ -1654,15 +1661,15 @@ export default function SceneEditorModal({ sceneId, onClose }: {
               {/* The project setting and what renders are two different facts,
                   and only one of them is on the settings panel — so the drift
                   is said here, in one line, with the one-click way back. */}
-              {vmodel.drifted && projModelKey && (
+              {!ownModel && vmodel.drifted && projModelKey && (
                 <div className="se-vmdrift">
                   <span>
                     Project default is <b>{nameOfKey(projModelKey)}</b>
                   </span>
                   <button type="button" className="ws-microbtn" disabled={vmBusy}
-                          title={`Re-stamp this scene's blocks onto ${nameOfKey(projModelKey)}, `
+                          title={`Move this scene's blocks to ${nameOfKey(projModelKey)}, `
                             + "the project's default. They render on it at the next retake."}
-                          onClick={() => void stampModel(projModelId)}>
+                          onClick={() => void restampToProject()}>
                     Use it
                   </button>
                 </div>
@@ -1678,7 +1685,7 @@ export default function SceneEditorModal({ sceneId, onClose }: {
                   {[...new Set(vmodel.shared.flatMap((x) => x.otherSceneIds))]
                     .map((id) => scenes.find((sc) => sc.id === id)?.slug ?? "another scene")
                     .join(", ")}
-                  {" — a change here renders there too."}
+                  {" and keep their model until the render is launched again."}
                 </span>
               )}
 

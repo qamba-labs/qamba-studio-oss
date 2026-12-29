@@ -621,6 +621,7 @@ export const IMAGE_BUILDERS: Record<string, string> = {
   // because the loader and the save are identical either way.
   sensenova: "graphs.sensenova_graph",
   h3img: "graphs.h3_native_image_graph",
+  moss: "graphs.moss_graph",
 };
 
 export function imageFamilies(mm: ModelMap, tier: string) {

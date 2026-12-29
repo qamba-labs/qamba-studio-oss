@@ -1,71 +1,162 @@
 {
-  "_note": "JSON mirror of worker/dialogue_synth.py VOICE_TABLE — the ElevenLabs voices the studio casts from. The Python file is authoritative; this exists so the hosted director (api/director/chat.js) can list and recast voices without a worker round trip. Keep the rows identical, in table order: casting ties are broken by that order.",
+  "_note": "JSON mirror of worker/dialogue_synth.py VOICE_TABLE and EL_REPLACED — the ElevenLabs voices the studio casts from, and the replacement for each retired default voice. The Python file is authoritative; this exists so the hosted director and the browser can list, name and recast voices without a worker round trip. Keep the rows identical, in table order: casting ties are broken by that order.",
   "voices": [
     {
-      "voice_id": "EXAVITQu4vr4xnSDxMaL",
-      "name": "Sarah",
+      "voice_id": "OZ0L6eISlOejga3XjDFt",
+      "name": "Talia",
       "gender": "f",
-      "reads_as": ["low", "clipped", "precise", "controlled", "confident", "professional", "woman"]
+      "reads_as": ["soft", "warm", "gentle", "caring", "relaxed", "calm", "soothing", "quiet", "tender"]
     },
     {
-      "voice_id": "pFZP5JQG7iQjIQuC4Bku",
-      "name": "Lily",
+      "voice_id": "WQP7cQUF5aAS6Axh5yaa",
+      "name": "Elara",
       "gender": "f",
-      "reads_as": ["velvet", "smooth", "transactional", "mature", "measured", "british"]
+      "reads_as": ["clear", "crisp", "clipped", "precise", "professional", "polished", "controlled", "neutral", "clean"]
     },
     {
-      "voice_id": "Xb7hH8MSUJpSbSDYk0k2",
-      "name": "Alice",
+      "voice_id": "22N9cF8z0o7y23njdyaY",
+      "name": "Florence",
       "gender": "f",
-      "reads_as": ["cold", "clinical", "formal", "crisp", "courteous", "clear"]
+      "reads_as": ["lyrical", "velvet", "smooth", "intimate", "measured", "mature", "older", "elderly", "british"]
     },
     {
-      "voice_id": "FGY2WhTYpPnrIDTdsKH5",
-      "name": "Laura",
+      "voice_id": "BFd5oBc2DDna33pSi4Gf",
+      "name": "Alicia",
       "gender": "f",
-      "reads_as": ["rapid", "quick", "energetic", "young", "bright", "chatty", "wiry"]
+      "reads_as": ["authoritative", "refined", "formal", "cold", "clinical", "sophisticated", "courteous", "elegant", "british"]
     },
     {
-      "voice_id": "bIHbv24MWmeRgasZH58o",
-      "name": "Will",
-      "gender": "m",
-      "reads_as": ["soft", "breathy", "gentle", "quiet", "restrained", "relaxed", "calm", "chill", "young", "hesitant"]
-    },
-    {
-      "voice_id": "IKne3meq5aSn9XLyUdCD",
-      "name": "Charlie",
-      "gender": "m",
-      "reads_as": ["confident", "deep", "young", "assured", "direct"]
-    },
-    {
-      "voice_id": "TX3LPaxmHKxFdv7VOQHJ",
-      "name": "Liam",
-      "gender": "m",
-      "reads_as": ["bright", "quick", "energetic", "young", "upbeat", "eager"]
-    },
-    {
-      "voice_id": "nPczCjzI2devNBz1zQrb",
-      "name": "Brian",
-      "gender": "m",
-      "reads_as": ["deep", "gravel", "low", "slow", "bass", "heavy", "resonant", "man"]
-    },
-    {
-      "voice_id": "onwK4e9ZLuTAKqWW03F9",
-      "name": "Daniel",
-      "gender": "m",
-      "reads_as": ["steady", "broadcast", "formal", "neutral", "flat"]
-    },
-    {
-      "voice_id": "JBFqnCBsd6RMkjVDRZzb",
-      "name": "George",
-      "gender": "m",
-      "reads_as": ["warm", "storyteller", "older", "wise"]
-    },
-    {
-      "voice_id": "cgSgspJ2msm6clMCkdW9",
-      "name": "Jessica",
+      "voice_id": "QtY3JBOUKEB5xzrRfOKc",
+      "name": "Maisie",
       "gender": "f",
-      "reads_as": ["playful", "warm", "light", "soft"]
+      "reads_as": ["friendly", "approachable", "casual", "unpretentious", "warm", "young", "girl"]
+    },
+    {
+      "voice_id": "dvbL7qkNGZY1IqPGZAjM",
+      "name": "Elowen",
+      "gender": "f",
+      "reads_as": ["lively", "bright", "smooth", "upbeat", "cheerful"]
+    },
+    {
+      "voice_id": "g7LVvkPWALzPxOQbF6OE",
+      "name": "Jade",
+      "gender": "f",
+      "reads_as": ["rapid", "quick", "fast", "energetic", "playful", "erratic", "chatty", "sassy", "young"]
+    },
+    {
+      "voice_id": "gOupLcAkjEnguROwi4oS",
+      "name": "Darian",
+      "gender": "m",
+      "reads_as": ["warm", "grounded", "storyteller", "confident", "natural"]
+    },
+    {
+      "voice_id": "AaOhDHYJ1XLZk74lXhdE",
+      "name": "Caleb",
+      "gender": "m",
+      "reads_as": ["friendly", "down-to-earth", "casual", "relatable", "sincere", "mid-range", "young"]
+    },
+    {
+      "voice_id": "FrS6cKLB1wg4WYgPa9GW",
+      "name": "Wyatt",
+      "gender": "m",
+      "reads_as": ["measured", "thoughtful", "wise", "seasoned", "older", "weathered", "mentor", "deep"]
+    },
+    {
+      "voice_id": "7QN34D2r3hCNwbOYIeK0",
+      "name": "Warren",
+      "gender": "m",
+      "reads_as": ["relaxed", "laid-back", "smooth", "easygoing", "chill", "calm", "quiet", "soft", "young"]
+    },
+    {
+      "voice_id": "jSuBIjxMKhqIfb0wCK1F",
+      "name": "Baxter",
+      "gender": "m",
+      "reads_as": ["dry", "deadpan", "laconic", "steady", "calm", "low", "australian", "young"]
+    },
+    {
+      "voice_id": "ktkP7Nsj67dw2zcplQYt",
+      "name": "Lawrence",
+      "gender": "m",
+      "reads_as": ["energetic", "crisp", "confident", "articulate", "assured", "quick", "bright", "young"]
+    },
+    {
+      "voice_id": "l7kNoIfnJKPg7779LI2t",
+      "name": "Eddie",
+      "gender": "m",
+      "reads_as": ["tenor", "patient", "polite", "melodic", "clear", "helpful", "earnest", "young"]
+    },
+    {
+      "voice_id": "6WwXjDDEMyNmFG95zycZ",
+      "name": "Eldrin",
+      "gender": "m",
+      "reads_as": ["gritty", "raspy", "husky", "controlled", "clipped", "precise", "trustworthy", "british"]
+    },
+    {
+      "voice_id": "fnYMz3F5gMEDGMWcH1ex",
+      "name": "Finley",
+      "gender": "m",
+      "reads_as": ["elderly", "older", "formal", "broadcast", "authority", "unflappable", "steady", "crisp", "british"]
+    },
+    {
+      "voice_id": "8dEUmyPMdDdK91vboYih",
+      "name": "Sawyer",
+      "gender": "m",
+      "reads_as": ["deep", "gravel", "rich", "resonant", "heavy", "slow", "bass", "noir"]
+    },
+    {
+      "voice_id": "10NkTYmU7tSz3Kkl3Lex",
+      "name": "Kaelen",
+      "gender": "m",
+      "reads_as": ["rugged", "gravel", "rough", "gruff", "harsh", "intense", "hardened", "bass"]
+    },
+    {
+      "voice_id": "jg80CzGPSxCeNz7dJVDZ",
+      "name": "Tom",
+      "gender": "m",
+      "reads_as": ["soft", "gentle", "quiet", "breathy", "whisper", "muted", "hushed", "restrained", "hesitant", "young"]
+    },
+    {
+      "voice_id": "iKojuowynDxcQKMFfdNK",
+      "name": "Nora",
+      "gender": "f",
+      "reads_as": ["warm", "clear", "smooth", "engaging", "natural", "young"]
+    },
+    {
+      "voice_id": "84fzuBWFLVJkKssGvKAV",
+      "name": "Poppy",
+      "gender": "f",
+      "reads_as": ["raspy", "husky", "lively", "energetic", "bright", "young", "british"]
+    },
+    {
+      "voice_id": "WQrm3GCViBYCRcDRlTeP",
+      "name": "Colton",
+      "gender": "m",
+      "reads_as": ["confident", "smooth", "clear", "direct", "bold", "young"]
+    },
+    {
+      "voice_id": "ArXfhUVzPRAarfbwzkDv",
+      "name": "Victor",
+      "gender": "m",
+      "reads_as": ["warm", "friendly", "inviting", "casual", "easygoing", "natural", "young"]
+    },
+    {
+      "voice_id": "Qgg2Tb3UNSkQVZcrV4H0",
+      "name": "Kieran",
+      "gender": "m",
+      "reads_as": ["upbeat", "eager", "lively", "energetic", "bright", "quick", "young", "british"]
     }
-  ]
+  ],
+  "replaced": {
+    "EXAVITQu4vr4xnSDxMaL": "OZ0L6eISlOejga3XjDFt",
+    "pFZP5JQG7iQjIQuC4Bku": "22N9cF8z0o7y23njdyaY",
+    "Xb7hH8MSUJpSbSDYk0k2": "BFd5oBc2DDna33pSi4Gf",
+    "FGY2WhTYpPnrIDTdsKH5": "WQP7cQUF5aAS6Axh5yaa",
+    "cgSgspJ2msm6clMCkdW9": "g7LVvkPWALzPxOQbF6OE",
+    "bIHbv24MWmeRgasZH58o": "7QN34D2r3hCNwbOYIeK0",
+    "IKne3meq5aSn9XLyUdCD": "jSuBIjxMKhqIfb0wCK1F",
+    "TX3LPaxmHKxFdv7VOQHJ": "ktkP7Nsj67dw2zcplQYt",
+    "nPczCjzI2devNBz1zQrb": "8dEUmyPMdDdK91vboYih",
+    "onwK4e9ZLuTAKqWW03F9": "fnYMz3F5gMEDGMWcH1ex",
+    "JBFqnCBsd6RMkjVDRZzb": "6WwXjDDEMyNmFG95zycZ"
+  }
 }

@@ -2219,6 +2219,113 @@ const CATALOG: ModelCatalogRow[] = [
     "sort": 52
   },
   {
+    "id": "moss-image-local",
+    "family": "moss",
+    "display_name": "MOSS-Image",
+    "kind": "image",
+    "provider": "local",
+    "modes": [
+      "t2i",
+      "edit"
+    ],
+    "sizes": [
+      {
+        "id": "1mp",
+        "label": "1MP",
+        "dims": {
+          "16:9": [
+            1360,
+            768
+          ],
+          "9:16": [
+            768,
+            1360
+          ],
+          "1:1": [
+            1024,
+            1024
+          ]
+        }
+      },
+      {
+        "id": "1.5mp",
+        "label": "1.5MP",
+        "dims": {
+          "16:9": [
+            1664,
+            944
+          ],
+          "9:16": [
+            944,
+            1664
+          ],
+          "1:1": [
+            1248,
+            1248
+          ]
+        }
+      },
+      {
+        "id": "2mp",
+        "label": "2MP",
+        "dims": {
+          "16:9": [
+            1920,
+            1088
+          ],
+          "9:16": [
+            1088,
+            1920
+          ],
+          "1:1": [
+            1440,
+            1440
+          ]
+        }
+      }
+    ],
+    "max_seconds": null,
+    "fps": null,
+    "frame_base": null,
+    "frame_rem": null,
+    "dim_step": null,
+    "pricing": {
+      "note": "runs on this machine"
+    },
+    "capabilities": {
+      "refs": 1,
+      "edit": true,
+      "negativePrompt": true,
+      "defaultNegative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+      "note": "Open model (Apache 2.0) that follows long, detailed prompts and writes English and Chinese text well. Edits one picture at a time, at about 1MP. Takes a negative prompt."
+    },
+    "local_files": {
+      "family": "moss",
+      "unet": "moss_image_sft_bf16.safetensors",
+      "text_encoder": "qwen3.5_9b_int8_convrot.safetensors",
+      "clip_type": "moss_image",
+      "vae": "flux2-vae_small.safetensors",
+      "edit_lora": "moss_image_edit_lora_rank_64_bf16.safetensors",
+      "steps": 25,
+      "cfg": 2.5,
+      "sampler": "er_sde",
+      "scheduler": "simple",
+      "edit_recipe": {
+        "steps": 30,
+        "cfg": 4.0,
+        "sampler": "euler",
+        "scheduler": "normal"
+      },
+      "max_refs": 1,
+      "min_comfy": "0.46.0",
+      "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+      "lora_strength": 1.0,
+      "license": "Apache 2.0"
+    },
+    "enabled": true,
+    "sort": 53
+  },
+  {
     "id": "gpt-image-2.6-sunburst",
     "family": "openai",
     "display_name": "GPT Image 2.6 Sunburst",
@@ -2822,10 +2929,11 @@ const CATALOG: ModelCatalogRow[] = [
         "shimmer"
       ],
       "delivery": "instructions",
-      "note": "Six stock voices, no cloning. Delivery is passed as a plain instruction ('whispered, urgent'), so it takes prose rather than tags. The dependable default for narration."
+      "blocked": "OpenAI shut this model down on 6 January 2027",
+      "note": "Retired. OpenAI shut its text-to-speech models down on 6 January 2027. Clips it recorded still play; new lines use ElevenLabs or a local voice engine."
     },
     "local_files": null,
-    "enabled": true,
+    "enabled": false,
     "sort": 52
   },
   {

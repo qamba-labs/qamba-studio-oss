@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-22.1",
+  "version": "2026-12-26.1",
   "about": "One versioned video capability contract (COSTU-20), read by director/video_capabilities.js (browser, Director tools, Vercel functions) and worker/video_capabilities.py (worker). Limits only: an entry here is not generation acceptance. Atlas durations are read from director/atlas_schemas.json at runtime, never copied here.",
   "atlas_schema_snapshot": {
     "file": "director/atlas_schemas.json",
@@ -64,7 +64,13 @@
     "atlas-kling4": "kwaivgi/kling-v4.0",
     "atlas-kling4-flash": "kwaivgi/kling-v4.0-flash",
     "atlas-seedance2.5-flash": "bytedance/seedance-2.5-flash",
-    "atlas-omni1.2-flash": "google/gemini-omni-1.2-flash"
+    "atlas-omni1.2-flash": "google/gemini-omni-1.2-flash",
+    "atlas-happywan": "alibaba/happywan",
+    "atlas-kling4.5-preview": "kwaivgi/kling-v4.5-preview",
+    "atlas-seedance2.6": "bytedance/seedance-2.6",
+    "atlas-seedance2.6-flash": "bytedance/seedance-2.6-flash",
+    "atlas-muse2": "meta/muse-video-2",
+    "atlas-pixverse7": "pixverse/v7"
   },
   "atlas_media": {
     "google/gemini-omni-1.1-flash/text-to-video": {
@@ -464,6 +470,202 @@
         "source_seconds"
       ],
       "source": "Omni 1.2 schema (Atlas, 2026-11-22); source length carried over from Omni 1.1"
+    },
+    "alibaba/happywan/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "prompt_max_chars": 20000
+    },
+    "alibaba/happywan/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "prompt_max_chars": 20000
+    },
+    "alibaba/happywan/reference-to-video": {
+      "refs": {
+        "combined_max": 70,
+        "images": {
+          "max": 50
+        },
+        "videos": {
+          "max": 10,
+          "total_max_s": 45
+        },
+        "audio": {
+          "max": 10,
+          "total_max_s": 45
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_video_seconds"
+      ],
+      "source": "Atlas schema and readme, read 2026-12-21: up to 50 images, 10 videos (45 s combined) and 10 audio clips (45 s combined), 70 inputs in total",
+      "prompt_max_chars": 20000
+    },
+    "kwaivgi/kling-v4.5-preview/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "prompt_max_chars": 52000
+    },
+    "kwaivgi/kling-v4.5-preview/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "prompt_max_chars": 52000
+    },
+    "bytedance/seedance-2.6/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "bytedance/seedance-2.6/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "bytedance/seedance-2.6/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 30
+        },
+        "videos": {
+          "max": 10,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        },
+        "audio": {
+          "max": 10,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_video_seconds"
+      ],
+      "source": "Atlas schema and readme, read 2026-12-21: up to 30 images, 10 videos, 10 audios; each clip 2-30 s, 30 s combined per kind"
+    },
+    "bytedance/seedance-2.6-flash/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "bytedance/seedance-2.6-flash/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": true
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "bytedance/seedance-2.6-flash/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 10
+        },
+        "videos": {
+          "max": 5,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        },
+        "audio": {
+          "max": 5,
+          "min_s": 2,
+          "max_s": 30,
+          "total_max_s": 30
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_video_seconds"
+      ],
+      "source": "Atlas schema and readme, read 2026-12-21: up to 10 images, 5 videos, 5 audios; each clip 2-30 s, 30 s combined per kind"
+    },
+    "meta/muse-video-2/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ],
+      "prompt_max_chars": 10000
+    },
+    "meta/muse-video-2/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 20
+        },
+        "videos": {
+          "max": 5,
+          "min_s": 4,
+          "total_max_s": 30
+        },
+        "audio": {
+          "max": 5
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_video_seconds"
+      ],
+      "source": "Atlas schema and readme, read 2026-12-21: up to 20 images, 5 videos (each at least 4 s, 30 s combined, at a 720p output size) and 5 audio clips",
+      "prompt_max_chars": 10000
+    },
+    "pixverse/v7/text-to-video": {
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "pixverse/v7/image-to-video": {
+      "frames": {
+        "start": true,
+        "end": false
+      },
+      "billable": [
+        "output_seconds_by_resolution"
+      ]
+    },
+    "pixverse/v7/reference-to-video": {
+      "refs": {
+        "images": {
+          "max": 30
+        },
+        "videos": {
+          "max": 5,
+          "min_s": 3,
+          "max_s": 30,
+          "total_max_s": 30
+        },
+        "audio": {
+          "max": 5,
+          "min_s": 3,
+          "max_s": 30,
+          "total_max_s": 30,
+          "needs_visual": true
+        }
+      },
+      "billable": [
+        "output_seconds_by_resolution",
+        "reference_video_seconds"
+      ],
+      "source": "Atlas schema and readme, read 2026-12-26: up to 30 images, 5 videos and 5 audio clips (each 3-30 s, 30 s combined per kind); audio needs a picture or a video beside it"
     }
   }
 }

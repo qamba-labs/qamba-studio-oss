@@ -13,49 +13,23 @@
  * So the cast & world step queues them itself, one character at a time or all
  * at once, and `plan_storyboard` is told not to (`brief.voice_refs`).
  *
- * PYTHON TWIN: `llm.speakers_needing_voice_refs` + `llm.pick_tts_voice`. The
- * two are pinned against each other by `voiceRefs.test.ts`, which parses
- * `worker/llm.py` — a preset table that drifts is two characters sharing one
- * voice, which is the exact collision `taken` exists to prevent and is
- * invisible until you play two clips back to back.
+ * PYTHON TWIN: `llm.speakers_needing_voice_refs` + `llm.voice_ref_payload`.
+ *
+ * NOTHING HERE NAMES OpenAI. Its speech models were shut down on 2027-01-06
+ * and nothing it sells reads a line word for word any more, so a reference is
+ * recorded on the engine the character is cast on. Clips it recorded before
+ * then are files: they play, they stage into a render, and the character
+ * keeps them until somebody records a new one.
  */
-import { LOCAL_ENGINES } from "./speechProviders.ts";
+import { castVoice, currentVoice } from "../../director/cast_voice.js";
+import { LOCAL_ENGINES, type DialogueProvider } from "./speechProviders.ts";
 import type { BibleEntry, Beat } from "./db/types.ts";
 
-/** Every engine a character's timbre clip can be recorded on — the plan-time
- *  set plus `openai`, which is the per-clip fallback. Derived, so a third
- *  local engine widens it without a second list to remember. */
-export type TtsProviderName = (typeof LOCAL_ENGINES)[number] | "elevenlabs" | "openai";
+/** Every engine a character's timbre clip can be recorded on. The same set an
+ *  episode is cast on, because the clip and the lines are one voice. */
+export type TtsProviderName = DialogueProvider;
 
-const KNOWN: readonly TtsProviderName[] = [...LOCAL_ENGINES, "elevenlabs", "openai"];
-
-/**
- * OpenAI's preset voices and the timbre words that select each one.
- *
- * ORDER IS THE FALLBACK ORDER, so `alloy` is last and matches nothing: it is
- * what a character with no written voice gets, and what everyone gets once
- * the other five are taken.
- */
-export const TTS_VOICES: readonly (readonly [string, readonly string[]])[] = [
-  ["onyx", ["deep", "low", "gravel", "bass", "booming", "rumbl"]],
-  ["echo", ["crisp", "clipped", "sharp", "cool", "precise"]],
-  ["fable", ["warm", "storyteller", "lilt", "british", "gentle"]],
-  ["nova", ["bright", "young", "light", "energetic", "quick"]],
-  ["shimmer", ["soft", "breathy", "airy", "smoky", "husky"]],
-  ["alloy", []],
-];
-
-/** The nearest preset to a written voice descriptor, skipping any already
- *  handed out. Twin of `llm.pick_tts_voice`. */
-export function pickTtsVoice(descriptor: string | null | undefined,
-                             taken: ReadonlySet<string>): string {
-  const d = (descriptor ?? "").toLowerCase();
-  const ranked = [
-    ...TTS_VOICES.filter(([, keys]) => keys.some((k) => d.includes(k))).map(([v]) => v),
-  ];
-  for (const [v] of TTS_VOICES) if (!ranked.includes(v)) ranked.push(v);
-  return ranked.find((v) => !taken.has(v)) ?? ranked[0];
-}
+const KNOWN: readonly TtsProviderName[] = [...LOCAL_ENGINES, "elevenlabs"];
 
 /** A character the episode gives lines to. */
 export interface SpeakingRole {
@@ -63,8 +37,8 @@ export interface SpeakingRole {
   /** their first spoken line, which is what the clip says. Empty when the
    *  storyboard names them as a speaker without giving them words yet. */
   line: string;
-  /** the writer's voice prose (`doc.voice`), which picks the preset and rides
-   *  along as the delivery note */
+  /** the writer's voice prose (`doc.voice`): what a voice is designed from, or
+   *  what a library voice is matched on */
   descriptor: string;
   /** already has a timbre clip on file */
   have: boolean;
@@ -153,57 +127,49 @@ export function voiceRefPayload(
     // refuses an unknown one rather than quietly using v3.
     ...(opts.provider === "elevenlabs" && opts.elModel ? { el_model: opts.elModel } : {}),
     // WHOSE VOICE, as distinct from where the clip lands (`bible_entry_id`).
-    // Both name the same entry here and they are read by different halves of
-    // the handler: without this one, `_el_voice` and `_breeze_voice` resolve
-    // nothing, the named provider's branch is skipped, and the job falls
-    // through to the OpenAI chain — a preset where a cast voice was asked
-    // for, logged and otherwise silent. On Breeze it also earns the good
-    // fallback: an uncast character gets a voice DESIGNED from the delivery
-    // note below rather than a stock read.
+    // Both name the same entry here; a line job names only the speaker.
     speaker_entry_id: role.entry.id,
     label: `voice ref · ${name.slice(0, 28)}`,
     // Empty rather than absent would be a delivery note of "", which reads as
     // a direction on the engines that take one.
     //
-    // THE CAP IS 400, AND 80 TRUNCATED TWO THIRDS OF EVERY CAST. On
-    // ElevenLabs this field is keyword-matched onto ONE v3 audio tag, where
-    // 80 characters is plenty and where the cap came from; on Breeze and Qwen
-    // it is the natural-language instruction a voice is DESIGNED from, and
-    // the tail is where the writer puts the part that makes it a particular
+    // THE CAP IS 400, AND 80 TRUNCATED TWO THIRDS OF EVERY CAST. On Breeze and
+    // Qwen this is the natural-language instruction a voice is DESIGNED from,
+    // and the tail is where the writer puts the part that makes it a particular
     // person. Measured on the live bible: 63 of the 92 characters carrying a
     // `doc.voice` are over 80 characters (max 384, mean 92), so Rhea Dorne's
     // "...a clipped frontier-station accent." reached the engine as "...a
     // clipped frontier-station " — the accent cut off mid-phrase, silently.
+    // (ElevenLabs takes no delivery on a reference; `handle_tts` drops it.)
     ...(role.descriptor ? { emotion: role.descriptor.slice(0, 400) } : {}),
     bible_entry_id: role.entry.id,
     // WHICH KEY RUST MAY PUT IN THE CHILD'S ENVIRONMENT, for a job this
     // machine claims. Named rather than "every key here" — the convention
-    // `AudioVoiceStudio` states — but the list is TWO, and the second is the
-    // one that is easy to leave out: `handle_tts` falls through to the OpenAI
-    // chain whenever the named engine resolves nothing, which right after a
-    // plan is the ordinary case (a character is cast only if the engine was
-    // reachable at plan time). Withholding it turns a documented fallback
-    // into a failed job on a machine that has the key. Rust forwards only a
-    // key that EXISTS, so naming one there is none of is free.
-    byok_providers: [...new Set([...(opts.provider ? [opts.provider] : []), "openai"])],
+    // `AudioVoiceStudio` states. With no engine picked the worker casts the
+    // character, and ElevenLabs is the one casting engine that needs a key.
+    // Rust forwards only a key that EXISTS, so naming one there is none of is
+    // free.
+    byok_providers: [opts.provider || "elevenlabs"],
   };
 }
 
 /**
- * Assign every character a preset, without collisions.
+ * Give every character an ElevenLabs library voice, without collisions.
  *
- * Seeded from the presets ALREADY IN USE in this project, not from an empty
- * set — a returning lead and a new supporting character otherwise get handed
- * the same voice, which is the collision `llm.py`'s own `taken` was built to
- * prevent and which nothing on screen would show you.
+ * For that engine alone: a local one DESIGNS each voice from its description,
+ * so there is nothing to hand out. A character already cast there keeps their
+ * voice. Decided here rather than left to the worker because the clips are
+ * recorded side by side, and two jobs casting at once would each see the other
+ * as uncast. `used` is every library voice the project already speaks in.
  */
 export function assignVoices(
   roles: readonly SpeakingRole[], used: Iterable<string> = [],
 ): Map<string, string> {
-  const taken = new Set(used);
+  const taken = new Set([...used].map(currentVoice));
   const out = new Map<string, string>();
   for (const r of roles) {
-    const v = pickTtsVoice(r.descriptor, taken);
+    const v = currentVoice(docStr(r.entry, "el_voice_id"))
+      || castVoice(r.descriptor, taken, r.entry.identity_line ?? "");
     taken.add(v);
     out.set(r.entry.id, v);
   }
@@ -213,7 +179,8 @@ export function assignVoices(
 
 /**
  * The engine a SINGLE character's clip should be recorded on, from what the
- * entry already says, or null for "let the worker decide".
+ * entry already says, or null for "let the worker decide". A sheet that saved
+ * `openai` says nothing now, so it falls to the casting.
  *
  * Reads an explicit `voice_provider` set on the character sheet, or infers
  * from existing casting: a Breeze voice is a designed clip, an `el_voice_id`

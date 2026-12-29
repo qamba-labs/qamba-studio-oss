@@ -188,6 +188,29 @@
         "scheduler": "simple",
         "max_refs": 16
       },
+      "moss-image": {
+        "family": "moss",
+        "unet": "moss_image_sft_bf16.safetensors",
+        "text_encoder": "qwen3.5_9b_int8_convrot.safetensors",
+        "clip_type": "moss_image",
+        "vae": "flux2-vae_small.safetensors",
+        "edit_lora": "moss_image_edit_lora_rank_64_bf16.safetensors",
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "edit_recipe": {
+          "steps": 30,
+          "cfg": 4.0,
+          "sampler": "euler",
+          "scheduler": "normal"
+        },
+        "max_refs": 1,
+        "min_comfy": "0.46.0",
+        "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+        "lora_strength": 1.0,
+        "license": "Apache 2.0"
+      },
       "h3-image": {
         "family": "h3",
         "from_model": "minimax-h3",

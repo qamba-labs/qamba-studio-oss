@@ -116,10 +116,10 @@ test("the scene editor's model card writes BOTH model keys", () => {
   // cost_ledger file the render under. Writing one without the other renders
   // on one model and books the time against another — which is the bug the
   // card exists to make visible in the first place.
-  const BM = read("./blockModel.ts");
-  const at = BM.indexOf("export function modelPatch");
-  assert.ok(at > 0, "modelPatch is gone");
+  const BM = read("./sceneModel.ts");
+  const at = BM.indexOf("export function restampScene");
+  assert.ok(at > 0, "restampScene is gone");
   const fn = BM.slice(at, BM.indexOf("\n}\n", at));
   assert.match(fn, /model_key:\s*key/);
-  assert.match(fn, /model_id:\s*catalogId/);
+  assert.match(fn, /model_id:\s*id/);
 });

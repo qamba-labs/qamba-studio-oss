@@ -362,9 +362,9 @@ def test_recompute_refs_carries_the_closing_frame_across():
     import ast, os
     src = open(os.path.join(ROOT, "handlers", "blocks.py")).read()
     fn = next(n for n in ast.walk(ast.parse(src))
-              if isinstance(n, ast.FunctionDef) and n.name == "handle_master_pass")
+              if isinstance(n, ast.FunctionDef) and n.name == "restage_refs")
     body = ast.get_source_segment(src, fn)
-    seg = body.split('recompute_refs')[1].split('content_ms =')[0]
+    seg = body
     assert 'purpose") == "end_frame"' in seg
     assert "fresh.append(kept)" in seg
     # and only when the recompute did not produce one itself

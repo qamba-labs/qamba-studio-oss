@@ -10,15 +10,19 @@ compiled envelope binds to ("the shot cuts to panel 3 of <Picture 2>").
 
 Two things this module is careful about, both measured:
 
-  * TILED PANELS THAT DISAGREE ARE WORSE THAN NO SHEET. Rei E3 b13's four
-    panels (drawn separately, on the old reference path) spanned 95.6deg of
-    hue and three times of day; tiled into one sheet and staged as
-    `fully_preserved`, they handed H3 four different films. So `grade_spread`
-    measures the panels FIRST — circular hue spread of the mean colour per
-    panel, plus the range of mean brightness — and `handle_sheet_compose`
-    refuses to attach a board past `MAX_HUE_SPREAD`, with the numbers in the
-    log. A missing sheet is recoverable; a confidently wrong one is canon for
-    every block downstream of it.
+  * TILED PANELS THAT DISAGREE WERE MEASURED WORSE THAN NO SHEET — under the
+    staging of the time. Rei E3 b13's four panels (drawn separately, on the
+    old reference path) spanned 95.6deg of hue and three times of day; tiled
+    into one sheet and staged as `fully_preserved`, they handed H3 four
+    different films. So `grade_spread` measures the panels FIRST — circular
+    hue spread of the mean colour per panel, plus the range of mean
+    brightness — and the numbers ride the board's asset and the log.
+    `handle_sheet_compose` REFUSED a board past `MAX_HUE_SPREAD` until
+    2026-12-16; it now composes and reports, because the board is staged as
+    a shot plan whose colour is not followed (h3_prompt FMT 32) and the
+    fallback was two of the same disagreeing panels as loose pictures. That
+    reversal is NOT measured: `meta.panels_agree` on the asset is how to find
+    the boards it let through and compare their takes.
   * THE LABEL IS SMALL AND IN A CORNER. The sheet's cells are read by H3 at
     a quarter of their resolution or less; a label bar above each panel (the
     reference pack's default) is ~10% of a cell spent on a number the model
@@ -42,7 +46,8 @@ LABEL_TEXT = (240, 240, 240)
 # costs upload bytes. 2048 keeps a 3x3 of 1280x704 panels at ~660px per cell.
 MAX_BOARD_W = 2048
 # Hue spread (degrees, circular std of the panels' mean hues) past which the
-# panels are not one film and the board is refused. b13's disagreeing set
+# panels are not one film (`coherent`; reported, see the module note). b13's
+# disagreeing set
 # measured 95.6; a gpt-image sheet of the same beats measured 4.4-14.4; the
 # identity-edit panels of one location should land far under this.
 MAX_HUE_SPREAD = 45.0

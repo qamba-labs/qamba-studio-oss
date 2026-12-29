@@ -14,7 +14,7 @@
 // (`director_guide_block`, which uses the delimiters and the cap below — pinned
 // by modelGuide.test.mjs). Browser turns lazy-load the same public vendor
 // documents; queued turns still carry names for the worker to load on disk.
-import { guideFor } from "./prompt_guides.js";
+import { guideFor, PROMPT_GUIDES } from "./prompt_guides.js";
 import { describeLimits, gridLimits } from "./video_capabilities.js";
 
 /** Characters of vendor text per turn. Every core guide fits (the largest,
@@ -123,8 +123,9 @@ export function speechGuideHead() {
     "",
     `${e.label} (voice_provider "elevenlabs" with el_model "eleven_v4"):`, e.rules,
     "",
-    "Every other engine: keep the delivery note to one plain phrase and put a "
-    + "(sigh) or (laugh) in the line where it happens.",
+    "The other engines a character can be cast on:",
+    ...["elevenlabs-v3", "breeze", "qwen3-tts"]
+      .map((id) => `- ${PROMPT_GUIDES[id].cast}`),
   ].join("\n");
 }
 

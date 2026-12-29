@@ -635,7 +635,7 @@ export async function atlasVideo(req: ByokRequest, http: Transport): Promise<Byo
     const d = reply.data ?? {}, state = (d.status ?? '').toLowerCase();
     if(['completed','succeeded'].includes(state)) {
       if(!d.outputs?.[0]?.startsWith('https://')) throw new ByokAdapterError('Atlas completed without a valid video URL');
-      return {kind:'video',url:d.outputs[0],contentType:'video/mp4',costUsd:atlasCost(body),meta:{task_id:id,api_model:body.model,seconds:body.duration,cost_estimate:true,capability_version:VIDEO_CAPABILITY_VERSION}};
+      return {kind:'video',url:d.outputs[0],contentType:'video/mp4',costUsd:atlasCost(body, (shot.videos ?? []).map(v => (v as {duration_ms?: number | null}).duration_ms)),meta:{task_id:id,api_model:body.model,seconds:body.duration,cost_estimate:true,capability_version:VIDEO_CAPABILITY_VERSION}};
     }
     if(['failed','timeout','canceled','cancelled'].includes(state)) throw new ByokAdapterError(`Atlas task ${id} ${state} (code ${d.error_code ?? 'unknown'})`);
     req.note?.(0.4,'Atlas task ' + id);

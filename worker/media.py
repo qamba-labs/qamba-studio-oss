@@ -721,6 +721,97 @@ def transcode_chain(src, dst, cancel_check=None, cap_h=1080, pre_vf=None):
         raise FfmpegError("chain transcode produced no file")
 
 
+def stream_format(path):
+    """What has to agree before two files can be joined without re-encoding:
+    codec, frame, pixel format and rate of the picture; codec, rate and layout
+    of the sound (None for a silent file)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json",
+                        "-show_streams", path], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise FfmpegError(f"ffprobe failed: {r.stderr[-300:]}")
+    picture = sound = None
+    for st in json.loads(r.stdout).get("streams", []):
+        if st.get("codec_type") == "video" and picture is None:
+            picture = (st.get("codec_name"), st.get("width"), st.get("height"),
+                       st.get("pix_fmt"), st.get("r_frame_rate"))
+        if st.get("codec_type") == "audio" and sound is None:
+            sound = (st.get("codec_name"), st.get("sample_rate"), st.get("channels"))
+    if picture is None:
+        raise FfmpegError(f"{os.path.basename(path)} has no picture")
+    return {"picture": picture, "sound": sound}
+
+
+def picture_seconds(path):
+    """How long the PICTURE runs. The container's own length includes a sound
+    track that usually ends a few ms later."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream=duration:format=duration", "-of", "json", path],
+                       capture_output=True, text=True, timeout=60)
+    try:
+        d = json.loads(r.stdout)
+        return float((d.get("streams") or [{}])[0].get("duration") or d["format"]["duration"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise FfmpegError(f"{os.path.basename(path)} has no readable length") from e
+
+
+def join_target(formats, durations):
+    """None when every file already agrees, so a stream copy joins them.
+    Otherwise the frame and rate covering the most running time: the format
+    that asks the fewest seconds of the episode to be resampled. Pure."""
+    if len({(f["picture"], f["sound"]) for f in formats}) <= 1:
+        return None
+    seconds = {}
+    for f, ms in zip(formats, durations):
+        _codec, w, h, _pix, rate = f["picture"]
+        seconds[(w, h, rate)] = seconds.get((w, h, rate), 0) + (ms or 0)
+    w, h, rate = max(seconds, key=seconds.get)
+    return {"width": w - w % 2, "height": h - h % 2, "rate": rate}
+
+
+def join_videos(paths, out, *, label="join"):
+    """Join finished takes in order. -> the common format they were brought to,
+    or None when they were joined as they stood.
+
+    An episode on one model is uniform and is stream-copied, as it always was.
+    One whose scenes use different models is not: a studio pass and a supplier's
+    differ in frame, rate and sound, and the concat demuxer copies the first
+    file's settings over all of them without an error, so the later ones play
+    wrong. Those are each encoded once, in one format, then joined exactly."""
+    formats = [stream_format(p) for p in paths]
+    target = join_target(formats, [probe(p)["duration_ms"] for p in paths])
+    made = []
+    try:
+        if target:
+            w, h = target["width"], target["height"]
+            for i, p in enumerate(paths):
+                piece = f"{out}.{i:03d}.mp4"
+                made.append(piece)
+                vf = ",".join(x for x in (
+                    color_label(p), f"scale={w}:{h}:force_original_aspect_ratio=decrease",
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2", "setsar=1",
+                    f"fps={target['rate']}") if x)
+                # The sound is carried as it is: the exact join below decodes
+                # it, and holds a silent take's slot with silence.
+                run_ff(["-i", p, "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf,
+                        "-t", f"{picture_seconds(p):.3f}", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-crf", "17", "-preset", "veryfast"] + COLOR_TAGS + ["-c:a", "copy", piece],
+                       f"{label} piece")
+            from handlers.render import _concat_exact
+            _concat_exact(f"{os.path.basename(out)}_{os.getpid()}",
+                          [(q, int(round(picture_seconds(p) * 1000))) for q, p in zip(made, paths)], out)
+            return target
+        lst = f"{out}.txt"
+        made.append(lst)
+        with open(lst, "w") as fh:
+            fh.write("\n".join(f"file '{p}'" for p in paths))
+        run_ff(["-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out], label)
+    finally:
+        for p in made:
+            if os.path.exists(p):
+                os.remove(p)
+    return target
+
+
 def extract_sheet(video_path, out_png, *, in_ms=0, out_ms=None, tiles=3):
     """A 3x3 contact sheet of frames spread evenly across [in_ms, out_ms] —
     the SHOT'S colour distribution as one image.

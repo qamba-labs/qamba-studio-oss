@@ -152,6 +152,9 @@ export const HUB_BASE_TAGS: Readonly<Record<string, readonly string[]>> = {
   "flux2-klein-4b": ["Flux.2 Klein 4B"],
   "flux2-klein-9b": ["Flux.2 Klein 9B"],
   flux2: ["Flux.2 D"],
+  // Civitai's own base-model names, read 2026-12-23.
+  "minimax-h3-image": ["MiniMax H3 Image"],
+  "moss-image": ["MOSS Image"],
 };
 
 const BASE_MODEL_FAMILY: Record<string, string> = Object.fromEntries(

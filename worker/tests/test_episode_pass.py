@@ -20,7 +20,7 @@ def test_the_last_job_of_the_pass_is_last(monkeypatch):
     seen = _jobs(monkeypatch, [{"id": "j1", "status": "done"}, {"id": "j2", "status": "done"},
                                {"id": "j3", "status": "running"}])
     assert B._episode_pass_progress("v2", "j3") == (3, True)
-    assert "payload->>episode_pass=eq.v2" in seen[0] and "kind=eq.master_pass" in seen[0]
+    assert "payload->>episode_pass=eq.v2" in seen[0] and "kind=in.(master_pass,api_generate)" in seen[0]
 
 
 def test_a_queued_or_running_pass_job_means_not_last(monkeypatch):
@@ -40,10 +40,10 @@ def test_a_lookup_failure_is_not_last(monkeypatch):
     assert B._episode_pass_progress("v2", "j1") == (0, False)
 
 
-def test_the_master_pass_counts_a_pass_by_its_own_jobs():
+def test_a_delivered_take_counts_a_pass_by_its_own_jobs():
     src = open("handlers/blocks.py", encoding="utf-8").read()
     fn = next(n for n in ast.walk(ast.parse(src))
-              if isinstance(n, ast.FunctionDef) and n.name == "handle_master_pass")
+              if isinstance(n, ast.FunctionDef) and n.name == "after_take")
     body = ast.get_source_segment(src, fn)
     i = body.index('pass_id = payload.get("episode_pass")')
     assert body.index("done_now, is_last = _episode_pass_progress(pass_id, jid)", i) > i

@@ -23,6 +23,7 @@ import resolve as R
 import resolve_custom as RC
 import sb
 import storyplan
+import video_capabilities as VC
 from handlers.common import make_tick
 from status import log
 # Block REFS count from one — see director_tools.REF_BASE and
@@ -1129,6 +1130,11 @@ def _lyrics_in_window(story, block, warmup_ms):
     return out
 
 
+def brief_text(text, limit=160):
+    """Prose shortened for a prompt without cutting a word (h3_prompt.brief)."""
+    return h3_prompt.brief(text, limit)
+
+
 def _prev_closing(block, *, mention_line=True):
     """What the chained-from block ended on — its final shot's action and last
     spoken line — so a continuation continues the moment instead of restarting
@@ -1161,7 +1167,7 @@ def _prev_closing(block, *, mention_line=True):
             # 5 of the 8 Undertow silent successors that inherited one
             # babbled, against 2 of the other 10.
             action = storyplan.speechless(action)
-        out = action[:180]
+        out = brief_text(action, 180)
         last_line = next((d for d in reversed(b.get("dialogue") or []) if d.get("line")), None)
         if last_line and mention_line:
             # Describe that the line happened; NEVER quote it. A verbatim
@@ -1799,9 +1805,16 @@ def ref_plan_for(block, ctx, params=None):
         # on the identity_line and the parent is not staged. Fix that by
         # redrawing the sheet, not by spending a second slot on every
         # character in the cast.
-        order = (("full_body", "outfit", "turnaround", "face")
-                 if parent_id else
-                 ("turnaround", "full_body", "outfit", "face", "master"))
+        #
+        # THE TURNAROUND LEADS FOR EVERYONE, variants included (2026-12-16). A
+        # variant used to prefer its own full body because variants "never get
+        # turnarounds" — true of the image-sheet path, not of the coverage take
+        # (`orbit_sheet`), which builds a variant's turnaround from the
+        # variant's OWN plates. So a turnaround row on a variant is its own
+        # costume from six angles, and outranks the single view it was made of.
+        # Anything else is a FALLBACK, and `launch_render` now draws the
+        # missing turnaround before the block renders (`turnaround_gaps`).
+        order = ("turnaround", "full_body", "outfit", "face", "master")
         pick = next((by_role[r] for r in order if r in by_role), None)
         # Whether this is the entry's OWN sheet. A variant's own sheet carries
         # the costume that makes it a variant; a parent fallback does not, so
@@ -2034,11 +2047,42 @@ def ref_plan_for(block, ctx, params=None):
                 else (block.get("params") or {})).get("sheet_asset_id")
     if sheet_id and ctx.panel_refs:
         n_shots = len(block.get("beat_ids") or []) or 1
-        plan.append({"purpose": "block_sheet", "role": "storyboard",
-                     "shot_idxs": list(range(1, n_shots + 1)),
-                     "panels": n_shots,
-                     "label": f"segment storyboard — {n_shots} shots",
-                     "asset_id": sheet_id})
+        # WHICH PANELS ARE DRAWN, off the sheet itself (`composed_from`, one
+        # entry per shot, null for a shot that had no panel). A blank cell
+        # keeps the numbering 1:1 with the shots, and the compiler must not
+        # tell a shot to cut to it. An older sheet records nothing: all drawn.
+        drawn = list(range(1, n_shots + 1))
+        try:
+            src = ((sb.asset_by_id(sheet_id) or {}).get("meta") or {}).get("composed_from")
+            if isinstance(src, list) and src:
+                n_shots = len(src)
+                drawn = [i + 1 for i, a in enumerate(src) if a]
+        except Exception as e:  # noqa: BLE001 — the sheet still stages
+            log(f"ref plan: could not read the storyboard sheet's panels ({e})")
+        sheet_entry = {"purpose": "block_sheet", "role": "storyboard",
+                       "shot_idxs": drawn, "panels": n_shots,
+                       "label": f"storyboard — {n_shots} shots",
+                       "asset_id": sheet_id}
+        # THE STORYBOARD IS THE FIRST PICTURE (behind only a start frame).
+        #
+        # It used to be appended after every sheet and the plate, i.e. picture
+        # 5-7 of 8, and measured there it barely steered a take (opening-frame
+        # correlation to panel 1 median -0.025 against 0.27 for a single panel
+        # in the same late slot). The order of the reference set is not
+        # neutral — `<Picture 1>` carries the weight (a panel staged first
+        # opened its clip at 0.99 correlation, CLAUDE.md "A storyboard panel
+        # staged as a scene_ref") — and the one published measurement of a
+        # composed board that WORKED on H3 staged the board as Picture 1 and
+        # the character sheet as Picture 2 (ai-muninn: 13-14 of 16 panels
+        # followed). The people are still taken from their own sheets: the
+        # envelope says so in the board's own definition and retention.
+        # `params.board_first = false` restores the old position for an A/B.
+        _pp = params if params is not None else (block.get("params") or {})
+        if _pp.get("board_first", True):
+            at = 1 if (plan and plan[0].get("purpose") == "start_frame") else 0
+            plan.insert(at, sheet_entry)
+        else:
+            plan.append(sheet_entry)
 
     # Storyboard panels ride into the render as scene_ref — the composed
     # shot this segment should stage, framing INTENDED (unlike look, whose
@@ -2087,7 +2131,7 @@ def ref_plan_for(block, ctx, params=None):
             plan.append({"purpose": "scene_ref", "role": "storyboard",
                          "shot_idxs": [i + 1], "beat_id": bid,
                          "label": f"storyboard panel — shot {i + 1}",
-                         "desc": (b.get("action") or "")[:160] or None,
+                         "desc": brief_text(b.get("action"), 160) or None,
                          "asset_id": pid})
             staged_panels += 1
 
@@ -2350,45 +2394,34 @@ def handle_launch_render(job):
         _refit_measured_beats(scenes, scene_beats, ep["project_id"],
                               jid=job.get("id"))
 
-    plan_input = [{"id": s["id"], "environment_id": s.get("environment_id"),
-                   "beats": scene_beats[s["id"]]} for s in scenes]
     # An EXPERIMENTAL extended launch packs blocks up to the 719-frame pass
     # (h3_timing.EXTENDED_MAX_FRAMES); the flag then rides every block's
     # params, so each master pass plans the same ceiling it was packed for.
     _ext = bool(_block_params(payload).get("extended_duration"))
-    # BLOCKS ARE PACKED TO THE EPISODE MODEL'S OWN CEILING (COSTU-20), read off
-    # the capability contract for the model this episode renders on. Every
-    # launch used to pack to H3's 14.292 s whatever the model — so an LTX 2.5
-    # episode (8n+1, 241 frames, 9.125 s of content after warmup) was planned
-    # into blocks it could only render by running past its own range. The
-    # model is resolved HERE, before packing, by the same rule the block
-    # params use below; a model with no frame grid cannot be planned at all,
-    # and says so rather than borrowing H3's.
-    import video_capabilities as VC
+    # EVERY SCENE IS PACKED TO ITS OWN MODEL'S CEILING, read off the capability
+    # contract (COSTU-20): 14.292 s on H3, 9.125 s on LTX 2.5. A scene may name
+    # its model
+    # (`meta.video_model`); the rest render on the launch's. Resolved HERE,
+    # before packing, and a model that publishes no limits cannot be planned at
+    # all and says so rather than borrowing H3's.
+    import scene_models
     _launch_model = (_block_params(payload).get("model_key")
                      or _project_video_key(ep["project_id"]) or H3_MODEL)
-    _map_state, _entry = VC.model_entry(_launch_model)
-    if _map_state == "unreadable":
-        # No model map on this machine (a test harness): the H3 ceiling every
-        # launch used before the contract, said out loud.
-        _limits = VC.grid_limits("h3", extended=_ext)
-        log(f"launch_render: model map unreadable — packing to H3's {_limits['block_max_ms']}ms")
-    else:
-        _limits = VC.block_limits(_entry, extended=_ext) if _entry else None
-    if _limits is None:
-        raise ValueError(f"{_launch_model} has no frame grid in the video capability "
-                         f"contract ({VC.VERSION}); episodes are planned on MiniMax H3 "
-                         f"or LTX 2.5 — pick one of those for this episode")
-    if _ext and _limits["grid"] != "h3":
-        log(f"launch_render: extended_duration is H3-only — {_launch_model} packs to "
-            f"its own {_limits['block_max_ms']}ms ceiling")
-    # A machine that cannot hold a full pass (the desktop wizard's preflight,
-    # `hw_max_content_ms`) packs shorter blocks: more blocks, same film.
-    blocks = planner.plan_blocks(plan_input, medium=project["medium"], beats_ms=beats_ms,
-                                 max_content_ms=memory_budget.block_cap_ms(
-                                     _limits["block_max_ms"], _block_params(payload)))
-    log(f"launch_render: packed to {_launch_model}'s {_limits['block_max_ms']}ms block "
-        f"ceiling ({_limits['grid']} grid, capability {VC.VERSION})")
+    _scene_plan = scene_models.plan_for(
+        scenes, _launch_model, extended=_ext,
+        # A machine that cannot hold a full pass (the desktop wizard's
+        # preflight, `hw_max_content_ms`) packs shorter blocks: more blocks,
+        # same film.
+        cap=lambda ms: memory_budget.block_cap_ms(ms, _block_params(payload)))
+    if _ext and any(e["limits"].get("grid") != "h3" for e in _scene_plan.values()):
+        log("launch_render: extended_duration is H3-only — every other model packs to "
+            "its own ceiling")
+    plan_input = [{"id": s["id"], "environment_id": s.get("environment_id"),
+                   "limits": scene_models.planner_limits(_scene_plan[s["id"]]),
+                   "beats": scene_beats[s["id"]]} for s in scenes]
+    blocks = planner.plan_blocks(plan_input, medium=project["medium"], beats_ms=beats_ms)
+    log(f"launch_render: packed {scene_models.summary(_scene_plan)} per block "
+        f"(capability {VC.VERSION})")
     if not blocks:
         raise ValueError("planner produced no blocks")
 
@@ -2436,7 +2469,6 @@ def handle_launch_render(job):
                               "locked", "dialogue",
                               _block_params(payload).get("dialogue_audio"))),
                           payload=payload)
-
 
     # Replace any previous plan for this storyboard (idempotent relaunch).
     sb.patch(f"storyboards?id=eq.{sid}", {"status": "rendering"})
@@ -2521,6 +2553,11 @@ def handle_launch_render(job):
     for b in blocks:
         _is_fight = bool(_fight_scene_ids & set(b["scene_ids"] or []))
         _p = dict(_bp)
+        _sm = _scene_plan[b["scene_ids"][0]]
+        if _sm["picked"]:
+            _p["model_key"] = _sm["key"]
+            _p["model_id"] = _sm["model_id"]
+            _p["model_from"] = scene_models.FROM_SCENE
         # An explicit `fight` in params is the user's, and wins both ways.
         if "fight" not in _p and _is_fight:
             _p["fight"] = True
@@ -2602,7 +2639,18 @@ def handle_launch_render(job):
         selected, notes = pilot_selection(rows, scenes, payload["render_scenes"])
         for n in notes:
             log(f"launch_render pilot: {n}")
-    model_id = payload.get("model_id") or _job_model_id(_bp, ep["project_id"])
+    def _row_model_id(r):
+        """The queue names the model the block really renders on."""
+        if (r.get("params") or {}).get("model_from"):
+            return _job_model_id(r["params"], ep["project_id"])
+        return payload.get("model_id") or _job_model_id(_bp, ep["project_id"])
+    # IDENTITY IS THE TURNAROUND SHEET, so one that is missing is drawn first
+    # (`turnaround_gaps`). Only for the blocks this launch queues.
+    sheet_jobs = queue_turnaround_sheets(
+        turnaround_gaps([r for r in rows
+                         if selected is None or r["id"] in selected]),
+        payload=payload, ep=ep, prio=int(payload.get("priority") or 50))
+    n_jobs += len(set(sheet_jobs.values()))
     for row in rows:
         if selected is not None and row["id"] not in selected:
             prev_master_job = None
@@ -2612,7 +2660,8 @@ def handle_launch_render(job):
             deps.append(prev_master_job)
         prev_master_job, n = _queue_block_jobs(
             row, deps, payload=payload, ep=ep, want_sheets=want_sheets,
-            mp_lane=mp_lane, slice_lane=slice_lane, model_id=model_id)
+            mp_lane=mp_lane, slice_lane=slice_lane, model_id=_row_model_id(row),
+            sheet_jobs=sheet_jobs)
         n_jobs += n
     if selected is not None:
         log(f"launch_render pilot: {len(selected)} of {len(rows)} blocks queued; "
@@ -2631,26 +2680,238 @@ def handle_launch_render(job):
     log(f"JOB DONE launch_render: {len(rows)} blocks, {n_jobs} jobs queued ({how})")
 
 
-def _want_sheets(payload):
-    """Whether a launch composes SEGMENT STORYBOARDS — OPT-IN.
+def turnaround_gaps(rows):
+    """{bible entry id: name} for every person a block of `rows` stages on a
+    picture that is NOT a turnaround sheet. Pure.
 
-    Measured against individual panels on the renders that used boards
-    (research/maestro2/references-storyboards.md §2.2): 0 of 24 board takes
-    reproduced the grid, so the disclaimer works — but a board barely steered
-    the take (opening-frame correlation to panel 1 median -0.025, against 0.27
-    for Undertow's individual panel in the same slot; per-shot matches at
-    chance on NIGHT SHIFT, 9 of 34), the colour gate refused 10 of 20
-    Mechazoid boards, and 2 of 24 still cut to a grey sheet. Maestro never
-    stages a multi-panel image at all. Individual panels stay the default; a
-    board is one flag away (`block_sheets`), and the wizard offers it."""
+    A character's identity reference is their turnaround — the whole figure,
+    the costume and two face close-ups on one sheet (`ref_plan_for`). Every
+    other role is a fallback for a sheet that was never drawn, and until
+    2026-12-16 the fallback was silent: one anime episode rendered four
+    of its five people from a head-and-shoulders FACE plate, because their
+    body-sheet jobs had failed on a provider's empty balance and taken the
+    turnaround takes down as dependencies. A face plate has no costume in it,
+    so H3 dressed each of them from the prose, differently per block."""
+    out = {}
+    for r in rows or []:
+        for e in (r.get("ref_plan") or []):
+            if (e.get("purpose") == "character" and e.get("entry_id")
+                    and e.get("role") != "turnaround"):
+                out.setdefault(e["entry_id"], e.get("name") or e.get("label") or "")
+    return out
+
+
+def _turnaround_target(entry_id):
+    """Which bible entry a missing turnaround is drawn FOR, or (None, why).
+
+    The entry itself when it holds a plate of its own; a variant that holds
+    none is staged from its parent (`ref_plan_for`), so the sheet to draw is
+    the parent's. An entry with no picture anywhere cannot be turned around:
+    the take conditions on a reference set."""
+    rows = sb.get(f"bible_entries?id=eq.{entry_id}&select=id,name,kind,doc")
+    if not rows or rows[0].get("kind") != "character":
+        return None, "is not a character entry"
+    entry = rows[0]
+
+    def _roles(eid):
+        return {r["role"] for r in sb.get(
+            f"bible_assets?entry_id=eq.{eid}&slot=lt.90&select=role") or []}
+    mine = _roles(entry["id"])
+    if "turnaround" in mine:
+        return None, "already has a turnaround"
+    if mine:
+        return entry, None
+    parent_id = (entry.get("doc") or {}).get("variant_of")
+    if parent_id:
+        prow = sb.get(f"bible_entries?id=eq.{parent_id}&select=id,name,kind,doc")
+        if prow:
+            theirs = _roles(parent_id)
+            if "turnaround" in theirs:
+                return None, "its parent already has a turnaround"
+            if theirs:
+                return prow[0], None
+    return None, "has no reference picture to build a sheet from"
+
+
+def queue_turnaround_sheets(gaps, *, payload, ep, prio=50):
+    """Draw the turnaround sheets a launch found missing. -> {entry id: job id}
+    for the people whose blocks must WAIT for one.
+
+    One `orbit_sheet` take per person (the `coverage` shape: every plate the
+    entry holds, reconciled in one H3 pass), queued ahead of the blocks. A take
+    already queued or running for that entry is adopted rather than doubled.
+    `turnaround_backfill: false` on the launch (or in its params) opts out.
+
+    A desktop-planned launch names its lanes; when it names none for
+    `orbit_sheet` this machine was never said to hold the sheet model, and the
+    step is skipped with a log line rather than queued where nothing claims it.
+    """
+    if not gaps:
+        return {}
+    want = payload.get("turnaround_backfill")
+    if want is None:
+        want = (payload.get("params") or {}).get("turnaround_backfill")
+    if want is False:
+        log(f"launch_render: {len(gaps)} cast member(s) have no turnaround sheet "
+            f"({', '.join(sorted(v for v in gaps.values() if v))}) — backfill is "
+            f"switched off, so their blocks render from the picture they have")
+        return {}
+    lanes = payload.get("lanes")
+    lane = (lanes or {}).get("orbit_sheet") if lanes else "gpu"
+    if not lane:
+        log(f"launch_render: {len(gaps)} cast member(s) have no turnaround sheet "
+            f"and this machine has no lane for drawing one — their blocks render "
+            f"from the picture they have. Draw the sheets on the Cast step.")
+        return {}
+    live = {}
+    try:
+        for j in sb.get(f"jobs?kind=eq.orbit_sheet&status=in.(queued,running)"
+                        f"&project_id=eq.{ep['project_id']}&select=id,payload") or []:
+            eid = (j.get("payload") or {}).get("entry_id")
+            if eid:
+                live.setdefault(eid, j["id"])
+    except Exception as e:  # noqa: BLE001 — a missed adoption is one extra take
+        log(f"launch_render: could not read queued sheet takes ({e})")
+    out, drawn_for = {}, {}
+    for eid, name in gaps.items():
+        try:
+            target, why = _turnaround_target(eid)
+        except Exception as e:  # noqa: BLE001
+            target, why = None, f"could not be read ({e})"
+        if not target:
+            log(f"launch_render: {name or eid} is staged without a turnaround "
+                f"sheet and none is queued — it {why}")
+            continue
+        tid = target["id"]
+        if tid not in drawn_for:
+            if tid in live:
+                drawn_for[tid] = live[tid]
+                log(f"launch_render: {target['name']} has a turnaround take in "
+                    f"flight — the blocks that stage them wait for it")
+            else:
+                label = target["name"].split(" — ")[0][:44]
+                try:
+                    job = sb.insert("jobs", {
+                        "kind": "orbit_sheet", "status": "queued", "lane": lane,
+                        "priority": max(1, int(prio) - 1),
+                        "project_id": ep["project_id"], "episode_id": ep["id"],
+                        "payload": {"entry_id": tid, "sheet_mode": "coverage",
+                                    "label": f"{label} · turnaround sheet",
+                                    "reason": "render: no turnaround on file"}})
+                except Exception as e:  # noqa: BLE001
+                    # THE SHEET IS A PAID CHILD THE LAUNCH'S QUOTE DID NOT
+                    # COUNT. The wallet refuses a child that takes the
+                    # reservation past what was approved (`approval_required`),
+                    # and a refusal here must not take the whole launch with
+                    # it: the blocks render from the picture they have, and
+                    # `handle_master_pass` names the person in its journal.
+                    log(f"launch_render: could not queue {target['name']}'s "
+                        f"turnaround sheet ({str(e)[:160]}) — their blocks render "
+                        f"from the picture they have. Draw the sheet on the Cast "
+                        f"step, then re-render.")
+                    drawn_for[tid] = None
+                    continue
+                drawn_for[tid] = job["id"]
+                log(f"launch_render: {target['name']} has no turnaround sheet — "
+                    f"drawing one before their blocks render")
+        if drawn_for[tid] is None:
+            continue
+        out[eid] = drawn_for[tid]
+    return out
+
+
+def _want_sheets(payload):
+    """Whether a launch composes one STORYBOARD SHEET per block — ON by default
+    since 2026-12-16 (the owner's call: a block submits its storyboard as one
+    reference, compiled to a single page). `block_sheets: false`, on the
+    payload or in its params, stages up to two loose panels instead.
+
+    Why the default moved. Boards were opt-in on a measurement (research/
+    maestro2/references-storyboards.md §2.2): 0 of 24 board takes reproduced
+    the grid, but a board barely steered its take and the colour gate refused
+    half of them. Both halves of that were the way the board was STAGED, not
+    the idea: it sat late in the reference order behind every sheet, its
+    definition claimed costume and rendering the panels could not honour, and
+    two loose panels cover only the first two shots of a block anyway
+    (one anime episode b0: three shots, two panels). The board is now
+    the first picture, bound panel by panel in the vendor's own grammar, and
+    declared a shot plan only (h3_prompt FMT 32)."""
     want = payload.get("block_sheets")
     if want is None:
         want = (payload.get("params") or {}).get("block_sheets")
-    return bool(want)
+    want = True if want is None else bool(want)
+    if want and payload.get("lanes") and not _pillow_here():
+        # A DESKTOP launch runs its `sheet_compose` jobs on the Python that is
+        # running this one, and the Planning-only install carries no Pillow:
+        # `plan_cli.preflight` refuses the job by name, and a refused job fails
+        # the master pass that depends on it. A block with two loose panels
+        # renders; a block whose page could not be composed does not.
+        log("launch_render: this machine's pipeline has no Pillow, so storyboard "
+            "pages cannot be composed here — blocks stage loose panels. Install "
+            "the full local engine to get one page per block.")
+        return False
+    return want
+
+
+def _pillow_here():
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
+def _ensure_block_sheet(job, block, params, payload, project_id):
+    """A render whose block has no storyboard page — or a page made from
+    panels since redrawn — composes one before it stages anything. -> True
+    when it did, and the caller restages the block's references.
+
+    ONE PAGE ON EVERY RENDER PATH, NOT ONE PER QUEUE SITE. Only a launch queues
+    `sheet_compose`; a block re-rendered from the storyboard, the prompt
+    cockpit, the director or the connector goes straight to `master_pass`, so
+    with pages the default those blocks alone would have staged two loose
+    panels. The page is PIL over pictures already drawn — a second — so the
+    render makes it, the way `clip_gen` cuts its own start frame.
+
+    Advisory by construction: any failure is logged and the block renders on
+    the references it has. A drawn page (no `composed_from`) is never replaced.
+    """
+    beat_ids = list(block.get("beat_ids") or [])
+    if len(beat_ids) < 2:
+        return False
+    if (payload.get("mode") or block.get("mode") or "r2v") != "r2v":
+        return False
+    if (not _want_sheets({"block_sheets": payload.get("block_sheets"), "params": params})
+            or not _pillow_here()):
+        return False
+    try:
+        from handlers import images as _img
+        panel_ids = _img.block_panel_ids(beat_ids)
+        have = params.get("sheet_asset_id")
+        if have and not _img.block_sheet_stale(have, panel_ids):
+            return False
+        asset = _img.compose_block_sheet(block["id"], job["id"], project_id, panel_ids,
+                                         block_idx=block.get("idx"))
+        if not asset:
+            return False
+        # Read-modify-write on the ROW's params, not on the merged dict: the
+        # merged one carries this job's own overrides, which a re-render does
+        # not write back unless it says `persist_params`.
+        row = sb.get(f"generation_blocks?id=eq.{block['id']}&select=params")
+        stored = dict((row[0].get("params") if row else None) or {})
+        stored["sheet_asset_id"] = asset["id"]
+        sb.patch(f"generation_blocks?id=eq.{block['id']}", {"params": stored})
+        params["sheet_asset_id"] = asset["id"]
+        block["params"] = {**(block.get("params") or {}), "sheet_asset_id": asset["id"]}
+        log(f"master_pass: block {block.get('idx')} had "
+            f"{'a page made from older panels' if have else 'no storyboard page'} — "
+            f"composed one from its {sum(1 for x in panel_ids if x)} panel(s)")
+        return True
+    except Exception as e:  # noqa: BLE001 — a page is a reference, never a reason to fail a render
+        log(f"master_pass: storyboard page not composed ({e}) — the block stages "
+            f"the references it has")
+        return False
 
 
 def _queue_block_jobs(row, deps, *, payload, ep, want_sheets, mp_lane, slice_lane,
-                      model_id):
+                      model_id, sheet_jobs=None):
     """Queue one block's jobs: its audio slice (a locked block), its segment
     storyboard (when asked for), then its master pass depending on both plus
     `deps`. -> (master job id, jobs queued). Shared by a launch and a resume so
@@ -2658,6 +2919,13 @@ def _queue_block_jobs(row, deps, *, payload, ep, want_sheets, mp_lane, slice_lan
     deps = list(deps)
     n = 0
     prio = int(payload.get("priority") or 50)
+    # A block staging someone whose turnaround is being drawn waits for it and
+    # RESTAGES its references when it runs: the plan on the row was written
+    # before the sheet existed and names the fallback picture.
+    waits = sorted({sheet_jobs[e["entry_id"]] for e in (row.get("ref_plan") or [])
+                    if e.get("purpose") == "character"
+                    and e.get("entry_id") in (sheet_jobs or {})})
+    deps.extend(j for j in waits if j not in deps)
     if row.get("audio_mode") == "locked":
         slice_job = sb.insert("jobs", {
             "kind": "audio_slice", "status": "queued", "lane": slice_lane,
@@ -2684,7 +2952,8 @@ def _queue_block_jobs(row, deps, *, payload, ep, want_sheets, mp_lane, slice_lan
         "depends_on": deps,
         "payload": {"block_id": row["id"], "auto_activate": True,
                     "label": f"{_block_ref(row['idx'])} master",
-                    "dims": payload.get("dims") or {}}})
+                    "dims": payload.get("dims") or {},
+                    **({"recompute_refs": True} if waits else {})}})
     sb.patch(f"generation_blocks?id=eq.{row['id']}", {"status": "queued"})
     return mp["id"], n + 1
 
@@ -2767,9 +3036,9 @@ def resume_order(blocks, inflight):
 
 def _resume_launch(job, payload, ep, sid):
     blocks = sb.get(f"generation_blocks?storyboard_id=eq.{sid}"
-                    f"&select=id,idx,status,chain_from_block_id,audio_mode,beat_ids,params"
-                    f"&order=idx")
-    live = sb.get(f"jobs?kind=eq.master_pass&status=in.(queued,running)"
+                    f"&select=id,idx,status,chain_from_block_id,audio_mode,beat_ids,params,"
+                    f"ref_plan,t_start_ms,t_end_ms&order=idx")
+    live = sb.get(f"jobs?kind=in.(master_pass,api_generate)&status=in.(queued,running)"
                   f"&episode_id=eq.{ep['id']}&select=id,payload")
     inflight = {(j.get("payload") or {}).get("block_id"): j["id"] for j in live}
     plan = resume_order(blocks, inflight)
@@ -2782,6 +3051,10 @@ def _resume_launch(job, payload, ep, sid):
     slice_lane = _llm.job_lane(payload, "audio_slice")
     want_sheets = _want_sheets(payload)
     new_master, n_jobs = {}, 0
+    sheet_jobs = queue_turnaround_sheets(
+        turnaround_gaps([b for b, _dep in plan]), payload=payload, ep=ep,
+        prio=int(payload.get("priority") or 50))
+    n_jobs += len(set(sheet_jobs.values()))
     for b, dep in plan:
         deps = []
         if dep and dep[0] == "new" and new_master.get(dep[1]):
@@ -2792,7 +3065,8 @@ def _resume_launch(job, payload, ep, sid):
                                                              ep["project_id"])
         mp, n = _queue_block_jobs(b, deps, payload=payload, ep=ep,
                                   want_sheets=want_sheets, mp_lane=mp_lane,
-                                  slice_lane=slice_lane, model_id=model_id)
+                                  slice_lane=slice_lane, model_id=model_id,
+                                  sheet_jobs=sheet_jobs)
         new_master[b["id"]] = mp
         n_jobs += n
     sb.job_done(job["id"])
@@ -2813,7 +3087,7 @@ def _episode_pass_progress(pass_id, jid):
     hold the assembly back, as a failed block never did. A lookup failure
     reads as "not last": one missed trigger is cheaper than an early one."""
     try:
-        rows = sb.get(f"jobs?kind=eq.master_pass&payload->>episode_pass=eq.{pass_id}"
+        rows = sb.get(f"jobs?kind=in.(master_pass,api_generate)&payload->>episode_pass=eq.{pass_id}"
                       f"&select=id,status") or []
     except Exception as e:  # noqa: BLE001
         log(f"episode pass {pass_id}: could not count its jobs ({e})")
@@ -2876,6 +3150,89 @@ def _delivered(sibling, this_block_id):
             or bool(sibling.get("active_take_id"))
             or sibling.get("status") in ("generated", "stale"))
 
+def restage_refs(block, scenes, beats, project_id, params, payload, *, locked):
+    """Recompute a block's reference plan and write it back, so the block's
+    panel shows what the render was actually given. Raises rather than falling
+    back to the stored plan: the caller asked for the new sheets."""
+    fresh = ref_plan_for(block, ref_plan_ctx(scenes, beats, project_id, locked=locked,
+                                             payload=payload), params)
+    # A CLOSING FRAME SURVIVES THE RECOMPUTE, because nothing can rebuild
+    # it. `ref_plan_for` derives its entries from the beats — cast,
+    # location, props, panels — and a START frame has a beat-level source
+    # (`meta.start_frame_asset_id`) so it comes back. An END frame does
+    # not: it is set only by PromptRefsModal writing straight into the
+    # ref_plan, so a wholesale replace DELETES it. That is silent and then
+    # fatal — the block is still `mode: flf`, and handle_master_pass raises
+    # "needs a closing frame" on a block that had one a moment ago. Same
+    # rule the slot budget already follows for these entries: a
+    # deliberate frame never yields.
+    if not any(e.get("purpose") == "end_frame" and e.get("asset_id")
+               for e in fresh):
+        kept = next((e for e in (block.get("ref_plan") or [])
+                     if e.get("purpose") == "end_frame" and e.get("asset_id")),
+                    None)
+        if kept:
+            fresh.append(kept)
+            log("ref_plan recompute: carried the closing frame across — "
+                "nothing derives one from the beats")
+    # A PINNED entry survives too: a picture the director chat was handed
+    # for this shot (`ref_asset_ids` on rerender_block/add_block) has no
+    # beat-level source beyond the first one, so a wholesale replace would
+    # drop every look after it. Same rule as the closing frame — a
+    # deliberate picture never yields to the derivation.
+    staged = {e.get("asset_id") for e in fresh if e.get("asset_id")}
+    pinned = [e for e in (block.get("ref_plan") or [])
+              if e.get("pinned") and e.get("asset_id") and e.get("asset_id") not in staged]
+    if pinned:
+        fresh.extend(pinned)
+        log(f"ref_plan recompute: carried {len(pinned)} pinned picture(s) across")
+    sb.patch(f"generation_blocks?id=eq.{block['id']}", {"ref_plan": fresh})
+    block["ref_plan"] = fresh
+    log(f"ref_plan recomputed: {len(fresh)} entries staged")
+
+
+def take_activates(payload):
+    """Does this render's take become the block's active one? A content
+    re-render says so (`activate`); otherwise a first pass does and a retake
+    waits to be chosen."""
+    activate = payload.get("activate")
+    if activate in ("replace", "review"):
+        return activate == "replace"
+    return payload.get("auto_activate", True) and not payload.get("take_of")
+
+
+def after_take(job, block, ep, payload):
+    """What follows every delivered take: WHEN THIS WAS THE LAST BLOCK, the
+    episode assembles itself.
+
+    A BATCHED VLM JUDGE USED TO RIDE HERE TOO — a `take_review` behind every
+    take and a `visual_review_batch` every eighth block, both feeding an
+    automatic retake. Neither exists in this build: that judge wanted
+    faster-whisper and a resident 18GB vision model, so the jobs would be
+    written onto lanes nothing here claims and would sit queued for good,
+    which is worse than not offering the feature. `plan_cli.KINDS` is the
+    allow-list that says so from the other end."""
+    if payload.get("take_of"):
+        return
+    jid = job["id"]
+    pass_id = payload.get("episode_pass")
+    if pass_id:
+        done_now, is_last = _episode_pass_progress(pass_id, jid)
+    else:
+        siblings = sb.get(f"generation_blocks?storyboard_id=eq.{block['storyboard_id']}"
+                          f"&select=id,status,active_take_id")
+        done_now = sum(1 for s in siblings if _delivered(s, block["id"]))
+        is_last = done_now == len(siblings)
+    if is_last and not sb.get(
+            "jobs?kind=eq.assemble_cut&status=eq.queued"
+            f"&payload->>storyboard_id=eq.{block['storyboard_id']}&select=id"):
+        sb.insert("jobs", {
+            "kind": "assemble_cut", "status": "queued", "lane": "cpu", "priority": 25,
+            "project_id": ep["project_id"], "episode_id": ep["id"],
+            "payload": {"storyboard_id": block["storyboard_id"]}})
+        log("last block generated — assemble_cut queued")
+
+
 def handle_master_pass(job):
     jid = job["id"]
     payload = job.get("payload") or {}
@@ -2912,6 +3269,10 @@ def handle_master_pass(job):
     # makes the override stick; without it the row is untouched and the next
     # ordinary render is exactly as it was.
     params = {**(block.get("params") or {}), **_block_params(payload)}
+    if VC.is_hosted_block_model(params.get("model_key")):
+        # A project planned in the hosted studio can name a supplier's model.
+        raise ValueError(f"this block was planned on {params['model_key']}, a cloud model this "
+                         f"build does not have. Pick another video model for its scene")
     if payload.get("persist_params") and params != (block.get("params") or {}):
         sb.patch(f"generation_blocks?id=eq.{block['id']}", {"params": params})
         block["params"] = params
@@ -2935,60 +3296,48 @@ def handle_master_pass(job):
     # It RAISES rather than falling back to the stored plan. The caller asked
     # for this specifically, and quietly rendering the old costume is the
     # silent downgrade that would send someone hunting the wrong bug.
-    if payload.get("recompute_refs"):
+    # A block with no storyboard page gets one here, and then restages: the
+    # plan on the row was written without it (`_ensure_block_sheet`).
+    _page_made = (not is_ltx) and _ensure_block_sheet(
+        job, block, params, payload, ep["project_id"])
+    # A plan drawn up for a hosted model is a different set of pictures (more of
+    # them, no page), so a block moved back to a studio model restages.
+    _other_plan = VC.is_hosted_block_model(params.get("refs_for"))
+    if payload.get("recompute_refs") or _page_made or _other_plan:
         # Read with the EFFECTIVE params: a dialogue spine block is stored
         # `audio_mode: "locked"` and is flipped onto the reference path further
         # down, so `audio_mode == "locked"` alone planned no voice-timbre refs
         # for every spine block — the same empty fallback as at launch.
-        fresh = ref_plan_for(
-            block, ref_plan_ctx(scenes, beats, ep["project_id"],
-                                locked=audio_slots_spoken_for(
-                                    block.get("audio_mode"), params.get("locked_kind"),
-                                    payload.get("dialogue_audio")
-                                    or params.get("dialogue_audio")),
-                                payload=payload), params)
-        # A CLOSING FRAME SURVIVES THE RECOMPUTE, because nothing can rebuild
-        # it. `ref_plan_for` derives its entries from the beats — cast,
-        # location, props, panels — and a START frame has a beat-level source
-        # (`meta.start_frame_asset_id`) so it comes back. An END frame does
-        # not: it is set only by PromptRefsModal writing straight into the
-        # ref_plan, so a wholesale replace DELETES it. That is silent and then
-        # fatal — the block is still `mode: flf`, and handle_master_pass raises
-        # "needs a closing frame" on a block that had one a moment ago. Same
-        # rule the slot budget already follows for these entries: a
-        # deliberate frame never yields.
-        if not any(e.get("purpose") == "end_frame" and e.get("asset_id")
-                   for e in fresh):
-            kept = next((e for e in (block.get("ref_plan") or [])
-                         if e.get("purpose") == "end_frame" and e.get("asset_id")),
-                        None)
-            if kept:
-                fresh.append(kept)
-                log("ref_plan recompute: carried the closing frame across — "
-                    "nothing derives one from the beats")
-        # A PINNED entry survives too: a picture the director chat was handed
-        # for this shot (`ref_asset_ids` on rerender_block/add_block) has no
-        # beat-level source beyond the first one, so a wholesale replace would
-        # drop every look after it. Same rule as the closing frame — a
-        # deliberate picture never yields to the derivation.
-        staged = {e.get("asset_id") for e in fresh if e.get("asset_id")}
-        pinned = [e for e in (block.get("ref_plan") or [])
-                  if e.get("pinned") and e.get("asset_id") and e.get("asset_id") not in staged]
-        if pinned:
-            fresh.extend(pinned)
-            log(f"ref_plan recompute: carried {len(pinned)} pinned picture(s) across")
-        sb.patch(f"generation_blocks?id=eq.{block['id']}", {"ref_plan": fresh})
-        block["ref_plan"] = fresh
-        log(f"ref_plan recomputed: {len(fresh)} entries staged")
-
+        restage_refs(block, scenes, beats, ep["project_id"], params, payload,
+                     locked=audio_slots_spoken_for(
+                         block.get("audio_mode"), params.get("locked_kind"),
+                         payload.get("dialogue_audio") or params.get("dialogue_audio")))
+    if _other_plan:
+        _stored = {k: v for k, v in (block.get("params") or {}).items() if k != "refs_for"}
+        sb.patch(f"generation_blocks?id=eq.{block['id']}", {"params": _stored})
+        block["params"] = _stored
     content_ms = block["t_end_ms"] - block["t_start_ms"]
+    # A block rendering someone from a face or body plate says so, here and on
+    # the job: it is the silent half of what `turnaround_gaps` exists to end,
+    # and a single re-render (the retake cockpit, the director) passes through
+    # no launch to draw the sheet for it.
+    _no_turn = turnaround_gaps([block])
+    if _no_turn:
+        _who = ", ".join(sorted(v for v in _no_turn.values() if v)) or "someone"
+        log(f"IDENTITY: {_who} staged WITHOUT a turnaround sheet — this block "
+            f"renders them from a single plate. Draw the turnaround on the Cast "
+            f"step and re-render.")
+        try:
+            sb.job_progress(jid, 0.01, note=f"no turnaround sheet for {_who} — "
+                                            f"rendering from a single plate")
+        except Exception:  # noqa: BLE001 — a note, never a failure
+            pass
     # THE PASS IS PLANNED ON THE MODEL'S OWN GRID (COSTU-20). LTX 2.5 used to
     # be planned on H3's 17n+5 and then re-snapped to 8n+1 from the padded
     # DURATION — two roundings, which could add a whole grid step (241 frames
     # -> 10042 ms -> 249 frames) and never checked LTX's own 241-frame ceiling.
     # A block longer than the model renders is refused with the re-plan it
     # needs, never rendered past the model's range.
-    import video_capabilities as VC
     _grid = VC.model_grid(block_model)
     if _grid == "ltx":
         try:
@@ -3985,43 +4334,15 @@ def handle_master_pass(job):
     #     itself, so an edit made from the chat rendered and then sat invisible.
     #   activate="review" — leave it pending for the takes strip to choose.
     #   neither — the historical rule, untouched for every existing caller.
-    activate = payload.get("activate")
-    if activate in ("replace", "review"):
-        make_active = activate == "replace"
-    else:
-        make_active = (payload.get("auto_activate", True)
-                       and not payload.get("take_of"))
+    make_active = take_activates(payload)
     if make_active:
         upd["active_take_id"] = take["id"]
         sb.patch(f"block_takes?id=eq.{take['id']}", {"state": "kept"})
     sb.patch(f"generation_blocks?id=eq.{block['id']}", upd)
-    if activate == "replace":
+    if payload.get("activate") == "replace":
         _mark_downstream_stale(block)
 
-    # WHEN THIS WAS THE LAST BLOCK, the episode assembles itself.
-    #
-    # A BATCHED VLM JUDGE USED TO RIDE HERE TOO — a `take_review` behind every
-    # take and a `visual_review_batch` every eighth block, both feeding an
-    # automatic retake. Neither exists in this build: that judge wanted
-    # faster-whisper and a resident 18GB vision model, so the jobs would be
-    # written onto lanes nothing here claims and would sit queued for good,
-    # which is worse than not offering the feature. `plan_cli.KINDS` is the
-    # allow-list that says so from the other end.
-    if not payload.get("take_of"):
-        pass_id = payload.get("episode_pass")
-        if pass_id:
-            done_now, is_last = _episode_pass_progress(pass_id, jid)
-        else:
-            siblings = sb.get(f"generation_blocks?storyboard_id=eq.{block['storyboard_id']}"
-                              f"&select=id,status,active_take_id")
-            done_now = sum(1 for s in siblings if _delivered(s, block["id"]))
-            is_last = done_now == len(siblings)
-        if is_last:
-            sb.insert("jobs", {
-                "kind": "assemble_cut", "status": "queued", "lane": "cpu", "priority": 25,
-                "project_id": ep["project_id"], "episode_id": ep["id"],
-                "payload": {"storyboard_id": block["storyboard_id"]}})
-            log("last block generated — assemble_cut queued")
+    after_take(job, block, ep, payload)
 
     sb.job_done(jid, output_asset_id=take_asset["id"])
     for p in {raw, pre_bed, trimmed, frame_png, *bed["temps"]}:
@@ -4192,6 +4513,9 @@ def handle_patch_flf(job):
     jid = job["id"]
     payload = job.get("payload") or {}
     block = _load_block(payload["block_id"])
+    if VC.is_hosted_block_model(_block_model(block)):
+        raise ValueError(f"this block was planned on {_block_model(block)}, a cloud model this "
+                         f"build does not have. Pick another video model for its scene")
     take = sb.get(f"block_takes?id=eq.{payload['take_id']}")[0]
     take_asset = sb.asset_by_id(take["asset_id"])
     story, ep, project, _scenes, _beats, _cast, _env = _load_context(block)
@@ -4350,7 +4674,7 @@ def handle_patch_splice(job):
 
 
 def _publish_derived_take(jid, block, ep, path, *, name, kind, meta=None,
-                          patch_range=None, activate=True, mark_stale=True):
+                          patch_range=None, activate=True, mark_stale=True, ai="composite"):
     """Upload a clip built from existing takes, register it, and make it the
     block's active take. -> (asset, take)
 
@@ -4371,7 +4695,7 @@ def _publish_derived_take(jid, block, ep, path, *, name, kind, meta=None,
     later.
     """
     key = f"blocks/{ep['code']}/{block['idx']:03d}/{name}_{jid}.mp4"
-    media.b2_put(path, key, ai="composite")
+    media.b2_put(path, key, ai=ai)
     info = media.probe(path)
     frame_png = f"/tmp/{jid}_last.png"
     media.extract_frame(path, frame_png, from_end=True)
@@ -5805,7 +6129,6 @@ def handle_clip_gen(job):
     # silently delivered short while the request, the quote and the modal all
     # said otherwise. The ceiling is the contract's largest legal count for the
     # model's grid (H3 362 frames = 15.083 s, LTX 2.5 241 = 10.041 s).
-    import video_capabilities as VC
     _cgrid = VC.model_grid(model_key)
     if _cgrid:
         _clim = VC.grid_limits(_cgrid, extended=bool(payload.get("extended_duration")))

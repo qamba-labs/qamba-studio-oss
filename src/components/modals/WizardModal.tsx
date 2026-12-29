@@ -60,9 +60,8 @@ import PlanAutoCard from "./PlanAutoCard";
 import { autoForTier, planAutoFlags, reviewFirstPlanMode, toggleAuto, type AutoKey } from "../../lib/planAuto";
 import { createWizardLaunchGate } from "../../lib/wizardLaunch";
 import {
-  assignVoices, pickTtsVoice, providerForEntry, speakingRoles, voiceRefPayload, type SpeakingRole,
+  assignVoices, providerForEntry, speakingRoles, voiceRefPayload, type SpeakingRole,
 } from "../../lib/voiceRefs";
-import { EL_VOICES } from "../../lib/elVoices";
 import BackendMenu from "../ui/BackendMenu";
 import {
   confirmDraftSession, deleteDraftEntry, deleteThread, detachRef,
@@ -590,7 +589,7 @@ function NamedCards({ label, items, onDrop, pictures }:
  *  under two names, and the user shouldn't have to argue it out of that. */
 interface ScoreSpec {
   prompt: string; lyrics: string; instrumental: boolean; model: string; bpm: number;
-  /** a HOSTED music row's catalog id (Suno through Atlas); absent for a
+  /** a HOSTED music row's catalog id (Mureka through Atlas); absent for a
    *  studio GPU model, which `model` (a model_map key) names on its own */
   hosted?: string | null;
 }
@@ -619,13 +618,13 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
   const ace = score.model.startsWith("acestep");
   // THE MODELS A PLANNED SCORE CAN USE. On the studio's GPU: Music 3 and
   // ACE-Step, the two families `llm.py` compiles the composer's caption for.
-  // Hosted: Suno through Atlas, which the plan queues as its own kind of job
-  // and which reads a caption the way Music 3 does.
-  const isSuno = (m: ModelCatalogRow) => m.provider === "atlas" && m.family === "suno";
+  // Hosted: Mureka and Suno through Atlas, which the plan queues as their own
+  // kind of job and which read a caption the way Music 3 does.
+  const isHostedSong = (m: ModelCatalogRow) => m.provider === "atlas" && m.kind === "audio";
   const rows = useMemo(() => models.filter((m) => m.kind === "audio" && m.enabled
     && (m.modes?.includes("t2m") || !m.modes?.length)
     && ((m.provider === "local" && (m.family === "minimax-music3" || m.family === "acestep"))
-        || (hostedOk && isSuno(m)))), [models, hostedOk]);
+        || (hostedOk && isHostedSong(m)))), [models, hostedOk]);
   const picked = rows.find((m) => (score.hosted ? m.id === score.hosted
     : modelKeyOf(m.id) === score.model)) ?? null;
   const [busy, setBusy] = useState<"style" | "lyrics" | null>(null);
@@ -700,7 +699,7 @@ function ScoreCard({ score, setScore, isMV, models, projectId, backend, seed, le
               const m = rows.find((r) => r.id === id);
               if (!m) return;
               // a hosted row is named by its catalog id; a GPU row by its map key
-              if (isSuno(m)) set({ hosted: m.id, model: "suno" });
+              if (isHostedSong(m)) set({ hosted: m.id, model: m.family ?? "" });
               else { const k = modelKeyOf(id); if (k) set({ model: k, hosted: null }); }
             }} />
         )}
@@ -1374,15 +1373,14 @@ export default function WizardModal({
     setDialogueProvider(id as WizardVoiceId);
     setVoicePlane(tier);
   }, [voiceRows, voiceValue]);
-  /** Segment storyboards: one numbered board per block, composed by the
-   *  worker from the block's own panels and staged INTO the render as a
-   *  single reference. OFF by default: measured on the renders that used
-   *  them, a board steered its take less than an individual panel in the same
-   *  slot (opening correlation -0.03 against 0.27; per-shot matches at chance)
-   *  though it never reproduced the grid — research/maestro2/references-
-   *  storyboards.md §2.2. Rides the plan job AND the launch, because blocks
+  /** One storyboard page per block: the worker lays a block's panels into
+   *  one numbered sheet and stages it as a SINGLE reference, first in the
+   *  set, with every shot bound to its own panel. ON by default (2026-12-16):
+   *  two loose panels cover only a block's first two shots, and the earlier
+   *  measurement against boards was of a sheet staged last and declared the
+   *  costume reference. Rides the plan job AND the launch, because blocks
    *  exist only once launch_render has planned them. */
-  const [boards, setBoards] = useState(false);
+  const [boards, setBoards] = useState(true);
   // The block-shaping flags, in ONE place. They have to reach two different
   // enqueues (the plan job, which tier 1 forwards to its own launch_render,
   // and the wizard's own launch_render), and keeping two hand-written spread
@@ -2480,7 +2478,7 @@ export default function WizardModal({
               lyrics: planScore.instrumental ? undefined : planScore.lyrics.trim() || undefined,
               instrumental: planScore.instrumental,
               model_key: planScore.hosted ? undefined : planScore.model,
-              // a hosted model (Suno) is queued by its catalog id instead
+              // a hosted model (Mureka) is queued by its catalog id instead
               ...(planScore.hosted ? { model_id: planScore.hosted } : {}),
               // ACE-Step only — Music 3 has no BPM input, and sending one
               // would be a payload key nothing reads.
@@ -3270,15 +3268,15 @@ export default function WizardModal({
     voiceAudioRef.current?.pause();
   }, []);
 
+  /** Every ElevenLabs voice this project's characters already speak in. */
+  const castElVoices = () => (world?.bible ?? [])
+    .map((e) => (e.doc as Record<string, unknown> | null)?.el_voice_id)
+    .filter((v): v is string => typeof v === "string" && !!v);
+
   /** Record one character's timbre clip.
    *
-   *  `assignVoices` is seeded from the presets ALREADY in use in this episode
-   *  rather than from an empty set — two characters on one preset is the
-   *  collision `llm.py`'s own `taken` exists for, and nothing on screen would
-   *  show it. It only bites the OpenAI chain (Breeze designs from the prose
-   *  and ElevenLabs casts from the entry), which is exactly the chain a
-   *  machine with no speech engine and no ElevenLabs key falls back to.
-   */
+   *  `voice` is an ElevenLabs library id and only that engine takes one:
+   *  Breeze and Qwen design from the prose. */
   const enqueueVoiceRef = async (role: SpeakingRole, voice: string | null,
                                  lane: string) =>
     enqueueJob({
@@ -3300,14 +3298,12 @@ export default function WizardModal({
         { render: videoPlane, speech: voicePlane === "cloud" ? "cloud" : "local" })
         .catch(() => ({} as Record<string, string>));
       const lane = lanes.tts ?? "cpu";
-      const presetOf = (r: SpeakingRole): string => {
-        const a = world?.assets.get(r.entry.voice_ref_asset_id ?? "");
-        const meta = (a?.meta ?? {}) as Record<string, unknown>;
-        return typeof meta.voice === "string" ? meta.voice : "";
-      };
-      const used = new Set(voiceRoles.filter((r) => r.have)
-        .map(presetOf).filter(Boolean));
-      const picks = assignVoices(pendingVoices, used);
+      // Everyone in the project, not only this episode's speakers: a returning
+      // lead and a new supporting character on one library voice is a
+      // collision nothing on screen would show.
+      const picks = voiceRefEngine(dialogueProvider).provider === "elevenlabs"
+        ? assignVoices(pendingVoices, castElVoices())
+        : new Map<string, string>();
       await Promise.all(pendingVoices.map(
         (r) => enqueueVoiceRef(r, picks.get(r.entry.id) ?? null, lane)));
       reloadWorld();
@@ -3326,7 +3322,9 @@ export default function WizardModal({
     setVoiceQueuingId(entry.id);
     try {
       const doc = (entry.doc ?? {}) as Record<string, unknown>;
-      const prov = (typeof doc.voice_provider === "string" ? doc.voice_provider.toLowerCase() : null)
+      const stored = typeof doc.voice_provider === "string" ? doc.voice_provider.toLowerCase() : "";
+      // A sheet that saved OpenAI names an engine that is gone.
+      const prov = (stored !== "openai" && stored)
         || voiceRefEngine(dialogueProvider).provider
         || (providerForEntry(doc) as string)
         || "breeze";
@@ -3355,20 +3353,8 @@ export default function WizardModal({
         have: Boolean(entry.voice_ref_asset_id),
       };
 
-      let activeVoice: string | null = null;
-      if (prov === "elevenlabs") {
-        activeVoice = (typeof doc.el_voice_id === "string" && doc.el_voice_id) || EL_VOICES[0].id;
-      } else if (prov === "openai") {
-        const presetOf = (r: SpeakingRole): string => {
-          const a = world?.assets.get(r.entry.voice_ref_asset_id ?? "");
-          const meta = (a?.meta ?? {}) as Record<string, unknown>;
-          return typeof meta.voice === "string" ? meta.voice : "";
-        };
-        const used = new Set(voiceRoles.filter((r) => r.have && r.entry.id !== entry.id)
-          .map(presetOf).filter(Boolean));
-        activeVoice = (typeof doc.openai_voice === "string" && doc.openai_voice)
-          || pickTtsVoice(String(doc.voice ?? ""), used);
-      }
+      const activeVoice = prov === "elevenlabs"
+        ? assignVoices([role], castElVoices()).get(entry.id) ?? null : null;
 
       await enqueueJob({
         kind: "tts", lane, priority: 20, project_id: project.id,
@@ -5026,24 +5012,24 @@ export default function WizardModal({
                           </button>
                         </label>
                       )}
-                      {/* Segment storyboards. One numbered board per block, staged
-                          into the render as ONE reference in place of two loose
-                          panels. */}
+                      {/* One storyboard page per block, staged as a single
+                          reference in place of two loose panels. */}
                       <label className="qs-wiz-toggle">
                         <span className="qs-wiz-toggletext">
-                          <span>One storyboard per block</span>
+                          <span>One storyboard page per block</span>
                           <span className="qs-wiz-togglesub">
                             {boards
-                              ? "Each block's panels are laid into one numbered board and every shot is "
-                                + "bound to its panel, so the render sees all of the block's shots in one "
-                                + "grade. A board whose panels disagree is refused and the block keeps "
-                                + "its panels."
-                              : "Each block stages up to two of its panels as loose references."}
+                              ? "Each block's panels are laid into one numbered page, staged as a single "
+                                + "reference, and every shot is tied to its own panel. The page sets "
+                                + "framing and shot order; faces and costumes come from the turnaround "
+                                + "sheets."
+                              : "Each block stages up to two of its panels as separate references, so a "
+                                + "block's third and later shots have no panel."}
                           </span>
                         </span>
                         <button className={"ws-switch-t" + (boards ? " on" : "")}
                                 role="switch" aria-checked={boards} aria-label="Segment storyboards"
-                                title={boards ? "Boards on. Click to stage loose panels." : "Loose panels. Click to compose boards."}
+                                title={boards ? "One page per block. Click to stage separate panels." : "Separate panels. Click to compose one page per block."}
                                 onClick={() => setBoards((x) => !x)}>
                           <i />
                         </button>

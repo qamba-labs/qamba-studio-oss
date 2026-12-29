@@ -52,6 +52,8 @@ test("every catalog row whose provider is `local` is in the map", () => {
 
 test("a hosted row keeps its own vendor column", () => {
   assert.equal(providerOf({ id: "elevenlabs-v3", provider: "elevenlabs" }), "elevenlabs");
+  // The retired row is off, and the panel filters it out. Its id still maps, so
+  // an old saved pick reads as `openai`, which `handle_tts` treats as unnamed.
   assert.equal(providerOf({ id: "openai-tts", provider: "openai" }), "openai");
   // ...and the two that would otherwise say "local".
   assert.equal(providerOf({ id: "breeze-tts-2", provider: "local" }), "breeze");

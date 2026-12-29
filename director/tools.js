@@ -33,7 +33,7 @@ import { blockLimits as capBlockLimits, gridLimits as capGridLimits, planRender 
 import { journalOpen, noteChange, selectPath, tableOf, withJournal } from "./changes.js";
 import { LOCAL_ONLY_BACKENDS, applyCuePatch, renderCandidates, upsertTheme, withCue }
   from "./cue_patch.js";
-import VOICE_DOC from "./voices.json" with { type: "json" };
+import { VOICES, castVoice, currentVoice } from "./cast_voice.js";
 import {
   SEARCH_LORE_DESC, SEARCH_LORE_SCHEMA, SET_LORE_TIMING_DESC, SET_LORE_TIMING_SCHEMA,
 } from "./lore_schema.js";
@@ -131,8 +131,6 @@ export const MAX_ROUNDS = 12;
 // masters run at 50 and the reviewer's auto-retakes at 8. Same constant as
 // src/lib/db/jobs.ts and worker/director_tools.py.
 const USER_PRIORITY = 5;
-
-const VOICES = VOICE_DOC.voices;
 
 /** Payload keys with no value are dropped rather than sent as null — the
  *  worker's handlers read `payload.get(k)` and a present null is not the same
@@ -1453,7 +1451,7 @@ function rerenderPayload(block, input, labelSuffix = "") {
 async function pendingRerenderFor(blockId, ctx) {
   try {
     const rows = await sbGet(
-      `jobs?project_id=eq.${ctx.projectId}&kind=eq.master_pass`
+      `jobs?project_id=eq.${ctx.projectId}&kind=in.(master_pass,api_generate)`
       + `&status=in.(queued,running)&select=id,payload,created_at&order=created_at`);
     const hit = rows.find((r) => (r.payload || {}).block_id === blockId);
     return hit ? hit.id : null;
@@ -1604,7 +1602,11 @@ function renderParams(blockParams, payload, settings, catalog) {
   for (const k of ["loras", "steps", "mode"]) {
     if (payload && payload[k] != null) p[k] = payload[k];
   }
+  // A model picked for THIS scene is a choice the project's default must not
+  // replace.
+  const own = p.model_key && p.model_from === "scene";
   const chosen = (payload && payload.model_key)
+    || (own && p.model_key)
     || projectVideoKey(settings, catalog)
     || p.model_key;
   if (chosen) p.model_key = chosen; else delete p.model_key;
@@ -2155,27 +2157,6 @@ async function invalidateDialogue(beat, lines) {
 }
 
 // ---------------------------------------------------------------- voices ---
-// The casting rule, ported from dialogue_synth.cast_voice: gender is a HARD
-// filter when the prose declares one (vocal register terms included), and
-// within the surviving pool more keyword hits outrank table order. Keyword
-// affinity alone once handed "warm low mezzo-soprano" to a male voice.
-const FEM_RE = /\b(soprano|mezzo(?:-soprano)?|contralto|alto|woman|female|girl|feminine|she|her)\b/;
-const MASC_RE = /\b(baritone|bass|tenor|man|male|boy|masculine|he|his)\b/;
-
-function castVoice(descriptor, taken, hint = "") {
-  const d = String(descriptor || "").toLowerCase();
-  const probe = `${d} ${String(hint || "").toLowerCase()}`;
-  const g = FEM_RE.test(probe) ? "f" : MASC_RE.test(probe) ? "m" : null;
-  const filtered = g ? VOICES.filter((v) => v.gender === g) : VOICES;
-  const pool = filtered.length ? filtered : VOICES;
-  const hits = (v) => v.reads_as.filter((k) => d.includes(k)).length;
-  // Stable sort, so equal-scoring voices keep table order — the tie-break the
-  // Python relies on.
-  const ranked = pool.filter((v) => hits(v) > 0).sort((a, b) => hits(b) - hits(a))
-    .map((v) => v.voice_id);
-  for (const v of pool) if (!ranked.includes(v.voice_id)) ranked.push(v.voice_id);
-  return ranked.find((v) => !taken.has(v)) ?? ranked[0];
-}
 
 /**
  * After a recast, drop every recorded conversation this character is in.
@@ -3647,8 +3628,8 @@ async function runToolInner(name, input, ctx) {
       if (!voiceId) {
         const all = await sbGet(
           `bible_entries?project_id=eq.${projectId}&kind=eq.character&select=doc`);
-        const taken = new Set(all.map((e) => (e.doc || {}).el_voice_id).filter(Boolean));
-        taken.delete((entry.doc || {}).el_voice_id);
+        const taken = new Set(all.map((e) => currentVoice((e.doc || {}).el_voice_id)).filter(Boolean));
+        taken.delete(currentVoice((entry.doc || {}).el_voice_id));
         voiceId = castVoice(input.requirements || "", taken, entry.identity_line || "");
       }
       // The library voices PLUS this project's ElevenLabs clones — same
@@ -3665,8 +3646,11 @@ async function runToolInner(name, input, ctx) {
         }
       }
       if (!(voiceId in known)) return { error: `'${voiceId}' is not a voice — call list_voices` };
+      // `voice_provider` decides which of a character's voices speaks, so one
+      // left naming Breeze or Qwen makes the recast change nothing.
       await sbUpd(`bible_entries?id=eq.${entry.id}`,
-                  { doc: { ...(entry.doc || {}), el_voice_id: voiceId } });
+                  { doc: { ...(entry.doc || {}), el_voice_id: voiceId,
+                           voice_provider: "elevenlabs" } });
       // Their recorded lines are keyed by the OLD voice, and the timbre anchor
       // was synthesized in it too. Both have to go, or the render keeps
       // speaking in the voice that was just replaced.
@@ -3677,6 +3661,9 @@ async function runToolInner(name, input, ctx) {
         priority: USER_PRIORITY, project_id: projectId, episode_id: episodeId || null,
         payload: { text: `This is ${entry.name.split(" — ")[0]}. ` +
                          `${(entry.identity_line || "").slice(0, 160)}`,
+                   provider: "elevenlabs", el_voice_id: voiceId,
+                   ...(entry.doc?.el_model ? { el_model: entry.doc.el_model } : {}),
+                   speaker_entry_id: entry.id,
                    bible_entry_id: entry.id, label: `${entry.name} · voice ref` },
       });
       return { character: entry.name, voice_id: voiceId, voice_name: known[voiceId],

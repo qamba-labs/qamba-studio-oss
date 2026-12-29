@@ -597,6 +597,10 @@ export interface BlockIndexRow {
    *  stale-notice bar is the one surface that queues a fan-out from the
    *  browser. `rerender_stale` reads the same column for the same reason. */
   chain_from_block_id: string | null;
+  /** What a re-render of it costs is read off these (lib/costRows): a block on
+   *  a hosted model is priced by its length and references. */
+  params?: Record<string, unknown> | null;
+  beat_ids?: string[] | null;
   /** What KIND of block — a planner shot, or a chain/extension the timeline
    *  made (lib/blockKind). The director has to call an extension "Extension
    *  19", because it renders from a recipe and has no shots to rewrite. */
@@ -651,6 +655,7 @@ export async function loadBlockIndex(episodeId: string): Promise<BlockIndexRow[]
       status: b.status, scene_id: first,
       scene_label: first ? byId.get(first) ?? null : null,
       chain_from_block_id: b.chain_from_block_id ?? null,
+      params: b.params ?? null, beat_ids: b.beat_ids,
       kind: blockKind(b),
       first_shot: firstBeat ? oneLine(actionOf.get(firstBeat)) : oneLine(recipe?.prompt),
     };
@@ -799,7 +804,7 @@ export async function markSceneBlocksStale(sceneId: string): Promise<void> {
  *  A per-block read-modify-write rather than one blanket patch, because
  *  `params` is a single jsonb blob carrying the model key, the resolution, the
  *  review flag and the LoRA stack: replacing it to set one key is how a
- *  per-block model override disappears. `fightPatch` / `modelPatch` compute
+ *  per-block model override disappears. `fightPatch` / `restampScene` compute
  *  each block's full next value; this only writes them.
  *
  *  It marks the touched blocks STALE for the reason every other edit in that

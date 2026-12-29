@@ -9,6 +9,7 @@ like a plan that worked and then stalled forever.
 import importlib
 import json
 import os
+import re
 
 import pytest
 
@@ -622,65 +623,44 @@ def test_a_kind_that_writes_media_needs_somewhere_to_write(monkeypatch, tmp_path
 #
 # `MODULE_LEVEL_THIRD_PARTY` above says function-level imports "fail only where
 # the pod-only feature is actually used", and that is exactly the assumption
-# this pair pins: `tts` IS in `plan_cli.KINDS`, so its OpenAI branch is a
-# desktop path, and `from openai import OpenAI` inside `genmedia._openai()`
-# made every local voice reference die on `No module named 'openai'` — after a
-# one-shot plan had already written its storyboard. A module-level import would
-# have failed loudly at `import handlers`; this one failed at render time,
-# naming a package nobody had been asked to install.
+# this pins: `tts` IS in `plan_cli.KINDS`, so every engine it can speak on is a
+# desktop path. An `import openai` inside one made every local voice reference
+# die naming a package nobody had been asked to install, and an `import
+# fish_audio_sdk` made every hosted clone speak as somebody else.
 
-def _no_openai(monkeypatch):
-    """Make `import openai` raise the way it does on the engine's own Python."""
-    import sys
-    monkeypatch.setitem(sys.modules, "openai", None)
-
-
-def test_openai_tts_does_not_need_the_openai_package(monkeypatch):
-    import json
-    import urllib.request
-
-    import genmedia
-    _no_openai(monkeypatch)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    seen = {}
-
-    class _Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def read(self):
-            return b"ID3-mp3-bytes"
-
-    def fake_urlopen(req, timeout=None):
-        seen["url"] = req.full_url
-        seen["auth"] = req.headers.get("Authorization")
-        seen["body"] = json.loads(req.data.decode())
-        return _Resp()
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    assert genmedia._openai_tts("hello", "nova", "warm") == b"ID3-mp3-bytes"
-    # OpenAI's own product endpoint, NOT `OPENAI_BASE_URL` — that one points
-    # the chat backend at whichever compatible provider a deployment uses, and
-    # most of them serve no /audio/speech at all.
-    assert seen["url"] == "https://api.openai.com/v1/audio/speech"
-    assert seen["auth"] == "Bearer sk-test"
-    assert seen["body"]["voice"] == "nova"
-    assert seen["body"]["instructions"] == "warm"
-    # An absent delivery note is omitted rather than sent empty.
-    genmedia._openai_tts("hello", "nova", None)
-    assert "instructions" not in seen["body"]
+def test_no_speech_path_imports_a_package_the_engine_does_not_have():
+    import ast
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for rel in ("stock_voices.py", "dialogue_synth.py", "voice_clone.py", "handlers/tts.py"):
+        with open(os.path.join(here, rel)) as f:
+            tree = ast.parse(f.read())
+        names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert not names & {"openai", "fish_audio_sdk", "elevenlabs"}, rel
 
 
-def test_a_missing_openai_key_names_the_fix_rather_than_raising_KeyError(monkeypatch):
-    import genmedia
-    _no_openai(monkeypatch)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    with pytest.raises(RuntimeError) as e:
-        genmedia._openai_tts("hello", "alloy", None)
-    # The SETTING, not the variable: on the desktop this is a key pasted into
-    # the engine window, and four other engines would have worked.
-    assert "OpenAI key" in str(e.value)
-    assert "voice engine" in str(e.value)
+def test_nothing_shipped_calls_a_retired_openai_speech_model():
+    """OpenAI shut these down on 2027-01-06, and `/v1/audio/speech` with them.
+    Read off the CODE's string constants, so prose may still say why."""
+    import ast
+    import glob
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    files = [f for pat in ("*.py", "handlers/*.py", "providers/*.py", "reviewer/*.py")
+             for f in glob.glob(os.path.join(here, pat))]
+    assert len(files) > 60, "the scan found no code"
+    # Whole names: `qwen3-tts-12hz` is a different vendor's model.
+    retired = re.compile(r"gpt-4o-mini-tts|(?<![\w-])tts-1(?:-hd)?(?![\w-])|"
+                         r"api\.openai\.com/v1/audio")
+    assert retired.search("tts-1") and retired.search("tts-1-hd")
+    bad = []
+    for path in files:
+        with open(path) as f:
+            tree = ast.parse(f.read())
+        prose = {id(n.body[0].value) for n in ast.walk(tree)
+                 if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                 and isinstance(n.body[0], ast.Expr)}
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in prose
+                    and retired.search(n.value)):
+                bad.append(f"{os.path.relpath(path, here)}:{n.lineno}")
+    assert not bad, bad

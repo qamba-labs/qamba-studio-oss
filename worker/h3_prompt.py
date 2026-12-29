@@ -37,7 +37,7 @@ import image_prompt
 import storyplan
 import vocal_events as VE
 
-FMT_VERSION = 31    # no name without a picture in positions or carried context; a design-language state clause only where the block is in that state; alarm colours only in an alarm
+FMT_VERSION = 32    # a storyboard is ONE page, staged first and bound by the vendor grammar (viewpoint, subject placement, shot order); short names and class nouns bind to their subject; no prose cut mid-word; a carried pose yields to the shot's own action; a group of one design is not "another person". 31: no name without a picture in positions or carried context; a design-language state clause only where the block is in that state; alarm colours only in an alarm
 # 29: voice sources scrubbed from the sound field a clause at a time; "No …" dropped (A7)
 # 28: vendor task types (audio reuse / audio reference / video continuation); voices cited at the line
 
@@ -160,6 +160,42 @@ def _sentence(text: str) -> str:
 
 def _clause(text: str) -> str:
     return (text or "").strip().rstrip(".!…")
+
+
+def brief(text, limit: int = 160) -> str:
+    """`text` shortened to at most `limit` characters, never inside a word.
+
+    Three places cut prose with a bare `[:160]` / `[:180]` and sent the result
+    to the model: the summary's "It opens as … and ends as …", a storyboard
+    panel's definition, and the carried "preceding clip ended as …". Measured
+    on one anime episode b0/b6 (2026-12-16): the summary read "Troopers
+    pour up the switchb and ends as … dragging a second trooper down wit.",
+    and the carried context "She keeps her hands open a". A half word is not a
+    shorter instruction, it is a different one — and the cut usually lands
+    mid-clause, so what survives describes an action that never completes.
+
+    Whole sentences are kept while they use a fair share of the budget;
+    otherwise the cut falls on the last clause break, then the last space.
+    Pure; returns the text without its closing full stop, like `_clause`."""
+    t = " ".join(str(text or "").split())
+    if len(t) <= limit:
+        return _clause(t)
+    head = t[:limit + 1]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s)", head)]
+    if ends and ends[-1] >= limit * 0.35:
+        return _clause(head[:ends[-1]])
+    for pat in (r"[,;:—](?=\s)", r"\s"):
+        cuts = [m.start() for m in re.finditer(pat, head)]
+        if cuts and cuts[-1] >= limit * 0.35:
+            return head[:cuts[-1]].rstrip(" ,;:—-")
+    return t[:limit].rstrip(" ,;:—-")
+
+
+# Sentence openers that are never a name: safe to lowercase after "as".
+_LEAD_WORDS = frozenset(
+    "The A An Her His Their Its Two Three Four Both One Another Each Every Some "
+    "Several She He They It In On At From With While When After Before Inside "
+    "Outside Behind Under Over Through Across Then Now Still".split())
 
 
 class CompileError(ValueError):
@@ -556,11 +592,97 @@ def _shots_list(idxs) -> str:
     return ", ".join(f"[Shot {i}]" for i in idxs)
 
 
-def _bind_subject_names(action, present, subj_no, shot_no, *, tagged=True):
+# Words that make the noun after them a DIFFERENT individual ("a second
+# trooper", "another guard"): never the defined subject's own first mention.
+_OTHER_ONE = re.compile(r"(?i)\b(?:second|third|another|other|more|two|three|four|"
+                        r"several|many|few|dozen|dozens)\s+$")
+
+
+def is_class_name(name) -> bool:
+    """A cast entry filed under a single common noun — "Trooper", "Guard".
+
+    The prose never writes such a name as a name: it writes "a trooper", "the
+    trooper's weight", "troopers pour up". One word, letters only; whether the
+    prose really uses it as a noun is asked of the text (`class_plural`)."""
+    return bool(re.fullmatch(r"[A-Za-z]{4,}", str(name or "").strip()))
+
+
+def class_plural(name, text) -> bool:
+    """Does `text` speak of MORE THAN ONE of this class ("troopers", "a second
+    trooper")? Then the bible entry is a design shared by a group, and both the
+    subject's definition and the cast close have to say so."""
+    if not is_class_name(name):
+        return False
+    n = re.escape(str(name).strip())
+    return bool(re.search(rf"(?i)\b{n}s\b", text or "")
+                or re.search(rf"(?i)\b(?:second|third|another|other|two|three|four|"
+                             rf"several|many|more)\s+{n}\b", text or ""))
+
+
+def bind_forms(present, others=()):
+    """[(spelling, owner)] — every spelling shot prose may use for a present
+    character, longest first. Pure.
+
+    The FULL name always binds. A shorter form (`storyplan.name_forms`: the
+    name before a variant's " — ", and each capitalised part that is not a
+    title) binds only when nobody else in the bible answers to it — "a fragment
+    two people share belongs to neither", the rule `storyplan._split_forms`
+    already follows. With "Rei" and "Guide Rei" both known, a bare "Rei" is
+    Rei and "Guide" alone is Guide Rei."""
+    names = [c["name"] for c in present]
+    everyone = list(dict.fromkeys(names + [str(o) for o in (others or ()) if o]))
+    forms_of = {n: set(storyplan.name_forms(n)) for n in everyone}
+    full_of = {n: {n.strip(), n.split(" — ")[0].strip()} for n in everyone}
+    out = set()
+    for n in names:
+        for f in forms_of[n]:
+            if f in full_of[n] or not any(f in forms_of[o] for o in everyone if o != n):
+                out.add((f, n))
+    return sorted(out, key=lambda x: (-len(x[0]), x[0]))
+
+
+def named_in(action, present, others=()):
+    """Which present characters this shot's ACTION names, by any spelling the
+    binder would tag (`bind_forms`, plus a class noun's "a trooper"). Pure."""
+    out = set()
+    for f, n in bind_forms(present, others):
+        if re.search(rf"\b{re.escape(f)}\b", action or ""):
+            out.add(n)
+    for c in present:
+        nm = c["name"]
+        if nm not in out and is_class_name(nm) and re.search(
+                rf"(?i)\b{re.escape(nm)}\b", action or ""):
+            out.add(nm)
+    return out
+
+
+def position_place(p) -> str:
+    """`at X, facing Y, <doing>` -> `at X, facing Y`. Pure.
+
+    A position is `storyplan.position_text`: where, facing, then what the
+    person is DOING — and the blocking state carries `doing` forward until the
+    Continuity Director changes it. Measured on one anime episode scene
+    1 (2026-12-16): Aiko's start state was written as "crouched low, cutting
+    under its arm", so the wide where the action says she "stands on the top
+    step" also said she was crouched and cutting, and five later shots (an
+    over-the-shoulder, a rope-crack, a stand-off) repeated the cut under an
+    arm that had ended three shots earlier. Where the shot's own action names
+    a person, the action is the authority on what they do; the position keeps
+    what the action does not say — where they are and which way they face.
+    With no `facing` clause the place cannot be told from the doing, and the
+    text is returned whole."""
+    parts = [x.strip() for x in str(p or "").split(",")]
+    for i, x in enumerate(parts):
+        if x.lower().startswith("facing "):
+            return ", ".join(parts[:i + 1])
+    return str(p or "")
+
+
+def _bind_subject_names(action, present, subj_no, shot_no, *, tagged=True, others=()):
     """One shot's action prose, with each present character's name replaced by
     the label the envelope defined them under.
 
-    THREE RULES: LONGEST NAME FIRST, ON WORD BOUNDARIES, THROUGH PLACEHOLDERS.
+    THREE RULES: LONGEST NAME FIRST, ON WORD BOUNDARIES, ONE PASS.
     They are `image_prompt._h3_panel`'s rules arriving on the video side, and
     each was a bug here first. The panel compiler learned them from a location
     called "Alternate City - Astronaut Rei Flashback"; this one learned them
@@ -578,49 +700,77 @@ def _bind_subject_names(action, present, subj_no, shot_no, *, tagged=True):
     perfectly good picture of the wrong character.
 
     EVERY occurrence of a name is consumed, and only the FIRST carries the
-    label. Consuming just the first - which is what `count=1` does, and all the
-    old code did - leaves a second "Guide Rei" standing for the shorter name to
-    match into one sentence later, which is the same bug wearing a different
-    hat. Expanding the rest to the bare name is the official section 5.3 rule
-    the old comment already stated: the tag binds on first use and the sentence
-    stays readable prose rather than a wall of angle brackets.
+    label. Later mentions stay as the prose wrote them: the tag binds on first
+    use (official section 5.3) and the sentence stays readable.
 
-    CASE-SENSITIVE, deliberately, and that is the one thing here that does not
-    change. The panel twin matches case-insensitively; widening this one would
-    newly capture a name that is also an ordinary word ("Guide", "May", "Will")
-    in prose this compiler has read correctly for its whole life.
+    THE PROSE USES SHORT NAMES, AND FOR THE LIFE OF THIS FUNCTION THEY BOUND TO
+    NOTHING (FMT 32). It matched the bible's FULL name only, and the
+    cinematographer writes "Ichiro" for "Ichiro Mabuchi" — the same gap
+    `image_prompt.featured_cast` closed for staging (74 first-name mentions,
+    zero in full, on THE LAST SERVICE). Measured on one anime episode
+    b0/b1 (2026-12-16): `<Subject 2> is Ichiro Mabuchi, shown in <Picture 2>`
+    was defined and retained, and no shot ever said `<Subject 2>` — the shots
+    read "Ichiro grips his walking stick", a name the envelope never tied to
+    the picture. `bind_forms` supplies the short spellings, each only where one
+    person owns it.
+
+    A CLASS NAME IS A COMMON NOUN IN THE PROSE. The same block defined
+    `<Subject 4> is Trooper` and its shots said "a trooper hauls itself",
+    "the trooper's weight" — lower case, with an article, which a
+    case-sensitive name match can never see. A single-word name that found no
+    spelling of its own binds its first "a/the <name>" instead; "a second
+    trooper" is someone else and is left alone.
+
+    CASE-SENSITIVE for names, deliberately: widening it would capture a name
+    that is also an ordinary word ("Guide", "May", "Will") in lower-case prose
+    this compiler has read correctly for its whole life.
     """
-    subs = {}
-
-    def _tok(text):
-        token = image_prompt.BIND_TOKEN.format(len(subs))
-        subs[token] = text
-        return token
-
-    for c in sorted(present, key=lambda x: -len(x["name"])):
+    forms = bind_forms(present, others)
+    by_name = {c["name"]: c for c in present}
+    alts = [re.escape(f) for f, _ in forms]
+    owner_of = {f: n for f, n in forms}
+    # Class nouns: only for a single-word name no spelling of which is written
+    # as a name in this shot.
+    class_of = {}
+    for c in present:
         nm = c["name"]
-        pat = re.compile(rf"\b{re.escape(nm)}\b")
-        if not pat.search(action):
+        if not is_class_name(nm):
             continue
+        if any(re.search(rf"\b{re.escape(f)}\b", action) for f, n in forms if n == nm):
+            continue
+        if re.search(rf"(?i)\b{re.escape(nm)}\b", action):
+            class_of[nm.lower()] = nm
+            alts.append(rf"(?i:(?:\b(?:a|an|the)\s+)?{re.escape(nm)})")
+    if not alts:
+        return action
+    pat = re.compile(r"\b(?:" + "|".join(alts) + r")\b")
+    labelled = set()
+
+    def _label(nm):
+        c = by_name[nm]
         ident = _clause(c.get("identity_line") or "") if shot_no == c["shots"][0] else ""
         if tagged:
             sn = subj_no[nm]
-            first = (f"<Subject {sn}> ({nm} — {ident})" if ident
-                     else f"<Subject {sn}> ({nm})")
-        else:
-            # No tags to hang the identity line on, so it goes inline the way
-            # the official FL2VA examples repeat it: Name - attributes - verb.
-            first = f"{nm} — {ident} —" if ident else nm
-        head, rest, hits = _tok(first), _tok(nm), []
+            return (f"<Subject {sn}> ({nm} — {ident})" if ident
+                    else f"<Subject {sn}> ({nm})")
+        # No tags to hang the identity line on, so it goes inline the way
+        # the official FL2VA examples repeat it: Name - attributes - verb.
+        return f"{nm} — {ident} —" if ident else nm
 
-        def _once(m, head=head, rest=rest, hits=hits):
-            hits.append(1)
-            return head if len(hits) == 1 else rest
+    def _once(m):
+        txt = m.group(0)
+        nm = owner_of.get(txt)
+        if nm is None:
+            noun = re.sub(r"(?i)^(?:a|an|the)\s+", "", txt).lower()
+            nm = class_of.get(noun)
+            if nm is None or _OTHER_ONE.search(m.string[:m.start()]):
+                return txt
+        if nm in labelled:
+            return txt
+        labelled.add(nm)
+        return _label(nm)
 
-        action = pat.sub(_once, action)
-    for token, text in subs.items():
-        action = action.replace(token, text)
-    return action
+    return pat.sub(_once, action)
 
 
 def nobody_in_frame(beats):
@@ -805,6 +955,10 @@ def compile_block(
     # palette's alarm colours (FMT 31, storyplan.stated_design/stated_palette).
     _scene_text = " ".join(f"{b.get('action') or ''} {b.get('sfx') or ''} "
                            f"{b.get('camera') or ''}" for b in beats)
+    # …and what it shows of a GROUP: the shots plus the place's own background
+    # life, which is stated as "present in every shot" (`class_plural`).
+    _bg_life = (environment or {}).get("background_life") or ""
+    _crowd_text = f"{_scene_text} {_bg_life}"
 
     def _follow_through(d):
         """Arm C only: the speaker's own lips-closed follow-through after a
@@ -1070,6 +1224,13 @@ def compile_block(
         else:
             defs.append(f"{lead}{src_txt}{speak_txt}: "
                         f"{_sentence(c.get('identity_line') or c['name'])}")
+        if class_plural(c["name"], _crowd_text):
+            # ONE DESIGN, SEVERAL BODIES. "Trooper" is filed as a character and
+            # the shots say "troopers pour up" and "a second trooper": the
+            # sheet is the design of every one of them, and left unsaid the
+            # envelope defines one trooper and then closes the cast around it.
+            defs[-1] += (f" Every {c['name'].lower()} in the target video has "
+                         f"this same design.")
     env_subj = None
     # Initialised OUT here because the terminal no-grid close reads it and runs
     # for every block, environment or not — born inside the branch below it is
@@ -1111,12 +1272,21 @@ def compile_block(
             count = f"{_count_word(k)}-view " if k else ""
             order = (" read left-to-right then top-to-bottom,"
                      if env_sheet.get("columns") else "")
+            # A coverage sheet is drawn once, in one light, and a scene has
+            # its own: this project's stair sheet is overcast DAYLIGHT and the
+            # scene is "Night, heavy rain". "Take its … light" beside "takes
+            # place at night" is two instructions about one thing.
+            take = ("architecture, materials, fixtures and dressing from every "
+                    "panel together — the time of day, the weather and the "
+                    "light are the ones this description states —"
+                    if scene_time else
+                    "architecture, materials, fixtures, dressing, palette and "
+                    "light from every panel together,")
             defs.append(
                 f"<Picture {env_sheet['slot']}> is the complete {count}coverage "
                 f"sheet for that environment,{order} each panel the same single "
                 f"place photographed from a different camera placement. Take "
-                f"its architecture, materials, fixtures, dressing, palette and "
-                f"light from every panel together, and treat the panels as "
+                f"its {take} and treat the panels as "
                 f"views of ONE continuous space rather than as separate "
                 f"locations or as one composite image. They are not a shot "
                 f"order and not a sequence of cuts.")
@@ -1126,25 +1296,61 @@ def compile_block(
         target = _shots_list(r.get("shot_idxs") or [1])
         desc = _clause(r.get("desc") or r.get("name") or "the intended look")
         if r.get("kind") == "block_sheet":
-            # THE ONE PICTURE THAT IS THE WHOLE SEGMENT. A `scene_ref` panel is
-            # bound to one shot; this is bound to the shot ORDER, and the
-            # sentence that makes it work is the last one — without it H3 reads
-            # a grid as a composition to reproduce and renders a video of a
-            # storyboard. It is the vendor's own grammar for a contact sheet
-            # (amao2001's r2v storyboard workflow, whose sheet definition is
-            # "Treat each panel as a separate chronological shot beat, not as
-            # one composite image").
+            # THE ONE PICTURE THAT IS THE WHOLE SEGMENT'S SHOT PLAN (FMT 32).
+            #
+            # The sentence is the vendor's own (h3_official_ref_mode.md §2.2:
+            # "<Picture 3> is a storyboard reference for [Shot 1] and [Shot 2],
+            # defining their viewpoint, subject placement, and shot order") —
+            # one picture mapped to several shots is the documented use — plus
+            # the one thing every measured success adds: the panel→shot MAP.
+            # "H3 reads the whole grid as one reference image, so the text has
+            # to set the order" (ai-muninn, 13-14 of 16 panels followed with a
+            # per-panel map against 2-3 with one sentence).
+            #
+            # WHAT IT NO LONGER CLAIMS. The FMT ≤31 sentence made the sheet the
+            # "character, costume, location and lighting reference" and its
+            # retention kept its "palette and rendering style" — written for a
+            # sheet drawn in ONE render. Ours is composed from separately drawn
+            # panels, and on one anime episode (2026-12-16) the exterior
+            # panels came back painterly and half-3D beside cel-anime character
+            # sheets: declared the costume and rendering reference, the panels
+            # won and the take was not the show's style. Every vendor that
+            # documents a storyboard input says the same thing about it — a
+            # shot-order and composition plan, with identity and style supplied
+            # by separate references (Seedance 2.5, Wan 3, Kling 4).
             k = int(r.get("panels") or len(r.get("shot_idxs") or []) or 1)
-            defs.append(
-                f"<Picture {r['slot']}> is the complete {_count_word(k)}-panel "
-                f"storyboard for the target video, numbered 1 to {k}, read "
-                f"left-to-right then top-to-bottom. It is the shot-order, "
-                f"composition, camera-height, staging, action, character, "
-                f"costume, location and lighting reference for the whole "
-                f"target video. Treat each numbered panel as a separate "
-                f"chronological shot beat, not as one composite image: the "
-                f"target video is those {_count_word(k)} shots played in "
-                f"order, and is never a grid.")
+            drawn = sorted({int(i) for i in (r.get("shot_idxs") or range(1, k + 1))
+                            if 1 <= int(i) <= k}) or list(range(1, k + 1))
+            blank = [i for i in range(1, k + 1) if i not in drawn]
+            span = (f"[Shot 1] through [Shot {k}]" if k > 2
+                    else " and ".join(f"[Shot {i}]" for i in range(1, k + 1)))
+            line = (
+                f"<Picture {r['slot']}> is the storyboard reference for {span}, "
+                f"defining their viewpoint, subject placement, and shot order: one "
+                f"sheet of {_count_word(k)} numbered panels, read left-to-right "
+                f"then top-to-bottom, panel 1 for [Shot 1]"
+                + (f" through panel {k} for [Shot {k}]" if k > 2
+                   else f" and panel 2 for [Shot 2]" if k == 2 else "")
+                + ". It is a shot plan: each shot of the target video is a "
+                  "full-screen shot framed like its own panel.")
+            if blank:
+                line += (" Panel" + ("s " if len(blank) > 1 else " ")
+                         + _names_phrase([str(i) for i in blank])
+                         + (" are" if len(blank) > 1 else " is")
+                         + " blank: " + _names_phrase([f"[Shot {i}]" for i in blank])
+                         + (" are" if len(blank) > 1 else " is")
+                         + " framed as its own description states.")
+            who = [c for c in present
+                   if any(x.get("kind") == "character" and x.get("name") == c["name"]
+                          for x in ref_slots)]
+            if who and tagged:
+                line += (" The look of "
+                         + _names_phrase([f"<Subject {subj_no[c['name']]}>" for c in who])
+                         + " comes from "
+                         + ("their own reference sheets" if len(who) > 1
+                            else "their own reference sheet")
+                         + ", and the rendering style from this description.")
+            defs.append(line)
         elif r.get("kind") == "look":
             # Say the negative explicitly. Without it H3 reads any scene image
             # as something to reproduce, and a VFX plate's framing quietly
@@ -1160,8 +1366,13 @@ def compile_block(
                             f"defining {desc}. It supplies rendering only — its framing, "
                             f"camera angle and the placement of anything in it are not copied.")
         else:
+            # The vendor's sentence, for one panel. It used to end "defining
+            # <the shot's action, cut at 160 characters>" — a second, truncated
+            # copy of prose the shot states in full ("…Troopers pour up the
+            # switchb; its framing is intended"), where the vendor names what a
+            # storyboard actually supplies.
             defs.append(f"<Picture {r['slot']}> is a storyboard reference for {target}, "
-                        f"defining {desc}; its framing is intended.")
+                        f"defining its viewpoint and subject placement.")
     # Character AND prop sheets are shot on a studio grey — and H3 obeys
     # pictures over prose, so without the disclaimer the backdrop leaks into
     # scenes as a bare grey void behind the cast (live E2 did exactly this,
@@ -1339,7 +1550,8 @@ def compile_block(
     if video_refs and tagged:
         tasks.append("video continuation")
     if tagged and (present or env_pic
-                   or any(r.get("kind") in ("scene_ref", "look") for r in ref_slots)):
+                   or any(r.get("kind") in ("scene_ref", "look", "block_sheet")
+                          for r in ref_slots)):
         tasks.append("reference generation")
     if locked or line_refs:
         tasks.append("audio reuse")
@@ -1350,17 +1562,26 @@ def compile_block(
     first_act = _clause(beats[0].get("action"))
     last_act = _clause(beats[-1].get("action"))
     subj_list = ", ".join(_subj(subj_no[c["name"]], c["name"]) for c in present) or "the scene"
-    def _lc(t):  # lowercase the leading article/verb, never a name
-        return (t[0].lower() + t[1:]) if t[:2].istitle() is False and t and t[0].isupper() and t.split(" ")[0] not in {c["name"] for c in cast} else t
+    def _lc(t):
+        # The borrowed sentence follows "as": its leading article or pronoun
+        # is lowercased, and nothing else is — a first word that is not on the
+        # list may be a name or a place, and "kanmuri Street" is worse than a
+        # capital. (The old test, `t[:2].istitle() is False`, was false for
+        # every ordinary sentence, so "ends as The shoulder plate…" shipped.)
+        first = t.split(" ", 1)[0] if t else ""
+        if first in _LEAD_WORDS and first not in {c["name"] for c in cast}:
+            return t[0].lower() + t[1:]
+        return t
     # ONE ACTION IS SAID ONCE. With a single shot (or the same action at both
     # ends) "opens as X and ends as X" described the moment twice — on Undertow
     # b8 "…his half-laugh fades as he speaks and ends as …as he speaks", i.e.
     # a summary telling the model the line happens at the start AND the end.
+    # Shortened on a sentence or clause break, never mid-word (`brief`).
     if first_act and (len(beats) == 1 or first_act == last_act):
-        arc = f"It plays as {_lc(first_act[:160])}."
+        arc = f"It plays as {_lc(brief(first_act, 160))}."
     else:
-        arc = (f"It opens as {_lc(first_act[:160]) if first_act else 'the target video begins'} "
-               f"and ends as {_lc(last_act[:160]) if last_act else 'the target video closes'}.")
+        arc = (f"It opens as {_lc(brief(first_act, 160)) if first_act else 'the target video begins'} "
+               f"and ends as {_lc(brief(last_act, 160)) if last_act else 'the target video closes'}.")
     summary = (f"[{' + '.join(tasks) if tasks else 'reference generation'}] "
                f"The target video is one continuous part of a {style_word} {label} "
                f"featuring {subj_list}. {arc}")
@@ -1412,9 +1633,11 @@ def compile_block(
         # measured reason: one defs sentence alone still leaked the artifact
         # "sometimes".
         if env_sheet and tagged:
+            _light = ("surfaces and materials are taken exactly, lit as this "
+                      "description states" if scene_time else
+                      "surfaces, materials and light are taken exactly")
             ret.append(f"<Picture {env_sheet['slot']}> (coverage sheet): "
-                       f"partially_preserved - the place's own surfaces, "
-                       f"materials and light are taken exactly; its grid "
+                       f"partially_preserved - the place's own {_light}; its grid "
                        f"layout, panel borders and gutters are a sheet "
                        f"artifact and appear in no shot of the target video.")
     for r in ref_slots:
@@ -1422,24 +1645,18 @@ def compile_block(
             continue
         shots = _shots_list(r.get("shot_idxs") or [1])
         if r.get("kind") == "block_sheet":
-            # fully_preserved, where a single-shot panel is only
-            # partially_preserved — and the difference is deliberate. A panel
-            # offers ONE composition and its colour is allowed to defer to the
-            # scene; a sheet is the only thing carrying the segment's shot
-            # ORDER and its internal consistency IS the artifact (one grade,
-            # one location, one style across every panel, measured 22x tighter
-            # in hue than the same shots drawn separately). Telling H3 its
-            # rendering may drift would throw away the property it was made
-            # for. Retention is the channel H3 weighs hardest.
-            k = int(r.get("panels") or len(r.get("shot_idxs") or []) or 1)
+            # partially_preserved, like a single panel: the PLAN is kept —
+            # order, viewpoint, distance, where each subject sits in frame —
+            # and the look is not. It was fully_preserved "palette and
+            # rendering style" included, for a sheet drawn in one render; a
+            # board composed from separate panels carries whatever each panel
+            # drifted to, and retention is the channel H3 weighs hardest.
             ret.append(
-                f"<Picture {r['slot']}> (the target video's storyboard): "
-                f"fully_preserved - retain its {_count_word(k)}-stage shot "
-                f"order, its changes in camera height and distance, the "
-                f"staging and placement of the subjects in each frame, its "
-                f"palette and its rendering style. The location, the weather "
-                f"and the time of day do not change between its panels and "
-                f"must not change between the shots of the target video.")
+                f"<Picture {r['slot']}> (the storyboard): partially_preserved - "
+                f"its shot order and each panel's viewpoint, camera height and "
+                f"distance, and placement of the subjects in frame are "
+                f"followed; its drawing style, colour and the look of each "
+                f"person defer to the reference sheets and this description.")
         elif r.get("kind") == "look":
             ret.append(f"<Picture {r['slot']}> ({shots} "
                        f"{'effect' if r.get('role') == 'vfx' else 'look'} reference): "
@@ -1454,9 +1671,10 @@ def compile_block(
             # entry that should have been saying "match this composition" was
             # spending itself on a noun with no antecedent.
             ret.append(f"<Picture {r['slot']}> ({shots} storyboard reference): "
-                       f"partially_preserved - its composition, staging and the "
-                       f"placement of subjects in frame are followed; its color and "
-                       f"rendering defer to the scene.")
+                       f"partially_preserved - its viewpoint, camera distance and "
+                       f"the placement of subjects in frame are followed; its "
+                       f"drawing style, colour and the look of each person defer "
+                       f"to the reference sheets and this description.")
     if locked:
         ret.append("<Audio 1>: fully_copy - <Audio 1> is reused 1:1 as the target "
                    "video's complete final audio track.")
@@ -1576,19 +1794,33 @@ def compile_block(
     # the opening. Shot 1 gets "opens exactly on", the rest "cuts to", which is
     # the vendor's own storyboard phrasing.
     sheet = next((r for r in ref_slots if r.get("kind") == "block_sheet"), None)
+    # Which shots have a DRAWN panel on the sheet. A blank cell keeps the
+    # numbering 1:1 with the shots, and a shot told to cut to it would be told
+    # to cut to a black frame.
+    _sheet_shots = set()
+    if sheet:
+        _k = int(sheet.get("panels") or len(sheet.get("shot_idxs") or []) or len(beats))
+        _sheet_shots = {int(x) for x in (sheet.get("shot_idxs") or range(1, _k + 1))}
     for i, b in enumerate(beats):
         at = "" if i == 0 else f" At {_ts(b['start_ms'] + warmup_ms)}, the shot cuts."
-        if sheet:
-            at = (f" The target video opens exactly on panel 1 of "
-                  f"<Picture {sheet['slot']}>." if i == 0 else
-                  f" At {_ts(b['start_ms'] + warmup_ms)}, the shot cuts to "
-                  f"panel {i + 1} of <Picture {sheet['slot']}>.")
+        if sheet and (i + 1) in _sheet_shots:
+            # "Framed like", never "opens exactly on": a panel is a plan for
+            # the shot, and "opens on panel 1" is the sentence that puts the
+            # sheet itself on screen for the first second (TrueNorthAI's
+            # measured fix was to state a normal full-screen shot outright).
+            at = (f" The target video begins as a full-screen shot framed like "
+                  f"panel 1 of <Picture {sheet['slot']}>." if i == 0 else
+                  f" At {_ts(b['start_ms'] + warmup_ms)}, the shot cuts to a "
+                  f"full-screen shot framed like panel {i + 1} of "
+                  f"<Picture {sheet['slot']}>.")
         # Subject labels: first clear appearance carries the identity line,
         # later appearances reuse `<Subject n> (Name)` (official §5.3). The
         # binding itself is `_bind_subject_names` - a cast of overlapping names
         # is the common case here, not a corner one.
         action = _bind_subject_names(_clause(b.get("action")), present, subj_no,
-                                     i + 1, tagged=tagged)
+                                     i + 1, tagged=tagged,
+                                     others=[c.get("name") for c in cast]
+                                     + list(other_names or []))
         cam = _clause(b.get("camera"))
         # `silently` arm: a shot that carries no line says so in its action.
         quiet = (", silently" if silently and action and not any(
@@ -1626,6 +1858,12 @@ def compile_block(
                for nm, p in (b.get("positions") or {}).items()
                if nm not in remote and nm not in unstaged}
         if pos:
+            # A person the action names keeps WHERE and FACING only — what
+            # they do is the action's to say (`position_place`).
+            acting = named_in(b.get("action") or "", present,
+                              [c.get("name") for c in cast] + list(other_names or []))
+            pos = {nm: (position_place(p) if nm in acting else p)
+                   for nm, p in pos.items()}
             line += (" In this shot " + ", and ".join(
                 f"{nm} is {_clause(p)}" for nm, p in pos.items()) + ".")
         line += (f" {cam[0].upper()}{cam[1:]}." if cam else "")
@@ -1870,17 +2108,40 @@ def compile_block(
             f"{b.get('camera') or ''} {b.get('action') or ''}",
             b.get("dialogue")))
         named |= {n for n in roster if n not in remote}
+    # …AND THE PEOPLE THE PROMPT ITSELF PUTS THERE ARE NOT "OTHER" PEOPLE (FMT
+    # 32). The close said "no other person, figure or silhouette" under shots
+    # reading "troopers pour up the switchbacks in a loose wave" and "dragging
+    # a second trooper down with it", and under an environment whose background
+    # life — declared "present in every shot" — is "troopers climb in ones and
+    # twos through the fog" (one anime episode b0/b1, 2026-12-16). Two
+    # instructions about who is on screen, in one description. The group is
+    # named as part of the set instead, so the close still closes it.
+    also = []
+    for c in present:
+        if class_plural(c["name"], _crowd_text):
+            who_ = (f"<Subject {subj_no[c['name']]}>" if tagged and not base_env
+                    else c["name"])
+            also.append(f"the other {c['name'].lower()}s the shots describe, "
+                        f"each of {who_}'s design")
+    if _bg_life and (re.search(rf"(?i)\b{_HUMAN}\b", _bg_life)
+                     or any(class_plural(n, _bg_life) or (
+                         is_class_name(n) and re.search(rf"(?i)\b{re.escape(str(n))}\b", _bg_life))
+                         for n in [c.get("name") for c in cast] + list(other_names or [])
+                         if n and not any(n == c["name"] and class_plural(n, _crowd_text)
+                                          for c in present))):
+        also.append("the background figures the environment describes")
+    plus = (" and " + " and ".join(also)) if also else ""
     if named and named <= set(subj_no) and base_env:
         # The base envelope defines no subjects, so "the defined subjects"
         # would point at nothing: the same close, naming the people.
         who = _names_phrase([c["name"] for c in present if c["name"] in named])
-        description += (f"\nThe only people anywhere in the target video are {who} — "
+        description += (f"\nThe only people anywhere in the target video are {who}{plus} — "
                         f"no other person, figure, silhouette or passer-by appears "
                         f"in any shot.")
     elif named and named <= set(subj_no):
-        description += ("\nThe only people anywhere in the target video are the "
-                        "defined subjects — no other person, figure, silhouette "
-                        "or passer-by appears in any shot.")
+        description += (f"\nThe only people anywhere in the target video are the "
+                        f"defined subjects{plus} — no other person, figure, silhouette "
+                        f"or passer-by appears in any shot.")
     if identity_arm and tagged and present:
         # People only: a location or a prop is never counted as a principal.
         who_n = [f"exactly one <Subject {subj_no[c['name']]}>" for c in present]
@@ -1966,11 +2227,16 @@ def compile_block(
         # voices (or all "No …") names the place's nonverbal ambience instead:
         # "nonverbal room tone" alone is a request for near-silence.
         sfx = [s for s in (b.get("sfx") for b in beats) if s]
-        raw = soundscape_hint or ("; ".join(dict.fromkeys(sfx)) if sfx else "")
+        # Each shot's sound is a clause of one field: joined bare, or the
+        # field reads "…switchbacks.; Wet claws…".
+        raw = soundscape_hint or ("; ".join(dict.fromkeys(
+            c for c in (_clause(x) for x in sfx) if c)) if sfx else "")
         heard = sanitize_sound(raw) if raw else ""
         env_name = environment.get("name") if environment else None
         if heard and not only_room_tone(heard):
-            soundscape = _sentence(heard if soundscape_hint else heard[:400])
+            # Shortened on a clause break: `[:400]` ended a three-shot block's
+            # field on "…down the stairs with a holl." (FMT 32).
+            soundscape = _sentence(heard if soundscape_hint else brief(heard, 400))
         elif raw:
             soundscape = _sentence(f"Natural nonverbal ambience of {env_name}"
                                    if env_name else "Quiet natural nonverbal room ambience")

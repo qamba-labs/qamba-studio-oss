@@ -1,12 +1,13 @@
 """`handle_tts` — which provider speaks the line, and what the asset records.
 
-The routing is the whole risk here. `dialogue_synth` casts every character an
-ElevenLabs voice at plan time and every dialogue block speaks in it, so a line
-auditioned through the OpenAI chain is not an audition of the take you will
-get — but `bible_entry_id` must KEEP the OpenAI chain, because that key means
-"this recording is the character's timbre reference" and the reviewer's
-speaker verifier compares takes against it. Swapping the provider under that
-key silently re-baselines every similarity score in `take_reviews`.
+The routing is the whole risk here. A plan casts every character a voice and
+every dialogue block speaks in it, so a line auditioned any other way is not an
+audition of the take you will get — and `bible_entry_id`, which means "this
+recording is the character's timbre reference", has to be recorded in that same
+voice, because it is what the reviewer's baseline is.
+
+OpenAI's speech models are gone (2027-01-06). `openai` still ARRIVES, in jobs
+that outlived it, and reads as no provider named.
 """
 import pytest
 
@@ -15,7 +16,7 @@ import handlers.tts as T
 
 @pytest.fixture
 def rec(monkeypatch):
-    calls = {"synth": [], "openai": [], "patched": []}
+    calls = {"synth": [], "patched": [], "done": []}
     import dialogue_synth as ds
 
     monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
@@ -24,16 +25,15 @@ def rec(monkeypatch):
         calls["synth"].append((voice_id, speech))
         return b"mp3"
 
-    def oai(text, emotion=None, openai_voice="alloy"):
-        calls["openai"].append((text, emotion, openai_voice))
-        return b"mp3", 1.5, "openai"
+    # A machine with an ElevenLabs key and no local engine, whatever this one has.
+    for var in ("DIALOGUE_PROVIDER", "BREEZE_TTS_URL", "QWEN_TTS_URL", "DRAMA_TTS_URL"):
+        monkeypatch.delenv(var, raising=False)
 
     monkeypatch.setattr(ds, "_synth", el_synth)
-    monkeypatch.setattr(T.genmedia, "generate_audio", oai)
     monkeypatch.setattr(T.genmedia, "_mp3_duration", lambda d: 2.0)
     monkeypatch.setattr(T.media, "b2_put", lambda *a, **k: None)
     monkeypatch.setattr(T.sb, "job_progress", lambda *a, **k: None)
-    monkeypatch.setattr(T.sb, "job_done", lambda *a, **k: None)
+    monkeypatch.setattr(T.sb, "job_done", lambda jid, **k: calls["done"].append(k))
     monkeypatch.setattr(T.sb, "insert", lambda *a, **k: None)
     monkeypatch.setattr(T.sb, "patch", lambda p, b: calls["patched"].append((p, b)))
     monkeypatch.setattr(T.os, "remove", lambda p: None)
@@ -76,23 +76,48 @@ def entry_row(eid, voice):
 
 # ------------------------------------------------------------ routing ----
 
-def test_no_voice_named_means_the_openai_chain(rec):
-    run(rec, voice="nova")
-    assert rec["openai"] == [("Hold the line.", None, "nova")]
-    assert not rec["synth"]
+def lib(name):
+    """An ElevenLabs library voice id by its name."""
+    import dialogue_synth as ds
+    return next(r[0] for r in ds.VOICE_TABLE if r[1] == name)
 
 
-def test_an_unknown_openai_voice_falls_back_to_alloy(rec):
-    """`gpt-4o-mini-tts` accepts six names. The old picker offered a seventh
-    ('clone_voice_1') and every line it made came back as alloy."""
-    run(rec, voice="clone_voice_1")
-    assert rec["openai"][0][2] == "alloy"
+@pytest.mark.parametrize("preset,name", [
+    ("onyx", "Sawyer"), ("echo", "Finley"), ("fable", "Eldrin"),
+    ("nova", "Elowen"), ("shimmer", "Talia"), ("alloy", "Elara"),
+    (None, "Elara"), ("clone_voice_1", "Elara")])
+def test_narration_reads_in_the_stock_voice_nearest_the_old_preset(rec, preset, name):
+    """The six OpenAI names are on saved rows and in jobs being retried. Each
+    keeps a voice of the same kind; an unknown one is the neutral read."""
+    run(rec, **({"voice": preset} if preset else {}))
+    assert rec["synth"] == [(lib(name), "Hold the line.")]
+    assert rec["asset"]["meta"]["provider"] == "elevenlabs"
+
+
+def test_every_preset_names_a_library_voice_that_exists():
+    import stock_voices as SV
+    assert {SV.el_voice_id(p) for p in SV.PRESETS} == {lib(v) for v, _ in SV.PRESETS.values()}
 
 
 def test_an_explicit_elevenlabs_voice_wins(rec):
-    run(rec, el_voice_id="EXAVITQu4vr4xnSDxMaL")
-    assert rec["synth"] == [("EXAVITQu4vr4xnSDxMaL", "Hold the line.")]
-    assert not rec["openai"]
+    run(rec, el_voice_id=lib("Nora"))
+    assert rec["synth"] == [(lib("Nora"), "Hold the line.")]
+
+
+def test_a_job_naming_a_retired_voice_records_and_files_the_replacement(rec):
+    """Queued by an app that has not updated, or retried from last year."""
+    run(rec, el_voice_id="EXAVITQu4vr4xnSDxMaL")            # Sarah
+    assert rec["synth"] == [(lib("Talia"), "Hold the line.")]
+    assert rec["asset"]["meta"]["voice"] == lib("Talia"), "the clip says who spoke"
+
+
+def test_casting_avoids_the_voice_a_retired_id_now_speaks_in(rec):
+    """Two characters would otherwise share one voice, under two ids."""
+    character(rec, doc={"voice": "deep gravel, heavy"}, identity="A man.")
+    rec["rows"]["bible_entries?project_id=eq.p1&kind=eq.character&select=id,doc"] = [
+        {"id": "e2", "doc": {"el_voice_id": "nPczCjzI2devNBz1zQrb"}}, {"id": "e1", "doc": {}}]
+    run(rec, bible_entry_id="e1")
+    assert rec["synth"][0][0] != lib("Sawyer")
 
 
 def test_a_speaker_speaks_in_their_cast_voice(rec):
@@ -106,23 +131,110 @@ def test_an_uncast_speaker_degrades_loudly_rather_than_failing(rec):
     k, v = entry_row("e1", None)
     rec["rows"][k] = v
     run(rec, speaker_entry_id="e1")
-    assert not rec["synth"]
-    assert rec["openai"], "a narrated line beats a failed job"
+    assert rec["synth"] == [(lib("Elara"), "Hold the line.")], "a narrated line beats a failed job"
+    assert not rec["patched"], "one audition line does not cast anybody"
 
 
-def test_a_missing_key_sends_everything_down_the_openai_chain(rec, monkeypatch):
+def test_with_no_speech_engine_at_all_the_refusal_says_what_would_fix_it(rec, monkeypatch):
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
-    run(rec, el_voice_id="voice-aki")
-    assert not rec["synth"] and rec["openai"]
-
-
-def test_a_voice_reference_keeps_the_openai_chain(rec):
-    """`bible_entry_id` is the reviewer's ground truth. It must not silently
-    change provider — see `reviewer.canonical_ref_asset`."""
-    run(rec, bible_entry_id="e1", voice="nova")
+    with pytest.raises(RuntimeError, match="Add an ElevenLabs key"):
+        run(rec, voice="nova")
     assert not rec["synth"]
-    assert rec["openai"][0][2] == "nova"
-    assert rec["patched"][0][1] == {"voice_ref_asset_id": "a1"}
+
+
+# ---------------------------------------------- the character's reference ----
+
+def character(rec, eid="e1", doc=None, name="Rhea", identity="A 56-year-old woman."):
+    """One bible row, under every select this handler and `ds` read it with."""
+    row = {"id": eid, "name": name, "doc": doc or {}, "identity_line": identity}
+    for sel in ("id,name,doc", "id,name,doc,identity_line", "doc"):
+        rec["rows"][f"bible_entries?id=eq.{eid}&select={sel}"] = [row]
+    return row
+
+
+@pytest.mark.parametrize("asked", [{}, {"provider": "openai", "voice": "nova"}])
+def test_a_reference_is_recorded_in_the_voice_the_character_is_cast_in(rec, asked):
+    """Both shapes that used to be pinned to OpenAI: a job naming no engine
+    (the plan, a recast) and one naming OpenAI (the voice menu, a retry)."""
+    character(rec, doc={"el_voice_id": "voice-aki", "voice_provider": "elevenlabs"})
+    run(rec, bible_entry_id="e1", emotion="a dry, low contralto", **asked)
+    # No `[sarcastic]`: on a reference that prose is the timbre, not a delivery.
+    assert rec["synth"] == [("voice-aki", "Hold the line.")]
+    assert rec["patched"] == [("bible_entries?id=eq.e1", {"voice_ref_asset_id": "a1"})]
+
+
+def test_a_reference_for_an_uncast_character_casts_them(rec):
+    """A stock read would be a voice their lines never speak in: the next plan
+    casts them, and the reviewer compares takes with that instead."""
+    character(rec, doc={"voice": "A deep, gravelly baritone.", "speech_pattern": "clipped",
+                        "voice_provider": "openai"}, identity="A 60-year-old man.")
+    rec["rows"]["bible_entries?project_id=eq.p1&kind=eq.character&select=id,doc"] = [
+        {"id": "e2", "doc": {"el_voice_id": lib("Sawyer")}}, {"id": "e1", "doc": {}}]
+    run(rec, bible_entry_id="e1", provider="openai", voice="onyx")
+    import dialogue_synth as ds
+    voice = rec["synth"][0][0]
+    assert voice in {r[0] for r in ds.VOICE_TABLE if r[2] == "m"}
+    assert voice != lib("Sawyer"), "another character already speaks in it"
+    body = dict(rec["patched"])["bible_entries?id=eq.e1"]
+    assert body["voice_ref_asset_id"] == "a1"
+    assert ds._voice_of_doc(body["doc"]) == voice, "the cast reads back as their voice"
+    assert body["doc"]["speech_pattern"] == "clipped", "the rest of the sheet survives"
+    assert rec["asset"]["meta"]["asked_provider"] == "openai", "the clip says who was asked for"
+
+
+def test_an_outfit_variant_casts_its_parent(rec):
+    """Two rows cast apart are one person with two voices."""
+    character(rec, "e1", doc={"variant_of": "e0"}, name="Rhea — flight suit")
+    character(rec, "e0", doc={"voice": "a cold, clinical alto"})
+    run(rec, bible_entry_id="e1")
+    by = dict(rec["patched"])
+    assert by["bible_entries?id=eq.e0"]["doc"]["el_voice_id"] == rec["synth"][0][0]
+    assert by["bible_entries?id=eq.e1"] == {"voice_ref_asset_id": "a1"}
+
+
+def test_a_failed_recording_casts_nobody(rec, monkeypatch):
+    import dialogue_synth as ds
+    character(rec, doc={"voice": "deep"})
+
+    def refuse(*_a):
+        raise RuntimeError("elevenlabs synth refused (401)")
+    monkeypatch.setattr(ds, "_synth", refuse)
+    with pytest.raises(RuntimeError, match="401"):
+        run(rec, bible_entry_id="e1")
+    assert not rec["patched"]
+
+
+def test_a_local_cast_character_keeps_the_clip_they_were_designed_from(rec):
+    """`canonical_ref_asset` answers that clip, and every line is cloned from
+    it. So a job naming no live engine records nothing, needs no engine here,
+    and cannot fail on a machine that has none."""
+    character(rec, doc={"breeze_voice": {"asset_id": "clip-9"}, "voice_provider": "breeze"})
+    rec["rows"]["assets?id=eq.clip-9"] = [{"id": "clip-9", "b2_key": "audio/voices/x.mp3"}]
+    run(rec, bible_entry_id="e1", provider="openai", voice="nova")
+    assert rec["patched"] == [("bible_entries?id=eq.e1", {"voice_ref_asset_id": "clip-9"})]
+    assert rec["done"] == [{"output_key": "audio/voices/x.mp3", "output_asset_id": "clip-9"}]
+    assert not rec["synth"] and "asset" not in rec
+
+
+def test_a_designed_clip_that_was_deleted_is_replaced(rec):
+    character(rec, doc={"voice": "deep", "breeze_voice": {"asset_id": "gone"},
+                        "voice_provider": "breeze"})
+    run(rec, bible_entry_id="e1")
+    assert rec["synth"], "a new voice is recorded"
+    assert dict(rec["patched"])["bible_entries?id=eq.e1"]["doc"]["voice_provider"] == "elevenlabs"
+
+
+def test_a_character_cast_on_elevenlabs_is_never_recast_for_want_of_a_key(rec, monkeypatch):
+    """A local engine could design them a new voice, and that would replace the
+    one the episode speaks in without anybody asking."""
+    import dialogue_synth as ds
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.setattr(ds, "resolve_provider", lambda *a, **k: ("breeze", None))
+    character(rec, doc={"el_voice_id": "voice-aki"})
+    for asked in ({}, {"provider": "elevenlabs", "el_voice_id": "voice-aki"}):
+        with pytest.raises(ValueError, match="Rhea is cast on ElevenLabs"):
+            run(rec, bible_entry_id="e1", **asked)
+    assert not rec["patched"]
 
 
 # ---------------------------------------------------------- delivery ----
@@ -132,11 +244,9 @@ def test_delivery_becomes_a_v3_audio_tag_on_the_elevenlabs_path(rec):
     assert rec["synth"][0][1] == "[whispers] Hold the line."
 
 
-def test_delivery_stays_prose_on_the_openai_path(rec):
-    """OpenAI TTS takes `instructions`, not bracket tags — genmedia owns that
-    translation, so the raw word goes through."""
+def test_delivery_is_kept_on_a_narrated_line(rec):
     run(rec, emotion="whispers")
-    assert rec["openai"][0][1] == "whispers"
+    assert rec["synth"][0][1] == "[whispers] Hold the line."
 
 
 def test_an_unmapped_delivery_adds_no_tag(rec):
@@ -166,7 +276,7 @@ def test_an_empty_line_is_refused(rec):
 # --------------------------------------------------------- provider ----
 # The picker is only real if the worker reads it. The panel this replaced
 # shipped a five-engine dropdown that `handle_tts` never looked at, so every
-# engine it offered rendered as OpenAI's alloy.
+# engine it offered rendered in one stock voice.
 
 def clone_row(rec, **over):
     row = {"id": "c1", "name": "Rei", "provider": "fish", "reference_id": "v1",
@@ -176,22 +286,18 @@ def clone_row(rec, **over):
     return row
 
 
-def test_an_explicit_provider_overrides_what_the_payload_implies(rec):
-    """A speaker with a cast voice would infer elevenlabs; naming openai wins."""
+def test_a_retired_provider_reads_as_none_named(rec):
+    """`openai` over a character with a cast voice: the voice they speak in."""
     k, v = entry_row("e1", "voice-aki")
     rec["rows"][k] = v
     run(rec, speaker_entry_id="e1", provider="openai", voice="nova")
-    assert not rec["synth"]
-    assert rec["openai"][0][2] == "nova"
+    assert rec["synth"] == [("voice-aki", "Hold the line.")]
+    assert "openai" not in T.PROVIDERS and "openai" in T.RETIRED
 
 
 def test_an_unknown_provider_falls_back_to_inference_rather_than_failing(rec):
     run(rec, provider="suno", voice="echo")
-    assert rec["openai"][0][2] == "echo"
-
-
-def test_the_provider_is_recorded_on_the_asset(rec):
-    assert run(rec)["asset"]["meta"]["provider"] == "openai"
+    assert rec["synth"][0][0] == lib("Finley")
 
 
 def test_a_clone_provider_with_no_clone_is_refused(rec):
@@ -208,7 +314,6 @@ def test_a_clone_wins_over_a_contradicting_provider(rec, monkeypatch):
     run(rec, voice_clone_id="c1", provider="openai")
     assert rec["asset"]["meta"]["provider"] == "fish"
     assert rec["asset"]["meta"]["voice_clone_id"] == "c1"
-    assert not rec["openai"]
 
 
 def test_a_clone_that_is_still_registering_is_refused(rec):
@@ -228,7 +333,6 @@ def test_the_delivery_tag_is_placed_only_where_the_engine_reads_one(rec):
     assert T._tagged("Hold.", "whispers", "fish-local") == "[whispers] Hold."
     assert T._tagged("Hold.", "whispers", "elevenlabs") == "[whispers] Hold."
     assert T._tagged("Hold.", "whispers", "fish") == "Hold."
-    assert T._tagged("Hold.", "whispers", "openai") == "Hold."
     assert T._tagged("Hold.", None, "fish-local") == "Hold."
 
 
@@ -269,7 +373,9 @@ def test_the_speaker_lookup_fetches_the_identity_line():
     assert "identity_line" in body
     # It answers for either spelling: the voice-ref payload sends both, and a
     # line job sends only the speaker.
-    assert "speaker_entry_id" in body and "bible_entry_id" in body
+    assert "_character(payload)" in body
+    assert T._character({"speaker_entry_id": "s", "bible_entry_id": "b"}) == "s"
+    assert T._character({"bible_entry_id": "b"}) == "b"
 
 
 def test_a_designed_voice_records_the_sentence_it_was_designed_from():
@@ -442,10 +548,41 @@ def test_explicit_strict_elevenlabs_never_falls_back(rec, monkeypatch):
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
     with pytest.raises(ValueError, match="fallback is disabled"):
         T.handle_tts({"id": "strict", "payload": {"provider": "elevenlabs", "strict_provider": True, "el_voice_id": "voice", "text": "Hello"}})
-    assert not rec["openai"]
+    assert not rec["synth"]
 
 
 def test_strict_provider_rejects_unknown_engine(rec):
     with pytest.raises(ValueError, match="provider is unavailable"):
         T.handle_tts({"id": "strict", "payload": {"provider": "typo", "strict_provider": True, "text": "Hello"}})
-    assert not rec["openai"]
+    assert not rec["synth"]
+
+
+def test_strict_openai_is_refused_rather_than_stood_in_for(rec):
+    with pytest.raises(ValueError, match="provider is unavailable"):
+        T.handle_tts({"id": "strict", "payload": {"provider": "openai", "strict_provider": True, "text": "Hello"}})
+    assert not rec["synth"]
+
+
+# ── a machine with only a LOCAL engine ──────────────────────────────────────
+
+@pytest.fixture
+def local_only(breeze, monkeypatch):
+    import dialogue_synth as ds
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.setattr(ds, "resolve_provider", lambda *a, **k: ("breeze", None))
+    return breeze
+
+
+def test_a_local_engine_designs_the_stock_voice(local_only):
+    run(local_only, voice="onyx")
+    instruction, _text = local_only["engine"].designed[0]
+    assert "deep, low" in instruction
+    assert not local_only["patched"], "narration casts nobody"
+
+
+def test_a_local_engine_casts_an_uncast_character_for_their_reference(local_only):
+    import dialogue_synth as ds
+    run(local_only, bible_entry_id="e1", provider="openai", voice="nova")
+    instruction, _text = local_only["engine"].designed[0]
+    assert "56-year-old woman" in instruction, "designed from the sheet, not the preset"
+    assert ds._voice_of_doc(_entry_patch(local_only)["doc"]) == "breeze:a1"

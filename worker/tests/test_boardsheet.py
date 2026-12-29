@@ -1,9 +1,11 @@
 """The composed segment storyboard: geometry, labels, and the agreement gate.
 
-The gate is the point. Tiling panels that disagree was measured worse than
-staging no sheet (Rei E3 b13: four panels, 95.6deg of hue, three times of
-day), so a board is refused before it exists. The synthetic panels here are
-flat colours, which is what makes the hue arithmetic checkable by hand.
+The measurement is the point. Tiling panels that disagree was measured worse
+than staging no sheet when the board was staged `fully_preserved` (Rei E3 b13:
+four panels, 95.6deg of hue, three times of day), so every board is measured
+before it is composed and the result rides its asset. The synthetic panels
+here are flat colours, which is what makes the hue arithmetic checkable by
+hand.
 """
 import os
 import sys

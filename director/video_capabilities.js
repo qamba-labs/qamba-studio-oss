@@ -258,6 +258,63 @@ export function blockLimits(entry, { extended = false } = {}) {
   return grid ? gridLimits(grid, { extended: extended && grid === "h3" }) : null;
 }
 
+/** The endpoint mode a storyboard block uses on an Atlas model: references
+ *  first (that is where the cast, the place and the recorded lines go), then an
+ *  opening frame, then text. */
+const HOSTED_BLOCK_MODES = ["r2v", "i2v", "t2v"];
+const NATIVE_TIERS = ["360p", "480p", "720p", "1080p"];
+
+/** Is this block model a supplier's model rather than one the studio's own
+ *  GPUs render? A block's `params.model_key` is then the CATALOG id. */
+export function isHostedBlockModel(modelId) {
+  return typeof modelId === "string" && !modelId.startsWith("_") && !!contract.atlas_models[modelId];
+}
+
+/**
+ * Block (episode) limits for a hosted Atlas video model, read off the vendor's
+ * own schema: how long one pass may be and what it can be handed. Null for
+ * anything that is not one. A model that renders longer tomorrow needs a new
+ * schema snapshot and nothing here.
+ */
+export function hostedBlockLimits(modelId) {
+  if (!isHostedBlockModel(modelId)) return null;
+  const apiModel = contract.atlas_models[modelId];
+  const mode = HOSTED_BLOCK_MODES.find((m) => atlasEndpoint(apiModel, m) && atlasDurations(atlasEndpoint(apiModel, m)).length);
+  if (!mode) return null;
+  const endpoint = atlasEndpoint(apiModel, mode);
+  const seconds = atlasDurations(endpoint);
+  const refs = contract.atlas_media[endpoint]?.refs ?? null;
+  const frames = contract.atlas_media[atlasEndpoint(apiModel, "i2v") ?? ""]?.frames ?? null;
+  const offered = (SCHEMAS[endpoint].fields.resolution?.enum ?? []).filter((r) => NATIVE_TIERS.includes(r));
+  return {
+    plane: "hosted", model_id: modelId, api_model: apiModel, mode, endpoint, grid: null,
+    block_min_ms: Math.max(contract.grids.h3.block_min_ms, seconds[0] * 1000),
+    block_max_ms: seconds[seconds.length - 1] * 1000,
+    max_images: refs ? (refs.images?.max ?? refs.combined_max ?? 0) : 0,
+    max_audio: refs ? (refs.audio?.max ?? refs.combined_max ?? 0) : 0,
+    audio_total_max_ms: refs?.audio?.total_max_s != null ? refs.audio.total_max_s * 1000 : null,
+    opens_on_frame: !!frames, ends_on_frame: !!frames?.end,
+    tiers: offered.length ? offered.slice().sort((a, b) => parseInt(a, 10) - parseInt(b, 10)) : ["720p"],
+    prompt_max_chars: contract.atlas_media[endpoint]?.prompt_max_chars ?? null,
+  };
+}
+
+/** The size a hosted block is asked for: the episode's own shape at the
+ *  smallest tier that is not SMALLER than the episode, else the largest the
+ *  model has. The quote and the adapter both take the tier nearest the short
+ *  edge, so asking for a tier's exact edge is what makes them agree. */
+export function hostedRenderSize(modelId, width, height) {
+  const lim = hostedBlockLimits(modelId);
+  if (!lim) return null;
+  const w = Number(width) > 0 ? Number(width) : 1280, h = Number(height) > 0 ? Number(height) : 720;
+  const short = Math.min(w, h), long = Math.max(w, h);
+  // 704 is the 720p family's own height on the studio's grid.
+  const tier = lim.tiers.find((t) => parseInt(t, 10) >= short - 16) ?? lim.tiers[lim.tiers.length - 1];
+  const edge = parseInt(tier, 10);
+  const other = Math.floor((long * edge) / short / 2 + 0.5) * 2;
+  return w >= h ? { tier, width: other, height: edge } : { tier, width: edge, height: other };
+}
+
 /**
  * Check the media an Atlas request would carry against the endpoint's
  * documented limits BEFORE anything is paid for.

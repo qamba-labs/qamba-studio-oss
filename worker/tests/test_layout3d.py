@@ -205,10 +205,14 @@ def test_the_desktop_may_run_it_and_the_price_list_knows_it():
     mig = os.path.join(ROOT, "supabase", "migrations")
     newest = sorted(f for f in os.listdir(mig) if "blocking_layout" in open(os.path.join(mig, f)).read())
     assert newest, "a migration teaches price_job and the job class the task"
-    text = open(os.path.join(mig, newest[-1])).read()
+    # two functions, and a later migration may restate only one of them
+    price = [f for f in newest if "price_job" in open(os.path.join(mig, f)).read()]
+    text = open(os.path.join(mig, price[-1])).read()
     # price_job is edited in place from its live text, so the name appears with SQL's doubled quotes
     assert "''redraw_panels'',''blocking_layout'') then" in text
-    assert "'extract_lore', 'blocking_layout')" in text
+    job_class = [f for f in sorted(os.listdir(mig))
+                 if "function _executor_job_gpu" in open(os.path.join(mig, f)).read()]
+    assert "'extract_lore', 'blocking_layout')" in open(os.path.join(mig, job_class[-1])).read()
 
 
 # ---- a blocking frame reaching a panel ---------------------------------------------------------

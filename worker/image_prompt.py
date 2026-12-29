@@ -61,6 +61,9 @@ SHAPES = {
     # guide asks for descriptive prose; references are addressed in the
     # prompt as `<image1>`… in their staged order (see _qwen21_bind).
     "qwen21": "prose",
+    # MOSS-Image conditions through a Qwen3.5-9B encoder; its vendor's examples
+    # are long plain prose.
+    "moss": "prose",
 }
 
 

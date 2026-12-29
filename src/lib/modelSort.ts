@@ -47,12 +47,15 @@ const GROUP_PREFIXES: [string, string][] = [
   ["acestep", "acestep"],
   ["ace-step", "acestep"],
   ["suno", "suno"],
+  ["mureka", "mureka"],
+  ["pixverse", "pixverse"],
   ["yue", "yue2"],
   ["stable-audio", "stable-audio"],
   ["mmaudio", "mmaudio"],
   ["flux", "flux"],
   ["sensenova", "sensenova"],
   ["anima", "anima"],
+  ["moss", "moss"],
 ];
 
 /** Canonical family bucket so closely related versions sit together. */

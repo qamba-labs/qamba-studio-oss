@@ -60,8 +60,7 @@ def test_the_flag_rides_the_block_and_every_planner_reads_it():
     # (memory_budget.block_cap_ms) but is always the model's own first — read
     # off the capability contract for the episode's model, extended for H3
     # (COSTU-20).
-    assert 'VC.block_limits(_entry, extended=_ext)' in SRC
-    assert 'block_cap_ms(\n                                     _limits["block_max_ms"]' in SRC
+    assert 'extended=_ext' in SRC and 'cap=lambda ms: memory_budget.block_cap_ms(ms' in SRC
     assert 'VC.grid_limits(_cgrid, extended=bool(payload.get("extended_duration")))' in SRC
     assert 'h3_timing.max_frames(bool(payload.get("extended_duration")))' in SRC
 

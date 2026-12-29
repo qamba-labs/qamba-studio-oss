@@ -27,6 +27,7 @@ import {
 import ModalShell from "./ModalShell";
 import "../../styles/qs-hub.css";
 import BrandIcon from "../ui/BrandIcon";
+import { getToken } from "../../lib/civitai";
 import { brandForModel } from "../../lib/brands";
 import OllamaSection from "./OllamaSection";
 import BreezeSection from "./BreezeSection";
@@ -678,10 +679,11 @@ export default function EngineModal({ tab: want }: { tab?: Tab } = {}) {
         // for an upstream-gated one it is the ONLY source. A file with
         // neither refuses HERE rather than starting a download that answers
         // 401 once the progress bar is already on screen.
-        const src = resolveSource(f, mirror);
+        const src = resolveSource(f, mirror, getToken());
         if (!src.url) throw new Error(`${f.filename}: ${src.why ?? "no source"}`);
         await invokeStrict<string>("download_model_file",
-          { id: f.filename, url: src.url, dest, owner: key });
+          { id: f.filename, url: src.url, dest, owner: key,
+            ...(src.token ? { token: src.token } : {}) });
       }
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
@@ -1562,7 +1564,8 @@ status?.installed
                                     ? "needs an engine update — reinstall the engine to use it"
                                     : undefined}
                                   onGet={() => ask(a.id)} onCancel={() => void cancel(a.id)} />
-                                {underRow(a.id, a.files, a.name, fam.license, fam.licenseUrl)}
+                                {underRow(a.id, a.files, a.name, a.license ?? fam.license,
+                                  a.license ? a.licenseUrl : fam.licenseUrl)}
                                 </React.Fragment>
                               ))}
                             </div>

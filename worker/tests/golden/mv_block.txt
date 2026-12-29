@@ -2,7 +2,7 @@ subject_definitions:
 <Picture 1> is the first frame of [Shot 1], the exact final frame of the preceding clip of this video.
 <Subject 1> is Kira, shown in <Picture 2> and <Picture 3>: a 24-year-old woman with chin-length silver hair with a blue streak, sharp amber eyes, a small scar over her left eyebrow, a black choker and a cropped neon-blue bomber jacket over a white tank top.
 <Subject 2> is the rain-slick rooftop environment, shown in <Picture 4>: a rain-slick rooftop with holographic billboards; its palette of deep blue, magenta and amber neon-noir is retained.
-<Picture 5> is a storyboard reference for [Shot 2], defining the cyan glitch burst that fractures the billboard light; its framing is intended.
+<Picture 5> is a storyboard reference for [Shot 2], defining its viewpoint and subject placement.
 The plain grey studio backdrop visible in the reference sheets (<Picture 2>, <Picture 3>) is a reference-sheet artifact: it never appears in the target video. Every shot takes place inside the declared environment — the rain-slick rooftop.
 <Audio 1> is the supplied master music track for the target video.
 
@@ -14,7 +14,7 @@ retention_analysis:
 <Subject 1> (appears in [Shot 1], [Shot 2], [Shot 4]): fully_preserved - Kira's face, hair, outfit and accessories are retained exactly in every appearance.
 <Picture 2>, <Picture 3> (reference sheets): partially_preserved - the subjects are taken exactly; the plain grey studio backdrop behind them is a sheet artifact and appears in no shot of the target video.
 <Subject 2> (the environment): fully_preserved - its layout, materials and lighting logic are retained.
-<Picture 5> ([Shot 2] storyboard reference): partially_preserved - its composition, staging and the placement of subjects in frame are followed; its color and rendering defer to the scene.
+<Picture 5> ([Shot 2] storyboard reference): partially_preserved - its viewpoint, camera distance and the placement of subjects in frame are followed; its drawing style, colour and the look of each person defer to the reference sheets and this description.
 <Audio 1>: fully_copy - <Audio 1> is reused 1:1 as the target video's complete final audio track.
 
 detailed_description:

@@ -245,6 +245,9 @@ export interface FamilyAddon {
   kind: "speed" | "quality" | "capability";
   blurb: string;
   files: EngineFile[];
+  /** the add-on's OWN terms, where they are not the family's */
+  license?: string;
+  licenseUrl?: string;
   tag?: string;
   /**
    * Variant ids this add-on belongs to — shown only when one of them is
@@ -504,6 +507,7 @@ const QWEN21Q = `${HF}/unsloth/Qwen-Image-2.1-GGUF/resolve/2c31ccd392b367a663784
  *  studio mirrors permissive licences only. Same treatment as YuE2's. */
 const QWEN21_NO_MIRROR = "Qwen Research License weights (non-commercial) — the studio "
   + "never redistributes them; they download from Hugging Face straight to this machine";
+const MOSS = "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main";
 const MUSIC3 = `${HF}/Comfy-Org/MiniMax-Music-3/resolve/main`;
 // Kijai's safetensors repack of MMAudio. MIT, ungated — verified by an
 // anonymous ranged GET (206) rather than taken from the model card, the
@@ -617,6 +621,7 @@ const GATE_DASIWA = "Civitai serves this only to a signed-in account";
  *  it is a web page wearing a `.safetensors` name, and the mirror is the only
  *  source a first run has. */
 const GATE_COMBAT = "Civitai serves this only to a signed-in account";
+
 
 /** Every Wan wants this text encoder, and it is bigger than the 1.3B model
  *  itself — which is why the second Wan family costs almost nothing. */
@@ -1499,6 +1504,47 @@ export const FAMILIES: ModelFamily[] = [
     ],
   },
   {
+    // MOSS-Image SFT, Comfy-Org's repack. Apache 2.0, so mirrorable. The nodes
+    // are core from ComfyUI 0.46, which is the version this app installs.
+    //
+    // TWO RUNGS AND NO GGUF: the published conversions (leejet, unsloth) name
+    // no architecture and our pinned loader has no `moss_image` template, so
+    // `UnetLoaderGGUF` answers "Unknown model architecture!". bf16 is the one a
+    // Mac can run (`hostBlocker` refuses int8 there).
+    //
+    // THE EDIT ADAPTER IS IN `shared`, NOT AN ADD-ON: the base model reads no
+    // pictures at all, so without it the Edit mode is a render that ignores
+    // the picture. 284MB beside a 15GB download buys the mode outright.
+    //
+    // Nothing here has rendered on a desktop; `vram_gb` is the checkpoint plus
+    // ~5GB of working room, hence `vramEstimated`.
+    id: "moss-image", name: "MOSS-Image", media: "image", license: "Apache 2.0",
+    licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+    blurb: "Follows long, detailed prompts and writes English and Chinese text well. "
+      + "Edits one picture at a time.",
+    recipe: "25 steps · 30 for an edit",
+    minCore: "0.46.0",
+    shared: [
+      { url: `${MOSS}/text_encoders/qwen3.5_9b_int8_convrot.safetensors`,
+        filename: "qwen3.5_9b_int8_convrot.safetensors", dir: "text_encoders", size_mb: 9297 },
+      { url: `${MOSS}/vae/flux2-vae_small.safetensors`,
+        filename: "flux2-vae_small.safetensors", dir: "vae", size_mb: 238 },
+      { url: `${MOSS}/loras/moss_image_edit_lora_rank_64_bf16.safetensors`,
+        filename: "moss_image_edit_lora_rank_64_bf16.safetensors", dir: "loras", size_mb: 284 },
+    ],
+    swappable: ["moss-bf16", "moss-int8"],
+    variants: [
+      { id: "moss-bf16", label: "bf16", precision: "fp16", vram_gb: 15, vramEstimated: true,
+        quality: "best quality; the version for a Mac", tag: "matches the cloud",
+        files: [{ url: `${MOSS}/diffusion_models/moss_image_sft_bf16.safetensors`,
+          filename: "moss_image_sft_bf16.safetensors", dir: "diffusion_models", size_mb: 9694 }] },
+      { id: "moss-int8", label: "int8 convrot", precision: "int8", vram_gb: 10, vramEstimated: true,
+        quality: "half the size, for NVIDIA cards",
+        files: [{ url: `${MOSS}/diffusion_models/moss_image_sft_int8_convrot.safetensors`,
+          filename: "moss_image_sft_int8_convrot.safetensors", dir: "diffusion_models", size_mb: 5163 }] },
+    ],
+  },
+  {
     // NOT MIRRORED, DELIBERATELY. CircleStone's licence permits Distribution
     // (§3) and only for Non-Commercial Purposes (§2b) — and §1b counts
     // "making the CircleStone Models available to third-parties on a hosted
@@ -2253,6 +2299,12 @@ export function primeMirror(index: MirrorIndex | null): void {
   mirrorCache = index ? Promise.resolve(index) : null;
 }
 
+/** A file Civitai serves only to a signed-in account. */
+export const needsCivitaiToken = (f: EngineFile): boolean =>
+  /^https:\/\/civitai\.com\//.test(f.url);
+const NO_CIVITAI_TOKEN = "Civitai needs an account for this file. Add your Civitai token "
+  + "in the Civitai window, then download it here";
+
 /**
  * Where a file should actually be fetched from, and whether it can be at all.
  *
@@ -2260,22 +2312,32 @@ export function primeMirror(index: MirrorIndex | null): void {
  * and for a gated file it is the only source there is. A gated file with no
  * mirror is `url: null`: the caller must refuse rather than start a download
  * that answers 401 after the progress bar has appeared.
+ *
+ * A CIVITAI FILE HAS A SECOND WAY: the user's own token (`civitai.getToken`).
+ * `token` in the answer says to send it, and only a civitai.com url ever gets
+ * one. Without a token it is refused here, because Civitai answers an
+ * anonymous download with a sign-in PAGE and a 200.
  */
 export function resolveSource(
-  f: EngineFile, mirror: MirrorIndex | null,
-): { url: string | null; via: "mirror" | "upstream"; why?: string } {
+  f: EngineFile, mirror: MirrorIndex | null, civitaiToken?: string,
+): { url: string | null; via: "mirror" | "upstream"; why?: string; token?: string } {
   const m = mirror?.files.has(f.filename) ? mirrorUrl(f, mirror.base) : null;
   if (m) return { url: m, via: "mirror" };
+  if (needsCivitaiToken(f)) {
+    return civitaiToken
+      ? { url: f.url, via: "upstream", token: civitaiToken }
+      : { url: null, via: "upstream", why: NO_CIVITAI_TOKEN };
+  }
   if (f.gated) return { url: null, via: "upstream", why: f.gated };
   return { url: f.url, via: "upstream" };
 }
 
 /** Files of a variant that nothing can fetch right now, with the reason. */
 export function blockedFiles(
-  fam: ModelFamily, v: ModelVariant, mirror: MirrorIndex | null,
+  fam: ModelFamily, v: ModelVariant, mirror: MirrorIndex | null, civitaiToken?: string,
 ): { file: EngineFile; why: string }[] {
   return variantFiles(fam, v)
-    .map((f) => ({ file: f, src: resolveSource(f, mirror) }))
+    .map((f) => ({ file: f, src: resolveSource(f, mirror, civitaiToken) }))
     .filter((x) => !x.src.url)
     .map((x) => ({ file: x.file, why: x.src.why ?? "no source" }));
 }

@@ -6,7 +6,7 @@
 //
 // The block bracket the list used to be built from is still here, in the
 // selected shot's detail strip: which block a shot compiles into, its share of
-// H3's 15s cap, its render and QA state, the camera, the lines, the sound.
+// its model's own pass length, its render state, the camera, the lines, the sound.
 //
 // Lifted out of Workspace.tsx (same shape as CostsView) once it outgrew an
 // inline view function.
@@ -42,6 +42,9 @@ import { beatBlocking, beatImageId, panelDefaults, queueBeatPanel, queueScenePan
 import { blockingState, queueSceneLayout, renderSceneBlocking, sceneLayout } from "../../lib/blockingFlow";
 import { catalogIdOf, modelKeyOf, resolveDefaults, saveProjectSettings, type ProjectSettings } from "../../lib/projectSettings";
 import { modelNameByKey, sceneModelState, type ModelBlock } from "../../lib/blockModel";
+import { blockCapMs, scenePick, type TimedBlock } from "../../lib/sceneModel";
+import SceneModelPicker from "./SceneModelPicker";
+import { useMarkedCatalog } from "../../hooks/useSheetModels";
 import { loadCatalog } from "../../lib/catalog";
 import { blockRef } from "../../../director/refs.js";
 import { assetUrl, loadGenerationSource } from "../../lib/db/assets";
@@ -50,8 +53,6 @@ import { asArray, asStringList } from "../../lib/jsonb";
 import type { Asset, Beat, Episode, GenerationBlock, Scene } from "../../lib/db/types";
 import CueSheetModal from "../modals/CueSheetModal";
 
-/** H3 renders 15s at most (invariant #5) — the bracket draws it as a bar. */
-const CAP_MS = 15000;
 /** Adjacent brackets alternate so they read as separate renders. Two colours,
  *  because a third would look like it meant something. */
 const ACCENTS = ["#F2C14E", "#D2D0C8"];
@@ -465,6 +466,7 @@ export default function StoryboardView({ episode, projectId }: {
     // is job progress this query has to ask for.
     stillsInFlight || scoreInFlight || rendersInFlight || layoutInFlight ? 5000 : 0);
 
+  const videoRows = useMarkedCatalog(data?.catalog);
   const sceneIds = useMemo(() => (data?.scenes ?? []).map((s) => s.id), [data?.scenes]);
   const sbRowId = data?.storyboard.id;
   const blockingOn = !!data?.panelDefaults.blocking;
@@ -1210,7 +1212,7 @@ export default function StoryboardView({ episode, projectId }: {
           // in the menu and in the confirm so the surprise cannot recur; the
           // scene editor is where it can be changed.
           const vmodel = sceneModelState(
-            s, sceneBlocks as unknown as ModelBlock[], projModelKey);
+            s, sceneBlocks as unknown as ModelBlock[], modelKeyOf(scenePick(s)) ?? projModelKey);
           const vmodelLabel = vmodel.byKey.length === 1
             ? (videoNames.get(vmodel.byKey[0].key) ?? vmodel.byKey[0].key)
             : `${vmodel.byKey.length} models`;
@@ -1296,6 +1298,10 @@ export default function StoryboardView({ episode, projectId }: {
                 </span>
                 {/* Hidden until the head is hovered or focused: the board
                     reads as pictures at rest. */}
+                <span className="qb-sceneacts">
+                <SceneModelPicker scene={s} sceneTitle={title} blocks={sceneBlocks as unknown as TimedBlock[]}
+                  rows={videoRows} episodeModel={projModelId}
+                  disabled={locked} onDone={(m) => { setNote(m); reload(); }} />
                 <span className="qb-headquote" aria-hidden={false}>
                   <QuoteSlot projectId={projectId} scope="scene" id={s.id} stage="video" />
                 </span>
@@ -1361,9 +1367,9 @@ export default function StoryboardView({ episode, projectId }: {
                                 ? "No block is planned for this scene yet. Launch the render to plan them."
                                 : "Retake this scene's blocks"
                                   + (vmodel.total ? ` on ${vmodelLabel}` : "")
-                                  + (vmodel.drifted && projModelKey
+                                  + (vmodel.drifted && !scenePick(s) && projModelKey
                                     ? `. The project's default is ${videoNames.get(projModelKey) ?? projModelKey}, `
-                                      + "but a block keeps the model it was planned with. Change it in the scene editor."
+                                      + "but a block keeps the model it was planned with. Change it in this scene's header."
                                     : "")}
                               onClick={() => { close(); setAsk({ kind: "retakeScene", scene: s }); }}>
                         <RefreshCw size={14} aria-hidden="true" />
@@ -1430,6 +1436,7 @@ export default function StoryboardView({ episode, projectId }: {
                     </>
                   )}
                 </Dropdown>
+                </span>
                 {!open && (
                   <button className="qb-icobtn" onClick={() => toggle(s.id)}
                           aria-expanded={false} aria-label={`Expand ${title}`} title="Expand">
@@ -1640,6 +1647,8 @@ export default function StoryboardView({ episode, projectId }: {
               {open && selBeat && (
                 <ShotDetail
                   scene={s} beat={selBeat} sceneBeats={mine}
+                  cap={blockCapMs(blockOf.get(selBeat.id)
+                    ?? { params: { model_key: modelKeyOf(scenePick(s) ?? projModelId) } }, data.catalog)}
                   group={groupOf.get(selBeat.id) ?? null}
                   bibleName={(id) => bibleById.get(id)?.name ?? null}
                   firstRef={(id) => assetOf(firstRefOf(id))}
@@ -1747,7 +1756,9 @@ export default function StoryboardView({ episode, projectId }: {
               </>
             ) : (() => {
               const sceneBlocks = ask.kind === "retakeScene" ? blocksFor(ask.scene.id) : [ask.block];
-              const vm = sceneModelState(ask.scene, sceneBlocks as unknown as ModelBlock[], projModelKey);
+              const own = scenePick(ask.scene);
+              const vm = sceneModelState(ask.scene, sceneBlocks as unknown as ModelBlock[],
+                modelKeyOf(scenePick(ask.scene)) ?? projModelKey);
               const label = vm.byKey.length === 1
                 ? (videoNames.get(vm.byKey[0].key) ?? vm.byKey[0].key) : `${vm.byKey.length} models`;
               return (
@@ -1761,8 +1772,8 @@ export default function StoryboardView({ episode, projectId }: {
                   <ul>
                     <li>References are restaged, so redrawn panels and sheets are what render.</li>
                     <li>The current take stays. Pick between them in the takes.</li>
-                    {vm.drifted && projModelKey && (
-                      <li>The project's default is {videoNames.get(projModelKey) ?? projModelKey}, but a block keeps the model it was planned with. Change it in the scene editor.</li>
+                    {vm.drifted && !own && projModelKey && (
+                      <li>The project's default is {videoNames.get(projModelKey) ?? projModelKey}, but a block keeps the model it was planned with. Change it in the scene's header.</li>
                     )}
                   </ul>
                 </>
@@ -1839,13 +1850,15 @@ function sceneStatus(
 
 /** The selected shot, opened up: everything the board keeps off its tiles.
  *  The block bracket the old list was built from lives here — which block the
- *  shot compiles into, its share of H3's cap, its render state — beside
+ *  shot compiles into, how full that block's pass is, its render state — beside
  *  the camera, the action (click to edit), the lines and the sound. */
 function ShotDetail({
-  scene, beat, sceneBeats, group, bibleName, firstRef, start, editing, locked,
+  scene, beat, sceneBeats, cap, group, bibleName, firstRef, start, editing, locked,
   onEdit, onEditDone, onSave, onMerge, onOpenBlock, onOpenScene, onClose,
 }: {
   scene: Scene; beat: Beat; sceneBeats: Beat[];
+  /** The longest pass of the model this shot's block renders on. */
+  cap: number;
   group: { block: GenerationBlock | null; items: Beat[]; after: Beat | null } | null;
   bibleName: (id: string) => string | null;
   firstRef: (id: string) => Asset | null;
@@ -1922,11 +1935,11 @@ function ShotDetail({
             Not in the render plan yet{group?.after ? `, after shot ${group.after.idx + 1}` : ""}
           </span>
         )}
-        <span className={"qb-cap15" + (dur > CAP_MS ? " over" : "")} aria-hidden="true">
-          <i style={{ transform: `scaleX(${Math.min(1, dur / CAP_MS)})` }} />
+        <span className={"qb-cap15" + (dur > cap ? " over" : "")} aria-hidden="true">
+          <i style={{ transform: `scaleX(${Math.min(1, dur / cap)})` }} />
         </span>
-        <span className="num qb-dim">{fmtS(dur)} of {fmtS(CAP_MS)}, {group?.items.length ?? 1} shot{(group?.items.length ?? 1) === 1 ? "" : "s"}</span>
-        {dur > CAP_MS && <span className="qb-badtext">Over the 15s cap, so the render is trimmed</span>}
+        <span className="num qb-dim">{fmtS(dur)} of {fmtS(cap)}, {group?.items.length ?? 1} shot{(group?.items.length ?? 1) === 1 ? "" : "s"}</span>
+        {dur > cap && <span className="qb-badtext">Longer than this model renders in one pass. Launch the render again to split it</span>}
         {bst && <span className="num" style={{ color: ST[bst] ?? "var(--ink3)" }}>{bst}</span>}
       </div>
     </div>

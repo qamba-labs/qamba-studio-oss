@@ -6,10 +6,9 @@ the MP3 on B2, register it as an `audio` asset, and enqueue an asset_ingest so
 the timeline gets duration + waveform peaks. The result is just another asset:
 drag it onto A1/A2/A3.
 
-FIVE providers, and which one speaks is now an EXPLICIT choice rather than an
-accident of which field the caller happened to fill:
+Which provider speaks is an EXPLICIT choice rather than an accident of which
+field the caller happened to fill:
 
-  openai      gpt-4o-mini-tts, six stock voices, `emotion` as `instructions`
   elevenlabs  v3 by default, or the model `payload.el_model` names
               (eleven_v3 | eleven_v4): the voices `dialogue_synth` casts
               characters into. A job that names a model gets that model or
@@ -32,28 +31,39 @@ an ordinary `voice_id`, so it needs no separate synthesis path and is the only
 one that can be cast onto a character for a whole episode.
 
 `payload.provider` decides. It is inferred only when absent, from what the
-payload names — a `voice_clone_id` implies its clone's provider, a speaker
-implies elevenlabs — so every existing caller keeps its behaviour and a new one
-can be explicit. That inference used to be the WHOLE mechanism, which is how
-the old panel shipped a five-model picker that changed nothing: `handle_tts`
-read `voice`, and never `model`.
+payload names — a `voice_clone_id` implies its clone's provider, a character
+implies the engine they are cast on — so every existing caller keeps its
+behaviour and a new one can be explicit. That inference used to be the WHOLE
+mechanism, which is how the old panel shipped a five-model picker that changed
+nothing: `handle_tts` read `voice`, and never `model`.
 
-`bible_entry_id` is the one place that deliberately pins a provider. That key
-means "this recording IS the character's timbre reference", the reviewer's
-speaker verifier compares takes against it, and letting a picker change the
-provider under it would silently re-baseline every similarity score in
-`take_reviews`.
+`openai` WAS A PROVIDER AND IS NOT ONE NOW. OpenAI shut its text-to-speech
+models down on 2027-01-06 (`stock_voices` says why nothing of theirs replaces
+them). The name still ARRIVES — jobs being retried, a desktop build that has
+not updated, a character sheet that saved the pick — so `RETIRED` treats it as
+no provider named at all, and `_stand_in` answers.
+
+`bible_entry_id` means "this recording IS the character's timbre reference",
+and it is recorded in the voice THE CHARACTER IS CAST IN. It used to be pinned
+to OpenAI so that no picker could move the reviewer's baseline; the reviewer
+has since moved to the cast voice itself (`dialogue_synth.canonical_ref_asset`),
+because a stand-in recording scored takes that were word-perfect at noise. So
+the reference and the baseline are one voice now, and a character with no voice
+is CAST here rather than read by a stranger.
 """
 import os
 
 import genmedia
 import media
 import sb
+import stock_voices
 from status import log
 
-OPENAI_VOICES = ("alloy", "echo", "fable", "onyx", "nova", "shimmer")
-PROVIDERS = ("openai", "elevenlabs", "fish", "fish-local", "voxtral",
+PROVIDERS = ("elevenlabs", "fish", "fish-local", "voxtral",
              "breeze", "qwen", "drama")
+# Names that were providers. Read as "none named", never as an error: they are
+# on saved character sheets and in jobs that outlived the model.
+RETIRED = ("openai",)
 # The providers whose voice is a designed CLIP on this box, dispatched through
 # `voice_engines` rather than a branch each — see that module's docstring.
 LOCAL_ENGINES = ("breeze", "qwen", "drama")
@@ -100,12 +110,18 @@ def _clone(payload):
     return clone
 
 
+def _character(payload):
+    """The bible entry this job speaks AS: the named speaker, else the
+    character whose reference it is."""
+    return payload.get("speaker_entry_id") or payload.get("bible_entry_id")
+
+
 def _local_voice(payload):
-    """The LOCAL-engine voice (`<engine>:<clip>`) a `speaker_entry_id` names,
-    or None — an entry cast on ElevenLabs answers None here and its id from
+    """The LOCAL-engine voice (`<engine>:<clip>`) this job's character is cast
+    in, or None — an entry cast on ElevenLabs answers None here and its id from
     `_el_voice`, so the two never disagree about one character."""
     import dialogue_synth as ds
-    eid = payload.get("speaker_entry_id")
+    eid = _character(payload)
     if not eid:
         return None
     rows = sb.get(f"bible_entries?id=eq.{eid}&select=id,name,doc")
@@ -129,7 +145,7 @@ def _speaker_entry(payload):
     Never raises — a designed voice is a fallback path already, and failing it
     on a lookup would be worse than the generic read it exists to improve on.
     """
-    eid = payload.get("speaker_entry_id") or payload.get("bible_entry_id")
+    eid = _character(payload)
     if not eid:
         return {}
     try:
@@ -140,15 +156,16 @@ def _speaker_entry(payload):
     return rows[0] if rows else {}
 
 
-def _local_voice_doc(entry_id, engine, dv):
-    """The entry's `doc` with a DESIGNED local voice written onto it, or None.
+def _doc_with(entry_id, cast):
+    """The entry's `doc` with a CAST VOICE written onto it, or None.
 
     Read-modify-write, because `doc` is one jsonb column: a bare
     `{"doc": {...}}` patch would drop every other field on the character
-    sheet. Shape matches `dialogue_synth.cast_local_voice` exactly —
-    `doc.<engine>_voice` = {asset_id, ref_text, instruction} plus
-    `doc.voice_provider` — because `_voice_of_doc` is the one reader and two
-    spellings of one fact is the drift that file exists to end.
+    sheet. `cast` is what `dialogue_synth` itself writes when it casts —
+    `<engine>_voice` {asset_id, ref_text, instruction} for a local engine,
+    `el_voice_id` for ElevenLabs, `voice_provider` for both — because
+    `_voice_of_doc` is the one reader and two spellings of one fact is the
+    drift that file exists to end.
 
     Returns None (and says so) rather than raising: the clip is registered by
     the time this runs, and the timbre pin is worth writing even when this is
@@ -157,15 +174,13 @@ def _local_voice_doc(entry_id, engine, dv):
     try:
         rows = sb.get(f"bible_entries?id=eq.{entry_id}&select=doc")
     except Exception as e:  # noqa: BLE001 — a cast is not worth failing a synth
-        log(f"tts: could not read entry {entry_id} to record the {engine} "
-            f"voice — the clip is pinned but the character stays uncast: {e}")
+        log(f"tts: could not read entry {entry_id} to record its "
+            f"{cast.get('voice_provider')} voice — the clip is pinned but the "
+            f"character stays uncast: {e}")
         return None
     if not rows:
         return None
-    doc = dict(rows[0].get("doc") or {})
-    doc[f"{engine}_voice"] = dv
-    doc["voice_provider"] = engine
-    return doc
+    return {**(rows[0].get("doc") or {}), **cast}
 
 
 def _el_voice(payload):
@@ -173,25 +188,29 @@ def _el_voice(payload):
 
     A `speaker_entry_id` that resolves to no voice returns None rather than
     raising: the character was simply never cast (planned before ElevenLabs
-    was wired, or an entry added by hand), and a narrated line in a generic
-    voice is a better answer than a failed job. It says so in the log, because
-    silently getting a different voice than the one you picked is exactly the
-    confusion this panel existed to create.
+    was wired, or an entry added by hand), and `_stand_in` decides what that
+    means — a generic read for a line, a cast for a reference. It says so in
+    the log, because silently getting a different voice than the one you picked
+    is exactly the confusion this panel existed to create.
+
+    Asks for the ElevenLabs KEY, not `ds.enabled()`: that is true of a machine
+    with only a local engine, where this id would reach a call with no key.
     """
     import dialogue_synth as ds
-    if not ds.enabled():
-        if payload.get("el_voice_id") or payload.get("speaker_entry_id"):
-            log("tts: ELEVENLABS_API_KEY is unset — falling back to the OpenAI chain")
+    if not ds.el_enabled():
+        if payload.get("el_voice_id"):
+            log("tts: ELEVENLABS_API_KEY is unset — the ElevenLabs voice "
+                "asked for cannot be used here")
         return None
     vid = str(payload.get("el_voice_id") or "").strip()
     if vid:
-        return vid
-    eid = payload.get("speaker_entry_id")
+        return ds.current_voice(vid)
+    eid = _character(payload)
     if not eid:
         return None
     rows = sb.get(f"bible_entries?id=eq.{eid}&select=id,name,doc")
     if not rows:
-        log(f"tts: speaker {eid} is gone — using the OpenAI chain")
+        log(f"tts: character {eid} is gone — using a stock voice")
         return None
     entry = rows[0]
     # `_entry_voice` follows `doc.variant_of`, so an outfit variant speaks in
@@ -200,8 +219,7 @@ def _el_voice(payload):
     if ds.is_local(vid):
         return None                     # `_local_voice` answers for this one
     if not vid:
-        log(f"tts: '{entry.get('name')}' has no el_voice_id "
-            f"(never cast) — using the OpenAI chain")
+        log(f"tts: '{entry.get('name')}' has no cast voice")
     return vid
 
 
@@ -209,11 +227,14 @@ def _pick_provider(payload, clone, el_voice, bz_voice=None):
     # `bz_voice` is any LOCAL engine's voice id; the engine NAMES ITSELF in
     # the id, so the provider is read off it rather than assumed to be the
     # one this handler happened to be written against first.
-    """What the caller asked for, else what the payload implies."""
-    want = str(payload.get("provider") or "").strip().lower()
+    """What the caller asked for, else what the payload implies, else None:
+    nobody named an engine that exists, and `_stand_in` decides."""
+    want = _named(payload)
     if want in PROVIDERS:
         return want
-    if want:
+    if want in RETIRED:
+        log(f"tts: {want!r} speech was shut down — using what the payload names")
+    elif want:
         log(f"tts: unknown provider {want!r} — falling back to what the payload names")
     if clone:
         return clone["provider"]
@@ -222,7 +243,97 @@ def _pick_provider(payload, clone, el_voice, bz_voice=None):
         return ENG.split(bz_voice)[0] or "breeze"
     if el_voice:
         return "elevenlabs"
-    return "openai"
+    return None
+
+
+def _named(payload):
+    return str(payload.get("provider") or "").strip().lower()
+
+
+def _cast_on_elevenlabs(who, project_id):
+    """(voice id, cast) for a character with no voice: the plan's own table
+    lookup, avoiding the voices this project's other characters speak in.
+
+    An outfit variant is the same person, so its PARENT is who gets cast —
+    `_entry_voice` reads the variant's own voice first, and two rows cast
+    apart would be one character with two voices."""
+    import dialogue_synth as ds
+    parent = (who.get("doc") or {}).get("variant_of")
+    if parent:
+        rows = sb.get(f"bible_entries?id=eq.{parent}&select=id,name,doc,identity_line")
+        who = rows[0] if rows else who
+    taken = set()
+    if project_id:
+        for row in sb.get(f"bible_entries?project_id=eq.{project_id}"
+                          f"&kind=eq.character&select=id,doc") or []:
+            v = ds.current_voice((row.get("doc") or {}).get("el_voice_id"))
+            if v and row.get("id") != who.get("id"):
+                taken.add(v)
+    vid = ds.cast_voice((who.get("doc") or {}).get("voice"), taken,
+                        hint=who.get("identity_line") or "")
+    return vid, {"entry_id": who.get("id"),
+                 "doc": {"el_voice_id": vid, "voice_provider": "elevenlabs"}}
+
+
+def _stand_in(payload, project_id):
+    """Who speaks when no engine that exists was named, or ElevenLabs was named
+    with no voice it can use here. -> {provider, el_voice?, instruction?, cast?}
+
+    A VOICE REFERENCE CASTS the character. The clip is what every block hears
+    them as and what the reviewer's takes are compared with, so it has to be
+    the voice their lines will be recorded in — never a stock read that the
+    next plan then casts away from. The one it REFUSES is a character already
+    cast on ElevenLabs on a machine with no key: designing them a new voice
+    there would recast them behind their owner's back.
+
+    ANY OTHER LINE is narration: the stock voice nearest the preset asked for.
+    """
+    import dialogue_synth as ds
+    want = _named(payload)
+    if payload.get("bible_entry_id"):
+        who = _speaker_entry(payload)
+        vid = ds._entry_voice(who, {}) if who else None
+        if vid and not ds.is_local(vid) and not ds.el_enabled():
+            raise ValueError(f"{who.get('name') or 'this character'} is cast on "
+                             f"ElevenLabs, which cannot record here — "
+                             f"{ds.recording_blocker(vid)}")
+        provider, why = ds.resolve_provider(want if want in PROVIDERS else None, log=log)
+        if not provider:
+            raise ValueError(stock_voices.no_engine(ds))
+        if why:
+            log(f"tts: {why}")
+        if provider == "elevenlabs":
+            vid, cast = _cast_on_elevenlabs(who, project_id)
+            return {"provider": provider, "el_voice": vid, "cast": cast}
+        # The design branch below writes the cast itself. An engine that only
+        # clones cannot make a first voice, so the one that designs for it does.
+        if not ds.ENG.can_design(provider):
+            provider = ds.designer_for(provider, log=log) or provider
+        return {"provider": provider}
+    provider = stock_voices.engine()
+    if provider == "elevenlabs":
+        return {"provider": provider, "el_voice": stock_voices.el_voice_id(payload.get("voice"))}
+    return {"provider": provider,
+            **({} if _character(payload) else
+               {"instruction": stock_voices.description(payload.get("voice"))})}
+
+
+def _pin_designed_clip(job, payload, voice):
+    """The reference of a character cast on a LOCAL engine is the clip that
+    engine designed: every line of theirs is cloned from it and
+    `canonical_ref_asset` hands the reviewer the same one. So a job that named
+    no engine has nothing to record — it needs no GPU, and on a machine with no
+    voice engine it still succeeds. False when the clip is gone."""
+    import dialogue_synth as ds
+    asset = sb.asset_by_id(ds.local_asset_id(voice))
+    if not asset or asset.get("deleted_at"):
+        log(f"tts: the clip {voice} was designed from is gone — making a new one")
+        return False
+    sb.patch(f"bible_entries?id=eq.{payload['bible_entry_id']}",
+             {"voice_ref_asset_id": asset["id"]})
+    sb.job_done(job["id"], output_key=asset.get("b2_key"), output_asset_id=asset["id"])
+    log(f"JOB DONE {job['id']} -> tts kept {voice} as the voice reference")
+    return True
 
 
 def handle_tts(job):
@@ -257,7 +368,7 @@ def handle_tts(job):
     bz_voice = _local_voice(payload)
     provider = _pick_provider(payload, clone, el_voice, bz_voice)
     if payload.get("strict_provider"):
-        requested = str(payload.get("provider") or "").strip().lower()
+        requested = _named(payload)
         if requested not in PROVIDERS or provider != requested or (clone and clone["provider"] != requested):
             raise ValueError("Requested voice provider is unavailable or conflicts with the selected voice")
         if provider == "elevenlabs" and not el_voice:
@@ -273,6 +384,21 @@ def handle_tts(job):
     if provider in ("fish", "fish-local") and not clone:
         raise ValueError(f"the {provider} provider speaks as a cloned voice — "
                          f"pick one, or choose another provider")
+    if (bz_voice and not clone and payload.get("bible_entry_id")
+            and _named(payload) not in PROVIDERS):
+        if _pin_designed_clip(job, payload, bz_voice):
+            return
+        provider, bz_voice = None, None
+    stand_in = {}
+    if provider is None or (provider == "elevenlabs" and not el_voice and not clone):
+        stand_in = _stand_in(payload, job.get("project_id"))
+        provider, el_voice = stand_in["provider"], stand_in.get("el_voice")
+    if provider == "elevenlabs" and payload.get("bible_entry_id"):
+        # On a REFERENCE `emotion` is the character's timbre ("a dry, low
+        # contralto"), and v3 would read it as a delivery: "dry" is a
+        # [sarcastic] tag on the one clip that has to be a plain read, like
+        # the canonical clip the reviewer compares takes with.
+        emotion = None
 
     # ElevenLabs model selection (HELM STU-408). Only a job that NAMES a model
     # takes this path's extra checks; every other caller is unchanged.
@@ -338,7 +464,8 @@ def handle_tts(job):
                 #
                 # An explicit `instruction` still wins: that is a caller
                 # describing a voice outright rather than naming a character.
-                design = str(payload.get("instruction") or "").strip()
+                design = str(payload.get("instruction")
+                             or stand_in.get("instruction") or "").strip()
                 if not design:
                     who = _speaker_entry(payload)
                     # The ENTRY's own timbre prose, not the payload's delivery
@@ -425,15 +552,7 @@ def handle_tts(job):
             dur = genmedia._mp3_duration(data)
             voice = el_voice
         else:
-            voice = str(payload.get("voice") or "").strip() or "alloy"
-            if voice not in OPENAI_VOICES:
-                voice = "alloy"
-            provider = "openai"
-            sb.job_progress(job["id"], 0.15,
-                            note=f"synth on {voice}"
-                                 + (f" · {emotion}" if emotion else ""))
-            data, dur, provider = genmedia.generate_audio(
-                text, emotion=emotion, openai_voice=voice)
+            raise ValueError(f"the {provider} provider has no voice to speak this in")
     finally:
         if sample:
             try:
@@ -472,6 +591,11 @@ def handle_tts(job):
                      if payload.get("speaker") else {}),
                   **({"bible_entry_id": payload["bible_entry_id"]}
                      if payload.get("bible_entry_id") else {}),
+                  # The caller named an engine that is gone. The clip says who
+                  # spoke; this says it was not who they asked for.
+                  **({"asked_provider": _named(payload),
+                      "asked_voice": payload.get("voice")}
+                     if _named(payload) in RETIRED else {}),
                   **el_meta},
             tags=["voiceover"])
         # What the clip cost, from ElevenLabs's own `character-cost` header
@@ -510,12 +634,21 @@ def handle_tts(job):
                 # Only a DESIGN writes the cast. A line read in a voice the
                 # entry is already cast in (the clone branch above) must not
                 # repoint that voice at one line's recording.
-                doc = _local_voice_doc(
-                    payload["bible_entry_id"], provider,
-                    {"asset_id": asset["id"], "ref_text": design_ref_text,
-                     "instruction": designed})
+                doc = _doc_with(payload["bible_entry_id"], {
+                    f"{provider}_voice": {
+                        "asset_id": asset["id"], "ref_text": design_ref_text,
+                        "instruction": designed},
+                    "voice_provider": provider})
                 if doc is not None:
                     entry_patch["doc"] = doc
+            # A character `_stand_in` cast on ElevenLabs. Written only now, so
+            # a refused call leaves nobody cast on a voice that never spoke.
+            cast = stand_in.get("cast")
+            doc = _doc_with(cast["entry_id"], cast["doc"]) if cast else None
+            if doc is not None and cast["entry_id"] == payload["bible_entry_id"]:
+                entry_patch["doc"] = doc
+            elif doc is not None:
+                sb.patch(f"bible_entries?id=eq.{cast['entry_id']}", {"doc": doc})
             sb.patch(f"bible_entries?id=eq.{payload['bible_entry_id']}",
                      entry_patch)
         # Waveform peaks + exact probe come from the shared ingest path so the

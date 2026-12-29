@@ -137,40 +137,121 @@ MAX_AUDIO_SLOTS = 3
 MAX_XCHG_CHARS = 1800    # text-to-dialogue validates ≤2000 chars across inputs
 MAX_XCHG_VOICES = 10     # its voice ceiling — far past Ref2VA's 3 timbre slots
 
-# Curated library voices (public premade ids), keyed the way writers describe
-# voices — same matching shape as llm.pick_tts_voice. Order matters: earlier
-# rows win ties. The gender tag is a hard filter once the descriptor names
-# one: "a warm low mezzo-soprano" cast GEORGE because "warm" matched him and
-# no axis said she was a woman (measured — Mrs. Katagiri, AFTERLIGHT E1).
+# The ElevenLabs library voices the studio casts from, keyed the way writers
+# describe voices. Order matters: earlier rows win ties. The gender tag is a
+# hard filter once the descriptor names one: "a warm low mezzo-soprano" cast a
+# man because "warm" matched him and no axis said she was a woman (measured —
+# Mrs. Katagiri, AFTERLIGHT E1).
+#
+# All are INFINITY voices, the ones ElevenLabs says stay available: its old
+# "default" voices, which this table used to hold, stop answering on
+# 2026-12-31 (`EL_REPLACED`). Words come from ElevenLabs' own gender, age and
+# description for each voice (read 2026-12-26); every one spoke a line on v3
+# that day. They are Voice Library voices, which the API refuses on
+# ElevenLabs' FREE plan.
 VOICE_TABLE = [
-    ("EXAVITQu4vr4xnSDxMaL", "Sarah", "f",  ("low", "clipped", "precise", "controlled",
-                                             "confident", "professional", "woman")),
-    ("pFZP5JQG7iQjIQuC4Bku", "Lily", "f",   ("velvet", "smooth", "transactional",
-                                             "mature", "measured", "british")),
-    ("Xb7hH8MSUJpSbSDYk0k2", "Alice", "f",  ("cold", "clinical", "formal", "crisp",
-                                             "courteous", "clear")),
-    ("FGY2WhTYpPnrIDTdsKH5", "Laura", "f",  ("rapid", "quick", "energetic", "young",
-                                             "bright", "chatty", "wiry")),
-    # Every male voice here used to be middle-aged and heavy, so a young, quiet
-    # man had nowhere to land: AFTERLIGHT's Haru — "a soft, breathy baritone …
-    # restrained volume", 23 — cast as Brian (deep, resonant, middle-aged) on
-    # the strength of one "slow" match, and read a decade too old for two
-    # episodes. Gender filtering alone can't fix that; the pool has to contain
-    # the register. These three are the account's `age=young` males.
-    ("bIHbv24MWmeRgasZH58o", "Will", "m",   ("soft", "breathy", "gentle", "quiet",
-                                             "restrained", "relaxed", "calm",
-                                             "chill", "young", "hesitant")),
-    ("IKne3meq5aSn9XLyUdCD", "Charlie", "m", ("confident", "deep", "young",
-                                              "assured", "direct")),
-    ("TX3LPaxmHKxFdv7VOQHJ", "Liam", "m",   ("bright", "quick", "energetic",
-                                             "young", "upbeat", "eager")),
-    ("nPczCjzI2devNBz1zQrb", "Brian", "m",  ("deep", "gravel", "low", "slow", "bass",
-                                             "heavy", "resonant", "man")),
-    ("onwK4e9ZLuTAKqWW03F9", "Daniel", "m", ("steady", "broadcast", "formal",
-                                             "neutral", "flat")),
-    ("JBFqnCBsd6RMkjVDRZzb", "George", "m", ("warm", "storyteller", "older", "wise")),
-    ("cgSgspJ2msm6clMCkdW9", "Jessica", "f", ("playful", "warm", "light", "soft")),
+    # The first 18 are also sold by Atlas under the same ids, so both suppliers
+    # speak in one voice. (Its 19th, Callum, is not in ElevenLabs' library.)
+    ("OZ0L6eISlOejga3XjDFt", "Talia", "f",
+     ("soft", "warm", "gentle", "caring", "relaxed", "calm",
+      "soothing", "quiet", "tender")),
+    ("WQP7cQUF5aAS6Axh5yaa", "Elara", "f",
+     ("clear", "crisp", "clipped", "precise", "professional",
+      "polished", "controlled", "neutral", "clean")),
+    ("22N9cF8z0o7y23njdyaY", "Florence", "f",
+     ("lyrical", "velvet", "smooth", "intimate", "measured",
+      "mature", "older", "elderly", "british")),
+    ("BFd5oBc2DDna33pSi4Gf", "Alicia", "f",
+     ("authoritative", "refined", "formal", "cold", "clinical",
+      "sophisticated", "courteous", "elegant", "british")),
+    ("QtY3JBOUKEB5xzrRfOKc", "Maisie", "f",
+     ("friendly", "approachable", "casual", "unpretentious",
+      "warm", "young", "girl")),
+    ("dvbL7qkNGZY1IqPGZAjM", "Elowen", "f",
+     ("lively", "bright", "smooth", "upbeat", "cheerful")),
+    ("g7LVvkPWALzPxOQbF6OE", "Jade", "f",
+     ("rapid", "quick", "fast", "energetic", "playful", "erratic",
+      "chatty", "sassy", "young")),
+    ("gOupLcAkjEnguROwi4oS", "Darian", "m",
+     ("warm", "grounded", "storyteller", "confident",
+      "natural")),
+    ("AaOhDHYJ1XLZk74lXhdE", "Caleb", "m",
+     ("friendly", "down-to-earth", "casual", "relatable", "sincere",
+      "mid-range", "young")),
+    ("FrS6cKLB1wg4WYgPa9GW", "Wyatt", "m",
+     ("measured", "thoughtful", "wise", "seasoned", "older",
+      "weathered", "mentor", "deep")),
+    ("7QN34D2r3hCNwbOYIeK0", "Warren", "m",
+     ("relaxed", "laid-back", "smooth", "easygoing", "chill", "calm",
+      "quiet", "soft", "young")),
+    ("jSuBIjxMKhqIfb0wCK1F", "Baxter", "m",
+     ("dry", "deadpan", "laconic", "steady", "calm", "low",
+      "australian", "young")),
+    ("ktkP7Nsj67dw2zcplQYt", "Lawrence", "m",
+     ("energetic", "crisp", "confident", "articulate", "assured",
+      "quick", "bright", "young")),
+    ("l7kNoIfnJKPg7779LI2t", "Eddie", "m",
+     ("tenor", "patient", "polite", "melodic", "clear", "helpful",
+      "earnest", "young")),
+    ("6WwXjDDEMyNmFG95zycZ", "Eldrin", "m",
+     ("gritty", "raspy", "husky", "controlled", "clipped", "precise",
+      "trustworthy", "british")),
+    ("fnYMz3F5gMEDGMWcH1ex", "Finley", "m",
+     ("elderly", "older", "formal", "broadcast", "authority",
+      "unflappable", "steady", "crisp", "british")),
+    ("8dEUmyPMdDdK91vboYih", "Sawyer", "m",
+     ("deep", "gravel", "rich", "resonant", "heavy", "slow", "bass",
+      "noir")),
+    ("10NkTYmU7tSz3Kkl3Lex", "Kaelen", "m",
+     ("rugged", "gravel", "rough", "gruff", "harsh", "intense",
+      "hardened", "bass")),
+    # ElevenLabs only from here. A YOUNG, QUIET MAN has to exist in the pool:
+    # when every male row was heavy and middle-aged, "a soft, breathy baritone
+    # … restrained volume", 23, was cast a decade too old for two episodes
+    # (Haru, AFTERLIGHT). Tom is that voice and Warren is the next nearest.
+    ("jg80CzGPSxCeNz7dJVDZ", "Tom", "m",
+     ("soft", "gentle", "quiet", "breathy", "whisper", "muted",
+      "hushed", "restrained", "hesitant", "young")),
+    ("iKojuowynDxcQKMFfdNK", "Nora", "f",
+     ("warm", "clear", "smooth", "engaging", "natural", "young")),
+    ("84fzuBWFLVJkKssGvKAV", "Poppy", "f",
+     ("raspy", "husky", "lively", "energetic", "bright", "young",
+      "british")),
+    ("WQrm3GCViBYCRcDRlTeP", "Colton", "m",
+     ("confident", "smooth", "clear", "direct", "bold", "young")),
+    ("ArXfhUVzPRAarfbwzkDv", "Victor", "m",
+     ("warm", "friendly", "inviting", "casual", "easygoing",
+      "natural", "young")),
+    ("Qgg2Tb3UNSkQVZcrV4H0", "Kieran", "m",
+     ("upbeat", "eager", "lively", "energetic", "bright", "quick",
+      "young", "british")),
 ]
+
+# ElevenLabs' old default voices -> the replacement its own help page names
+# (elevenlabs.io/docs/help-center/product/voice-customization/my-voices/
+# what-are-default-voices). Read, never spoken: characters cast before
+# 2026-12-26 still carry these ids, in the cloud until the migration runs and in
+# a project saved on someone's computer for good. `director/voices.json` is the
+# browser's copy.
+EL_REPLACED = {
+    "EXAVITQu4vr4xnSDxMaL": "OZ0L6eISlOejga3XjDFt",  # Sarah -> Talia
+    "pFZP5JQG7iQjIQuC4Bku": "22N9cF8z0o7y23njdyaY",  # Lily -> Florence
+    "Xb7hH8MSUJpSbSDYk0k2": "BFd5oBc2DDna33pSi4Gf",  # Alice -> Alicia
+    "FGY2WhTYpPnrIDTdsKH5": "WQP7cQUF5aAS6Axh5yaa",  # Laura -> Elara
+    "cgSgspJ2msm6clMCkdW9": "g7LVvkPWALzPxOQbF6OE",  # Jessica -> Jade
+    "bIHbv24MWmeRgasZH58o": "7QN34D2r3hCNwbOYIeK0",  # Will -> Warren
+    "IKne3meq5aSn9XLyUdCD": "jSuBIjxMKhqIfb0wCK1F",  # Charlie -> Baxter
+    "TX3LPaxmHKxFdv7VOQHJ": "ktkP7Nsj67dw2zcplQYt",  # Liam -> Lawrence
+    "nPczCjzI2devNBz1zQrb": "8dEUmyPMdDdK91vboYih",  # Brian -> Sawyer
+    "onwK4e9ZLuTAKqWW03F9": "fnYMz3F5gMEDGMWcH1ex",  # Daniel -> Finley
+    "JBFqnCBsd6RMkjVDRZzb": "6WwXjDDEMyNmFG95zycZ",  # George -> Eldrin
+}
+
+
+def current_voice(voice_id):
+    """The voice an id speaks in now: a retired default's replacement."""
+    return EL_REPLACED.get(voice_id, voice_id)
+
 
 _FEM = re.compile(r"\b(soprano|mezzo(?:-soprano)?|contralto|alto|woman|female|girl|feminine|she|her)\b")
 _MASC = re.compile(r"\b(baritone|bass|tenor|man|male|boy|masculine|he|his)\b")
@@ -418,17 +499,22 @@ def resolve_provider(want=None, log=print):
     return None, f"unknown dialogue provider {want!r}"
 
 
+def voice_gender(descriptor, hint=""):
+    """'f', 'm' or None, read from the voice prose plus the identity line."""
+    probe = f"{(descriptor or '').lower()} {(hint or '').lower()}"
+    return "f" if _FEM.search(probe) else ("m" if _MASC.search(probe) else None)
+
+
 def cast_voice(descriptor, taken, hint=""):
     """Nearest library voice for a written voice description, avoiding reuse
-    while an alternative exists — the ElevenLabs twin of llm.pick_tts_voice.
+    while an alternative exists. Twin: `director/cast_voice.js`.
 
     Gender is a hard filter when the prose declares one (vocal register terms
     included: mezzo/contralto vs baritone/bass), read from the descriptor
     plus `hint` (the character's identity line — 'a 60-year-old woman…').
     Within the pool, more keyword hits outrank table order."""
     d = (descriptor or "").lower()
-    probe = f"{d} {(hint or '').lower()}"
-    g = "f" if _FEM.search(probe) else ("m" if _MASC.search(probe) else None)
+    g = voice_gender(descriptor, hint)
     pool = [r for r in VOICE_TABLE if g is None or r[2] == g] or VOICE_TABLE
     scored = sorted((r for r in pool if any(k in d for k in r[3])),
                     key=lambda r: -sum(k in d for k in r[3]))
@@ -518,12 +604,23 @@ def line_key(voice_id, speech_text, instruction=None, model_id=None):
     return hashlib.sha1(f"{model_id or MODEL_ID}|{voice_id}|{speech_text}".encode()).hexdigest()[:16]
 
 
+class ElevenDown(RuntimeError):
+    """ElevenLabs could not serve the call: no credit, a rejected key, a rate
+    limit or an outage. A refusal of the line itself is a plain RuntimeError."""
+
+
+#: Bad key / no credit (401, 402, 403) and rate limits. ElevenLabs answers
+#: `quota_exceeded` as a 401.
+_EL_ACCOUNT = (401, 402, 403, 429)
+
+
 def synth_call(voice_id, speech_text, model_id=MODEL_ID, voice_settings=None,
                previous_text=None, next_text=None, seed=None):
     """One text-to-speech call, with what ElevenLabs says about it: the audio,
     its request and history ids and the credits it cost (`character-cost`).
     A 4xx is not retried (it will not change); a network error or 5xx once."""
     model_id = el_model(model_id)
+    voice_id = current_voice(voice_id)
     body = {"text": speech_text, "model_id": model_id}
     if voice_settings:
         body["voice_settings"] = el_settings(voice_settings)
@@ -555,11 +652,12 @@ def synth_call(voice_id, speech_text, model_id=MODEL_ID, voice_settings=None,
         except urllib.error.HTTPError as e:
             detail = e.read()[:300].decode(errors="replace")
             if 400 <= e.code < 500:
-                raise RuntimeError(f"elevenlabs synth refused ({e.code}): {detail}") from None
+                kind = ElevenDown if e.code in _EL_ACCOUNT else RuntimeError
+                raise kind(f"elevenlabs synth refused ({e.code}): {detail}") from None
             last = f"{e.code} {detail}"
         except Exception as e:  # noqa: BLE001 — one retry, then the caller falls back
             last = e
-    raise RuntimeError(f"elevenlabs synth failed: {last}")
+    raise ElevenDown(f"elevenlabs synth failed: {last}")
 
 
 def _synth(voice_id, speech_text, model_id=MODEL_ID, **kw):
@@ -658,7 +756,7 @@ def _voice_of_doc(doc):
     `voice_provider`, and that is what decides."""
     doc = doc or {}
     prov = (doc.get("voice_provider") or "").lower()
-    el = doc.get("el_voice_id")
+    el = current_voice(doc.get("el_voice_id"))
     # A LOCAL engine's designed clip lives at `doc.<engine>_voice.asset_id`.
     # `breeze_voice` is what every row written before a second engine existed
     # carries, and it keeps meaning exactly what it meant.
@@ -686,6 +784,28 @@ def _entry_el_model(entry, by_id):
     if not m and doc.get("variant_of"):
         m = ((by_id.get(doc["variant_of"]) or {}).get("doc") or {}).get("el_model")
     return m if m in EL_MODELS and m != MODEL_ID else None
+
+
+def former_voice(doc):
+    """The retired default voice this character spoke in before it was
+    replaced, or None. Their recordings are filed under it. None once they are
+    recast: the old voice then belongs to neither."""
+    doc = doc or {}
+    el = doc.get("el_voice_id")
+    was = el if el in EL_REPLACED else doc.get("el_voice_was")
+    return was if was in EL_REPLACED and _voice_of_doc(doc) == EL_REPLACED[was] else None
+
+
+def _entry_former_voice(entry, by_id):
+    """`former_voice`, with an outfit variant borrowing its parent's."""
+    doc = entry.get("doc") or {}
+    if not _voice_of_doc(doc) and doc.get("variant_of"):
+        parent = by_id.get(doc["variant_of"])
+        if not parent:
+            rows = sb.get(f"bible_entries?id=eq.{doc['variant_of']}&select=doc")
+            parent = rows[0] if rows else {}
+        doc = parent.get("doc") or {}
+    return former_voice(doc)
 
 
 def _entry_voice(entry, by_id):
@@ -861,14 +981,19 @@ def unvoiced_speakers(beats, cast):
     return out
 
 
-def plan_lines(beats, cast):
+def plan_lines(beats, cast, reuse_former=True):
     """The block's dialogue -> staging plan, or None when this block should
     keep the timbre-ref path (no dialogue, an uncast speaker, or a speaker
     count the slot budget can't carry).
 
     Returns [{speaker, voice_id, shot_idx, order, line, speech_text, key}] —
     one item per LINE; merging into per-speaker clips happens at asset time
-    when the count exceeds the slot budget."""
+    when the count exceeds the slot budget.
+
+    `reuse_former` lets a line already recorded in a character's FORMER voice
+    be used again, so a re-rendered block matches the shots around it. A new
+    storyboard passes False: it has no such shots, and one "Okay." from an old
+    episode would be the only line in the wrong voice."""
     by_id, by_base = _cast_index(cast)
     items, order = [], 0
     for i, b in enumerate(beats):
@@ -887,6 +1012,8 @@ def plan_lines(beats, cast):
                 return None
             order += 1
             elm = None if is_local(vid) else _entry_el_model(entry, by_id)
+            was = (_entry_former_voice(entry, by_id)
+                   if reuse_former and not is_local(vid) else None)
             speech = _speech_text(line, d.get("delivery"), vid, el_model=elm)
             ins = (_instruction(d.get("delivery"))
                    if ENG.supports_direction(vid) else None)
@@ -899,6 +1026,7 @@ def plan_lines(beats, cast):
                           "speech_text": speech,
                           **({"instruction": ins} if ins else {}),
                           **({"el_model": elm} if elm else {}),
+                          **({"former_voice": was} if was else {}),
                           "key": line_key(vid, speech, ins, model_id=elm)})
     if not items:
         return None
@@ -923,12 +1051,19 @@ def _model_id_of(voice_id):
     return getattr(m, "MODEL_ID", "local") if m is not None else MODEL_ID
 
 
+def _clip_rows(b2_key, select):
+    return sb.get(f"assets?b2_key=eq.{urllib.parse.quote(b2_key)}&select={select}")
+
+
 def _ensure_line_asset(it, project_id):
     """One line clip as a registered asset, cached forever by content hash —
     a retake of the block re-uses the identical clip instead of re-rolling
     the performance."""
     b2_key = f"audio/lines/{it['key']}.mp3"
-    rows = sb.get(f"assets?b2_key=eq.{urllib.parse.quote(b2_key)}&select=id")
+    rows = _clip_rows(b2_key, "id")
+    if not rows and it.get("former_voice"):
+        old = line_key(it["former_voice"], it["speech_text"], model_id=it.get("el_model"))
+        rows = _clip_rows(f"audio/lines/{old}.mp3", "id")
     if rows:
         return rows[0]["id"]
     _require_recordable([it])
@@ -965,6 +1100,7 @@ def _synth_dialogue(inputs):
     v3 performs the exchange as a conversation — reactions, overlap-adjacent
     timing, breath between turns — which is exactly the pacing the per-line
     clips (fixed 500ms gaps) could not give."""
+    inputs = [{**i, "voice_id": current_voice(i["voice_id"])} for i in inputs]
     body = json.dumps({"inputs": inputs, "model_id": MODEL_ID}).encode()
     last = None
     for attempt in (1, 2):
@@ -978,7 +1114,9 @@ def _synth_dialogue(inputs):
                 return r.read()
         except Exception as e:  # noqa: BLE001 — one retry, then the caller falls back
             last = e
-    raise RuntimeError(f"elevenlabs dialogue synth failed: {last}")
+    if isinstance(last, urllib.error.HTTPError) and last.code < 500 and last.code not in _EL_ACCOUNT:
+        raise RuntimeError(f"elevenlabs dialogue synth failed: {last}")
+    raise ElevenDown(f"elevenlabs dialogue synth failed: {last}")
 
 
 def exchange_key(items):
@@ -993,10 +1131,11 @@ def exchange_key(items):
 
 def _assembled(items):
     """True when a run is recorded LINE BY LINE and laid end to end rather than
-    as one text-to-dialogue call: any local voice, or any ElevenLabs line on a
-    model other than v3 — that endpoint is the v3 conversation model's and
+    as one text-to-dialogue call: any local or Qwen Audio voice, or any
+    ElevenLabs line on a model other than v3 — that endpoint is the v3 conversation model's and
     takes ONE model for the whole call."""
-    return any(is_local(it["voice_id"]) or it.get("el_model") for it in items)
+    return any(is_local(it["voice_id"]) or it.get("el_model")
+               for it in items)
 
 
 def _wav_of_mp3(data):
@@ -1021,8 +1160,7 @@ def _assemble_exchange(items):
             parts.append(_local_line(it["voice_id"], it["speech_text"],
                                      it.get("instruction"), wav=True))
         else:
-            parts.append(_wav_of_mp3(_synth(it["voice_id"], it["speech_text"],
-                                            it.get("el_model") or MODEL_ID)))
+            parts.append(_wav_of_mp3(_hosted_line(it)))
     wav, starts = BT.concat_wavs(parts, gap_ms=XCHG_GAP_MS, lead_ms=XCHG_LEAD_MS)
     spans = [{"t0_ms": t0, "t1_ms": t0 + BT.wav_duration_ms(p)}
              for t0, p in zip(starts, parts)]
@@ -1087,8 +1225,14 @@ def ensure_exchange_asset(items, project_id):
                            f"dialogue for one recorded conversation")
     key = exchange_key(items)
     b2_key = f"audio/lines/xchg_{key}.mp3"
-    rows = sb.get(f"assets?b2_key=eq.{urllib.parse.quote(b2_key)}"
-                  f"&select=id,duration_ms,meta")
+    rows = _clip_rows(b2_key, "id,duration_ms,meta")
+    if not rows and any(it.get("former_voice") for it in items):
+        # Only a finished one: re-measuring is for the clip this run would make.
+        old = exchange_key([{**it, "voice_id": it.get("former_voice") or it["voice_id"]}
+                            for it in items])
+        found = _clip_rows(f"audio/lines/xchg_{old}.mp3", "id,duration_ms,meta")
+        if found and (found[0].get("meta") or {}).get("lines"):
+            rows, key = found, old
     if rows and (rows[0].get("meta") or {}).get("lines"):
         r = rows[0]
         return {"asset_id": r["id"], "duration_ms": int(r.get("duration_ms") or 0),
@@ -1124,16 +1268,19 @@ def ensure_exchange_asset(items, project_id):
         # "assembled" for a mixed cast (it used to say Breeze for every one)
         made = {it.get("el_model") or _model_id_of(it["voice_id"]) for it in items}
         model_id = (made.pop() if len(made) == 1 else "assembled") if assembled else MODEL_ID
+        voices = sorted({it["voice_id"] for it in items})
         if rows:
             sb.patch(f"assets?id=eq.{rows[0]['id']}",
-                     {"meta": {"lines": lines, "model": model_id, "kind": "exchange"}})
+                     {"meta": {"lines": lines, "model": model_id, "kind": "exchange",
+                               "voices": voices}})
             return {"asset_id": rows[0]["id"], "duration_ms": dur,
                     "lines": lines, "key": key}
         media.b2_put(local, b2_key, content_type="audio/mpeg", ai="generated")
         asset = sb.register_asset(
             b2_key, "audio", project_id=project_id, content_type="audio/mpeg",
             duration_ms=dur, origin="generated",
-            meta={"lines": lines, "model": model_id, "kind": "exchange"},
+            meta={"lines": lines, "model": model_id, "kind": "exchange",
+                  "voices": voices},
             tags=["dialogue-line", "exchange"])
         return {"asset_id": asset["id"], "duration_ms": dur,
                 "lines": lines, "key": key}
@@ -1346,6 +1493,18 @@ def measure_lines(items, project_id):
     return out
 
 
+def recorded_in(asset, voice_id):
+    """Whether a staged dialogue recording was made in this RETIRED voice. A
+    clip that names no voice is a conversation from before they were written
+    down, which is before the replacement."""
+    meta = (asset or {}).get("meta") or {}
+    if meta.get("parent_b2_key"):
+        rows = _clip_rows(meta["parent_b2_key"], "meta")
+        meta = (rows[0].get("meta") if rows else None) or {}
+    named = meta.get("voices") or [v for v in (meta.get("voice_id"), meta.get("voice")) if v]
+    return voice_id in named if named else True
+
+
 def canonical_ref_asset(voice_id, name, project_id):
     """A stable per-voice reference clip (cached forever) — the speaker
     verifier's ground truth once a character speaks in an ElevenLabs voice.
@@ -1361,6 +1520,11 @@ def canonical_ref_asset(voice_id, name, project_id):
           "line": f"This is how {name} sounds when they speak.",
           "speech_text": f"This is how {name} sounds when they speak."}
     it["key"] = line_key(voice_id, it["speech_text"])
+    if voice_id in EL_REPLACED:
+        # A retired voice records nothing new: the clip made while it could, or
+        # none (the caller has the pinned reference).
+        rows = _clip_rows(f"audio/lines/{it['key']}.mp3", "id")
+        return rows[0]["id"] if rows else None
     return _ensure_line_asset(it, project_id)
 
 

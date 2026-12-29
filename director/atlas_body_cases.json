@@ -408,5 +408,265 @@
       ],
       "seed": 15
     }
+  },
+  {
+    "model": "kwaivgi/kling-v4.5-preview",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 45,
+      "width": 1920,
+      "height": 1080,
+      "seed": 15
+    },
+    "body": {
+      "model": "kwaivgi/kling-v4.5-preview/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 45,
+      "resolution": "1080p",
+      "aspect_ratio": "16:9"
+    }
+  },
+  {
+    "model": "kwaivgi/kling-v4.5-preview",
+    "shot": {
+      "start": "https://example.test/first.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 38.2,
+      "width": 854,
+      "height": 480,
+      "seed": 15
+    },
+    "body": {
+      "model": "kwaivgi/kling-v4.5-preview/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 39,
+      "resolution": "480p",
+      "image": "https://example.test/first.png"
+    }
+  },
+  {
+    "model": "alibaba/happywan",
+    "shot": {
+      "images": [
+        "https://example.test/a.png",
+        "https://example.test/b.png"
+      ],
+      "audio": [
+        "https://example.test/lines.mp3"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 44.1,
+      "width": 1280,
+      "height": 720,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/happywan/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 45,
+      "resolution": "720p",
+      "aspect_ratio": "16:9",
+      "reference_images": [
+        "https://example.test/a.png",
+        "https://example.test/b.png"
+      ],
+      "reference_audios": [
+        "https://example.test/lines.mp3"
+      ],
+      "watermark": false
+    }
+  },
+  {
+    "model": "alibaba/happywan",
+    "shot": {
+      "start": "https://example.test/first.png",
+      "end": "https://example.test/last.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "flf",
+      "seconds": 30,
+      "width": 1280,
+      "height": 720,
+      "seed": 15
+    },
+    "body": {
+      "model": "alibaba/happywan/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 30,
+      "resolution": "720p",
+      "aspect_ratio": "16:9",
+      "image": "https://example.test/first.png",
+      "last_image": "https://example.test/last.png",
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.6",
+    "shot": {
+      "images": [
+        "https://example.test/a.png"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 30,
+      "width": 1920,
+      "height": 1080,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.6/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 30,
+      "resolution": "1080p",
+      "aspect_ratio": "16:9",
+      "reference_images": [
+        "https://example.test/a.png"
+      ],
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "bytedance/seedance-2.6-flash",
+    "shot": {
+      "images": [
+        "https://example.test/a.png"
+      ],
+      "audio": [
+        "https://example.test/lines.mp3"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 2,
+      "width": 720,
+      "height": 1280,
+      "seed": 15
+    },
+    "body": {
+      "model": "bytedance/seedance-2.6-flash/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 4,
+      "resolution": "720p",
+      "aspect_ratio": "9:16",
+      "reference_images": [
+        "https://example.test/a.png"
+      ],
+      "reference_audios": [
+        "https://example.test/lines.mp3"
+      ],
+      "seed": 15,
+      "watermark": false
+    }
+  },
+  {
+    "model": "meta/muse-video-2",
+    "shot": {
+      "images": [
+        "https://example.test/a.png"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 29.5,
+      "width": 1280,
+      "height": 720,
+      "seed": 15
+    },
+    "body": {
+      "model": "meta/muse-video-2/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 30,
+      "aspect_ratio": "16:9",
+      "reference_images": [
+        "https://example.test/a.png"
+      ]
+    }
+  },
+  {
+    "model": "pixverse/v7",
+    "shot": {},
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "t2v",
+      "seconds": 60,
+      "width": 1280,
+      "height": 720
+    },
+    "body": {
+      "model": "pixverse/v7/text-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 60,
+      "resolution": "720p",
+      "aspect_ratio": "16:9",
+      "generate_audio": true
+    }
+  },
+  {
+    "model": "pixverse/v7",
+    "shot": {
+      "start": "https://example.test/open.png"
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "i2v",
+      "seconds": 2,
+      "width": 1080,
+      "height": 1920,
+      "seed": 15
+    },
+    "body": {
+      "model": "pixverse/v7/image-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 3,
+      "resolution": "1080p",
+      "image": "https://example.test/open.png",
+      "generate_audio": true
+    }
+  },
+  {
+    "model": "pixverse/v7",
+    "shot": {
+      "images": [
+        "https://example.test/a.png"
+      ],
+      "audio": [
+        "https://example.test/lines.mp3"
+      ]
+    },
+    "req": {
+      "prompt": "Slow camera move. Preserve identity.",
+      "mode": "r2v",
+      "seconds": 29.5,
+      "width": 864,
+      "height": 480
+    },
+    "body": {
+      "model": "pixverse/v7/reference-to-video",
+      "prompt": "Slow camera move. Preserve identity.",
+      "duration": 30,
+      "resolution": "480p",
+      "aspect_ratio": "16:9",
+      "reference_images": [
+        "https://example.test/a.png"
+      ],
+      "reference_audios": [
+        "https://example.test/lines.mp3"
+      ],
+      "generate_audio": true
+    }
   }
 ]

@@ -170,19 +170,46 @@ def test_a_zero_shot_clone_with_no_clip_refuses_rather_than_rendering_a_stranger
         VC.synth({"provider": "fish-local", "name": "Rei"}, "hi", sample_path=None)
 
 
-def test_a_hosted_clone_speaks_through_the_fish_reference_id(monkeypatch):
+def _fish(monkeypatch, answer):
+    """Fish's `/v1/tts`, faked at the socket. -> what was sent."""
+    import json
+    import sys
+    import urllib.request
+    # The SDK is in no requirements file. A clone that needed it failed to
+    # import, and the caller's fallback read the line in a stock voice.
+    monkeypatch.setitem(sys.modules, "fish_audio_sdk", None)
     monkeypatch.setenv("FISH_API_KEY", "k")
-    import genmedia
     seen = {}
 
-    def gen(text, **kw):
-        seen.update(kw); seen["text"] = text
-        return b"mp3", 1.0, "fish"
+    def opened(req, timeout=None):
+        seen.update(url=req.full_url, body=json.loads(req.data),
+                    headers={k.lower(): v for k, v in req.header_items()})
+        return answer()
+    monkeypatch.setattr(urllib.request, "urlopen", opened)
+    return seen
 
-    monkeypatch.setattr(genmedia, "generate_audio", gen)
+
+def test_a_hosted_clone_speaks_through_the_fish_reference_id(monkeypatch):
+    import io
+    seen = _fish(monkeypatch, lambda: io.BytesIO(b"mp3"))
     out = VC.synth({"provider": "fish", "name": "Rei", "reference_id": "v1"}, "hello")
     assert out == b"mp3"
-    assert seen["fish_reference_id"] == "v1"
+    assert seen["url"] == "https://api.fish.audio/v1/tts"
+    assert seen["body"] == {"text": "hello", "reference_id": "v1", "format": "mp3"}
+    assert seen["headers"]["authorization"] == "Bearer k"
+    # NAMED: Fish serves and bills an absent or unknown model as s3-pro.
+    assert seen["headers"]["model"] == "s2-pro"
+
+
+def test_a_clone_fish_refuses_FAILS_rather_than_becoming_a_stranger(monkeypatch):
+    import io
+    import urllib.error
+
+    def refused():
+        raise urllib.error.HTTPError("u", 402, "no", {}, io.BytesIO(b"No payment"))
+    _fish(monkeypatch, refused)
+    with pytest.raises(RuntimeError, match="402.*No payment"):
+        VC.synth({"provider": "fish", "name": "Rei", "reference_id": "v1"}, "hello")
 
 
 # ---------------------------------------------------------------- job ----

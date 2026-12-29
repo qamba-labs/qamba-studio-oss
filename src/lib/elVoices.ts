@@ -1,7 +1,8 @@
-// The ElevenLabs casting table, mirrored from worker/dialogue_synth.py
-// VOICE_TABLE — keep the two in step (ids are ElevenLabs premade voices).
-// The worker owns casting logic; this mirror exists so the bible modal can
-// NAME a cast voice and offer a recast without a round trip.
+// The ElevenLabs voices the studio casts from, for the pickers that name a cast
+// voice and offer a recast. The list is `director/voices.json`, the checked
+// mirror of worker/dialogue_synth.py's VOICE_TABLE, which does the casting.
+import { VOICES, currentVoice } from "../../director/cast_voice.js";
+
 export interface ElVoice {
   id: string;
   name: string;
@@ -9,19 +10,15 @@ export interface ElVoice {
   hint: string;
 }
 
-export const EL_VOICES: ElVoice[] = [
-  { id: "EXAVITQu4vr4xnSDxMaL", name: "Sarah", gender: "f", hint: "low, clipped, precise, professional" },
-  { id: "pFZP5JQG7iQjIQuC4Bku", name: "Lily", gender: "f", hint: "velvet, smooth, mature, British" },
-  { id: "Xb7hH8MSUJpSbSDYk0k2", name: "Alice", gender: "f", hint: "cold, clinical, crisp, courteous" },
-  { id: "FGY2WhTYpPnrIDTdsKH5", name: "Laura", gender: "f", hint: "rapid, energetic, young, bright" },
-  { id: "bIHbv24MWmeRgasZH58o", name: "Will", gender: "m", hint: "soft, relaxed, quiet — young" },
-  { id: "IKne3meq5aSn9XLyUdCD", name: "Charlie", gender: "m", hint: "deep, confident — young" },
-  { id: "TX3LPaxmHKxFdv7VOQHJ", name: "Liam", gender: "m", hint: "bright, quick, energetic — young" },
-  { id: "nPczCjzI2devNBz1zQrb", name: "Brian", gender: "m", hint: "deep, gravel, slow, resonant" },
-  { id: "onwK4e9ZLuTAKqWW03F9", name: "Daniel", gender: "m", hint: "steady, broadcast, neutral" },
-  { id: "JBFqnCBsd6RMkjVDRZzb", name: "George", gender: "m", hint: "warm, storyteller, older" },
-  { id: "cgSgspJ2msm6clMCkdW9", name: "Jessica", gender: "f", hint: "playful, warm, light, soft" },
-];
+export const EL_VOICES: ElVoice[] = VOICES.map((v) => ({
+  id: v.voice_id, name: v.name, gender: v.gender as "f" | "m",
+  hint: v.reads_as.slice(0, 4).join(", ")
+    + ["british", "australian"].filter((a) => v.reads_as.indexOf(a) > 3)
+      .map((a) => `, ${a}`).join(""),
+}));
 
+export { currentVoice };
+
+/** The name of the voice an id speaks in now, or null for one not listed. */
 export const elVoiceName = (id?: string | null): string | null =>
-  EL_VOICES.find((v) => v.id === id)?.name ?? null;
+  EL_VOICES.find((v) => v.id === currentVoice(id))?.name ?? null;

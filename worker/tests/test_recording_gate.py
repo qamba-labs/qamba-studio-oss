@@ -15,6 +15,7 @@ import voice_engines as ENG  # noqa: E402
 
 
 def _box(monkeypatch, *, installed=(), el=False):
+    monkeypatch.delenv("ATLAS_CLOUD_API_KEY", raising=False)     # Qwen Audio's key
     if el:
         monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
     else:
@@ -38,9 +39,9 @@ def test_a_line_cast_on_an_engine_this_box_lacks_names_that_engine(monkeypatch):
 
 def test_a_vendor_voice_needs_the_key(monkeypatch):
     _box(monkeypatch, installed=("qwen",))
-    assert "ELEVENLABS_API_KEY" in DS.recording_blocker("21m00Tcm4TlvDq8ikWAM")
+    assert "ELEVENLABS_API_KEY" in DS.recording_blocker("OZ0L6eISlOejga3XjDFt")
     _box(monkeypatch, installed=(), el=True)
-    assert DS.recording_blocker("21m00Tcm4TlvDq8ikWAM") is None
+    assert DS.recording_blocker("OZ0L6eISlOejga3XjDFt") is None
 
 
 def test_nothing_installed_is_the_one_box_that_cannot_record(monkeypatch):

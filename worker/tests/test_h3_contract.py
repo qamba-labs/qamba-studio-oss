@@ -33,6 +33,19 @@ def _has(found, words):
     assert any(words in f for f in found), found
 
 
+# [Shot 1] of the fixture as the compiler writes it: the prose says "Rui" and
+# "Sato", and each binds to its subject at first mention.
+SHOT_1 = ("<Subject 1> (Rui Moreno — a young man in a navy jacket) swipes the holo-image toward <Subject 2> (Helene Sato — a woman in a grey suit).")
+
+
+def test_the_fixture_sentence_the_mutations_target_is_really_compiled():
+    """A mutation that does not apply tests nothing: `str.replace` on a
+    sentence that is not there returns the text unchanged, and the finding the
+    test wanted then has to come from somewhere else or not at all."""
+    kw = T.CASES["recorded lines"]
+    assert SHOT_1 in H.full_prompt_text(H.compile_block(**kw))
+
+
 def test_a_missing_or_doubled_field():
     _has(_run(mutate=lambda t: t.replace("\n\nsummary:\n", "\n\n")), "'summary' appears 0 times")
     _has(_run(mutate=lambda t: t + "\n\nnon_diegetic_music:\nN/A"), "'non_diegetic_music' appears 2 times")
@@ -77,7 +90,9 @@ def test_pipeline_vocabulary_unless_the_storyboard_uses_it():
 
 
 def test_a_line_quoted_a_second_time_in_the_action():
-    found = _run(mutate=lambda t: t.replace("Rui swipes the holo-image toward Sato.",
+    # The shot text carries the subject tags now that short names bind
+    # (h3_prompt FMT 32), so the mutation targets the compiled sentence.
+    found = _run(mutate=lambda t: t.replace(SHOT_1,
                                             "Rui swipes the holo-image and says seven's core is cracked."))
     _has(found, "quoted outside its <d> tag")
 
@@ -92,7 +107,7 @@ def test_a_music_cue_nobody_asked_for():
 
 def test_the_speech_carriers_the_undertow_review_found():
     old_breath = "A held, wordless beat: no one speaks and nothing new enters the frame."
-    _has(_run("silent", mutate=lambda t: t.replace("Rui swipes the holo-image toward Sato.", old_breath, 1)),
+    _has(_run("silent", mutate=lambda t: t.replace(SHOT_1, old_breath, 1)),
          "speech verb outside any line")
     carried = lambda t: t.replace("The preceding clip ended as Sato turns from the console",
                                   "The preceding clip ended as Jonah looks back and answers hoarsely")

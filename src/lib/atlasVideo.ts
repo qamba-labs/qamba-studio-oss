@@ -1,11 +1,12 @@
 import schemas from '../../director/atlas_schemas.json' with { type: 'json' };
 import type { FalShot } from './falVideo.ts';
 import { checkAtlasMedia, VIDEO_CAPABILITY_VERSION } from '../../director/video_capabilities.js';
-type Field = { enum?: (string | number)[]; minimum?: number; maximum?: number; maxItems?: number };
+type Field = { enum?: (string | number)[]; minimum?: number; maximum?: number; maxItems?: number; default?: unknown };
 // An unpriced endpoint (Kling 4 video-edit) carries no rate at all: the
 // quote refuses it, and so does atlasCost below.
 const SCHEMAS = schemas as unknown as Record<string, { fields: Record<string, Field>; usd_per_second?: number;
-  usd_by_resolution?: Record<string, number>; min_seconds?: number; usd_per_input_image?: number }>;
+  usd_by_resolution?: Record<string, number>; min_seconds?: number; usd_per_input_image?: number;
+  bills_reference_video_seconds?: boolean }>;
 const MODES: Record<string,string> = {t2v:'text-to-video',i2v:'image-to-video',flf:'image-to-video',r2v:'reference-to-video',edit:'video-edit',extend:'video-extend'};
 export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mode?:string|null; seconds?:number|null; width?:number|null; height?:number|null; seed?:number|null}) {
   const mode = req.mode ?? 't2v', endpoint = model + '/' + (MODES[mode] ?? '');
@@ -19,7 +20,8 @@ export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mod
     if (n <= 0) throw new Error('Atlas requires an explicit positive duration');
     const choices = (d.enum ?? []).filter((v): v is number => typeof v === 'number' && v >= n);
     n = choices.length ? Math.min(...choices) : Math.max(d.minimum ?? 1,n);
-    if ((d.enum && !d.enum.includes(n)) || n > (d.maximum ?? 30)) throw new Error('Atlas duration exceeds the endpoint limit');
+    // The ceiling is the endpoint's own (an enum or a maximum), never a fixed 30.
+    if ((d.enum && !d.enum.includes(n)) || n > (d.maximum ?? (d.enum ? Infinity : 30))) throw new Error('Atlas duration exceeds the endpoint limit');
     b.duration = n;
   }
   if (f.resolution) {
@@ -51,6 +53,9 @@ export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mod
   } else if(images.length || videos.length || audio.length || shot.start || shot.end) throw new Error('Atlas text mode cannot silently discard media');
   if(req.seed != null && f.seed) b.seed = Math.trunc(req.seed);
   if(f.watermark) b.watermark = false;
+  // PixVerse V7 renders silent unless asked, at the same price. The others
+  // default to sound and are sent nothing.
+  if(f.generate_audio?.default === false) b.generate_audio = true;
   for(const [key,value] of Object.entries(b)) {
     if(!f[key]) throw new Error('Atlas endpoint does not accept ' + key);
     if(Array.isArray(value) && value.length > (f[key].maxItems ?? 100)) throw new Error('Atlas too many ' + key);
@@ -61,7 +66,7 @@ export function atlasBody(model: string, shot: FalShot, req: {prompt:string; mod
 /** The worker's `atlas_pricing.seconds_cost`, line for line: a tiered
  *  endpoint prices the tier the body asks for and refuses one with no verified
  *  rate; input pictures are added where the vendor bills them. */
-export function atlasCost(body: Record<string,unknown>) {
+export function atlasCost(body: Record<string,unknown>, refVideoMs: (number | null | undefined)[] = []) {
   const spec = SCHEMAS[String(body.model)];
   let rate = spec.usd_per_second;
   if (rate == null && !spec.usd_by_resolution) throw new Error(`Atlas ${String(body.model)} has no verified price`);
@@ -70,7 +75,11 @@ export function atlasCost(body: Record<string,unknown>) {
     if (r == null) throw new Error(`Atlas ${String(body.model)} at ${String(body.resolution)} has no verified price`);
     rate = r;
   }
-  const seconds = Math.max(Number(body.duration ?? 0), spec.min_seconds ?? 0);
+  let seconds = Math.max(Number(body.duration ?? 0), spec.min_seconds ?? 0);
+  // Input video billed like output seconds (Seedance 2.6, HappyWan, Muse).
+  if (spec.bills_reference_video_seconds) {
+    seconds += Math.ceil(refVideoMs.reduce<number>((n, ms) => n + (ms || 0), 0) / 1000);
+  }
   const pics = (Array.isArray(body.reference_images) ? body.reference_images.length : 0)
     + (body.image ? 1 : 0) + (body.last_image ? 1 : 0);
   return Math.round((seconds * (rate as number) + pics * (spec.usd_per_input_image ?? 0)) * 1e6) / 1e6;

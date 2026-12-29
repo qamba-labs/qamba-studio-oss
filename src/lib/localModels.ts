@@ -327,17 +327,25 @@ const GUIDE_FAMILY: Record<string, string> = {
   "wan22-14b": "wan2.2",
   "wan21-1.3b": "wan2.2",
   krea2: "krea2",
+  sdxl: "sdxl",
   "minimax-h3": "minimax-h3",
+  "minimax-h3-image": "minimax-h3-image",
   // The pod files this checkpoint under family `qwen`, and `enhanceGuide` keys
   // on that — an unmapped id would silently fall to general craft.
   "qwen-edit": "qwen",
+  qwen21: "qwen21",
   anima: "anima",
+  "moss-image": "moss",
   "hidream-o1": "hidream_o1",
   flux2: "flux2",
-  music3: "music3",
+  "flux2-klein-4b": "flux2",
+  "flux2-klein-9b": "flux2",
+  music3: "minimax-music3",
   acestep: "acestep",
-  "stable-audio": "stable_audio",
-  ltx25: "ltx-25",
+  yue2: "yue2",
+  "stable-audio": "stable-audio-3",
+  mmaudio: "mmaudio",
+  ltx25: "ltx-2.5",
 };
 
 /**

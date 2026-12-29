@@ -23,6 +23,9 @@ FN = {
     "videoLimits": VC.video_limits,
     "videoWindow": lambda row, ms, opts=None: VC.video_window(row, ms, **_kw(opts)),
     "blockLimits": lambda entry, opts=None: VC.block_limits(entry, **_kw(opts)),
+    "isHostedBlockModel": VC.is_hosted_block_model,
+    "hostedBlockLimits": VC.hosted_block_limits,
+    "hostedRenderSize": VC.hosted_render_size,
     "checkAtlasMedia": VC.check_atlas_media,
     "planRender": lambda gid, ms, opts=None: VC.plan_render(gid, ms, **_kw(opts)).as_dict(),
     "unboundReferenceTags": VC.unbound_reference_tags,
@@ -100,9 +103,8 @@ BLOCKS = (ROOT / "worker" / "handlers" / "blocks.py").read_text()
 
 def test_launch_render_packs_to_the_episode_models_contract_ceiling():
     launch = BLOCKS.split("def handle_launch_render(")[1].split("\ndef ")[0]
-    assert "VC.model_entry(_launch_model)" in launch
-    assert "VC.block_limits(_entry, extended=_ext)" in launch
-    assert "max_content_ms=memory_budget.block_cap_ms(\n                                     _limits[\"block_max_ms\"]" in launch
+    assert "scene_models.plan_for(" in launch and "scene_models.planner_limits(" in launch
+    assert "cap=lambda ms: memory_budget.block_cap_ms(ms" in launch
     assert "h3_timing.max_content_ms(_ext)" not in launch, "every model packed to H3's ceiling"
     # the model is resolved BEFORE the packing it sizes
     assert launch.index("_launch_model = (") < launch.index("planner.plan_blocks(")

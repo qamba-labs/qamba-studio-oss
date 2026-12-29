@@ -1155,6 +1155,11 @@ async function run() {
         /Qwen/.test(opened[3] ?? ""), JSON.stringify(opened));
       check("…while a Breeze-cast one still opens on Breeze",
         /Breeze/.test(opened[1] ?? ""), JSON.stringify(opened));
+      // OpenAI's speech models are gone (2027-01-06). A character it recorded
+      // keeps the clip, says where it came from, and opens on a live engine.
+      const old = await page.locator("section").nth(5).innerText();
+      check("a clip OpenAI recorded is kept and says it is retired",
+        /OpenAI, now retired/.test(old), old.replace(/\s+/g, " ").slice(0, 160));
 
       // THE MENU: one row per engine, from a shared component rather than
       // four copies of forty lines of JSX.
@@ -1163,8 +1168,10 @@ async function run() {
       await page.waitForSelector(".ws-menu", { timeout: 5000 });
       const rows = await page.locator(".ws-menu .ws-menu-row").allInnerTexts();
       check("every engine has a row, local ones included",
-        rows.length === 4 && rows.some((r) => /Qwen3-TTS/.test(r)),
+        rows.length === 3 && rows.some((r) => /Qwen3-TTS/.test(r)),
         JSON.stringify(rows.map((r) => r.split("\n")[0])));
+      check("…and OpenAI is not one of them",
+        !rows.some((r) => /OpenAI/.test(r)), JSON.stringify(rows.map((r) => r.split("\n")[0])));
       check("…and the Apache row says what it cannot do",
         rows.some((r) => /Qwen3-TTS/.test(r) && /cannot direct/i.test(r)));
       await shot(page, "35-biblevoice-menu");
@@ -1178,6 +1185,13 @@ async function run() {
       check("picking an engine records it on the entry",
         /voice_provider=qwen/.test(
           await page.locator("section").first().innerText()));
+
+      await page.locator("section").nth(5).locator("button")
+        .filter({ hasText: /OpenAI, now retired/ }).first().click();
+      await page.waitForSelector(".ws-menu", { timeout: 5000 });
+      const picked = await page.locator(".ws-menu .ws-menu-row.on").allInnerTexts();
+      check("…and the retired clip's menu has a live engine picked for the next one",
+        picked.length === 1 && /Breeze|Qwen|ElevenLabs/.test(picked[0]), JSON.stringify(picked));
     }
 
     // The wizard's "add a character" tile opens the REAL new-entry modal,

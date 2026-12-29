@@ -1576,6 +1576,272 @@
         "@video2",
         "@Video2"
       ]
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-happywan"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_min_ms": 4000,
+        "block_max_ms": 45000,
+        "max_images": 50,
+        "max_audio": 10,
+        "audio_total_max_ms": 45000,
+        "opens_on_frame": true,
+        "tiers": [
+          "480p",
+          "720p",
+          "1080p"
+        ],
+        "prompt_max_chars": 20000
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-kling4.5-preview"
+      ],
+      "expect": {
+        "mode": "i2v",
+        "block_max_ms": 45000,
+        "max_images": 0,
+        "max_audio": 0,
+        "opens_on_frame": true,
+        "ends_on_frame": true,
+        "tiers": [
+          "480p",
+          "1080p"
+        ]
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-seedance2.6"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_max_ms": 30000,
+        "max_images": 30,
+        "audio_total_max_ms": 30000,
+        "tiers": [
+          "720p",
+          "1080p"
+        ]
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-seedance2.6-flash"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_max_ms": 30000,
+        "max_images": 10,
+        "max_audio": 5
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-muse2"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_max_ms": 30000,
+        "max_images": 20,
+        "max_audio": 5,
+        "opens_on_frame": false,
+        "tiers": [
+          "720p"
+        ],
+        "prompt_max_chars": 10000
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-omni1.2-flash"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_max_ms": 15000,
+        "max_audio": 0
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-wan3"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_max_ms": 30000,
+        "max_images": 20
+      }
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "h3-pdd-local"
+      ],
+      "value": null
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "minimax-h3"
+      ],
+      "value": null
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "_note"
+      ],
+      "value": null
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        null
+      ],
+      "value": null
+    },
+    {
+      "fn": "hostedBlockLimits",
+      "args": [
+        "atlas-pixverse7"
+      ],
+      "expect": {
+        "mode": "r2v",
+        "block_min_ms": 4000,
+        "block_max_ms": 60000,
+        "max_images": 30,
+        "max_audio": 5,
+        "audio_total_max_ms": 30000,
+        "opens_on_frame": true,
+        "tiers": [
+          "480p",
+          "720p",
+          "1080p"
+        ]
+      }
+    },
+    {
+      "fn": "isHostedBlockModel",
+      "args": [
+        "atlas-muse2"
+      ],
+      "value": true
+    },
+    {
+      "fn": "isHostedBlockModel",
+      "args": [
+        "minimax-h3-pdd"
+      ],
+      "value": false
+    },
+    {
+      "fn": "isHostedBlockModel",
+      "args": [
+        "_note"
+      ],
+      "value": false
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-kling4.5-preview",
+        1280,
+        720
+      ],
+      "value": {
+        "tier": "1080p",
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-kling4.5-preview",
+        854,
+        480
+      ],
+      "value": {
+        "tier": "480p",
+        "width": 854,
+        "height": 480
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-happywan",
+        1280,
+        704
+      ],
+      "value": {
+        "tier": "720p",
+        "width": 1310,
+        "height": 720
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-happywan",
+        704,
+        1280
+      ],
+      "value": {
+        "tier": "720p",
+        "width": 720,
+        "height": 1310
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-seedance2.6",
+        3840,
+        2160
+      ],
+      "value": {
+        "tier": "1080p",
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-muse2",
+        1920,
+        1080
+      ],
+      "value": {
+        "tier": "720p",
+        "width": 1280,
+        "height": 720
+      }
+    },
+    {
+      "fn": "hostedRenderSize",
+      "args": [
+        "atlas-happywan",
+        null,
+        null
+      ],
+      "value": {
+        "tier": "720p",
+        "width": 1280,
+        "height": 720
+      }
     }
   ]
 }

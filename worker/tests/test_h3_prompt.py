@@ -113,7 +113,7 @@ def test_summary_task_types_and_retention():
     ret = c["retention_analysis"]
     assert "<Subject 1> (appears in [Shot 1], [Shot 2], [Shot 4]): fully_preserved" in ret
     assert "<Audio 1>: fully_copy" in ret
-    assert "partially_preserved - its composition, staging" in ret
+    assert "storyboard reference): partially_preserved - its viewpoint, camera distance" in ret
 
 
 def test_shots_official_timestamps_and_lip_sync_on():
@@ -226,13 +226,17 @@ def test_storyboard_ref_keeps_framing():
     out = _roles_fixture([{"slot": 1, "kind": "scene_ref", "role": "storyboard",
                            "shot_idxs": [1], "desc": "the clash staged wide"}])
     text = full_prompt_text(out)
-    assert "storyboard reference" in text and "its framing is intended" in text
+    assert ("<Picture 1> is a storyboard reference for [Shot 1], defining its "
+            "viewpoint and subject placement.") in text
     assert "not copied" not in text
     # A storyboard panel contains no "effect" — that word reached this branch
     # by copy-paste from the look/vfx one, so the retention rule (the channel
     # H3 weighs hardest) named a referent the prompt never introduces.
     assert "the effect's" not in text
-    assert "its composition, staging" in text
+    # The panel is a shot plan: its viewpoint and placement are followed, and
+    # how it is drawn is not.
+    assert "partially_preserved - its viewpoint, camera distance" in text
+    assert "its drawing style, colour and the look of each person defer" in text
 
 
 def test_chain_and_start_frame_are_worded_differently():

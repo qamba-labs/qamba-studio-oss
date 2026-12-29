@@ -47,6 +47,7 @@ const BlockingDemo = React.lazy(() => import("../components/modals/BlockingDemo"
 // and cannot stand in for. `?fixture=dense|empty|missing`.
 const RedesignHarness = () => import("../components/harness/RedesignHarness");
 const ShellHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ShellHarness })));
+const SceneModelHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.SceneModelHarness })));
 const StoryboardHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.StoryboardHarness })));
 const SceneEditorHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.SceneEditorHarness })));
 const ContextPanelHarness = React.lazy(() => RedesignHarness().then((m) => ({ default: m.ContextPanelHarness })));
@@ -148,6 +149,7 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   // UI redesign harness (DEV only, seeded local fixture project, nothing queued):
   shell: () => <ShellHarness fixture={harnessFixture()} />,
   storyboard: () => <StoryboardHarness fixture={harnessFixture()} />,
+  scenemodel: () => <SceneModelHarness />,
   sceneeditor: () => <SceneEditorHarness fixture={harnessFixture()} />,
   settings: () => <ContextPanelHarness fixture={harnessFixture()} panel="models" />,
   shots: () => <ContextPanelHarness fixture={harnessFixture()} panel="shots" />,

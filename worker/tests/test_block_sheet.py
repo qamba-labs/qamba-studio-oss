@@ -64,51 +64,92 @@ def sheet_block():
 
 # ── the definition ───────────────────────────────────────────────────────────
 
-def test_the_sheet_is_declared_as_chronological_shots_not_one_image():
-    """THE load-bearing sentence. Without it H3 reads a grid as a composition
-    to reproduce and renders a video OF a storyboard — which is the one way
-    this feature fails catastrophically rather than merely poorly."""
+def test_the_sheet_is_declared_in_the_vendors_own_storyboard_grammar():
+    """h3_official_ref_mode.md §2.2: "<Picture 3> is a storyboard reference for
+    [Shot 1] and [Shot 2], defining their viewpoint, subject placement, and
+    shot order." One picture mapped to several shots is the documented use."""
     defs = sheet_block()["subject_definitions"]
-    assert "separate chronological shot beat" in defs
-    assert "not as one composite image" in defs
-    assert "never a grid" in defs
+    assert ("<Picture 1> is the storyboard reference for [Shot 1] through [Shot 4], "
+            "defining their viewpoint, subject placement, and shot order") in defs
 
 
-def test_the_definition_counts_the_panels_it_actually_has():
+def test_the_definition_maps_every_panel_to_its_shot():
+    """"H3 reads the whole grid as one reference image, so the text has to set
+    the order": a per-panel map followed 13-14 of 16 panels where a one-line
+    prompt followed 2-3."""
     defs = sheet_block()["subject_definitions"]
-    assert "four-panel storyboard" in defs
-    assert "numbered 1 to 4" in defs
+    assert "one sheet of four numbered panels" in defs
+    assert "panel 1 for [Shot 1] through panel 4 for [Shot 4]" in defs
+    assert "read left-to-right then top-to-bottom" in defs
+
+
+def test_the_sheet_is_a_shot_plan_and_each_shot_is_full_screen():
+    """Stated in the positive: what the target video IS. The grid itself is
+    disclaimed once, terminally (below)."""
+    defs = sheet_block()["subject_definitions"]
+    assert "each shot of the target video is a full-screen shot framed like its own panel" in defs
+
+
+def test_the_people_are_taken_from_their_own_sheets_not_from_the_board():
+    """The board used to be declared the "character, costume, location and
+    lighting reference". Composed from separately drawn panels it carries
+    whatever each one drifted to — on one anime episode the exterior
+    panels were painterly and half-3D beside cel-anime character sheets, and
+    the take followed the panels."""
+    defs = sheet_block()["subject_definitions"]
+    assert "character, costume" not in defs
+    assert ("The look of <Subject 1> and <Subject 2> comes from their own "
+            "reference sheets, and the rendering style from this description.") in defs
 
 
 def test_the_panel_count_comes_from_the_PICTURE_not_the_block():
     """A block re-planned to fewer shots keeps a sheet drawn for the old ones.
     The compiler describes the picture that is staged, not the plan."""
-    out = block([{**SHEET, "panels": 6}])
-    assert "six-panel storyboard" in out["subject_definitions"]
-    assert "numbered 1 to 6" in out["subject_definitions"]
+    out = block([{**SHEET, "panels": 6, "shot_idxs": [1, 2, 3, 4, 5, 6]}])
+    assert "one sheet of six numbered panels" in out["subject_definitions"]
+    assert "[Shot 1] through [Shot 6]" in out["subject_definitions"]
+
+
+def test_a_two_shot_sheet_reads_naturally():
+    out = block([{**SHEET, "panels": 2, "shot_idxs": [1, 2]}], beats=BEATS[:2])
+    defs = out["subject_definitions"]
+    assert "storyboard reference for [Shot 1] and [Shot 2], defining their" in defs
+    assert "panel 1 for [Shot 1] and panel 2 for [Shot 2]" in defs
+
+
+def test_a_blank_panel_is_named_and_its_shot_is_not_bound_to_it():
+    """A shot with no panel is a BLACK cell so the numbering stays 1:1 with the
+    shots. Told to cut to it, the shot is told to cut to a black frame."""
+    out = block([{**SHEET, "panels": 3, "shot_idxs": [1, 3]}], beats=BEATS[:3])
+    assert "Panel 2 is blank: [Shot 2] is framed as its own description states." \
+        in out["subject_definitions"]
+    d = out["description"]
+    assert "framed like panel 2" not in d
+    assert "[Shot 2] At 00:03.000, the shot cuts. " in d
+    assert "framed like panel 3 of <Picture 1>" in d
 
 
 # ── the binding ──────────────────────────────────────────────────────────────
 
 def test_every_shot_names_its_own_panel():
     """The definition says the sheet holds the shot order; only this says WHICH
-    panel is which shot. Without it H3 picks whichever panel it likes to open
-    on — the sheet becomes a mood board."""
+    panel is which shot. "Framed like", never "opens exactly on": the second
+    wording is the one that puts the sheet itself on screen."""
     d = sheet_block()["description"]
-    assert "opens exactly on panel 1 of <Picture 1>" in d
+    assert "begins as a full-screen shot framed like panel 1 of <Picture 1>" in d
+    assert "opens exactly on panel" not in d
     for k in (2, 3, 4):
-        assert f"cuts to panel {k} of <Picture 1>" in d
+        assert f"cuts to a full-screen shot framed like panel {k} of <Picture 1>" in d
 
 
 def test_the_shot_stamps_survive_the_panel_binding():
     """The panel reference REPLACES the cut sentence, so the timestamp has to
     come with it — a shot with no stamp is a shot H3 places wherever it likes."""
     d = sheet_block()["description"]
-    assert "At 00:03.000, the shot cuts to panel 2" in d
+    assert "At 00:03.000, the shot cuts to a full-screen shot framed like panel 2" in d
 
 
-def test_a_block_with_no_sheet_is_byte_identical():
-    """Every storyboard planned before this compiles exactly as it did."""
+def test_a_block_with_no_sheet_has_no_panel_binding():
     plain = block([{"kind": "character", "name": "Astronaut Rei", "slot": 1}])
     assert "panel 1 of" not in plain["description"]
     assert "the shot cuts." in plain["description"]
@@ -117,21 +158,26 @@ def test_a_block_with_no_sheet_is_byte_identical():
 
 # ── retention ────────────────────────────────────────────────────────────────
 
-def test_the_sheet_is_fully_preserved_where_a_panel_is_only_partially():
-    """A panel offers ONE composition and may let its colour defer to the
-    scene; a sheet's internal consistency IS the artifact it was made for, so
-    telling H3 the rendering may drift would throw that away."""
+def test_the_sheet_keeps_its_plan_and_not_its_look():
+    """Order, viewpoint, distance and placement are followed; style, colour
+    and the look of each person defer. Retention is the channel H3 weighs
+    hardest, and "fully_preserved … palette and rendering style" is what made
+    a board of drifting panels the costume reference."""
     ret = sheet_block()["retention_analysis"]
-    assert "<Picture 1> (the target video's storyboard): fully_preserved" in ret
-    assert "four-stage shot order" in ret
-    assert "the time of day do not change" in ret
-
-
-def test_a_scene_ref_panel_keeps_its_partial_retention():
-    ret = block([{"kind": "scene_ref", "slot": 1, "shot_idxs": [1],
-                  "desc": "the opening wide"}])["retention_analysis"]
-    assert "partially_preserved" in ret
+    assert "<Picture 1> (the storyboard): partially_preserved" in ret
+    assert "shot order" in ret and "placement of the subjects in frame are followed" in ret
+    assert "defer to the reference sheets and this description" in ret
     assert "fully_preserved - retain its" not in ret
+
+
+def test_a_single_panel_uses_the_vendor_sentence_and_no_truncated_action():
+    out = block([{"kind": "scene_ref", "slot": 1, "shot_idxs": [1],
+                  "desc": "Troopers pour up the switchb"}])
+    assert ("<Picture 1> is a storyboard reference for [Shot 1], defining its "
+            "viewpoint and subject placement.") in out["subject_definitions"]
+    assert "switchb" not in out["subject_definitions"]
+    assert "partially_preserved" in out["retention_analysis"]
+    assert "its framing is intended" not in out["subject_definitions"]
 
 
 # ── the negation ─────────────────────────────────────────────────────────────
@@ -243,13 +289,154 @@ def test_sheet_compose_selects_only_real_beats_columns():
     assert cols <= real, f"select names columns beats does not have: {cols - real}"
 
 
-def test_boards_are_opt_in():
-    """Individual panels steered takes better than composed boards on the
-    renders that used them (references-storyboards.md §2.2), so a board is
-    asked for, never assumed."""
+def test_a_board_whose_panels_disagree_is_composed_and_marked():
+    """The colour gate used to end the job before the board existed, and the
+    block then rendered on two loose panels of the same set. One page per
+    block means the page is made; whether its panels agreed is recorded."""
+    import ast
+    import pathlib
+    import handlers.images as I
+    src = pathlib.Path(I.__file__).read_text()
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef) and n.name == "compose_block_sheet")
+    body = ast.get_source_segment(src, fn)
+    a, b = body.index("boardsheet.coherent("), body.index("boardsheet.compose(")
+    assert a < b
+    between = ast.parse("if True:\n" + "\n".join(
+        "    " + ln for ln in body[body.rindex("\n", 0, a) + 1:b].splitlines()[:-1]))
+    assert not [n for n in ast.walk(between) if isinstance(n, (ast.Return, ast.Raise))]
+    assert '"panels_agree"' in body
+
+
+def test_one_storyboard_page_per_block_is_the_default():
+    """A block submits its storyboard as ONE reference unless the launch says
+    otherwise — two loose panels cover only a block's first two shots."""
     from handlers import blocks as B
-    assert B._want_sheets({}) is False
+    assert B._want_sheets({}) is True
     assert B._want_sheets({"block_sheets": False}) is False
     assert B._want_sheets({"params": {"block_sheets": False}}) is False
     assert B._want_sheets({"params": {"block_sheets": True}}) is True
     assert B._want_sheets({"block_sheets": True}) is True
+
+
+def test_a_desktop_launch_without_pillow_stages_loose_panels(monkeypatch):
+    """`lanes` marks a launch planned on the desktop, where the page is composed
+    by the same Python. Refused there, the job would take its block with it."""
+    import handlers.blocks as B
+    monkeypatch.setattr(B, "_pillow_here", lambda: False)
+    assert B._want_sheets({"lanes": {"master_pass": "local"}}) is False
+    assert B._want_sheets({"lanes": {"master_pass": "local"}, "block_sheets": True}) is False
+    # The studio's own workers carry Pillow; this check is not asked of them.
+    assert B._want_sheets({}) is True
+    monkeypatch.setattr(B, "_pillow_here", lambda: True)
+    assert B._want_sheets({"lanes": {"master_pass": "local"}}) is True
+
+
+def test_the_sheet_is_staged_first_and_bound_to_its_drawn_panels(monkeypatch):
+    """`<Picture 1>` carries the weight: staged after every sheet and the plate
+    a board barely steered its take, and the one published measurement of a
+    board that worked on H3 staged it first. A blank cell is not a shot's
+    panel."""
+    from handlers import blocks as B
+    monkeypatch.setattr(B.sb, "get", lambda q: [])
+    monkeypatch.setattr(B.sb, "asset_by_id", lambda aid: {
+        "id": aid, "meta": {"composed_from": ["p1", None, "p3"]}})
+    ctx = B.RefPlanCtx(scenes=[], beats_by_id={}, entries_by_name={}, project_id="p")
+    block_ = {"scene_ids": [], "beat_ids": [], "params": {"sheet_asset_id": "sheet"}}
+    plan = B.ref_plan_for(block_, ctx)
+    assert plan[0]["purpose"] == "block_sheet"
+    assert plan[0]["panels"] == 3 and plan[0]["shot_idxs"] == [1, 3]
+    late = B.ref_plan_for({**block_, "params": {"sheet_asset_id": "sheet",
+                                                 "board_first": False}}, ctx)
+    assert late[-1]["purpose"] == "block_sheet"
+
+
+# -- one page on every render path --------------------------------------------
+# Only a launch queues `sheet_compose`. A block re-rendered on its own goes
+# straight to `master_pass`, so the render composes a missing page itself.
+
+def _ensure(monkeypatch, *, block=None, params=None, payload=None, stale=False,
+            panels=("p1", "p2", "p3"), compose="ok", pillow=True):
+    import handlers.blocks as B
+    import handlers.images as I
+    calls = {"composed": 0, "patched": []}
+    monkeypatch.setattr(B, "_pillow_here", lambda: pillow)
+    monkeypatch.setattr(I, "block_panel_ids", lambda ids: list(panels))
+    monkeypatch.setattr(I, "block_sheet_stale", lambda aid, ids: stale)
+
+    def _compose(block_id, jid, project_id, panel_ids, **kw):
+        calls["composed"] += 1
+        if compose == "raise":
+            raise RuntimeError("bucket unreachable")
+        return None if compose == "none" else {"id": "sheet-new", "b2_key": "k"}
+    monkeypatch.setattr(I, "compose_block_sheet", _compose)
+    monkeypatch.setattr(B.sb, "get", lambda path: [{"params": {"model_key": "minimax-h3"}}])
+    monkeypatch.setattr(B.sb, "patch", lambda path, body: calls["patched"].append(body))
+    block = block or {"id": "blk", "idx": 0, "mode": "r2v", "beat_ids": ["a", "b", "c"]}
+    params = {} if params is None else params
+    made = B._ensure_block_sheet({"id": "job1"}, block, params, payload or {}, "proj")
+    return made, calls, params, block
+
+
+def test_a_render_composes_the_page_its_block_lacks(monkeypatch):
+    made, calls, params, block = _ensure(monkeypatch)
+    assert made is True and calls["composed"] == 1
+    # On the ROW (the stored params plus the page), and on this render's copy.
+    assert calls["patched"] == [{"params": {"model_key": "minimax-h3",
+                                            "sheet_asset_id": "sheet-new"}}]
+    assert params["sheet_asset_id"] == "sheet-new"
+    assert block["params"]["sheet_asset_id"] == "sheet-new"
+
+
+def test_a_current_page_is_left_alone(monkeypatch):
+    made, calls, _p, _b = _ensure(monkeypatch, params={"sheet_asset_id": "sheet-old"})
+    assert made is False and calls["composed"] == 0 and calls["patched"] == []
+
+
+def test_a_page_made_from_older_panels_is_recomposed(monkeypatch):
+    made, calls, params, _b = _ensure(monkeypatch, params={"sheet_asset_id": "sheet-old"},
+                                      stale=True)
+    assert made is True and params["sheet_asset_id"] == "sheet-new"
+
+
+def test_no_page_for_one_shot_another_mode_or_an_opt_out(monkeypatch):
+    one = {"id": "blk", "idx": 0, "mode": "r2v", "beat_ids": ["a"]}
+    assert _ensure(monkeypatch, block=one)[0] is False
+    flf = {"id": "blk", "idx": 0, "mode": "flf", "beat_ids": ["a", "b"]}
+    assert _ensure(monkeypatch, block=flf)[0] is False
+    assert _ensure(monkeypatch, params={"block_sheets": False})[0] is False
+    assert _ensure(monkeypatch, payload={"block_sheets": False})[0] is False
+    assert _ensure(monkeypatch, pillow=False)[0] is False
+
+
+def test_a_page_that_cannot_be_composed_never_fails_the_render(monkeypatch):
+    made, calls, params, _b = _ensure(monkeypatch, compose="raise")
+    assert made is False and calls["patched"] == [] and "sheet_asset_id" not in params
+    assert _ensure(monkeypatch, compose="none")[0] is False
+
+
+def test_a_drawn_page_is_never_judged_against_the_panels(monkeypatch):
+    import handlers.images as I
+    monkeypatch.setattr(I.sb, "asset_by_id", lambda aid: {"id": aid, "meta": {"kind": "block_sheet"}})
+    assert I.block_sheet_stale("drawn", ["p1", "p2"]) is False
+    monkeypatch.setattr(I.sb, "asset_by_id",
+                        lambda aid: {"id": aid, "meta": {"composed_from": ["p1", "old"]}})
+    assert I.block_sheet_stale("composed", ["p1", "p2"]) is True
+    assert I.block_sheet_stale("composed", ["p1", "old"]) is False
+    monkeypatch.setattr(I.sb, "asset_by_id", lambda aid: None)
+    assert I.block_sheet_stale("gone", ["p1"]) is True
+
+
+def test_the_render_restages_after_composing_a_page():
+    """A page composed and then not staged is a second of work for nothing:
+    the plan on the row was written without it."""
+    import ast
+    import pathlib
+    import handlers.blocks as B
+    src = pathlib.Path(B.__file__).read_text()
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef) and n.name == "handle_master_pass")
+    body = ast.get_source_segment(src, fn)
+    assert "_ensure_block_sheet(" in body
+    assert 'if payload.get("recompute_refs") or _page_made' in body
+    assert body.index("_ensure_block_sheet(") < body.index('payload.get("recompute_refs") or')

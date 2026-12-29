@@ -191,6 +191,8 @@
     "minimax_h3_ref2va_pruned_int8_convrot.safetensors": "int8",
     "minimax_music3_dit_fp16.safetensors": "fp16",
     "minimax_music3_dit_int8_convrot.safetensors": "int8",
+    "moss_image_sft_bf16.safetensors": "fp16",
+    "moss_image_sft_int8_convrot.safetensors": "int8",
     "qwen-image-2.1-Q4_K_M.gguf": "gguf",
     "qwen-image-2.1-Q5_K_M.gguf": "gguf",
     "qwen-image-2.1-Q6_K.gguf": "gguf",
@@ -375,6 +377,37 @@
             "id": "anima-int8",
             "swap": {
               "anima_29b_preview_v1.safetensors": "anima_29b_preview_v1_int8_convrot.safetensors"
+            }
+          }
+        ]
+      },
+      "moss-image": {
+        "family": "moss",
+        "unet": "moss_image_sft_bf16.safetensors",
+        "text_encoder": "qwen3.5_9b_int8_convrot.safetensors",
+        "clip_type": "moss_image",
+        "vae": "flux2-vae_small.safetensors",
+        "edit_lora": "moss_image_edit_lora_rank_64_bf16.safetensors",
+        "steps": 25,
+        "cfg": 2.5,
+        "sampler": "er_sde",
+        "scheduler": "simple",
+        "edit_recipe": {
+          "steps": 30,
+          "cfg": 4,
+          "sampler": "euler",
+          "scheduler": "normal"
+        },
+        "max_refs": 1,
+        "min_comfy": "0.46.0",
+        "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+        "lora_strength": 1,
+        "license": "Apache 2.0",
+        "_rungs": [
+          {
+            "id": "moss-int8",
+            "swap": {
+              "moss_image_sft_bf16.safetensors": "moss_image_sft_int8_convrot.safetensors"
             }
           }
         ]

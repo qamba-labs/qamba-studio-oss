@@ -92,7 +92,8 @@
     "krea2",
     "joyimage",
     "mage",
-    "minimax"
+    "minimax",
+    "moss_image"
    ]
   }
  },
@@ -1298,5 +1299,97 @@
    "vae": "VAE",
    "width": "INT"
   }
+ },
+ "GetImageSize": {
+  "required": {
+   "image": "IMAGE"
+  },
+  "optional": {},
+  "output": [
+   "INT",
+   "INT",
+   "INT"
+  ]
+ },
+ "ImageScaleToTotalPixels": {
+  "required": {
+   "image": "IMAGE",
+   "upscale_method": [
+    "nearest-exact",
+    "bilinear",
+    "area",
+    "bicubic",
+    "lanczos"
+   ],
+   "megapixels": "FLOAT",
+   "resolution_steps": "INT"
+  },
+  "optional": {},
+  "output": [
+   "IMAGE"
+  ]
+ },
+ "SkipLayerGuidanceDiTSimple": {
+  "required": {
+   "model": "MODEL",
+   "double_layers": "STRING",
+   "single_layers": "STRING",
+   "start_percent": "FLOAT",
+   "end_percent": "FLOAT"
+  },
+  "optional": {},
+  "output": [
+   "MODEL"
+  ]
+ },
+ "TextEncodeMOSSImageEdit": {
+  "required": {
+   "clip": "CLIP",
+   "prompt": "STRING",
+   "edit_format": [
+    "ai-toolkit",
+    "ai-toolkit (kv_cache off)",
+    "Moss-Image-Edit"
+   ],
+   "images": "COMFY_AUTOGROW_V3",
+   "image_strength": "FLOAT"
+  },
+  "optional": {
+   "vae": "VAE"
+  },
+  "output": [
+   "CONDITIONING"
+  ]
+ },
+ "Ideogram4Scheduler": {
+  "required": {
+   "steps": "INT",
+   "width": "INT",
+   "height": "INT",
+   "mu": "FLOAT",
+   "std": "FLOAT"
+  },
+  "optional": {
+   "alpha": "FLOAT"
+  },
+  "output": [
+   "SIGMAS"
+  ]
+ },
+ "Ideogram46Snapback": {
+  "required": {
+   "image": "IMAGE",
+   "reference": "IMAGE",
+   "change_threshold": "FLOAT",
+   "blur": "FLOAT",
+   "feather": "FLOAT",
+   "shade_match": "BOOLEAN"
+  },
+  "optional": {
+   "mask": "MASK"
+  },
+  "output": [
+   "IMAGE"
+  ]
  }
 }

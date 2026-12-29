@@ -10,6 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { configureTools, runTool, resetToolCaches } from "./tools.js";
+import { VIDEO_CAPABILITY_VERSION } from "./video_capabilities.js";
 
 const CATALOG = [
   { id: "h3-local", kind: "video", provider: "local", enabled: true, display_name: "MiniMax H3",
@@ -110,7 +111,7 @@ test("a standalone H3 clip one frame past its 362-frame pass is refused, not cla
   assert.equal(over.max_ms, 15083);
   const ok = await runTool("generate_clip", { prompt: "rain", model_key: "minimax-h3", duration_ms: 15083 }, CTX);
   assert.ok(!ok.error, ok.error);
-  assert.equal(db.jobs()[0].payload.capability_version, "2026-11-22.1");
+  assert.equal(db.jobs()[0].payload.capability_version, VIDEO_CAPABILITY_VERSION);
 });
 
 test("a prompt that names an unattached <Video_1> is refused, not sent as words", async () => {

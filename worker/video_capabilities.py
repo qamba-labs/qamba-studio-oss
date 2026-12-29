@@ -221,6 +221,78 @@ def block_limits(entry, *, extended=False):
     return grid_limits(grid, extended=extended and grid == "h3") if grid else None
 
 
+# The endpoint mode a storyboard block uses on an Atlas model: references first
+# (the cast, the place and the recorded lines go there), then an opening frame,
+# then text. Twins of video_capabilities.js.
+_HOSTED_BLOCK_MODES = ("r2v", "i2v", "t2v")
+_NATIVE_TIERS = ("360p", "480p", "720p", "1080p")
+
+
+def is_hosted_block_model(model_id):
+    """Is this block model a supplier's model rather than one the studio's own
+    GPUs render? A block's `params.model_key` is then the CATALOG id."""
+    return (isinstance(model_id, str) and not model_id.startswith("_")
+            and bool(CONTRACT["atlas_models"].get(model_id)))
+
+
+def hosted_block_limits(model_id):
+    """Block limits for a hosted Atlas video model, off the vendor's own
+    schema: how long one pass may be and what it can be handed. None for
+    anything that is not one. A model that renders longer tomorrow needs a new
+    schema snapshot and nothing here."""
+    if not is_hosted_block_model(model_id):
+        return None
+    api_model = CONTRACT["atlas_models"][model_id]
+    mode = next((m for m in _HOSTED_BLOCK_MODES
+                 if atlas_endpoint(api_model, m) and atlas_durations(atlas_endpoint(api_model, m))), None)
+    if not mode:
+        return None
+    endpoint = atlas_endpoint(api_model, mode)
+    seconds = atlas_durations(endpoint)
+    media = CONTRACT["atlas_media"].get(endpoint) or {}
+    refs = media.get("refs")
+    frames = (CONTRACT["atlas_media"].get(atlas_endpoint(api_model, "i2v") or "") or {}).get("frames")
+
+    def cap(kind):
+        if not refs:
+            return 0
+        n = (refs.get(kind) or {}).get("max")
+        return n if n is not None else (refs.get("combined_max") or 0)
+    offered = [r for r in ((SCHEMAS[endpoint]["fields"].get("resolution") or {}).get("enum") or [])
+               if r in _NATIVE_TIERS]
+    total = ((refs or {}).get("audio") or {}).get("total_max_s")
+    return {
+        "plane": "hosted", "model_id": model_id, "api_model": api_model, "mode": mode,
+        "endpoint": endpoint, "grid": None,
+        "block_min_ms": max(CONTRACT["grids"]["h3"]["block_min_ms"], seconds[0] * 1000),
+        "block_max_ms": seconds[-1] * 1000,
+        "max_images": cap("images"), "max_audio": cap("audio"),
+        "audio_total_max_ms": total * 1000 if total is not None else None,
+        "opens_on_frame": bool(frames), "ends_on_frame": bool((frames or {}).get("end")),
+        "tiers": sorted(offered, key=lambda r: int(r[:-1])) if offered else ["720p"],
+        "prompt_max_chars": media.get("prompt_max_chars"),
+    }
+
+
+def hosted_render_size(model_id, width, height):
+    """The size a hosted block is asked for: the episode's own shape at the
+    smallest tier that is not SMALLER than the episode, else the largest the
+    model has. The quote and the adapter both take the tier nearest the short
+    edge, so asking for a tier's exact edge is what makes them agree."""
+    lim = hosted_block_limits(model_id)
+    if not lim:
+        return None
+    w = int(width) if width and int(width) > 0 else 1280
+    h = int(height) if height and int(height) > 0 else 720
+    short, long_ = min(w, h), max(w, h)
+    # 704 is the 720p family's own height on the studio's grid.
+    tier = next((t for t in lim["tiers"] if int(t[:-1]) >= short - 16), lim["tiers"][-1])
+    edge = int(tier[:-1])
+    other = math.floor(long_ * edge / short / 2 + 0.5) * 2
+    return ({"tier": tier, "width": other, "height": edge} if w >= h
+            else {"tier": tier, "width": edge, "height": other})
+
+
 def model_entry(model_key, mm=None):
     """(status, entry) for a model_map key on this worker's tier: status is
     "ok", "absent" (no such model) or "unreadable" (no model map here — a test,

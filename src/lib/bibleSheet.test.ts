@@ -98,7 +98,7 @@ test("an all-inherited section reads inherited, not merely written", () => {
 // other surface in the app.
 test("voice is amber when cast with no clip rendered, and written once there is one", () => {
   const voice = CHARACTER_SHEET.sections.find((s) => s.id === "voice")!;
-  const e = entry({ doc: { el_voice_id: "Xb7hH8MSUJpSbSDYk0k2", voice: "clear mezzo",
+  const e = entry({ doc: { el_voice_id: "BFd5oBc2DDna33pSi4Gf", voice: "clear mezzo",
                            speech_pattern: "one sentence smaller than the question" } });
   assert.equal(sectionState(voice, ctx(e)), "partial");
   assert.equal(voice.attention!(ctx(e)), "cast, but no line rendered yet");
@@ -119,7 +119,7 @@ test("bookkeeping leaves the form and writing stays in it", () => {
   const e = entry({
     identity_line: "black bob, turquoise streak",
     doc: {
-      el_voice_id: "Xb7hH8MSUJpSbSDYk0k2", draft_session: "252ca052-28e6-4085-adf8-36292223aa44",
+      el_voice_id: "BFd5oBc2DDna33pSi4Gf", draft_session: "252ca052-28e6-4085-adf8-36292223aa44",
       sheet_kind: "turnaround", sheet_read_by: "gpt-5.6-luna", v1_kind: "charA",
       variant_of: "d8aa3740-8178-4099-a6a8-df8183a3b8e8",
       note: "multi-view character sheet reference",

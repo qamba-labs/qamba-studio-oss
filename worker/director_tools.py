@@ -1988,7 +1988,7 @@ def _pending_rerender_for(block_id, pid):
     that made an invented prop unfixable in TEMPLE DUEL, one layer over.
     """
     try:
-        rows = sb.get(f"jobs?project_id=eq.{pid}&kind=eq.master_pass"
+        rows = sb.get(f"jobs?project_id=eq.{pid}&kind=in.(master_pass,api_generate)"
                       f"&status=in.(queued,running)"
                       f"&select=id,payload,created_at&order=created_at")
     except Exception:  # noqa: BLE001 — ordering is an enrichment, never a block
@@ -2032,8 +2032,8 @@ def _rerender_refusal(block, args, pid):
     model_key = _render_params(block.get("params") or {}, want, pid).get("model_key")
     if not model_key:
         return None
-    lim = VC.model_block_limits(model_key,
-                                extended=bool((block.get("params") or {}).get("extended_duration")))
+    lim = VC.model_block_limits(
+        model_key, extended=bool((block.get("params") or {}).get("extended_duration")))
     span = int(block.get("t_end_ms") or 0) - int(block.get("t_start_ms") or 0)
     if lim is None or span <= lim["block_max_ms"]:
         return None
@@ -2196,7 +2196,10 @@ def _render_params(block_params, payload, pid):
     for k in ("loras", "steps", "mode"):
         if payload and payload.get(k) is not None:
             p[k] = payload[k]
-    chosen = ((payload or {}).get("model_key") or _project_video_key(pid)
+    # A model picked for THIS scene is a choice the project's default must not
+    # replace.
+    own = p.get("model_key") if p.get("model_from") == "scene" else None
+    chosen = ((payload or {}).get("model_key") or own or _project_video_key(pid)
               or p.get("model_key"))
     if chosen:
         p["model_key"] = chosen
@@ -4337,11 +4340,11 @@ def execute(name, args, ctx):
                         "cleared_pins": cleared,
                         "note": "re-render the blocks they speak in"}
             if not voice_id:
-                taken = {(e.get("doc") or {}).get("el_voice_id")
+                taken = {DS.current_voice((e.get("doc") or {}).get("el_voice_id"))
                          for e in sb.get(f"bible_entries?project_id=eq.{pid}"
                                          f"&kind=eq.character&select=doc")
                          if (e.get("doc") or {}).get("el_voice_id")}
-                taken.discard((entry.get("doc") or {}).get("el_voice_id"))
+                taken.discard(DS.current_voice((entry.get("doc") or {}).get("el_voice_id")))
                 voice_id = DS.cast_voice(args.get("requirements") or "",
                                          taken, entry.get("identity_line") or "")
             # The library voices PLUS this project's own ElevenLabs clones.
@@ -4363,6 +4366,9 @@ def execute(name, args, ctx):
                 return {"error": f"'{voice_id}' is not a voice — call list_voices"}
             doc = dict(entry.get("doc") or {})
             doc["el_voice_id"] = voice_id
+            # `voice_provider` decides which of a character's voices speaks, so
+            # one left naming Breeze or Qwen makes the recast change nothing.
+            doc["voice_provider"] = "elevenlabs"
             sb.patch(f"bible_entries?id=eq.{entry['id']}", {"doc": doc})
             # Their recorded lines are keyed by the OLD voice, and the timbre
             # anchor was synthesized in it too. Both have to go, or the render
@@ -4374,6 +4380,10 @@ def execute(name, args, ctx):
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
                 "payload": {"text": f"This is {entry['name'].split(' — ')[0]}. "
                                     f"{(entry.get('identity_line') or '')[:160]}",
+                            "provider": "elevenlabs", "el_voice_id": voice_id,
+                            **({"el_model": doc["el_model"]}
+                               if doc.get("el_model") else {}),
+                            "speaker_entry_id": entry["id"],
                             "bible_entry_id": entry["id"],
                             "label": f"{entry['name']} · voice ref"}})
             return {"character": entry["name"], "voice_id": voice_id,

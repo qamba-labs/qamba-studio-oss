@@ -72,14 +72,8 @@ const TAB_JOB: Record<Exclude<Tab, "library">, { kind: string; lane: Lane }> = {
   v2a: { kind: "v2a_gen", lane: "A2" },
 };
 
-/** The six OpenAI `gpt-4o-mini-tts` voices — the ones `handle_tts` actually
- *  accepts. Anything else it silently rewrites to "alloy", which is how the
- *  old picker's `clone_voice_1` came back sounding like alloy. */
-const OPENAI_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
-
 /** Delivery words that map onto an ElevenLabs v3 audio tag in
- *  `dialogue_synth.TAG_MAP`, or onto OpenAI TTS `instructions`. Anything not
- *  in the map is a no-op on the v3 path, so the list is the map's own keys
+ *  `dialogue_synth.TAG_MAP`. Anything not in the map is a no-op on the v3 path, so the list is the map's own keys
  *  rather than a longer list of moods that mostly do nothing. */
 const EMOTIONS = [
   "", "calm", "whispers", "excited", "sad", "angry", "nervous", "pleased",
@@ -401,7 +395,6 @@ export function AudioVoiceStudio({
   // ── voice
   const [line, setLine] = useState("");
   const [ttsModelId, setTtsModelId] = useState("");
-  const [voice, setVoice] = useState("alloy");
   const [elVoice, setElVoice] = useState(EL_VOICES[0].id);
   /** a cast member's id when speaking as a character, else "" */
   const [speaker, setSpeaker] = useState("");
@@ -508,7 +501,9 @@ export function AudioVoiceStudio({
   );
   const musicModels = useMemo(() => byMode("t2m", true), [rows]);
   const sfxModels = useMemo(() => byMode("t2sfx"), [rows]);
-  const ttsModels = useMemo(() => byMode("tts"), [rows]);
+  // Not `openai-tts`: OpenAI shut the model down, and a disabled row reads as
+  // "add your openai key", which is a fix that cannot work.
+  const ttsModels = useMemo(() => byMode("tts").filter((m) => m.id !== "openai-tts"), [rows]);
   const v2aModels = useMemo(() => byMode("v2a"), [rows]);
   const musicModel = musicModels.find((m) => m.id === musicModelId) ?? musicModels[0] ?? null;
   const sfxModel = sfxModels.find((m) => m.id === sfxModelId) ?? sfxModels[0] ?? null;
@@ -533,12 +528,12 @@ export function AudioVoiceStudio({
    *  by the studio reads `local`, which is not a `handle_tts.PROVIDERS` value
    *  at all. A one-off ternary covered Fish and missed Breeze, and the failure
    *  is silent in the worst way: `_pick_provider` logs the unknown name and
-   *  falls through to OPENAI, so picking "Breeze TTS 2 (local)" rendered an
-   *  OpenAI line in a stock voice. A TABLE is what stops the next one.
+   *  falls through, so picking "Breeze TTS 2 (local)" rendered a line in
+   *  another engine's stock voice. A TABLE is what stops the next one.
    *
    *  Pinned by `speechProviders.test.ts` against both `gen_model_catalog.py`
    *  (the ids exist) and `handlers/tts.PROVIDERS` (the values are real). */
-  const ttsProvider = ttsModel ? providerOf(ttsModel) : "openai";
+  const ttsProvider = ttsModel ? providerOf(ttsModel) : "elevenlabs";
   const clonesHere = useMemo(
     () => clones.filter((c) => c.provider === ttsProvider),
     [clones, ttsProvider]);
@@ -574,6 +569,15 @@ export function AudioVoiceStudio({
    *  render. */
   const musicalMeta = caps(musicModel).musicalMeta === true;
   const songCap = Math.max(15, musicModel?.max_seconds ?? 300);
+  // Mureka sings nothing shorter than two minutes, and its instrumentals take
+  // no length at all.
+  const songMin = Math.min(songCap, Number(caps(musicModel).min_seconds) || 0);
+  const songLen = Math.max(songMin, Math.min(songSec, songCap));
+  const songHasLength = !(instrumental && caps(musicModel).instrumentalLength === false);
+  // What the price depends on besides the model: a song whose words the model
+  // has to write costs more on some of them.
+  const ownWords = !instrumental && !lyrics.trim();
+  const ownWordsCostsMore = ownWords && Number((musicModel?.pricing as { usd_own_words?: number } | null)?.usd_own_words) > 0;
   const sfxCap = Math.max(1, sfxModel?.max_seconds ?? 120);
 
   /** Cast members THIS ENGINE has a voice for — i.e. the voice the EPISODE
@@ -745,8 +749,8 @@ export function AudioVoiceStudio({
     // whichever was picked last wins; `clone` is checked first below.
     const who = hasCast && !clone
       ? voiced.find((c) => c.id === speaker) : null;
-    const stockEl = ttsProvider === "elevenlabs" ? elVoiceName(elVoice) ?? "Sarah" : null;
-    const label = clone?.name ?? who?.name ?? stockEl ?? voice;
+    const stockEl = ttsProvider === "elevenlabs" ? elVoiceName(elVoice) ?? EL_VOICES[0].name : null;
+    const label = clone?.name ?? who?.name ?? stockEl ?? ttsModel?.display_name ?? "Voice";
     // The line itself survives the click — a second read with a different
     // delivery is the common next action here, the same reason the generate
     // composer keeps its prompt.
@@ -757,11 +761,8 @@ export function AudioVoiceStudio({
       provider: ttsProvider,
       ...(clone ? { voice_clone_id: clone.id } : {}),
       ...(who ? { speaker_entry_id: who.id, speaker: who.name } : {}),
-      ...(!clone && !who
-        ? (ttsProvider === "elevenlabs"
-          ? { el_voice_id: elVoice, voice: stockEl ?? "Sarah" }
-          : { voice })
-        : {}),
+      ...(!clone && !who && ttsProvider === "elevenlabs"
+        ? { el_voice_id: elVoice, voice: stockEl ?? EL_VOICES[0].name } : {}),
       ...(emotion ? { emotion } : {}),
       // The ElevenLabs MODEL the row names (v4's row carries `elModel`); a row
       // naming none is v3, the handler's default, so nothing else changes.
@@ -845,7 +846,7 @@ export function AudioVoiceStudio({
   const genMusic = async () => {
     const p = musicPrompt.trim();
     if (!p || !musicModel) return;
-    // A HOSTED song (Suno through Atlas) is an `api_generate` job on the api
+    // A HOSTED song (Mureka or Suno through Atlas) is an `api_generate` job on the api
     // lane — the provider renders it, so no pod and no GPU. `music_gen` is the
     // pod's ComfyUI kind and would resolve the row through model_map, where a
     // hosted row has no entry.
@@ -853,7 +854,7 @@ export function AudioVoiceStudio({
     await queue(hosted ? "api_generate" : "music_gen", {
       prompt: p, instrumental,
       ...(instrumental ? {} : { lyrics: lyrics.trim() }),
-      duration_ms: Math.min(songSec, songCap) * 1000,
+      ...(songHasLength ? { duration_ms: songLen * 1000 } : {}),
       ...(hosted ? {} : { model_key: modelKeyOf(musicModel.id) }),
       ...(musicalMeta ? { bpm, key_scale: keyScale } : {}),
     }, `music · ${p.slice(0, 40)}`, { modelId: musicModel.id, ...(hosted ? { lane: "api" as const } : {}) });
@@ -1080,7 +1081,7 @@ export function AudioVoiceStudio({
           {/* WHICH ENGINE. A real choice now: `handle_tts` reads
               `payload.provider` and each row is a code path it can reach. The
               picker this replaced listed five engines the worker never read,
-              so every one of them rendered as OpenAI's `alloy`. */}
+              so every one of them rendered in one stock voice. */}
           <ModelLine models={ttsModels} value={ttsModel} icon={<Mic size={12} />}
                      onPick={(m) => { setTtsModelId(m.id); setCloneId(""); }} />
 
@@ -1096,10 +1097,10 @@ export function AudioVoiceStudio({
                     ?? (mustClone
                       ? (clonesHere.length ? "Pick a voice" : "No cloned voices yet")
                       : ttsProvider === "elevenlabs"
-                        ? (voiced.find((c) => c.id === speaker)?.name ?? elVoiceName(elVoice) ?? "Sarah")
+                        ? (voiced.find((c) => c.id === speaker)?.name ?? elVoiceName(elVoice) ?? EL_VOICES[0].name)
                         : hasCast
                           ? (voiced.find((c) => c.id === speaker)?.name ?? "Pick a cast member")
-                          : voice)}
+                          : "Stock voice")}
                 </span>
                 <span className="tag">
                   {clone ? "cloned" : mustClone ? "cloned"
@@ -1150,18 +1151,6 @@ export function AudioVoiceStudio({
                       );
                     })}
                     {canClone && <div className="ws-menu-sep" />}
-                  </>
-                )}
-                {ttsProvider === "openai" && (
-                  <>
-                    <div className="ws-menu-label">Stock voices</div>
-                    {OPENAI_VOICES.map((v) => (
-                      <button key={v} className={`ws-menu-row ${voice === v ? "on" : ""}`}
-                              onClick={() => { setVoice(v); close(); }}>
-                        <span style={{ flex: 1 }}>{v}</span>
-                        {voice === v && <Check size={12} />}
-                      </button>
-                    ))}
                   </>
                 )}
                 {canClone && (
@@ -1251,7 +1240,7 @@ export function AudioVoiceStudio({
           </div>
 
           {/* Delivery is a v3/s2 audio tag on the engines that read one, and
-              plain prose instructions on OpenAI. Fish's hosted API takes
+              plain prose instructions on Breeze. Fish's hosted API takes
               neither — it applies the clone's own prosody, and a stray tag is
               read out loud — so the control is hidden rather than ignored. */}
           {caps(ttsModel).delivery !== "none" && (
@@ -1272,7 +1261,9 @@ export function AudioVoiceStudio({
               No cast voices yet — characters are cast when an episode is planned.
               {(LOCAL_ENGINES as readonly string[]).includes(ttsProvider)
                 ? " Without one this reads in a voice designed from the delivery note."
-                : " Switch to OpenAI for stock narration voices."}
+                : ttsProvider === "elevenlabs"
+                  ? " Pick a stock voice above to read a line without one."
+                  : " This engine speaks a cast member or a cloned voice."}
             </span>
           )}
           {mustClone && !clonesHere.length && (
@@ -1469,10 +1460,13 @@ export function AudioVoiceStudio({
           )}
 
           <div className="av-ctls">
-            <Pill label="Length" value={songSec} options={SONG_SECONDS.filter((s) => s <= songCap)}
-                  onPick={setSongSec}
-                  format={(v) => (v >= 60 ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` : `${v}s`)}
-                  width={140} />
+            {songHasLength && (
+              <Pill label="Length" value={songLen}
+                    options={SONG_SECONDS.filter((s) => s >= songMin && s <= songCap)}
+                    onPick={setSongSec}
+                    format={(v) => (v >= 60 ? `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}` : `${v}s`)}
+                    width={140} />
+            )}
             {musicalMeta && (
               <>
                 <Pill label="BPM" value={bpm} options={[70, 80, 90, 100, 110, 120, 128, 140, 160, 174]}
@@ -1489,6 +1483,12 @@ export function AudioVoiceStudio({
             {busy ? <Loader2 size={13} className="ns-spin" /> : <Music size={13} />}
             <span>Compose</span>
           </button>
+          {ownWordsCostsMore && (
+            <span className="av-hint">
+              With no lyrics, {musicModel!.display_name} writes the words too and costs more.
+              Type or paste your own to pay the lower price.
+            </span>
+          )}
           {!musicalMeta && !!musicModel && (
             <span className="av-hint">
               This model plans its own tempo and length — the duration is a ceiling

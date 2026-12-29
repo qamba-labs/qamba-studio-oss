@@ -1603,6 +1603,90 @@ def qwen21_graph(q, prompt, seed, width, height, refs=None, *, edit=False,
     return g
 
 
+# ---------------------------------------------------------------- MOSS-Image
+MOSS_NEGATIVE = "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+
+
+def _ref_source(g, name, load_id, scale_id, megapixels, step):
+    """LoadImage -> scaled to `megapixels` on a `step` grid; the scaled link."""
+    g[load_id] = {"class_type": "LoadImage", "inputs": {"image": name}}
+    g[scale_id] = {"class_type": "ImageScaleToTotalPixels", "inputs": {
+        "image": [load_id, 0], "upscale_method": "lanczos",
+        "megapixels": float(megapixels), "resolution_steps": int(step)}}
+    return [scale_id, 0]
+
+
+def moss_graph(ms, prompt, seed, width, height, refs=None, *, edit=False,
+               negative=None, steps=None, cfg=None, loras=None, node_spec=None):
+    """MOSS-Image SFT, the API form of Comfy-Org's own two templates
+    (`image_moss_image_t2i.json`, `image_moss_image_edit.json`). Core nodes
+    since ComfyUI 0.46.
+
+    TWO RECIPES, because editing is an ADAPTER here and not a mode of the
+    checkpoint: the base model reads no pictures at all. An edit loads
+    `edit_lora` at 1.0, guides with SkipLayerGuidanceDiTSimple on block 22 and
+    encodes BOTH prompts through `TextEncodeMOSSImageEdit` with the picture as
+    a reference latent; it samples on its own schedule (30 steps, cfg 4,
+    euler/normal) at the source's own shape, about one megapixel. Text to image
+    is 25 steps, cfg 2.5, er_sde/simple. It is not distilled, so the negative
+    prompt is evaluated on both paths.
+
+    `images.image_N` is autogrow and 0-BASED (read off the node: prefix
+    `image_`, min 1); a mis-numbered key is dropped, not rejected.
+    """
+    refs = [r for r in (refs or []) if r][:int(ms.get("max_refs") or 1)]
+    edit = bool(edit and refs)
+    rec = {**ms, **(ms.get("edit_recipe") or {})} if edit else ms
+    neg = negative if negative else ms.get("negative", MOSS_NEGATIVE)
+    g = {
+        "1": _unet_loader(ms["unet"]),
+        "2": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": ms["text_encoder"], "type": ms.get("clip_type", "moss_image"),
+            "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": ms["vae"]}},
+    }
+    stack = _norm_loras(loras, default_strength=ms.get("lora_strength", 1.0))
+    if edit:
+        stack = [(ms["edit_lora"], 1.0)] + stack
+    model = _lora_chain(g, ["1", 0], stack)
+    size = {"width": int(width), "height": int(height)}
+    if edit:
+        g["5"] = {"class_type": "SkipLayerGuidanceDiTSimple", "inputs": {
+            "model": model, "double_layers": "", "single_layers": "22",
+            "start_percent": 0.0, "end_percent": 1.0}}
+        model = ["5", 0]
+        pics = [_ref_source(g, name, str(20 + i), str(30 + i), 1.0, 16)
+                for i, name in enumerate(refs)]
+        g["12"] = {"class_type": "GetImageSize", "inputs": {"image": pics[0]}}
+        size = {"width": ["12", 0], "height": ["12", 1]}
+        for nid, text in (("6", prompt), ("7", neg)):
+            enc = _fit_node_inputs({"clip": ["2", 0], "prompt": text, "vae": ["3", 0],
+                                    "edit_format": "Moss-Image-Edit",
+                                    "image_strength": 1.0}, node_spec)
+            # after fitting: the schema declares the group, never its slots
+            enc.pop("images", None)
+            for i, link in enumerate(pics):
+                enc[_autogrow_key(node_spec, "images", i, "image_")] = link
+            g[nid] = {"class_type": "TextEncodeMOSSImageEdit", "inputs": enc}
+    else:
+        for nid, text in (("6", prompt), ("7", neg)):
+            g[nid] = {"class_type": "CLIPTextEncode",
+                      "inputs": {"clip": ["2", 0], "text": text}}
+    g["8"] = {"class_type": "EmptyFlux2LatentImage", "inputs": {**size, "batch_size": 1}}
+    g["9"] = {"class_type": "KSampler", "inputs": {
+        "model": model, "seed": int(seed),
+        "steps": int(steps or rec.get("steps", 25)),
+        "cfg": float(cfg if cfg is not None else rec.get("cfg", 2.5)),
+        "sampler_name": rec.get("sampler", "er_sde"),
+        "scheduler": rec.get("scheduler", "simple"),
+        "positive": ["6", 0], "negative": ["7", 0],
+        "latent_image": ["8", 0], "denoise": 1.0}}
+    g["10"] = {"class_type": "VAEDecode", "inputs": {"samples": ["9", 0], "vae": ["3", 0]}}
+    g["11"] = {"class_type": "SaveImage",
+               "inputs": {"images": ["10", 0], "filename_prefix": "neon/moss"}}
+    return g
+
+
 def qwen_edit_graph(qe, prompt, seed, width, height, refs=None, *, negative="",
                     steps=None, cfg=None, loras=None, node_spec=None,
                     negative_refs=None):

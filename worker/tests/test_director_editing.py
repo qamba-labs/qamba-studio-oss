@@ -342,7 +342,10 @@ def test_recasting_drops_the_old_recordings_and_the_old_timbre_anchor(db,
     timbre ref was synthesized in it too."""
     import dialogue_synth as DS
     voice = DS.VOICE_TABLE[0][0]
-    entry = {"id": "aki", "name": "Aki", "doc": {"el_voice_id": "old"},
+    # Cast on Breeze by the plan, which is what `voice_provider` says.
+    entry = {"id": "aki", "name": "Aki",
+             "doc": {"el_voice_id": "old", "voice_provider": "breeze",
+                     "breeze_voice": {"asset_id": "clip"}, "el_model": "eleven_v4"},
              "identity_line": "a woman of 30"}
     beats = [{"id": "bt9", "scene_id": "sc1", "meta": {"xchg": {"asset_id": "x1"}},
               "dialogue": [{"speaker": "Aki", "line": "hi"}]}]
@@ -373,7 +376,14 @@ def test_recasting_drops_the_old_recordings_and_the_old_timbre_anchor(db,
     metas = [b["meta"] for _p, b in db["patches"] if "meta" in b]
     assert metas and all("xchg" not in m for m in metas), \
         "their recorded conversations are keyed to the old voice"
-    assert _jobs(db, "tts"), "a fresh timbre reference has to be made"
+    docs = [b["doc"] for _p, b in db["patches"] if "doc" in b]
+    assert DS._voice_of_doc(docs[-1]) == voice, \
+        "a provider still naming Breeze makes the recast change nothing"
+    (job,) = _jobs(db, "tts")
+    p = job["payload"]
+    assert (p["provider"], p["el_voice_id"], p["el_model"]) == \
+        ("elevenlabs", voice, "eleven_v4"), "recorded in the voice just chosen"
+    assert p["speaker_entry_id"] == p["bible_entry_id"] == "aki"
 
 
 def test_an_invented_voice_id_is_refused(db, monkeypatch):

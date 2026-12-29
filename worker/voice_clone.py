@@ -274,7 +274,7 @@ def synth(clone, text, *, sample_path=None, instruction=None):
         return ds._synth(rid, text)
     if provider == "fish":
         import genmedia
-        return genmedia.generate_audio(text, fish_reference_id=rid)[0]
+        return genmedia.fish_tts(text, rid)
     if not sample_path:
         raise CloneError(f"'{clone.get('name')}' is a zero-shot clone and its "
                          f"reference clip is gone — re-upload it to use it")

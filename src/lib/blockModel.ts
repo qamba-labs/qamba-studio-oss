@@ -101,33 +101,6 @@ export function sceneModelState(
   };
 }
 
-/** The writes one "use the project model" press makes: each block's FULL next
- *  params.
- *
- *  Read-modify-write per block for the reason `fightPatch` gives — `params` is
- *  one jsonb blob carrying the fight flag, the resolution, the review switch
- *  and the LoRA stack, and replacing it to set the model is how those vanish.
- *
- *  Blocks ALREADY on the key are skipped, so a press that changes nothing
- *  writes nothing and the receipt can say so rather than claiming a change.
- *  A block whose `model_id` is stale but whose `model_key` already matches IS
- *  rewritten: the pair has to agree or the render is filed under the wrong
- *  model. */
-export function modelPatch(
-  scene: { id: string },
-  blocks: ModelBlock[],
-  key: string,
-  catalogId: string,
-): { id: string; params: Record<string, unknown> }[] {
-  return blocks
-    .filter((b) => (b.scene_ids ?? []).includes(scene.id))
-    .filter((b) => MODEL_OF(b) !== key || b.params?.model_id !== catalogId)
-    .map((b) => ({
-      id: b.id,
-      params: { ...(b.params ?? {}), model_key: key, model_id: catalogId },
-    }));
-}
-
 /** model_map key -> the catalog row's own display name.
  *
  *  Only so a card can say "Turbo" where the row says so, instead of printing
@@ -153,10 +126,10 @@ export function modelNameByKey(
 // It is the SAME grouped menu every other model picker uses (TieredModelMenu),
 // because the user asked for exactly that — and it is honest about the one
 // thing that makes this picker different: what it sets is a BLOCK's
-// checkpoint, which `master_pass` resolves through model_map. A hosted row can
-// render a one-off clip and cannot render a storyboard block (there is no
-// hosted episode path), and a `local:` row is a composer recipe with no
-// model_map key at all. Those rows stay listed, greyed, with the sentence.
+// model, so only what a block can be planned for is offered: a checkpoint this
+// machine renders through the model map. A hosted row renders one-off clips, and
+// a `local:` row is a composer recipe with no model_map key at all. Those rows
+// stay listed, greyed, with the sentence.
 
 type CatalogRowLike = {
   id: string;
@@ -175,7 +148,7 @@ export function blockRenderRefusal(m: CatalogRowLike): string | null {
   const byok = m.id.startsWith("byok:") || m.id.startsWith("byok-offer:")
     || !!(m.capabilities as { byok?: boolean } | null | undefined)?.byok;
   if (byok || m.provider !== "local" || !modelKeyOf(m.id)) {
-    return "blocks render on studio checkpoints — use this for one-off clips";
+    return "blocks can't be planned for this model. Use it for one-off clips";
   }
   return null;
 }

@@ -27,6 +27,8 @@ test("the studio's families map to their makers", () => {
     ["kling", "atlas", "kling"], ["fish", "fish", "fish"], ["fish-drama", "local", "fish"],
     ["breeze", "local", "breeze"], ["suno", "atlas", "suno"],
     ["yue2", "local", "yue2"], ["acestep", "local", "acestep"],
+    ["muse-video", "atlas", "meta"], ["happywan", "atlas", "alibaba"], ["seedance-2.6", "atlas", "bytedance"],
+    ["pixverse", "atlas", "pixverse"], ["mureka", "atlas", "mureka"],
     // A community finetune has no maker logo, so the picker draws its own glyph.
     ["anima", "local", null],
   ];

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, MODEL_OF, modelNameByKey, modelPatch,
+  blockRenderRefusal, catalogIdForKey, markBlockRowsHere, MODEL_OF, modelNameByKey,
   sceneModelState, type ModelBlock,
 } from "./blockModel.ts";
 
@@ -73,36 +73,6 @@ test("blocks covering another scene are named", () => {
     blk(2, { model_key: "minimax-h3" }),
   ], "minimax-h3");
   assert.deepEqual(st.shared, [{ idx: 1, otherSceneIds: ["s2"] }]);
-});
-
-test("the patch writes BOTH keys and preserves everything else", () => {
-  const p = modelPatch(S, [
-    blk(1, { model_key: "minimax-h3-turbo", model_id: "h3-turbo-local", fight: true, width: 864, loras: [{ key: "combat" }] }),
-  ], "minimax-h3-pdd", "h3-pdd-local");
-  assert.deepEqual(p, [{
-    id: "b1",
-    params: { model_key: "minimax-h3-pdd", model_id: "h3-pdd-local", fight: true, width: 864, loras: [{ key: "combat" }] },
-  }]);
-});
-
-test("a block already on the model is skipped, so a no-op press writes nothing", () => {
-  const p = modelPatch(S, [
-    blk(1, { model_key: "minimax-h3-pdd", model_id: "h3-pdd-local" }),
-  ], "minimax-h3-pdd", "h3-pdd-local");
-  assert.deepEqual(p, []);
-});
-
-test("a stale model_id beside a matching key IS rewritten", () => {
-  // The pair has to agree: model_key picks the checkpoint, model_id is what
-  // job_timings and cost_ledger file the render under.
-  const p = modelPatch(S, [blk(1, { model_key: "minimax-h3-pdd" })], "minimax-h3-pdd", "h3-pdd-local");
-  assert.equal(p.length, 1);
-  assert.equal(p[0].params.model_id, "h3-pdd-local");
-});
-
-test("the patch never reaches a block outside the scene", () => {
-  const p = modelPatch(S, [blk(9, { model_key: "minimax-h3" }, ["s2"])], "minimax-h3-pdd", "h3-pdd-local");
-  assert.deepEqual(p, []);
 });
 
 test("names come off the catalog's video rows only, keyed by model_map key", () => {

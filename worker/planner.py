@@ -12,6 +12,13 @@ Rules:
     snap the cut back to the nearest musical beat (audio_meta.beats_ms);
     blocks always chain for visual flow
   - no residual block below MIN_CONTENT_MS (re-split earlier when needed)
+  - EACH SCENE PACKS TO THE LIMIT OF THE MODEL IT RENDERS ON. A scene may name
+    its own video model (`scenes.meta.video_model`), and one pass is 14.3 s on
+    H3, 30 s on Seedance 2.6, 45 s on HappyWan or Kling 4.5 and 60 s on
+    PixVerse V7 (30 s where somebody speaks: it takes no longer a recording).
+    The caller puts
+    `limits` on the scene (`scene_models.planner_limits`); a block never spans
+    two models, and nothing here knows a model's number
 
 LONG BLOCKS ARE MEASURABLY BETTER, so packing maximises length rather than
 merely tolerating it. Across 283 reviewed takes (`take_reviews` joined to
@@ -82,13 +89,25 @@ def _n_lines(beat):
     return sum(1 for d in (beat.get("dialogue") or []) if str(d.get("line") or "").strip())
 
 
-def _fits(seg_ms, n_lines, max_content_ms):
+def _fits(seg_ms, n_lines, max_content_ms, long_lines=EXTENDED_MAX_LINES, voiced_max_ms=None):
     """Whether a candidate block of `seg_ms` carrying `n_lines` lines may be
     one pass: within the ceiling, and past the STANDARD ceiling only when it
-    is wordless or nearly so (`EXTENDED_MAX_LINES`)."""
-    if seg_ms > max_content_ms:
+    is wordless or nearly so (`long_lines`). None is no such limit: that rule
+    is H3's (three audio references), and a hosted model is handed the whole
+    pass's dialogue as one recording, which `voiced_max_ms` caps where the
+    model takes less audio than it renders."""
+    if seg_ms > max_content_ms or (voiced_max_ms and n_lines and seg_ms > voiced_max_ms):
         return False
-    return seg_ms <= MAX_CONTENT_MS or n_lines <= EXTENDED_MAX_LINES
+    return seg_ms <= MAX_CONTENT_MS or long_lines is None or n_lines <= long_lines
+
+
+def _limits(scene, max_content_ms):
+    """(model, ceiling, line cap past the standard pass, ceiling of a pass
+    with a recording in it) for one scene."""
+    lim = scene.get("limits") or {}
+    return (lim.get("model"), int(lim.get("max_content_ms") or max_content_ms),
+            lim["long_lines"] if "long_lines" in lim else EXTENDED_MAX_LINES,
+            lim.get("voiced_max_ms"))
 
 
 def _flatten(scenes, max_content_ms=MAX_CONTENT_MS):
@@ -97,9 +116,10 @@ def _flatten(scenes, max_content_ms=MAX_CONTENT_MS):
     out = []
     t = 0
     for sc in scenes:
+        model, ceiling, long_lines, voiced = _limits(sc, max_content_ms)
         for b in sc["beats"]:
             dur = int(b["duration_ms"])
-            n_parts = max(1, -(-dur // max_content_ms))
+            n_parts = max(1, -(-dur // ceiling))
             # Splitting is a pressure valve for a beat too long to render, and
             # it is only SAFE on a silent one: every part keeps the same
             # beat_id, so each resulting block loads the beat's WHOLE dialogue
@@ -116,7 +136,8 @@ def _flatten(scenes, max_content_ms=MAX_CONTENT_MS):
                 out.append({
                     "beat_id": b["id"], "scene_id": sc["id"],
                     "environment_id": sc.get("environment_id"),
-                    "t0": t, "duration_ms": d,
+                    "model": model, "max_ms": ceiling, "long_lines": long_lines,
+                    "voiced_max_ms": voiced, "t0": t, "duration_ms": d,
                     "talk_ms": _talk_ms(b) if n_parts == 1 else 0,
                     # every part of a split beat loads its whole dialogue
                     "lines": _n_lines(b),
@@ -137,12 +158,12 @@ def _block_cost(ms, closes_on_talk):
 def _runs(flat, is_mv):
     """Stretches a block may span. A location cut is a hard boundary for
     film/series (a fresh env-anchored pass beats chaining across it); a music
-    video is one run, so it packs straight through scene changes."""
-    if is_mv:
-        return [flat] if flat else []
+    video is one run, so it packs straight through scene changes. A change of
+    MODEL is a hard boundary for both: one pass renders on one model."""
     out, cur = [], []
     for b in flat:
-        if cur and b["environment_id"] != cur[-1]["environment_id"]:
+        if cur and (b.get("model") != cur[-1].get("model")
+                    or (not is_mv and b["environment_id"] != cur[-1]["environment_id"])):
             out.append(cur)
             cur = []
         cur.append(b)
@@ -151,7 +172,8 @@ def _runs(flat, is_mv):
     return out
 
 
-def _pack_dp(run, forbid_talky_end, max_content_ms=MAX_CONTENT_MS):
+def _pack_dp(run, forbid_talky_end, max_content_ms=MAX_CONTENT_MS,
+             long_lines=EXTENDED_MAX_LINES, voiced_max_ms=None):
     """Exact min-cost partition of one run into legal blocks -> [(i, j), …],
     or None when the constraints admit none.
 
@@ -169,7 +191,8 @@ def _pack_dp(run, forbid_talky_end, max_content_ms=MAX_CONTENT_MS):
             if best[i] is None:
                 continue
             ms = sum(b["duration_ms"] for b in run[i:j])
-            if not _fits(ms, sum(b.get("lines", 0) for b in run[i:j]), max_content_ms):
+            if not _fits(ms, sum(b.get("lines", 0) for b in run[i:j]), max_content_ms,
+                         long_lines, voiced_max_ms):
                 continue
             # Undersized blocks are refused outright — except when the whole
             # run is that short, where there is nothing to merge them into.
@@ -184,7 +207,7 @@ def _pack_dp(run, forbid_talky_end, max_content_ms=MAX_CONTENT_MS):
     return best[n][1] if best[n] is not None else None
 
 
-def _pack(run, max_content_ms=MAX_CONTENT_MS):
+def _pack(run, max_content_ms=MAX_CONTENT_MS, long_lines=EXTENDED_MAX_LINES, voiced_max_ms=None):
     """Partition one run, preferring never to END a block on a beat that
     carries dialogue — trims eat late line tails, and "she was cut off
     mid-sentence" was always a talky shot touching a boundary.
@@ -198,7 +221,8 @@ def _pack(run, max_content_ms=MAX_CONTENT_MS):
     blocks the measurements above indict.
     """
     for forbid in (True, False):
-        spans = _pack_dp(run, forbid_talky_end=forbid, max_content_ms=max_content_ms)
+        spans = _pack_dp(run, forbid_talky_end=forbid, max_content_ms=max_content_ms,
+                         long_lines=long_lines, voiced_max_ms=voiced_max_ms)
         if spans is not None:
             return spans
     # No legal partition even unconstrained (a run whose beats cannot satisfy
@@ -222,10 +246,12 @@ def _snap_to_music_beat(cut_ms, beats_ms, lo_ms):
 
 def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS):
     """-> ordered block dicts:
-    {idx, scene_ids, beat_ids, t_start_ms, t_end_ms, chain: bool}
+    {idx, scene_ids, beat_ids, t_start_ms, t_end_ms, chain: bool, model}
     `chain` means: use the previous block's last frame as Picture 1.
     `max_content_ms` is the single-pass ceiling — `h3_timing.max_content_ms
-    (extended)` lifts it to the experimental 30 s pass."""
+    (extended)` lifts it to the experimental 30 s pass. A scene carrying
+    `limits` packs to its own ceiling instead, and its blocks carry `model`
+    (None where no scene named one)."""
     flat = _flatten(scenes, max_content_ms)
     if not flat:
         return []
@@ -233,10 +259,15 @@ def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS)
 
     blocks = []
     for run in _runs(flat, is_mv):
-        for i, j in _pack(run, max_content_ms):
+        ceiling, long_lines, voiced = (run[0][k] for k in ("max_ms", "long_lines", "voiced_max_ms"))
+        # Every pass of a music video carries its window of the song.
+        if is_mv and voiced:
+            ceiling = min(ceiling, voiced)
+        for i, j in _pack(run, ceiling, long_lines, voiced):
             seg = run[i:j]
             blocks.append({
-                "scene_ids": list(dict.fromkeys(b["scene_id"] for b in seg)),
+                "model": seg[0].get("model"), "max_ms": ceiling, "long_lines": long_lines,
+                "voiced_max_ms": voiced, "scene_ids": list(dict.fromkeys(b["scene_id"] for b in seg)),
                 "beat_ids": list(dict.fromkeys(b["beat_id"] for b in seg)),
                 "t_start_ms": seg[0]["t0"],
                 "t_end_ms": seg[-1]["t0"] + seg[-1]["duration_ms"],
@@ -256,7 +287,7 @@ def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS)
             lo = b["t_start_ms"] + MIN_CONTENT_MS
             snapped = _snap_to_music_beat(b["t_end_ms"], beats_ms, lo)
             shift = b["t_end_ms"] - snapped
-            if shift and nxt["t_end_ms"] - snapped <= max_content_ms:
+            if shift and nxt["t_end_ms"] - snapped <= nxt["max_ms"]:
                 b["t_end_ms"] = snapped
                 nxt["t_start_ms"] = snapped
 
@@ -268,8 +299,10 @@ def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS)
         b = blocks[i]
         if b["t_end_ms"] - b["t_start_ms"] < MIN_CONTENT_MS and i > 0:
             prev = blocks[i - 1]
-            if _fits(b["t_end_ms"] - prev["t_start_ms"], prev.get("lines", 0) + b.get("lines", 0),
-                     max_content_ms) and \
+            if prev["model"] == b["model"] and \
+                    _fits(b["t_end_ms"] - prev["t_start_ms"],
+                          prev.get("lines", 0) + b.get("lines", 0),
+                          prev["max_ms"], prev["long_lines"], prev["voiced_max_ms"]) and \
                     (is_mv or prev["env"] == b.get("start_env", b["env"])):
                 prev["t_end_ms"] = b["t_end_ms"]
                 prev["lines"] = prev.get("lines", 0) + b.get("lines", 0)
@@ -291,5 +324,6 @@ def plan_blocks(scenes, *, medium, beats_ms=None, max_content_ms=MAX_CONTENT_MS)
             "t_start_ms": b["t_start_ms"],
             "t_end_ms": b["t_end_ms"],
             "chain": chain,
+            "model": b["model"],
         })
     return out

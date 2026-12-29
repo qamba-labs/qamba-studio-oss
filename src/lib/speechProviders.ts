@@ -7,9 +7,9 @@
  * hosts reads `local`, which is not a value `handlers/tts.PROVIDERS` contains.
  * A one-off ternary in the studio panel mapped the Fish row and nothing else,
  * so picking "Breeze TTS 2 (local)" queued `provider: "local"`, which
- * `_pick_provider` logs as unknown and falls through to OPENAI — a line
- * rendered in a stock voice by a different engine, on the pod as well as the
- * desktop, with nothing on screen to say so.
+ * `_pick_provider` logs as unknown and falls through to a stock voice — a line
+ * rendered by a different engine, on the pod as well as the desktop, with
+ * nothing on screen to say so.
  *
  * A table rather than a condition, because the failure is silent and the next
  * local engine would repeat it. Pinned in both directions by
@@ -17,6 +17,7 @@
  * and every value is one `handlers/tts.py` accepts.
  */
 import type { BibleEntry, ModelCatalogRow } from "./db/types.ts";
+import { currentVoice } from "../../director/cast_voice.js";
 
 /** Catalogue id → the `handle_tts` provider it runs on. */
 export const PROVIDER_OF: Record<string, string> = {
@@ -38,10 +39,8 @@ export const LOCAL_ENGINES = ["breeze", "qwen"] as const;
  *
  * DERIVED from `LOCAL_ENGINES` rather than written out, so a third engine
  * added there widens every picker that stores one of these without anybody
- * remembering to. It deliberately excludes `openai`: `dialogue_synth.
- * resolve_provider` answers `unknown dialogue provider` for anything that is
- * neither, and the OpenAI chain is the per-clip fallback rather than something
- * an episode is cast on.
+ * remembering to. `dialogue_synth.resolve_provider` answers `unknown dialogue
+ * provider` for anything else.
  */
 export type DialogueProvider = (typeof LOCAL_ENGINES)[number] | "elevenlabs";
 
@@ -90,7 +89,7 @@ export function castVoiceOf(
     }
     return null;
   }
-  if (provider === "elevenlabs") return doc.el_voice_id || null;
+  if (provider === "elevenlabs") return currentVoice(doc.el_voice_id) || null;
   // Every other engine speaks in a stock voice or a clone; a character has no
   // cast voice there, and listing them would offer a pick that changes nothing.
   return null;

@@ -189,9 +189,10 @@ def test_every_encode_that_labels_also_fills_in_the_source():
             n = len(re.findall(r"\+ (?:media\.)?COLOR_TAGS|^\s*\+ COLOR_TAGS", src, re.M))
             if n:
                 uses[rel] = n
+    # media.py: a chain hop, and each piece of a join whose takes differ
     # render_output's input is always an intermediate that already carries them
     assert spelled == {"media.py", "render_output.py"}, spelled
     # render.py: the clip, which fills in its source; then the still, the freeze
     # join and the xfade, all over pieces that one labelled; and the black piece,
     # which has no colour to shift
-    assert uses == {"media.py": 1, "handlers/post.py": 1, "handlers/render.py": 5}, uses
+    assert uses == {"media.py": 2, "handlers/post.py": 1, "handlers/render.py": 5}, uses

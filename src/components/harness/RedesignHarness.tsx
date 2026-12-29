@@ -51,6 +51,9 @@ import type { Episode, Project } from "../../lib/db/types";
 import { harnessRequestAllowed } from "../../lib/harnessGuard";
 import { primeCatalog } from "../../lib/catalog";
 import { HARNESS_CATALOG } from "./harnessCatalog";
+import SceneModelPicker from "../shell/SceneModelPicker";
+import { restampScene, withScenePick, type TimedBlock } from "../../lib/sceneModel";
+import type { Scene } from "../../lib/db/types";
 
 /** Refuse to run anywhere but a DEV build with the mocked bridge, and put the
  *  outbound-request guard in place before anything is written. Fails closed. */
@@ -536,6 +539,32 @@ export function ShellHarness({ fixture }: { fixture: HarnessFixture }) {
   return (
     <div className="ws-harness" style={{ padding: 24 }}>
       {err ? `Could not seed the fixture: ${err}` : "Seeding the fixture project…"}
+    </div>
+  );
+}
+
+/** The storyboard's per-scene video model. A pick changes fixture state only. */
+export function SceneModelHarness() {
+  const [scene, setScene] = useState({ id: "s1", idx: 0, meta: {} } as unknown as Scene);
+  const [note, setNote] = useState("");
+  const blocks: TimedBlock[] = [
+    { id: "b1", idx: 0, scene_ids: ["s1"], beat_ids: ["x"], params: { model_key: "minimax-h3-turbo" }, t_start_ms: 0, t_end_ms: 13000 },
+    { id: "b2", idx: 1, scene_ids: ["s1", "s2"], beat_ids: ["y"], params: { model_key: "minimax-h3-turbo" }, t_start_ms: 13000, t_end_ms: 25000 },
+  ];
+  return (
+    <div className="qb-board" data-harness="scenemodel" style={{ padding: 32, display: "grid", gap: 28, maxWidth: 900 }}>
+      <div className="qb-scenehead">
+        <h2 className="qb-scenename">The long take</h2>
+        <span className="qb-scenemeta num">Scene 1, 6 shots, 0:42</span>
+        <span className="qb-flex" />
+        <SceneModelPicker scene={scene} sceneTitle="The long take" blocks={blocks} rows={HARNESS_CATALOG}
+          episodeModel="h3-turbo-local" onDone={setNote}
+          save={async (s, id, o) => {
+            setScene({ ...s, meta: withScenePick(s, id) });
+            return restampScene(s, o.blocks, id ?? o.episodeModel, o.rows, !!id);
+          }} />
+      </div>
+      <p data-note style={{ fontSize: 13, color: "var(--ink2)" }}>{note}</p>
     </div>
   );
 }

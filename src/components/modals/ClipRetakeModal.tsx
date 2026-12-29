@@ -267,7 +267,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
    * in the box for review rather than going straight to the render, and
    * `preEnhance` puts back what was there. A backend hop is REPORTED.
    */
-  const guide = enhanceGuide({ family: data?.family, kind: "video", mode: recipe.mode });
+  const guide = enhanceGuide({ family: data?.family, kind: "video", mode: recipe.mode, model: data?.modelId });
   const enhance = async () => {
     const text = (editing ? brief : prompt).trim();
     if (!text || enhancing || !data) return;
@@ -276,7 +276,7 @@ function ClipRetakeModal({ block, recipe }: { block: GenerationBlock; recipe: Cl
     try {
       const res = await enhancePrompt({
         prompt: text, kind: "video",
-        family: data.family, mode: recipe.mode ?? null,
+        family: data.family, model: data.modelId, mode: recipe.mode ?? null,
         model_label: data.modelName,
         project_id: data.projectId,
         backend: data.backend,

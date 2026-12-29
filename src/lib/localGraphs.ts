@@ -1174,6 +1174,68 @@ function buildH3Image(b: BuildInput): ApiGraph {
   return g;
 }
 
+/** A reference picture, scaled to `megapixels` on a `step` grid. Returns the
+ *  scaled link. Twin of `graphs._ref_source`. */
+function refSource(
+  g: ApiGraph, name: string, loadId: string, scaleId: string, megapixels: number, step: number,
+): [string, number] {
+  g[loadId] = { class_type: "LoadImage", inputs: { image: name } };
+  g[scaleId] = { class_type: "ImageScaleToTotalPixels", inputs: {
+    image: [loadId, 0], upscale_method: "lanczos", megapixels, resolution_steps: step } };
+  return [scaleId, 0];
+}
+
+/** The published edit recipe — an adapter with a schedule of its own. */
+const MOSS_EDIT = { steps: 30, cfg: 4, sampler: "euler", scheduler: "normal" } as const;
+
+/**
+ * MOSS-Image — text to image, and an edit of one picture.
+ *
+ * A port of `worker/graphs.py::moss_graph`. The base model reads no pictures,
+ * so an edit is a different graph: the edit adapter first in the chain, skip
+ * layer guidance on block 22, and BOTH prompts through
+ * `TextEncodeMOSSImageEdit` with the picture as a reference latent, sampled at
+ * the picture's own shape. `images.image_N` is 0-based.
+ */
+function buildMoss(b: BuildInput): ApiGraph {
+  const files = variantFiles(b.family, b.variant);
+  const edit = !!b.edit && !!b.refImages?.length;
+  const g: ApiGraph = {
+    1: modelLoader(b.variant, unets(b.variant)[0]),
+    2: clipLoader(filesIn(files, "text_encoders")[0], "moss_image"),
+    3: { class_type: "VAELoader", inputs: { vae_name: one(files, "vae") } },
+  };
+  const loras = edit
+    ? [{ files: [one(files, "loras")], strength: 1 }, ...b.loras] : b.loras;
+  let model: [string, number] = [spliceLoras(g, "1", loras, 40).last, 0];
+  let size: Record<string, unknown> = { width: b.width, height: b.height };
+  if (edit) {
+    g["5"] = { class_type: "SkipLayerGuidanceDiTSimple", inputs: {
+      model, double_layers: "", single_layers: "22", start_percent: 0, end_percent: 1 } };
+    model = ["5", 0];
+    const pic = refSource(g, b.refImages![0], "20", "30", 1, 16);
+    g["12"] = { class_type: "GetImageSize", inputs: { image: pic } };
+    size = { width: ["12", 0], height: ["12", 1] };
+    for (const [id, text] of [["6", b.prompt], ["7", b.negative]]) {
+      g[id] = { class_type: "TextEncodeMOSSImageEdit", inputs: {
+        clip: ["2", 0], prompt: text, vae: ["3", 0], edit_format: "Moss-Image-Edit",
+        image_strength: 1, "images.image_0": pic } };
+    }
+  } else {
+    g["6"] = { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: b.prompt } };
+    g["7"] = { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: b.negative } };
+  }
+  g["8"] = { class_type: "EmptyFlux2LatentImage", inputs: { ...size, batch_size: 1 } };
+  const s = edit ? { ...b.sampling, ...MOSS_EDIT } : b.sampling;
+  g["9"] = { class_type: "KSampler", inputs: {
+    model, seed: b.seed, steps: s.steps, cfg: s.cfg,
+    sampler_name: s.sampler, scheduler: s.scheduler,
+    positive: ["6", 0], negative: ["7", 0], latent_image: ["8", 0], denoise: 1.0 } };
+  g["10"] = { class_type: "VAEDecode", inputs: { samples: ["9", 0], vae: ["3", 0] } };
+  g["11"] = { class_type: "SaveImage", inputs: { images: ["10", 0], filename_prefix: b.prefix } };
+  return g;
+}
+
 /** Qwen Image 2.1's own ceiling — `graphs.QWEN21_MAX_REFS` on the pod. */
 export const QWEN21_MAX_REFS = 10;
 
@@ -1774,6 +1836,15 @@ export const RECIPES: Record<string, LocalRecipe> = {
     sizes: imageSizes([1024, 1328]),
     portedFrom: ["worker/graphs.py::qwen21_graph"],
     build: buildQwen21,
+  },
+  "moss-image": {
+    family: "moss-image", kind: "image", modes: ["t2i", "edit"], dimStep: 16,
+    // The pod's own recipe; an edit swaps in MOSS_EDIT inside the builder.
+    sampling: { steps: 25, cfg: 2.5, sampler: "er_sde", scheduler: "simple" },
+    sizes: imageSizes([1024, 1248, 1440]),
+    negative: "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+    portedFrom: ["worker/graphs.py::moss_graph"],
+    build: buildMoss,
   },
   sdxl: {
     family: "sdxl", kind: "image", modes: ["t2i"], dimStep: 8,

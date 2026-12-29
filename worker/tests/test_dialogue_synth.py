@@ -1,9 +1,12 @@
 """dialogue_synth: the pure halves — tag mapping, casting, planning/fallback
 logic. Network and DB stay untouched (sb is stubbed before import)."""
+import json
 import re
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 # Stub sb/status only long enough to import the module under test, then put
@@ -24,11 +27,11 @@ for _k, _v in _saved.items():
 def _cast():
     return [
         {"id": "m1", "name": "Mara Voss",
-         "doc": {"el_voice_id": "EXAVITQu4vr4xnSDxMaL"}},
+         "doc": {"el_voice_id": "OZ0L6eISlOejga3XjDFt"}},
         {"id": "m2", "name": "Mara Voss — Sable extraction kit",
          "doc": {"variant_of": "m1"}},
         {"id": "o1", "name": 'Odile "the Broker"',
-         "doc": {"el_voice_id": "pFZP5JQG7iQjIQuC4Bku"}},
+         "doc": {"el_voice_id": "22N9cF8z0o7y23njdyaY"}},
     ]
 
 
@@ -51,8 +54,8 @@ def test_plan_lines_resolves_variants_to_parent_voice():
         {"speaker": 'Odile "the Broker"', "line": "You take the tower.",
          "delivery": "satisfied"},
     ]), _cast())
-    assert [i["voice_id"] for i in items] == ["EXAVITQu4vr4xnSDxMaL",
-                                              "pFZP5JQG7iQjIQuC4Bku"]
+    assert [i["voice_id"] for i in items] == ["OZ0L6eISlOejga3XjDFt",
+                                              "22N9cF8z0o7y23njdyaY"]
     assert items[0]["shot_idx"] == 1 and items[0]["order"] == 1
     assert items[1]["speech_text"].startswith("[pleased] ")
 
@@ -83,17 +86,17 @@ def test_cast_voice_avoids_reuse():
     b = DS.cast_voice("a low, gravelly voice, slow deliberate pace", {a})
     assert a != b
     assert DS.cast_voice("clipped, precise, professional woman", set()) \
-        == "EXAVITQu4vr4xnSDxMaL"
+        == "WQP7cQUF5aAS6Axh5yaa"          # Elara
 
 
 def test_cast_voice_respects_gender():
-    # Mrs. Katagiri's bug: "warm low mezzo-soprano" matched George (m) via
+    # Mrs. Katagiri's bug: "warm low mezzo-soprano" matched a man (George) via
     # "warm" because no axis said she was a woman. The register term IS the
     # axis — mezzo-soprano filters to the female pool even with the obvious
     # female voices taken.
     fem = {r[0] for r in DS.VOICE_TABLE if r[2] == "f"}
     got = DS.cast_voice("A warm low mezzo-soprano with a textured timbre, "
-                        "slow pace", {"EXAVITQu4vr4xnSDxMaL"})
+                        "slow pace", {"OZ0L6eISlOejga3XjDFt"})
     assert got in fem
     # the identity-line hint carries gender when the voice prose doesn't
     got2 = DS.cast_voice("a warm unhurried voice", set(),
@@ -104,32 +107,33 @@ def test_cast_voice_respects_gender():
     assert DS.cast_voice("a soft, breathy baritone", set()) in masc
 
 
-def test_the_ui_voice_list_mirrors_the_casting_table():
-    """`src/lib/elVoices.ts` says "keep the two in step" and nothing checked it.
+def test_the_browser_copy_mirrors_the_casting_table():
+    """`director/voices.json` is what the bible sheet, the panel and the hosted
+    director name and offer voices from; the worker casts from VOICE_TABLE. A
+    voice one side lacks reads as "not cast yet", or is refused as no voice.
+    Order matters too: casting falls back to table order."""
+    doc = json.loads((Path(__file__).parents[2] / "director/voices.json").read_text())
+    assert [(v["voice_id"], v["name"], v["gender"], tuple(v["reads_as"]))
+            for v in doc["voices"]] == DS.VOICE_TABLE
+    assert doc["replaced"] == DS.EL_REPLACED
 
-    The worker CASTS from VOICE_TABLE; the bible modal NAMES a cast voice and
-    offers a recast from EL_VOICES. Drift is silent in the worst direction: a
-    voice the worker can cast but the UI can't name renders as "not cast yet"
-    on a character who has a voice, and a voice the UI offers but the worker
-    doesn't know is fine until something asks the table about it. Same shape as
-    realtimeTables.test.ts — the file pair IS the invariant.
-    """
-    ts = Path(__file__).parent.parent.parent / "src" / "lib" / "elVoices.ts"
-    ui = re.findall(r'\{\s*id:\s*"([^"]+)",\s*name:\s*"([^"]+)",\s*gender:\s*"([fm])"',
-                    ts.read_text())
-    worker = [(r[0], r[1], r[2]) for r in DS.VOICE_TABLE]
-    assert ui, "no voices parsed out of elVoices.ts — did its shape change?"
-    assert worker == ui, (
-        f"voice tables disagree\n  worker-only: {set(v[0] for v in worker) - set(v[0] for v in ui)}"
-        f"\n  ui-only:     {set(v[0] for v in ui) - set(v[0] for v in worker)}"
-        f"\n  (order matters too: casting falls back to table order)")
+
+def test_no_retired_voice_can_be_cast_and_every_one_has_a_replacement():
+    ids = [r[0] for r in DS.VOICE_TABLE]
+    assert len(set(ids)) == len(ids) and len({r[1] for r in DS.VOICE_TABLE}) == len(ids)
+    assert not set(DS.EL_REPLACED) & set(ids)
+    assert set(DS.EL_REPLACED.values()) <= set(ids)
+    sex = {r[0]: r[2] for r in DS.VOICE_TABLE}
+    women = {"EXAVITQu4vr4xnSDxMaL", "pFZP5JQG7iQjIQuC4Bku", "Xb7hH8MSUJpSbSDYk0k2",
+             "FGY2WhTYpPnrIDTdsKH5", "cgSgspJ2msm6clMCkdW9"}
+    assert {o for o, n in DS.EL_REPLACED.items() if sex[n] == "f"} == women
 
 
 def test_a_soft_young_man_does_not_cast_as_the_heavy_middle_aged_voice():
     """Haru's bug, and the male half of the Katagiri one.
 
     Gender filtering was in place and still put "a soft, breathy baritone …
-    restrained volume" (23 years old) on Brian — deep, resonant, middle-aged —
+    restrained volume" (23 years old) on a voice that was deep, resonant, middle-aged —
     because every male row in the table WAS middle-aged and heavy, so the
     filter had nothing else to hand back. A register the writer can ask for
     has to exist in the pool; this pins that the soft/young one does, and that
@@ -138,10 +142,14 @@ def test_a_soft_young_man_does_not_cast_as_the_heavy_middle_aged_voice():
     got = DS.cast_voice("A soft, breathy baritone with a muted Kansai lilt, "
                         "slow pauses, and restrained volume", set(),
                         hint="a 23-year-old young man, quiet and careful")
-    assert got == "bIHbv24MWmeRgasZH58o", f"cast {got}, expected Will"
+    assert got == "jg80CzGPSxCeNz7dJVDZ", f"cast {got}, expected Tom"
+    # and a SECOND quiet young man in the same cast still gets a young voice
+    second = DS.cast_voice("A soft, breathy baritone, restrained volume", {got},
+                           hint="a 23-year-old young man")
+    assert second == "7QN34D2r3hCNwbOYIeK0", f"cast {second}, expected Warren"
     # and the heavy voice still wins the descriptor written for IT
     assert DS.cast_voice("a deep, gravelly bass, heavy and resonant", set()) \
-        == "nPczCjzI2devNBz1zQrb"
+        == "8dEUmyPMdDdK91vboYih"          # Sawyer
 
 
 def test_line_key_is_content_addressed():
@@ -253,3 +261,108 @@ def test_exchange_key_is_content_addressed():
     assert k == DS.exchange_key([dict(i) for i in items])
     assert k != DS.exchange_key(list(reversed(items)))
     assert len(k) == 16
+
+
+# ── characters cast on a voice ElevenLabs retired (2026-12-31) ──────────────
+
+SARAH, TALIA = "EXAVITQu4vr4xnSDxMaL", "OZ0L6eISlOejga3XjDFt"
+UNMIGRATED = {"el_voice_id": SARAH}
+MIGRATED = {"el_voice_id": TALIA, "el_voice_was": SARAH}
+
+
+def _said(doc, *lines, **kw):
+    return DS.plan_lines([{"dialogue": [{"speaker": "Aki", "line": x} for x in lines]}],
+                         [{"id": "a", "name": "Aki", "doc": doc}], **kw)
+
+
+@pytest.fixture
+def shelf(monkeypatch):
+    """The recordings on file by key, and every voice asked to record."""
+    on_file, asked = {}, []
+
+    def get(path):
+        key = path.split("b2_key=eq.")[1].split("&")[0].split("/")[-1].removesuffix(".mp3")
+        return [on_file[key]] if key in on_file else []
+
+    class Recorded(Exception):
+        pass
+
+    def stop(items):
+        asked.extend(i["voice_id"] for i in items)
+        raise Recorded
+    monkeypatch.setattr(DS.sb, "get", get, raising=False)
+    monkeypatch.setattr(DS, "_require_recordable", stop)
+    return types.SimpleNamespace(on_file=on_file, asked=asked, Recorded=Recorded)
+
+
+@pytest.mark.parametrize("doc", [UNMIGRATED, MIGRATED])
+def test_a_retired_cast_speaks_in_the_replacement(doc, shelf):
+    """With or without the migration: a project saved on someone's computer
+    never gets one."""
+    assert DS._voice_of_doc(doc) == TALIA and DS.former_voice(doc) == SARAH
+    (it,) = _said(doc, "Go.")
+    with pytest.raises(shelf.Recorded):
+        DS._ensure_line_asset(it, "p1")
+    assert shelf.asked == [TALIA], "a new line is recorded in the new voice"
+
+
+@pytest.mark.parametrize("doc", [UNMIGRATED, MIGRATED])
+def test_a_line_already_recorded_is_used_again(doc, shelf):
+    (it,) = _said(doc, "Go.")
+    shelf.on_file[DS.line_key(SARAH, "Go.")] = {"id": "old-clip"}
+    assert DS._ensure_line_asset(it, "p1") == "old-clip"
+    shelf.on_file[it["key"]] = {"id": "new-clip"}
+    assert DS._ensure_line_asset(it, "p1") == "new-clip", "its own voice comes first"
+
+
+def test_a_recorded_conversation_is_used_again(shelf):
+    items = _said(MIGRATED, "One.", "Two.")
+    old = DS.exchange_key([{**i, "voice_id": SARAH} for i in items])
+    lines = [{"t0_ms": 0, "t1_ms": 5}]
+    shelf.on_file[f"xchg_{old}"] = {"id": "x", "duration_ms": 9, "meta": {"lines": lines}}
+    got = DS.ensure_exchange_asset(items, "p1")
+    assert (got["asset_id"], got["lines"], got["key"]) == ("x", lines, old)
+
+
+def test_a_new_storyboard_does_not_pick_up_an_old_episodes_okay(shelf):
+    (it,) = _said(MIGRATED, "Okay.", reuse_former=False)
+    shelf.on_file[DS.line_key(SARAH, "Okay.")] = {"id": "old-clip"}
+    with pytest.raises(shelf.Recorded):
+        DS._ensure_line_asset(it, "p1")
+    src = (Path(DS.__file__).parent / "llm.py").read_text()
+    plan = src[src.index("# ---- measured dialogue timing: shots sized"):]
+    plan = plan[:plan.index("speakers_needing_voice_refs(")]
+    assert plan.count("DS.plan_lines(") == plan.count("reuse_former=False") == 2
+
+
+def test_a_character_recast_since_has_no_former_voice():
+    assert DS.former_voice({"el_voice_id": "iKojuowynDxcQKMFfdNK", "el_voice_was": SARAH}) is None
+    assert DS.former_voice({**MIGRATED, "voice_provider": "breeze",
+                            "breeze_voice": {"asset_id": "b"}}) is None
+    assert DS.former_voice({"el_voice_id": TALIA}) is None, "a new cast on Talia"
+
+
+def test_an_outfit_variant_shares_its_parents_former_voice():
+    by_id = {"p": {"id": "p", "doc": MIGRATED}}
+    variant = {"id": "v", "doc": {"variant_of": "p"}}
+    assert DS._entry_voice(variant, by_id) == TALIA
+    assert DS._entry_former_voice(variant, by_id) == SARAH
+
+
+def test_no_call_to_elevenlabs_can_name_a_retired_voice(monkeypatch):
+    """The floor under every caller, whatever it was handed."""
+    sent = []
+
+    class Answer:
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"mp3"
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "k")
+    monkeypatch.setattr(DS.urllib.request, "urlopen",
+                        lambda req, timeout=0: sent.append(req) or Answer())
+    DS._synth(SARAH, "Go.")
+    DS._synth_dialogue([{"text": "Go.", "voice_id": SARAH}])
+    assert TALIA in sent[0].full_url and SARAH not in sent[0].full_url
+    assert json.loads(sent[1].data)["inputs"][0]["voice_id"] == TALIA

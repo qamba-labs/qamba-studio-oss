@@ -2663,28 +2663,6 @@ def complete_stage(system, messages, *, backend, max_tokens, payload=None,
 # beat above this ceiling is not a long shot, it is a broken one.
 from h3_timing import MAX_CONTENT_MS as MAX_BEAT_MS  # noqa: E402
 
-# OpenAI TTS voices with the timbre words that select them, for character
-# voice references. Deterministic: the writer's voice descriptor picks the
-# nearest preset, dedup rotates.
-_TTS_VOICES = [
-    ("onyx", ("deep", "low", "gravel", "bass", "booming", "rumbl")),
-    ("echo", ("crisp", "clipped", "sharp", "cool", "precise")),
-    ("fable", ("warm", "storyteller", "lilt", "british", "gentle")),
-    ("nova", ("bright", "young", "light", "energetic", "quick")),
-    ("shimmer", ("soft", "breathy", "airy", "smoky", "husky")),
-    ("alloy", ()),
-]
-
-
-def pick_tts_voice(descriptor, taken):
-    """Nearest OpenAI voice for a written voice description; avoids reusing a
-    voice already assigned when an alternative exists."""
-    d = (descriptor or "").lower()
-    ranked = [v for v, keys in _TTS_VOICES if any(k in d for k in keys)]
-    ranked += [v for v, _ in _TTS_VOICES if v not in ranked]
-    return next((v for v in ranked if v not in taken), ranked[0])
-
-
 def _character_anchor(entry):
     """The ONE picture that conditions this character in a panel.
 
@@ -3035,7 +3013,7 @@ def backfill_env_plates(envs, *, name_to_id, skip_ids, have_roles, fetch_entry,
     return out
 
 
-def speakers_needing_voice_refs(data, *, name_to_id, new_ids, fetch_entry):
+def speakers_needing_voice_refs(data, *, name_to_id, fetch_entry):
     """Every character who SPEAKS in this episode and has no timbre clip.
 
     `backfill_env_plates`' twin, for the same reason and with the same failure
@@ -3054,16 +3032,11 @@ def speakers_needing_voice_refs(data, *, name_to_id, new_ids, fetch_entry):
     on the timbre fallback path only, so it surfaces as a quality wobble rather
     than a failure — which is why it survived being written down as a known gap.
 
-    Returns `(need, have)` — `need` is `[(entry_row, character_dict, line)]` in
-    the writer's cast order, `have` the `voice_ref_asset_id`s of this episode's
-    other speakers. A row that already HAS a clip is not re-synthesized: a
-    voice ref is a fact about the CHARACTER, not about the episode, and
-    remaking one per episode would re-baseline the reviewer's speaker verifier
-    every time. `have` is returned rather than discarded because the voice
-    PICKER needs it — two characters on one preset voice is the collision
-    `pick_tts_voice`'s `taken` set exists to prevent, and seeding that set from
-    new entries alone lets a returning lead and a new supporting character be
-    handed the same voice.
+    Returns `[(entry_row, line)]` in the writer's cast order. A row that
+    already HAS a clip is not re-synthesized: a voice ref is a fact about the
+    CHARACTER, not about the episode. That covers a NEW character too — casting
+    on a local engine designs their clip and pins it seconds before this runs,
+    and re-recording it would replace the voice every line is cloned from.
     """
     lines_by_speaker = {}
     for s in data.get("scenes") or []:
@@ -3072,7 +3045,7 @@ def speakers_needing_voice_refs(data, *, name_to_id, new_ids, fetch_entry):
                 nm = (d.get("speaker") or "").strip().lower()
                 if nm and nm not in lines_by_speaker and (d.get("line") or "").strip():
                     lines_by_speaker[nm] = d["line"].strip()
-    out, have = [], []
+    out = []
     for c in data.get("characters") or []:
         nm = (c.get("name") or "").strip()
         key = nm.lower()
@@ -3084,14 +3057,37 @@ def speakers_needing_voice_refs(data, *, name_to_id, new_ids, fetch_entry):
         row = fetch_entry(eid)
         if not row:
             continue
-        # A brand-new entry cannot have a clip — it was created seconds ago —
-        # so the check is skipped rather than trusted: a stale read there would
-        # silently drop the one character who definitely needs one.
-        if eid not in new_ids and row.get("voice_ref_asset_id"):
-            have.append(row["voice_ref_asset_id"])
+        if row.get("voice_ref_asset_id"):
             continue
-        out.append((row, c, lines_by_speaker[key]))
-    return out, have
+        out.append((row, lines_by_speaker[key]))
+    return out
+
+
+def voice_ref_payload(row, line):
+    """The `tts` job that records a character's voice reference, or None when
+    there is nothing to record it with.
+
+    IN THE VOICE THEY ARE CAST IN, named outright: naming the engine is also
+    what sends an ElevenLabs line to the CPU worker rather than waking a GPU
+    (`_executor_job_gpu`). None for a character with no voice at all — casting
+    just ran and found no engine, so this job could only fail, and it is in the
+    list `launch_render` waits for: one failed voice would cancel the episode.
+    Their blocks render without a timbre reference, as they always have when
+    one was missing.
+    """
+    import dialogue_synth as DS
+    vid = DS._entry_voice(row, {})
+    if not vid:
+        return None
+    engine, _clip = DS.ENG.split(vid)
+    model = None if engine else DS._entry_el_model(row, {})
+    name = row["name"].split(" — ")[0]
+    return {"text": (line or f"This is how {row['name']} sounds when they speak.")[:220],
+            "provider": engine or "elevenlabs",
+            **({} if engine else {"el_voice_id": vid}),
+            **({"el_model": model} if model else {}),
+            "label": f"voice ref · {name[:28]}",
+            "speaker_entry_id": row["id"], "bible_entry_id": row["id"]}
 
 
 def _prop_sheet_extra(row, data, name_to_id, master_job_by_entry):
@@ -4269,7 +4265,8 @@ def plan_storyboard(job):
                     n_lines = sum(len(sh["dialogue"]) for sh in run)
                     if n_lines > DS.MAX_AUDIO_SLOTS:
                         items = DS.plan_lines(
-                            [{"dialogue": sh["dialogue"]} for sh in run], cast_rows)
+                            [{"dialogue": sh["dialogue"]} for sh in run], cast_rows,
+                            reuse_former=False)
                         if items:
                             try:
                                 x = DS.ensure_exchange_asset(items, project["id"])
@@ -4306,7 +4303,8 @@ def plan_storyboard(job):
                     # ≤3 lines (or pinning fell through): per-shot floors from
                     # the per-line measured clips, growth only.
                     for sh in run:
-                        items = DS.plan_lines([{"dialogue": sh["dialogue"]}], cast_rows)
+                        items = DS.plan_lines([{"dialogue": sh["dialogue"]}], cast_rows,
+                                              reuse_former=False)
                         if not items:
                             continue
                         durs = DS.measure_lines(items, project["id"])
@@ -4861,47 +4859,31 @@ def plan_storyboard(job):
             if n_panels:
                 log(f"storyboard: {n_panels} per-beat panel job(s) queued")
 
-        # Voice references: one short line per speaking character, synthesized
-        # to a stable preset voice and pinned on the entry. Ref2VA then hears
-        # the same timbre in every block (<Audio N> voice-timbre reference).
-        # RETURNING and RECAST cast are covered, not just new entries. This
-        # loop used to read `new_entries`, so a character carried over from a
-        # previous episode never got a timbre clip and a `recast_voice` — which
-        # nulls `voice_ref_asset_id` on purpose, so the clip is re-made in the
-        # new voice — was never acted on by anything.
+        # Voice references: one short line per speaking character, recorded in
+        # the voice they were CAST in above and pinned on the entry. Ref2VA
+        # then hears the same timbre in every block (<Audio N> voice-timbre
+        # reference), and it is the voice their dialogue is recorded in.
+        # RETURNING and RECAST cast are covered, not just new entries. A
+        # character cast on a LOCAL engine usually needs no job at all: the
+        # clip that engine designed is already the reference.
         if brief.get("voice_refs", True) and medium != "music_video":
             new_ids = {r["id"] for r in new_entries}
-            need, have = speakers_needing_voice_refs(
-                data, name_to_id=name_to_id, new_ids=new_ids,
+            need = speakers_needing_voice_refs(
+                data, name_to_id=name_to_id,
                 fetch_entry=lambda eid: (sb.get(
                     f"bible_entries?id=eq.{eid}"
                     f"&select=id,name,doc,voice_ref_asset_id") or [None])[0])
-            # `taken` keeps two characters off one preset voice WITHIN an
-            # episode, so it is seeded from the clips that already exist —
-            # otherwise a returning lead and a new supporting character get
-            # handed the same voice, which is the collision the picker is for.
-            # The voice lives on the ASSET's meta (handlers/tts writes it
-            # there); the entry records only which clip is the anchor.
-            taken = set()
-            if have:
-                ids = ",".join(have[:40])
-                for a in sb.get(f"assets?id=in.({ids})&select=meta") or []:
-                    v = ((a or {}).get("meta") or {}).get("voice")
-                    if v:
-                        taken.add(v)
-            n_back = 0
-            for row, char, line in need:
-                voice = pick_tts_voice(char.get("voice"), taken)
-                taken.add(voice)
+            n_made = n_back = 0
+            silent = []
+            for row, line in need:
+                body = voice_ref_payload(row, line)
+                if body is None:
+                    silent.append(row["name"])
+                    continue
                 jv = sb.insert("jobs", {
                     "kind": "tts", "status": "queued", "lane": job_lane(payload, "tts"),
                     "priority": prio, "project_id": project["id"], "episode_id": ep_id,
-                    "payload": {"text": (line or
-                                         f"This is how {row['name']} sounds "
-                                         f"when they speak.")[:220],
-                                "voice": voice,
-                                "label": f"voice ref · {row['name'].split(' — ')[0][:28]}",
-                                "emotion": (char.get("voice") or "")[:80] or None,
+                    "payload": {**body,
                                 # WHICH KEY THE DESKTOP MAY SPEND ON THIS JOB.
                                 # A plan running here claims its own children,
                                 # and Rust forwards a secret only for a
@@ -4914,14 +4896,18 @@ def plan_storyboard(job):
                                 # spend. Absent (the pod) the key is the box's
                                 # own env and this is inert.
                                 **({"byok_providers": payload["byok_providers"]}
-                                   if payload.get("byok_providers") else {}),
-                                "bible_entry_id": row["id"]}})
+                                   if payload.get("byok_providers") else {})}})
                 ref_jobs.append(jv["id"])
+                n_made += 1
                 if row["id"] not in new_ids:
                     n_back += 1
-            if need:
-                log(f"voice refs: {len(need)} queued"
+            if n_made:
+                log(f"voice refs: {n_made} queued"
                     + (f" ({n_back} for returning or recast cast)" if n_back else ""))
+            if silent:
+                log(f"voice refs: none for {', '.join(silent)} — no speech engine "
+                    f"could cast them, so their blocks render without a voice "
+                    f"reference")
         elif medium != "music_video":
             # SAID, because the alternative is a cast with no voices and
             # nothing anywhere explaining it — and on Breeze the clips exist

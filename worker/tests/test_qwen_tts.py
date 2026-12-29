@@ -96,9 +96,9 @@ def test_a_voice_id_round_trips_and_a_vendor_id_is_not_local():
         assert ENG.split(vid) == (name, "asset-1")
         assert ENG.is_local(vid)
     # An ElevenLabs id, a Fish reference id: no prefix, not ours.
-    assert ENG.split("EXAVITQu4vr4xnSDxMaL") == (None, None)
-    assert not ENG.is_local("EXAVITQu4vr4xnSDxMaL")
-    assert ENG.engine_of("EXAVITQu4vr4xnSDxMaL") is None
+    assert ENG.split("OZ0L6eISlOejga3XjDFt") == (None, None)
+    assert not ENG.is_local("OZ0L6eISlOejga3XjDFt")
+    assert ENG.engine_of("OZ0L6eISlOejga3XjDFt") is None
 
 
 def test_our_module_does_not_shadow_the_pip_package():

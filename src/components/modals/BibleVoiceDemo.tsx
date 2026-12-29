@@ -2,7 +2,7 @@
 //
 // WHY IT IS HERE. The real one is behind a sign-in, a project, a bible entry
 // and a plan that has already cast somebody — and what it has to get right is
-// a PICTURE: four engines in one menu, each row marked from the entry's own
+// a PICTURE: every engine in one menu, each row marked from the entry's own
 // casting, and the ones that keep a DESIGNED CLIP (`doc.<engine>_voice`)
 // distinguished from the one that keeps a stock id. That claim was wrong twice
 // before this screen existed: `providerForEntry` walked Breeze alone, so a
@@ -71,7 +71,13 @@ const CASES: { title: string; why: string; entry: BibleEntry }[] = [
     title: "cast on ElevenLabs",
     why: "a stock id rather than a clip — the other shape entirely, and the "
       + "row that must not be confused with a designed one",
-    entry: entry("Tam Reed", { voice_provider: "elevenlabs", el_voice_id: "EXAVITQu4vr4xnSDxMaL" }),
+    entry: entry("Tam Reed", { voice_provider: "elevenlabs", el_voice_id: "OZ0L6eISlOejga3XjDFt" }),
+  },
+  {
+    title: "recorded on OpenAI",
+    why: "its speech models were shut down on 2027-01-06. The clip is a file "
+      + "and still plays; the menu must not offer OpenAI for a new one",
+    entry: entry("Osei Kofi", { voice_provider: "openai", tts_voice: "onyx" }),
   },
 ];
 
@@ -81,9 +87,9 @@ const PEAKS = Array.from({ length: 600 }, (_, i) => {
   const phrase = Math.sin(i / 47 + 1.3) > -0.55 ? 1 : 0.15;
   return Math.max(0.05, word * phrase * (0.55 + 0.45 * Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1)));
 });
-const clipAsset = (n: number): Asset => ({
+const clipAsset = (n: number, provider?: unknown): Asset => ({
   id: `asset-000${n}`, b2_key: `harness/voice-${n}.mp3`, kind: "audio", duration_ms: 18000,
-  meta: { peaks: PEAKS },
+  meta: { peaks: PEAKS, ...(provider ? { provider } : {}) },
 } as unknown as Asset);
 
 /** A face, drawn here — the harness has no bucket. */
@@ -155,7 +161,8 @@ function Case({ title, why, entry: e }: { title: string; why: string; entry: Bib
       <div className="ws-bs" style={{ padding: 12 }}>
         <BibleVoiceClip
           entry={{ ...e, doc } as BibleEntry}
-          asset={doc.voice_provider ? clipAsset(1) : null}
+          // What recorded it is the CLIP's fact, so picking an engine leaves it.
+          asset={doc.voice_provider ? clipAsset(1, e.doc?.voice_provider) : null}
           onSaveDoc={async (k, v) => { setDoc((d) => ({ ...d, [k]: v })); }}
           onChanged={() => {}}
         />

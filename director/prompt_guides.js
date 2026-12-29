@@ -200,6 +200,133 @@ and follows instructions closely. Write it the way its guide does:
       r2v: "References are cited with @Image1, @Video1, @Audio1 in the order attached. They carry identity and look; the text directs what happens and where the camera is.",
     },
   },
+  // The long-pass families that came in through Atlas (2026-12-21). None of the
+  // vendors' prompt guides ships here: the rules are what their model pages and
+  // schemas state (how a reference is cited, how a long pass is timed).
+  happywan: {
+    label: "HappyWan",
+    kind: "video",
+    format: "vendor",
+    refLabel: "Image {n}",
+    words: 260,
+    rules: `HappyWan renders one pass of up to 45 seconds with synchronized sound.
+- A long pass is several shots, not one stretched action: write them in order as
+  **Shot 1 (00:00-00:06):** and so on, whole seconds, covering the whole pass
+  with no gap, each with its own framing and one clear action.
+- Cite attached files as Image 1, Video 1, Audio 1, in the order attached, and
+  say what each one is for.
+- Name who speaks and put the exact words in quotation marks. Say when nobody speaks.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      flf: "The first and last frames are supplied — write the path between them and land on the last frame's composition.",
+      r2v: "References carry identity and look; the text says what each one is, what happens, and where the camera is.",
+    },
+  },
+  "muse-video": {
+    label: "Muse Video 2",
+    kind: "video",
+    format: "vendor",
+    refLabel: "@Image{n}",
+    words: 220,
+    rules: `Muse Video 2 renders one pass of up to 30 seconds at 720p with sound.
+- Write a pass of more than one shot as **Shot 1 (00:00-00:05):** and so on, whole
+  seconds, in order.
+- Cite every attached file at the point it applies, as @Image1, @Video1, @Audio1
+  in the order attached: a reference the text never names may be ignored.
+- It takes no opening or closing frame, so describe how the pass opens.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      r2v: "References are cited with @Image1, @Video1, @Audio1. They carry identity and look; the text directs what happens and where the camera is.",
+    },
+  },
+  // Kling's 4 and 4.5 are prompted differently enough to be two guides under one
+  // catalogue family (FAMILY_ALIASES reads the model id): 4 binds numbered
+  // references and shares one pass between shots, 4.5 takes frames and no
+  // references at all. Sources: Kling's own 4 model guide and Atlas's readmes,
+  // read 2026-12-26.
+  "kling-4": {
+    label: "Kling 4",
+    kind: "video",
+    format: "vendor",
+    refLabel: "@image_{n}",
+    words: 220,
+    rules: `Kling 4 renders one pass of up to 30 seconds (20 on Flash) and always
+with sound: there is no audio switch and no multi-shot switch, so both are
+directed in the text. Work in this order:
+1. What each attached file is: "@image_1 is Mara. @image_2 is the workshop."
+   Files are numbered per kind in the order attached (@image_1, @video_1),
+   lower case with an underscore. Say it once, then use the names.
+2. The settings of the whole pass: look, light, where the camera lives.
+3. What happens, in time order. For more than one shot write **Shot 1
+   (0-4s):** and so on, each with its own framing, one action and one camera
+   move, and cover the whole pass.
+4. What is heard: a line in quotation marks with who says it, in which
+   language and in what voice, then the effects and the room.
+Write what a camera could see. "He grips the rail until his knuckles whiten"
+gives it something to draw; "he is devastated" does not. Say what is there
+instead of what is not.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      flf: "The first and last frames are supplied — write the path between them and arrive on the last frame's composition.",
+      r2v: "Name every reference at least once as @image_1, @video_1 …. They carry identity and look; the text says what happens and where the camera is.",
+    },
+  },
+  "kling-4.5": {
+    label: "Kling 4.5 Preview",
+    kind: "video",
+    format: "vendor",
+    words: 240,
+    rules: `Kling 4.5 Preview renders one pass of up to 45 seconds with dialogue,
+effects and music in the same generation. It takes a first frame, a last frame
+or both, and NO reference pictures, so a person or a place that is not in a
+supplied frame exists only in your words: describe them once, fully, and use the
+same name every time they return.
+- A long pass is several shots, not one stretched action. Write **Shot 1
+  (0-6s):** and so on across the whole pass, each with its own framing, one
+  clear action and one camera move.
+- Give performance as something visible: where the eyes go, what the hands do,
+  when the breath catches.
+- Put spoken lines in quotation marks with the speaker named and the tone in a
+  few words, and say so when nobody speaks.
+- Length, size and shape are set outside the prompt. Do not write them in it.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      flf: "The first and last frames are supplied — write the path between them, shot by shot if it cuts, and arrive on the last frame's composition.",
+    },
+  },
+  // PixVerse's own V7 page and API reference and Atlas's readmes, read
+  // 2026-12-26. Its separate V7 prompt guide could not be opened.
+  pixverse: {
+    label: "PixVerse V7",
+    kind: "video",
+    format: "vendor",
+    refLabel: "@Image{n}",
+    words: 280,
+    rules: `PixVerse V7 renders one pass of up to 60 seconds with speech, effects
+and ambience in the same generation. Shots are directed in the text; there is no
+multi-shot switch.
+- Open with one line for the whole pass: the medium, the light, the palette and
+  the lens feel.
+- Then the shots in order, each led by its time range ("0-4s:") and covering the
+  whole pass with no gap. Give each one framing, one action and one camera move,
+  written together as one direction rather than as three lists.
+- It follows a cue to a tenth of a second ("at 6.5s the glass tips"). Use that
+  only for a moment that has to land; timing every gesture makes it rush.
+- Cite an attached file as @Image1, @Video1 or @Audio1: that capital, no gap
+  before the number, and ALWAYS a space after it, even before a comma. Written
+  any other way it is read as an ordinary word.
+- Say what must stay recognisable from each reference: the face, the coat, the
+  layout of the room.
+- Quote spoken lines, name who says them, and describe the sound you want.`,
+    modes: {
+      t2v: "Nothing is supplied — establish the subject, the place and the look in the text.",
+      i2v: "The opening frame is supplied and fixed — write the motion and change away from it, not a description of what it already shows.",
+      r2v: "Give every reference its job at the point it applies: \"@Image1 is the main character\", \"follow @Video1 for the camera\", \"@Audio1 is the dialogue\". They carry identity, motion and sound; the text says what happens.",
+    },
+  },
   wan3: {
     label: "Wan 3.0",
     kind: "video",
@@ -244,7 +371,7 @@ audio. Follow the guide's complete prompt formula and its element conventions:
       r2v: ["gemini_omni_prompt_guide.md", "gemini_omni_api_guide.md"],
       v2v: ["gemini_omni_prompt_guide.md", "gemini_omni_api_guide.md"],
     },
-    rules: `Gemini Omni Flash renders one pass of up to 10 seconds with native audio,
+    rules: `Gemini Omni Flash renders one short pass (10 to 15 seconds) with native audio,
 and edits and extends video as well as generating it. Write the prompt the way
 its guide does:
 - Cite attached images and clips with the guide's simple tags (@Image1,
@@ -383,6 +510,22 @@ resolution.`,
     },
   },
 
+  moss: {
+    label: "MOSS-Image",
+    kind: "image",
+    rules: `MOSS-Image reads a long, dense caption: 80-200 words of plain
+descriptive prose. Say what the picture is of, what the subject is doing, the
+setting and its materials, the framing (shot size, height, angle), the light
+and the overall look or medium. Name positions plainly ("on the left", "behind
+her"). Put any lettering in double quotes and say where it sits; it writes
+English and Chinese. Keep what you do NOT want out of the prompt — there is a
+separate negative prompt field for that.`,
+    modes: {
+      edit: "One picture is supplied and it is the one being edited. Give the change as a direct instruction, then say what stays: \"Change only the red coat to a yellow raincoat. Keep her face, pose, the street and the lighting unchanged.\" Do not describe the whole picture again.",
+    },
+  },
+
+
   seedream: {
     label: "Seedream",
     kind: "image",
@@ -393,6 +536,171 @@ light, palette, style. State any lettering you want in quotes. Avoid negations
 — say what is there.`,
     modes: {
       edit: "An input image is supplied — describe only the change, and what must be preserved.",
+    },
+  },
+
+  // Nano Banana 3 and Pro: the catalogue family is `gemini`. Google's image
+  // generation docs, read 2026-12-26.
+  gemini: {
+    label: "Nano Banana",
+    kind: "image",
+    refLabel: "image {n}",
+    words: 110,
+    rules: `Nano Banana reads an instruction the way a language model does, so
+write full sentences, not a keyword stack. Say what the picture is, who or what
+is in it and what they are doing, what things are made of, where the light comes
+from, and how it is framed (shot size, height, angle). Name what the picture is
+FOR when that matters: a poster, a product shot and a film still are different
+pictures of one subject.
+Put lettering in quotation marks with its position and a description of the
+type; it draws text well. There is no negative field, so describe the scene you
+want ("an empty street at dawn"), not what to leave out. Size and shape are set
+outside the prompt.`,
+    modes: {
+      edit: "Image 1 is the picture being edited. Name the one element that changes and what it becomes, then say what stays exactly as it is: the face, the pose, the framing, the light. Do not describe the whole picture again.",
+      r2i: "Several references are attached. Give each its job by number (\"the woman from image 1, wearing the coat from image 2, in the room from image 3\"), then describe the single new picture.",
+    },
+  },
+
+  // Kling Image 4: `kling` is one catalogue family for its video and its image
+  // models, and a guide is one kind (FAMILY_ALIASES splits them). Kling's image
+  // guide and Atlas's readme, read 2026-12-26.
+  "kling-image": {
+    label: "Kling Image 4",
+    kind: "image",
+    refLabel: "@image_{n}",
+    words: 130,
+    rules: `Kling Image 4 rewards specific, physical description. Build a still in
+this order: visual style, setting, subject, action, composition, camera angle and
+focus, light, texture and palette, and only then the mood. "Realistic" says
+little; the grain of the wood and the direction of the light say it for you.
+Put lettering in quotation marks, and follow each piece with its typeface style
+and where it sits. An exclusion goes in a plain sentence at the end ("no text or
+watermark"); there is no negative field.
+For a set of related pictures, describe every frame as its own picture and name
+the props and clothes that carry across, or they drift and the set can come back
+as one grid.`,
+    modes: {
+      edit: "Attached pictures are @image_1, @image_2 … in order, and one you never name still influences the result, so name each. Say what is replaced and with what, then what keeps its place, colour and size.",
+      r2i: "Name each reference as @image_1, @image_2 … with its job. A referenced person needs no long description; say the design must not change.",
+    },
+  },
+
+  // FLUX.2 dev and klein. BFL's FLUX.2 guide, read 2026-12-26.
+  flux2: {
+    label: "FLUX.2",
+    kind: "image",
+    refLabel: "image {n}",
+    words: 65,
+    rules: `FLUX.2 gives the most weight to what comes first. Write plain sentences
+in this order: the subject, what it is doing, the style, then the setting, light
+and mood. 30 to 80 words suits most pictures; go past that only for a scene with
+many parts.
+It has NO negative prompt, and naming a thing tends to add it: write "sharp focus
+throughout", not "no blur". Put lettering in quotation marks with its place, size
+and style. An exact colour works when it is tied to an object ("a coat in
+#8B1E3F") and wanders when it is not. Camera and film-stock words steer the look.`,
+    modes: {
+      edit: "Image 1 is the picture being edited. State the change directly and in one or two sentences, and name what must stay.",
+      r2i: "Say what each picture supplies: the person from image 1, the style of image 2, the room from image 3. Then describe the new picture.",
+    },
+  },
+
+  // Qwen-Image-Edit 2511. The studio's encoder numbers the pictures itself as
+  // "Picture 1", which is the label used when `refLabel` is absent.
+  qwen: {
+    label: "Qwen Image Edit",
+    kind: "image",
+    words: 80,
+    rules: `Qwen Image Edit follows an instruction about supplied pictures. Vague
+edits are what make it unstable, so write the full instruction: the action
+(replace, add, remove, turn, restyle), the exact thing and where it is, and what
+it becomes in concrete terms. Then the preservation list: face, hair, pose,
+clothes, background, light, framing, whichever were not named.
+For lettering, quote the old words and the new ones and say the typeface and
+colour stay. For people, place them ("on the left", "behind her"). One job per
+prompt; two unrelated edits are better as two passes.`,
+    modes: {
+      edit: "Picture 1 is the picture being edited. Give the change, then what stays the same.",
+      r2i: "Up to three pictures are supplied. Say what comes from each (\"the man in Picture 1 wearing the jacket from Picture 2\"), then the framing and the setting of the new picture.",
+    },
+  },
+
+  // Qwen-Image 2.1. Qwen ships two rewriting models because this one was trained
+  // on long captions; the repository and model card, read 2026-12-26.
+  qwen21: {
+    label: "Qwen Image 2.1",
+    kind: "image",
+    words: 180,
+    rules: `Qwen Image 2.1 was trained on long, detailed captions, and Qwen runs
+every short prompt through a rewriter first. Write that long version: 120 to 250
+words of plain English prose describing a finished picture. Go through the kind
+of picture, the main subject with its colours and materials, each other element
+and where it sits, the background, the light, and the framing.
+It renders lettering well: quote the exact words and give position, size, colour
+and style of type for each piece. For a cut-out, open by saying it is an image
+with a transparent background, describe only the subject, and close by saying the
+background is transparent.`,
+    modes: {
+      edit: "The first picture is the one being edited. Describe the change in full, including what the changed area now looks like and how its light matches, then say what is unchanged.",
+      r2i: "Several pictures are supplied. Say what is taken from each, in the order given, then describe the new picture at full length.",
+    },
+  },
+
+  // Anima. CircleStone's model card, read 2026-12-26. Both parts matter to it,
+  // so the format is its own rather than a paragraph or a bare tag list.
+  anima: {
+    label: "Anima",
+    kind: "image",
+    format: "vendor",
+    words: 110,
+    rules: `Anima draws anime and illustration, not photographs. A prompt is two
+parts, and it wants both:
+1. TAGS, comma separated, lower case, spaces instead of underscores, in this
+   order: year or period, how many people (1girl, 2boys), character and series,
+   artist (with @ in front, or it barely registers), then what is seen: hair,
+   clothes, pose, expression, shot, setting, light.
+2. Then two or more SENTENCES saying who is where, what they are doing and what
+   the background holds. With several characters, name each and describe how they
+   look, or their features swap.
+Short prompts come back with empty backgrounds. Leave quality words such as
+"masterpiece" out. What you do not want goes in the negative prompt, which this
+model really reads. It can letter a word or two at most.`,
+    modes: {
+      t2i: "Tags first, then at least two sentences.",
+    },
+  },
+
+  // The engine window's SDXL. HiDream and SDXL have no Studio Cloud row; both
+  // render on the user's own machine only.
+  sdxl: {
+    label: "SDXL",
+    kind: "image",
+    words: 55,
+    rules: `SDXL reads the front of the prompt hardest and stops paying attention
+after about 60 words. Write short descriptive phrases, separated by commas, in
+this order: subject, what it is doing and wearing, framing and angle, light with
+a source and a direction, materials and palette, medium or style. Concrete nouns
+beat adjectives. A still has no camera moves and no "then". On the Base model put
+what you do not want in the negative prompt; Turbo ignores it. It cannot spell,
+so do not ask for lettering.`,
+    modes: {},
+  },
+
+  // HiDream-O1-Image's model card, read 2026-12-26.
+  hidream_o1: {
+    label: "HiDream O1",
+    kind: "image",
+    words: 150,
+    rules: `HiDream O1 expects a dense, self-contained description, which is what
+its own prompt agent writes from a short request. Open with the framing (shot
+size, camera height, which way the subject faces), then the subject in detail,
+the setting and what fills it, and the light. Around 100 to 180 words of plain
+prose. Resolve anything implied: if the picture needs a period, a place or a
+known object, say what it looks like. Put lettering in quotation marks and say
+what carries it (a sign, a label) and where; it handles long text and layouts.`,
+    modes: {
+      edit: "The supplied picture is the one being edited. A short direct instruction is enough: name the change and what must stay.",
     },
   },
 
@@ -448,6 +756,23 @@ just two more tokens competing with the genre.
 Lyrics are a separate field and never belong here.`,
     modes: {
       t2m: "Tags only, comma separated. BPM, key and time signature are set elsewhere — do not name them.",
+    },
+  },
+
+  yue2: {
+    label: "YuE2",
+    kind: "music",
+    words: 70,
+    rules: `YuE2 writes a score from this text and then performs it, so describe
+music that could be written down. Give, in plain phrases: the genre, the lead and
+backing instruments, the vocal character (male or female, register, tone), the
+language it sings in, and the tempo with a BPM. Add the metre and key if they
+matter. It plans two voices, a melody and its accompaniment, so a few clear
+instruments work better than a full orchestra list.
+A vocal description steers the voice without promising a particular singer. Notes
+about pronunciation or who sings which line do nothing here or in the lyrics.`,
+    modes: {
+      t2m: "Lyrics are supplied separately with [verse] and [chorus] tags; empty lyrics make it instrumental.",
     },
   },
 
@@ -555,6 +880,76 @@ v4 reproduces the voice very closely, flaws included, and a voice may sound
 different from its v3 version. Do not ask for an accent in the note and expect
 it to hold.`,
   },
+  // What each other voice does with a delivery note, from the studio's own
+  // engine clients (worker/*_tts.py, dialogue_synth, handlers/tts) and each
+  // vendor's page. `cast` is the one line the Director is given: these voices
+  // can be a character's, and the note is written before anyone hears it.
+  "elevenlabs-v3": {
+    label: "ElevenLabs v3",
+    kind: "speech",
+    cast: `ElevenLabs v3 (voice_provider "elevenlabs" with no el_model): the note becomes ONE performance tag, so name one plain emotion or manner (whispering, weary, sarcastic, excited, angry, frightened, teasing). Anything subtler goes in the words and the punctuation.`,
+    rules: `v3 performs one tag per line. The studio turns the delivery note into
+that tag by looking for a plain word it knows: whisper, laughing, weary,
+sarcastic, excited, curious, angry, sad, crying, pleased, firm, afraid, nervous,
+teasing, surprised, annoyed, thoughtful, awed, happy. Use one of those rather
+than a sentence; a note with none of them is performed neutrally.
+The rest is punctuation: an ellipsis for a pause, a dash for an interruption,
+CAPITALS on the one word that is stressed. Sounds go in the line where they
+happen: (laugh), (sigh), (cough), (clears throat).`,
+  },
+  breeze: {
+    label: "Breeze TTS 2",
+    kind: "speech",
+    cast: `Breeze ("breeze"): the note steers the character's own voice, so brief it in one phrase ("tired, barely above a whisper"). Only (sigh), (laugh), (cough) and (clears throat) are performed.`,
+    rules: `Breeze speaks a character's designed voice and steers it with the
+delivery note, in plain words. One phrase: the emotion, the energy and the pace
+("clipped and impatient, talking over him"). Do not describe the voice itself
+again; that was settled when it was designed, and asking for another age or
+accent pulls it off the character.
+It performs four sounds, in parentheses where they happen: (sigh), (laugh),
+(cough), (clears throat). Any other bracketed direction is dropped.`,
+  },
+  "qwen3-tts": {
+    label: "Qwen3-TTS",
+    kind: "speech",
+    cast: `Qwen3-TTS ("qwen"): it cannot act on the note or perform a sound. Put the feeling in the words and the punctuation: short sentences for urgency, an ellipsis for a trail-off, a dash for a break.`,
+    rules: `Qwen3-TTS speaks a character's designed voice and CANNOT be steered
+line by line: a delivery note never reaches it, and a (sigh) in the line is
+removed. The performance has to be in the writing. Short sentences for urgency,
+an ellipsis where she trails off, a dash where she is cut off, a question mark
+where the voice should rise. Spell numbers and abbreviations the way they are
+said.`,
+  },
+  "openai-tts": {
+    label: "OpenAI TTS",
+    kind: "speech",
+    rules: `This model takes plain instructions beside the line: accent, emotional
+range, intonation, speed, tone, whispering. Write one or two sentences the way you
+would brief a reader. No tags and no bracketed sounds: they are read aloud.`,
+  },
+  "fish-s2": {
+    label: "Fish Audio S2",
+    kind: "speech",
+    rules: `The hosted S2 voice uses the cloned recording's own way of speaking and
+takes NO direction: a note does nothing and a tag is read aloud. Write the line
+exactly as it is said and let punctuation set the pauses. To change the
+performance, clone from a recording that already sounds that way.`,
+  },
+  "fish-s2-local": {
+    label: "Fish Speech S2-Pro",
+    kind: "speech",
+    rules: `S2-Pro clones from the clip and performs one tag in front of the line,
+which the studio makes from the delivery note. Use one plain word: whispering,
+sarcastic, excited, sad, angry, teasing. Punctuation carries the rest.`,
+  },
+  voxtral: {
+    label: "Voxtral TTS",
+    kind: "speech",
+    rules: `Voxtral has no delivery control. How a line sounds is the voice you
+pick (casual, cheerful or neutral), so choose the voice for the mood and write
+the line exactly as it is said. A tag or a note would be read aloud; punctuation
+is the only other lever.`,
+  },
   openai: {
     label: "GPT Image",
     kind: "image",
@@ -634,13 +1029,21 @@ const GUIDE_KINDS = new Set(["video", "image", "music", "sfx", "v2a", "speech"])
  *  row still carrying the old string is resolved by its model id. Without an
  *  id it takes the 2.0 guide, whose Shot-N grammar both models follow. */
 export const FAMILY_ALIASES = {
+  // 2.6 is prompted the way 2.5 is: Shot N, whole-second timestamps, @-tags.
+  "seedance-2.6": () => "seedance-2.5",
+  // One family, two kinds and two prompt grammars.
+  kling: (model, kind) => (kind === "image" ? "kling-image"
+    : /4[.-]5/.test(String(model ?? "")) ? "kling-4.5" : "kling-4"),
+  elevenlabs: (model) => (/v4/.test(String(model ?? "")) ? "elevenlabs-v4" : "elevenlabs-v3"),
+  "fish-drama": () => "fish-drama-3",
+  fish: (model) => (/local/.test(String(model ?? "")) ? "fish-s2-local" : "fish-s2"),
   seedance: (model) => (/2[.-]5/.test(String(model ?? "")) ? "seedance-2.5" : "seedance-2"),
 };
 
 /** The family a guide lookup should use: aliases resolved, everything else as is. */
-export function resolveFamily(family, model) {
+export function resolveFamily(family, model, kind) {
   const alias = family ? FAMILY_ALIASES[family] : null;
-  return alias ? alias(model) : family;
+  return alias ? alias(model, kind) : family;
 }
 
 /**
@@ -653,7 +1056,7 @@ export function resolveFamily(family, model) {
  */
 export function guideFor(sel = {}) {
   const kind = GUIDE_KINDS.has(sel.kind) ? sel.kind : "image";
-  const family = resolveFamily(sel.family, sel.model);
+  const family = resolveFamily(sel.family, sel.model, kind);
   const fam = family ? PROMPT_GUIDES[family] : null;
   const hit = fam && fam.kind === kind ? fam : null;
   const g = hit ?? FALLBACK_GUIDES[kind];
@@ -705,7 +1108,7 @@ export function h3AlignmentLine(mode, durationMs, lastShot = 1) {
 
 /** Does this family ship a guide of its own? (UI copy, not a gate.) */
 export const hasGuide = (family, kind, model) => {
-  const f = resolveFamily(family, model);
+  const f = resolveFamily(family, model, kind);
   const g = f ? PROMPT_GUIDES[f] : null;
   return !!g && g.kind === (GUIDE_KINDS.has(kind) ? kind : "image");
 };

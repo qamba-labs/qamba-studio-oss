@@ -639,5 +639,441 @@
     },
     "list_usd": 0.14,
     "discount_pct": 100
+  },
+  "openai/gpt-image-2.6-flare/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "openai/gpt-image-2.6-flare/text-to-image"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "quality": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "complexity": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1024x1024",
+          "1024x768",
+          "768x1024",
+          "1024x1280",
+          "1024x1536",
+          "1536x1024",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "2560x1088",
+          "1088x2560",
+          "2880x2160",
+          "2160x2880",
+          "3840x2160",
+          "2160x3840"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "opaque",
+          "transparent"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif",
+          "svg"
+        ]
+      },
+      "frame_count": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 64
+      },
+      "frame_duration_ms": {
+        "type": "integer",
+        "minimum": 20,
+        "maximum": 2000
+      },
+      "svg_model": {
+        "type": "string",
+        "enum": [
+          "gpt-6-astra",
+          "gpt-6-luna",
+          "gpt-6.1-terra",
+          "gpt-6-sol",
+          "gpt-5.5",
+          "gpt-5.4",
+          "gpt-5.4-mini",
+          "gpt-6.2-sol"
+        ]
+      },
+      "moderation": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low"
+        ]
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      }
+    },
+    "usd_per_image": 0.1903
+  },
+  "openai/gpt-image-2.6-flare/edit": {
+    "required": [
+      "model",
+      "prompt",
+      "images"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "openai/gpt-image-2.6-flare/edit"
+        ]
+      },
+      "images": {
+        "type": "array",
+        "maxItems": 16,
+        "minItems": 1
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "quality": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "complexity": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1024x768",
+          "768x1024",
+          "1024x1536",
+          "1536x1024",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "2560x1088",
+          "1088x2560",
+          "2880x2160",
+          "2160x2880",
+          "3840x2160",
+          "2160x3840"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "opaque",
+          "transparent"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif"
+        ]
+      },
+      "frame_count": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 64
+      },
+      "frame_duration_ms": {
+        "type": "integer",
+        "minimum": 20,
+        "maximum": 2000
+      },
+      "moderation": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low"
+        ]
+      },
+      "mask": {
+        "type": "string"
+      },
+      "markup": {
+        "type": "string"
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      }
+    },
+    "usd_per_image": 0.1903
+  },
+  "openai/gpt-image-2.6-sunburst/text-to-image": {
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "openai/gpt-image-2.6-sunburst/text-to-image"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "quality": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "complexity": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1024x1024",
+          "1024x768",
+          "768x1024",
+          "1024x1536",
+          "1536x1024",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "2560x1088",
+          "1088x2560",
+          "2880x2160",
+          "2160x2880",
+          "3840x2160",
+          "2160x3840"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "opaque",
+          "transparent"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif",
+          "svg"
+        ]
+      },
+      "frame_count": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 64
+      },
+      "frame_duration_ms": {
+        "type": "integer",
+        "minimum": 20,
+        "maximum": 2000
+      },
+      "svg_model": {
+        "type": "string",
+        "enum": [
+          "gpt-6-astra",
+          "gpt-6-luna",
+          "gpt-6.1-terra",
+          "gpt-6-sol",
+          "gpt-5.5",
+          "gpt-5.4",
+          "gpt-5.4-mini",
+          "gpt-6.2-sol"
+        ]
+      },
+      "moderation": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low"
+        ]
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      }
+    },
+    "usd_per_image": 0.1903
+  },
+  "openai/gpt-image-2.6-sunburst/edit": {
+    "required": [
+      "model",
+      "prompt",
+      "images"
+    ],
+    "fields": {
+      "model": {
+        "type": "string",
+        "enum": [
+          "openai/gpt-image-2.6-sunburst/edit"
+        ]
+      },
+      "images": {
+        "type": "array",
+        "maxItems": 16,
+        "minItems": 1
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "quality": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "complexity": {
+        "type": "string",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "1024x1024",
+          "1024x768",
+          "768x1024",
+          "1024x1536",
+          "1536x1024",
+          "2048x2048",
+          "2048x1152",
+          "1152x2048",
+          "2560x1088",
+          "1088x2560",
+          "2880x2160",
+          "2160x2880",
+          "3840x2160",
+          "2160x3840"
+        ]
+      },
+      "background": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "opaque",
+          "transparent"
+        ]
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg",
+          "webp",
+          "gif"
+        ]
+      },
+      "frame_count": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 64
+      },
+      "frame_duration_ms": {
+        "type": "integer",
+        "minimum": 20,
+        "maximum": 2000
+      },
+      "moderation": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "low"
+        ]
+      },
+      "mask": {
+        "type": "string"
+      },
+      "markup": {
+        "type": "string"
+      },
+      "n": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      }
+    },
+    "usd_per_image": 0.1903
   }
 }

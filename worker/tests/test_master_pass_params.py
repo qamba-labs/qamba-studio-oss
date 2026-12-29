@@ -81,8 +81,12 @@ def test_a_directors_note_is_no_longer_gated_on_take_of():
 def test_replace_activates_the_new_take_and_stales_the_chain():
     """Before `activate`, a `take_of` render could never activate itself, so an
     edit made from the chat rendered and then sat invisible."""
-    seg = MASTER.split('activate = payload.get("activate")')[1][:800]
-    assert 'activate == "replace"' in seg
+    import handlers.blocks as B
+    assert B.take_activates({"take_of": True, "activate": "replace"})
+    assert not B.take_activates({"take_of": True})
+    assert not B.take_activates({"activate": "review"})
+    assert B.take_activates({})
+    seg = MASTER.split('if payload.get("activate") == "replace":')[1][:200]
     assert "_mark_downstream_stale(block)" in seg
 
 
@@ -91,7 +95,8 @@ def test_recompute_refs_writes_the_new_plan_back_to_the_row():
     # Bounded by the STRUCTURE, not a character count: a fixed [:700] slice
     # silently stopped covering the sb.patch the moment the block grew a
     # comment, which reads as "the recompute stopped persisting".
-    seg = MASTER.split('payload.get("recompute_refs")')[1].split("content_ms =")[0]
+    assert "restage_refs(" in MASTER.split('payload.get("recompute_refs")')[1].split("content_ms =")[0]
+    seg = SRC.split("def restage_refs(")[1].split("\ndef ")[0]
     assert "ref_plan_for(" in seg
     assert re.search(r'sb\.patch\(.*ref_plan.*fresh', seg, re.S), \
         "the recomputed plan must be persisted"

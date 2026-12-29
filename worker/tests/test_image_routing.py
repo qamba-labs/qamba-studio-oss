@@ -28,6 +28,8 @@ MAP = {
                          "text_encoder": "q06.safetensors", "vae": "qvae.safetensors",
                          "steps": 30, "cfg": 4.0,
                          "negative": "worst quality, low quality"},
+        "moss-image": {"family": "moss", "unet": "m.safetensors", "text_encoder": "mq.safetensors",
+                       "vae": "mv.safetensors", "edit_lora": "me.safetensors", "max_refs": 1},
         # H3 names no files of its own — it borrows the video entry's weights.
         "h3-image": {"family": "h3", "from_model": "minimax-h3", "mode": "r2v",
                      "steps": 20, "image_vae": "h3_t1_image_vae.safetensors",
@@ -44,7 +46,8 @@ MAP = {
 }
 
 BUILDERS = ("krea2_ref_graph", "krea2_graph", "flux2_klein_graph", "flux2_ref_graph",
-            "flux_kontext_graph", "flux_ref_graph", "h3_image_graph", "anima_graph")
+            "flux_kontext_graph", "flux_ref_graph", "h3_image_graph", "anima_graph",
+            "moss_graph")
 
 
 @pytest.fixture
@@ -270,3 +273,20 @@ def test_the_flux2_loader_follows_the_file_not_the_family():
                                       "p", 1, 1280, 704, refs=["a.png", "b.png"])
     assert sum(1 for n in withrefs.values()
                if n["class_type"] == "ReferenceLatent") == 4      # 2 refs x pos+neg
+
+
+def test_moss_edits_one_picture_and_composes_nothing(run):
+    # The base model reads no pictures; only its edit adapter does, one at a time.
+    s = run({"prompt": "x", "model_key": "moss-image"})
+    assert s["builder"] == "moss_graph" and not s["kwargs"].get("edit")
+    s = run({"prompt": "make it night", "model_key": "moss-image", "mode": "edit",
+             "ref_asset_ids": ["a"]})
+    assert s["builder"] == "moss_graph" and s["kwargs"]["edit"] is True
+    for payload in ({"ref_asset_ids": ["a"]}, {"ref_asset_ids": ["a", "b"], "mode": "edit"}):
+        s = run({"prompt": "x", "model_key": "moss-image", **payload})
+        assert s["builder"] != "moss_graph", "references it cannot read must not be dropped"
+
+
+def test_a_worker_whose_comfyui_is_too_old_says_so(run):
+    with pytest.raises(Exception, match="ComfyUI"):
+        run({"prompt": "x", "model_key": "moss-image"}, rebalance=False)

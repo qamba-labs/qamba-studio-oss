@@ -1038,6 +1038,29 @@ test("MiniMax H3-Image: 0-based autogrow keys, an edit keeps picture 1's size, a
   assert.deepEqual(edit["6"].inputs.negative, ["5", 0]);
 });
 
+test("MOSS-Image: t2i is one recipe, an edit is the adapter's own", () => {
+  for (const v of fam("moss-image").variants) {
+    assert.deepEqual(validate(build("moss-image", v.id)), [], v.id);
+  }
+  const mine = [{ files: ["mine.safetensors"], strength: 0.8 }];
+  const t2i = build("moss-image", "moss-bf16", { loras: mine });
+  assert.equal(t2i["2"].inputs.type, "moss_image");
+  assert.deepEqual([t2i["9"].inputs.steps, t2i["9"].inputs.cfg, t2i["9"].inputs.sampler_name],
+    [25, 2.5, "er_sde"]);
+  assert.ok(!JSON.stringify(t2i).includes("moss_image_edit_lora"), "t2i never loads the edit adapter");
+
+  const edit = build("moss-image", "moss-int8",
+    { refImages: ["a.png", "b.png"], edit: true, loras: mine });
+  assert.deepEqual(validate(edit), []);
+  assert.equal(edit["40"].inputs.lora_name, "moss_image_edit_lora_rank_64_bf16.safetensors");
+  assert.equal(edit["41"].inputs.lora_name, "mine.safetensors");
+  assert.deepEqual([edit["9"].inputs.steps, edit["9"].inputs.cfg, edit["9"].inputs.sampler_name,
+    edit["9"].inputs.scheduler], [30, 4, "euler", "normal"]);
+  // both prompts see the picture, on the 0-based namespaced key
+  for (const id of ["6", "7"]) assert.deepEqual(edit[id].inputs["images.image_0"], ["30", 0]);
+  assert.deepEqual(edit["8"].inputs.width, ["12", 0], "the canvas is the picture's own size");
+});
+
 test("h3ImageDims is the pod's h3_native_image_dims", () => {
   // python3 -c "import graphs; print(graphs.h3_native_image_dims(w, h))" for each
   const cases: [number, number, [number, number]][] = [

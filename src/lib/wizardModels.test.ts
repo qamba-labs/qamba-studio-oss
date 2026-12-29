@@ -76,8 +76,7 @@ test("EVERY MODEL BOTH PLANES CAN RUN IS ON BOTH, and the pick carries which", (
   assert.match(blockOf(rows, "minimax-h3-sol-local")!.why, /CUDA/);
   assert.equal(blockOf(rows, "minimax-h3-sol-local")!.fix, undefined);
   assert.equal(blockOf(rows, "minimax-h3-sol-local", "cloud"), null);
-  // The hosted row is an API by construction, and a rung has no pod under it.
-  assert.deepEqual(planes(rows, "h3-api"), ["cloud"]);
+  // A rung has no pod under it.
   assert.deepEqual(planes(rows, "h3-q4-local"), ["local"]);
   // The value is a model AND a plane, and it round-trips.
   const one = cardOf(rows, "h3-local")!;
@@ -113,7 +112,6 @@ test("a member is refused the studio's, in its words, and keeps this machine's",
   const rows = videoOffers(VIDEO_CHOICES, { ...DESKTOP, cloudOpen: false });
   // NOTHING IS HIDDEN — the row is listed, and says why.
   assert.match(blockOf(rows, "h3-turbo-local", "cloud")!.why, /coming soon/);
-  assert.match(blockOf(rows, "h3-api", "cloud")!.why, /coming soon/);
   // …while every model this machine holds is pickable, on the local tier.
   assert.equal(blockOf(rows, "h3-pdd-local"), null);
 });
@@ -363,19 +361,18 @@ test("pickedOffer answers for the CARD asked about, or nothing", () => {
   assert.equal(pickedOffer(rows, pickOf("h3-local", "local"))?.tier, "local");
   assert.equal(pickedOffer(rows, pickOf("h3-local", "cloud"))?.tier, "cloud");
   // A model with no card on that plane is not a near-miss — it is nothing.
-  assert.equal(pickedOffer(rows, pickOf("h3-api", "local")), null);
+  assert.equal(pickedOffer(rows, pickOf("h3-q4-local", "cloud")), null);
   assert.equal(pickedOffer(rows, "nope"), null);
 });
 
 /* ── the rows themselves ────────────────────────────────────────────────── */
 
-test("every video row names a model_map key, or is hosted", () => {
+test("every studio video row names a model_map key", () => {
   // A key that is not in the map is a row that can never be local; a key that
   // is WRONG is worse, because it reads as local and dies in `resolve()`.
   // `desktopModelMap.test.ts` pins the map itself; this pins that we named
   // one at all.
   for (const c of VIDEO_CHOICES) {
-    if (c.id === "h3-api") { assert.equal(c.key, undefined); continue; }
     assert.ok(c.key, `${c.id} names no key`);
   }
 });

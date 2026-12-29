@@ -31,11 +31,11 @@ import { assetUrl, registerAsset } from "../../lib/db/assets";
 import { saveEntry } from "../../lib/db/director";
 import { enqueueJob } from "../../lib/db/jobs";
 import { createVoiceClone, deleteVoiceClone, loadVoiceClones } from "../../lib/db/voices";
-import { EL_VOICES, elVoiceName } from "../../lib/elVoices";
+import { EL_VOICES, currentVoice, elVoiceName } from "../../lib/elVoices";
 import { probedUploadMeta } from "../../lib/mediaProbe";
 import { uploadMedia } from "../../lib/upload";
 import { supabase } from "../../lib/supabase";
-import { baseName, pickTtsVoice, providerForEntry, TTS_VOICES, voiceRefPayload } from "../../lib/voiceRefs";
+import { baseName, providerForEntry, voiceRefPayload } from "../../lib/voiceRefs";
 import { LOCAL_ENGINES, type DialogueProvider } from "../../lib/speechProviders";
 import { useByok } from "../../hooks/useByok";
 import { invalidateTables } from "../../hooks/useLiveQuery";
@@ -46,29 +46,24 @@ import type { Asset, BibleEntry, JobLane, VoiceClone } from "../../lib/db/types"
 import "../../styles/qs-tools.css";
 import "../../styles/qs-tools-cast.css";
 
-/** Every engine this sheet can record a character's timbre clip on.
- *
- *  `DialogueProvider` is the plan-time set (local engines + ElevenLabs);
- *  `openai` is here and not there because it is the per-clip fallback rather
- *  than something an episode is cast on — `resolve_provider` refuses it. */
-export type TtsProvider = DialogueProvider | "openai";
+/** Every engine this sheet can record a character's timbre clip on: the set an
+ *  episode is cast on (local engines + ElevenLabs). */
+export type TtsProvider = DialogueProvider;
 
-const TTS_PROVIDERS: readonly string[] = [...LOCAL_ENGINES, "elevenlabs", "openai"];
+const TTS_PROVIDERS: readonly string[] = [...LOCAL_ENGINES, "elevenlabs"];
 
 const ENGINE_NAMES: Record<string, string> = {
   breeze: "Breeze TTS 2",
   qwen: "Qwen3-TTS 1.7B",
   elevenlabs: "ElevenLabs v3",
-  openai: "OpenAI",
 };
 
 /** The maker's mark per engine — the AT-A-GLANCE signal on a closed picker,
  *  where the name is small and the logo is what you read. A TABLE, for the
  *  reason the tint table it replaced was one: a second local engine fell
- *  through four nested ternaries and wore OpenAI's colour, so a Qwen-cast
- *  character was indistinguishable from a stock-voice one. */
+ *  through four nested ternaries and wore another engine's colour. */
 const ENGINE_BRAND: Record<string, Brand> = {
-  breeze: "breeze", qwen: "qwen", elevenlabs: "elevenlabs", openai: "openai",
+  breeze: "breeze", qwen: "qwen", elevenlabs: "elevenlabs",
   fish: "fish", "fish-local": "fish", drama: "fish",
 };
 
@@ -277,9 +272,6 @@ function useVoiceControls({ entry, asset, voiceJob, onSaveDoc, onChanged }: {
       ?? "breeze");
   const [elVoiceId, setElVoiceId] = React.useState<string>(() =>
     (typeof doc.el_voice_id === "string" && doc.el_voice_id) || EL_VOICES[0].id);
-  const [openaiVoice, setOpenaiVoice] = React.useState<string>(() =>
-    (typeof doc.openai_voice === "string" && doc.openai_voice)
-      || pickTtsVoice(String(doc.voice ?? ""), new Set()));
 
   const isRunning = voiceJob?.status === "running";
   const isError = voiceJob?.status === "error";
@@ -314,7 +306,6 @@ function useVoiceControls({ entry, asset, voiceJob, onSaveDoc, onChanged }: {
     const prov = asTtsProvider(doc.voice_provider);
     if (prov) setProvider(prov);
     if (typeof doc.el_voice_id === "string" && doc.el_voice_id) setElVoiceId(doc.el_voice_id);
-    if (typeof doc.openai_voice === "string" && doc.openai_voice) setOpenaiVoice(doc.openai_voice);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.doc]);
 
@@ -329,18 +320,13 @@ function useVoiceControls({ entry, asset, voiceJob, onSaveDoc, onChanged }: {
     if (p === "elevenlabs" && !doc.el_voice_id) await persistDoc("el_voice_id", elVoiceId);
   };
   const selectElVoice = async (id: string) => { setElVoiceId(id); await persistDoc("el_voice_id", id); };
-  const selectOpenaiVoice = async (v: string) => { setOpenaiVoice(v); await persistDoc("openai_voice", v); };
 
   const record = async (chosenProvider = provider, chosenVoice?: string) => {
     setBusy("record");
     setErr(null);
     setLocalQueued(true);
     try {
-      const activeVoice = chosenVoice ?? (
-        chosenProvider === "elevenlabs" ? elVoiceId
-          : chosenProvider === "openai" ? openaiVoice
-          : null
-      );
+      const activeVoice = chosenVoice ?? (chosenProvider === "elevenlabs" ? elVoiceId : null);
       // THE SAME ROUTING THE PLAN USES. With a speech key or a Breeze of your
       // own this records HERE; `cpu` is the studio's queue, and hardcoding it
       // would leave a desktop with a key waiting on a pod nobody started.
@@ -358,7 +344,6 @@ function useVoiceControls({ entry, asset, voiceJob, onSaveDoc, onChanged }: {
       }
       await persistDoc("voice_provider", chosenProvider);
       if (chosenProvider === "elevenlabs" && activeVoice) await persistDoc("el_voice_id", activeVoice);
-      else if (chosenProvider === "openai" && activeVoice) await persistDoc("openai_voice", activeVoice);
 
       await enqueueJob({
         kind: "tts", lane: (lanes.tts ?? "cpu") as JobLane,
@@ -417,12 +402,14 @@ function useVoiceControls({ entry, asset, voiceJob, onSaveDoc, onChanged }: {
 
   const engineName = ENGINE_NAMES[provider] ?? provider;
   const voiceDetail = provider === "elevenlabs" ? (elVoiceName(elVoiceId) ?? elVoiceId)
-    : provider === "openai" ? openaiVoice
     : null;
+  // A clip OpenAI's speech model recorded before it was shut down. It still
+  // plays and still stages; only recording another in that voice is gone.
+  const onOpenai = (asset?.meta as { provider?: string } | null)?.provider === "openai";
 
   return {
-    doc, provider, elVoiceId, openaiVoice, busy, pct, err, isRunning, isError, isQueued, isInFlight,
-    engineName, voiceDetail, selectProvider, selectElVoice, selectOpenaiVoice, record, upload, voiceJob,
+    doc, provider, elVoiceId, onOpenai, busy, pct, err, isRunning, isError, isQueued, isInFlight,
+    engineName, voiceDetail, selectProvider, selectElVoice, record, upload, voiceJob,
   };
 }
 type VoiceCtl = ReturnType<typeof useVoiceControls>;
@@ -430,8 +417,8 @@ type VoiceCtl = ReturnType<typeof useVoiceControls>;
 /** How this entry's voice was made, in words. */
 const madeOn = (ctl: VoiceCtl, has: boolean) => {
   if (!has) return `No voice yet · ${ctl.engineName}`;
+  if (ctl.onOpenai) return "Recorded on OpenAI, now retired";
   if (ctl.provider === "elevenlabs") return `ElevenLabs v3 · ${ctl.voiceDetail ?? "cast voice"}`;
-  if (ctl.provider === "openai") return `OpenAI preset · ${ctl.voiceDetail ?? ""}`;
   return `Designed on ${ctl.provider === "qwen" ? "Qwen3-TTS" : "Breeze"}`;
 };
 
@@ -462,7 +449,7 @@ function EngineMenu({ ctl, has, onRecord }: { ctl: VoiceCtl; has: boolean; onRec
         <button type="button" className="qs-veng" aria-expanded={open}
                 disabled={!!ctl.busy || ctl.isInFlight} onClick={toggle}
                 title={`Voice engine: ${ctl.engineName}${ctl.voiceDetail ? ` · ${ctl.voiceDetail}` : ""}. Click to switch engine or voice.`}>
-          <BrandIcon brand={ENGINE_BRAND[ctl.provider]} size={14} />
+          <BrandIcon brand={has && ctl.onOpenai ? "openai" : ENGINE_BRAND[ctl.provider]} size={14} />
           <span>{madeOn(ctl, has)}</span>
           <ChevronDown size={12} />
         </button>
@@ -483,27 +470,11 @@ function EngineMenu({ ctl, has, onRecord }: { ctl: VoiceCtl; has: boolean; onRec
             <div style={{ padding: "4px 8px 8px", display: "flex", flexWrap: "wrap", gap: 4, maxHeight: 112, overflowY: "auto" }}>
               {EL_VOICES.map((v) => (
                 <button key={v.id} type="button"
-                        className={"qs-btn sm" + (v.id === ctl.elVoiceId ? " primary" : "")}
+                        className={"qs-btn sm" + (v.id === currentVoice(ctl.elVoiceId) ? " primary" : "")}
                         style={{ height: 26 }}
                         title={`${v.name} (${v.gender === "f" ? "female" : "male"}) — ${v.hint}`}
                         onClick={(e) => { e.stopPropagation(); void ctl.selectElVoice(v.id); }}>
                   {v.name}
-                </button>
-              ))}
-            </div>
-          )}
-          <ProviderRow id="openai" provider={ctl.provider} name="OpenAI"
-                       sub={`Preset voice: ${ctl.openaiVoice}`}
-                       onPick={(x) => void ctl.selectProvider(x)} />
-          {ctl.provider === "openai" && (
-            <div style={{ padding: "4px 8px 8px", display: "flex", flexWrap: "wrap", gap: 4 }}>
-              {TTS_VOICES.map(([v, tags]) => (
-                <button key={v} type="button"
-                        className={"qs-btn sm" + (v === ctl.openaiVoice ? " primary" : "")}
-                        style={{ height: 26 }}
-                        title={tags.length ? tags.join(", ") : "standard read"}
-                        onClick={(e) => { e.stopPropagation(); void ctl.selectOpenaiVoice(v); }}>
-                  {v}
                 </button>
               ))}
             </div>
@@ -763,7 +734,7 @@ export function VoiceDialog({ entry, asset, ctl, initial = "new", seams, onChang
           clip: c.voice_ref_asset_id ? url.get(c.voice_ref_asset_id) ?? null : null,
           made: !c.voice_ref_asset_id ? "No voice yet"
             : prov === "elevenlabs" ? "ElevenLabs voice"
-            : prov === "openai" ? "OpenAI preset"
+            : d.voice_provider === "openai" ? "OpenAI preset, now retired"
             : `Designed on ${(ENGINE_NAMES[prov ?? "breeze"] ?? "Breeze").split(" ")[0]}`,
         };
       }));
@@ -1463,7 +1434,6 @@ function CastPane({ entry, asset, ctl, name, onClose }: {
     { id: "breeze", name: "Breeze TTS 2", line: "Designs the voice from the description, and directs each line." },
     { id: "qwen", name: "Qwen3-TTS", line: "Designs it from the description. Apache 2.0; cannot direct delivery." },
     { id: "elevenlabs", name: "ElevenLabs v3", line: "A curated library voice." },
-    { id: "openai", name: "OpenAI", line: "A preset voice." },
   ];
   return (
     <>
@@ -1502,20 +1472,9 @@ function CastPane({ entry, asset, ctl, name, onClose }: {
         <div className="qs-field">Cast voice
           <div className="qs-vchips">
             {EL_VOICES.map((v) => (
-              <button key={v.id} type="button" className={v.id === ctl.elVoiceId ? "on" : ""}
+              <button key={v.id} type="button" className={v.id === currentVoice(ctl.elVoiceId) ? "on" : ""}
                       title={`${v.name} (${v.gender === "f" ? "female" : "male"}) — ${v.hint}`}
                       onClick={() => void ctl.selectElVoice(v.id)}>{v.name}</button>
-            ))}
-          </div>
-        </div>
-      )}
-      {ctl.provider === "openai" && (
-        <div className="qs-field">Preset
-          <div className="qs-vchips">
-            {TTS_VOICES.map(([v, tags]) => (
-              <button key={v} type="button" className={v === ctl.openaiVoice ? "on" : ""}
-                      title={tags.length ? tags.join(", ") : "standard read"}
-                      onClick={() => void ctl.selectOpenaiVoice(v)}>{v}</button>
             ))}
           </div>
         </div>

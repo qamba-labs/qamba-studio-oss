@@ -583,7 +583,7 @@ test("speech guides: Drama 3 and ElevenLabs v4 have their own, and reach the Dir
     // a speech guide is never served for another kind
     assert.equal(gf({ family, kind: "music" }).exact, false);
   }
-  assert.equal(gf({ family: "breeze", kind: "speech" }).exact, false);
+  assert.equal(gf({ family: "a-voice-nobody-wrote-up", kind: "speech" }).exact, false);
   const head = directorGuide(null).head;
   assert.ok(head.includes(speechGuideHead()));
   assert.match(head, /voice_provider "drama"/);
@@ -594,4 +594,84 @@ test("speech guides: Drama 3 and ElevenLabs v4 have their own, and reach the Dir
   assert.match(ly, /about 90 seconds/);
   assert.match(ly, /warm folk, fingerpicked/);
   assert.match(ly, /NOTHING else/);
+});
+
+// ------------------------------------------------- every model has a guide ---
+// A model with no guide of its own is rewritten with general craft, and nothing
+// on screen fails: that is how a dozen rows went without one. These read the
+// catalogue and the engine window themselves, so a new model without a guide
+// fails here.
+
+test("every catalog model has its own guide, in every mode it offers", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const root = new URL("..", import.meta.url).pathname;
+  const py = `
+import contextlib, io, json
+src = open("scripts/gen_model_catalog.py").read()
+g = {"__name__": "catalog", "__file__": "scripts/gen_model_catalog.py"}
+with contextlib.redirect_stdout(io.StringIO()):
+    exec(compile(src, "scripts/gen_model_catalog.py", "exec"), g)
+print(json.dumps([{k: r.get(k) for k in ("id", "family", "kind", "modes")} for r in g["rows"]]))`;
+  const rows = JSON.parse(execFileSync("python3", ["-c", py], { cwd: root, encoding: "utf8",
+    env: { ...process.env, SUPABASE_URL: "http://x.invalid", SUPABASE_SERVICE_KEY: "x" } }));
+  assert.ok(rows.length > 50, `only ${rows.length} rows`);
+  const kindOf = (r) => (r.kind !== "audio" ? r.kind
+    : ["tts", "sfx", "v2a"].find((k) => (r.modes ?? []).some((m) => m.includes(k)))?.replace("tts", "speech") ?? "music");
+  const missing = [];
+  for (const r of rows.filter((x) => !["llm", "embed", "post"].includes(x.kind))) {
+    if (!hasGuide(r.family, kindOf(r), r.id)) missing.push(`${r.id} (${r.family}, ${kindOf(r)})`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("every model the engine window downloads has its own guide", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (f) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), "utf8").replace(/\r/g, "");
+  const cat = read("engineCatalog.ts");
+  const fams = [...cat.matchAll(/^    id: "([^"]+)", name: "[^"]+", media: "(image|video|audio)"/gm)];
+  assert.ok(fams.length >= 18, `only parsed ${fams.length} families`);
+  const map = read("localModels.ts").split("const GUIDE_FAMILY")[1].split("};")[0];
+  const to = Object.fromEntries([...map.matchAll(/^  "?([\w.-]+)"?: "([^"]+)",/gm)].map((m) => [m[1], m[2]]));
+  const AUDIO = { "stable-audio": "sfx", mmaudio: "v2a" };
+  const missing = fams.filter(([, id, media]) =>
+    !hasGuide(to[id] ?? id, media === "audio" ? AUDIO[id] ?? "music" : media, `local:${id}`)).map((m) => m[1]);
+  assert.deepEqual(missing, []);
+});
+
+test("one family with two grammars resolves by kind and by model", () => {
+  const id = (kind, model) => guideFor({ family: "kling", kind, model }).id;
+  assert.equal(id("video", "atlas-kling4"), "kling-4");
+  assert.equal(id("video", "atlas-kling4-flash"), "kling-4");
+  assert.equal(id("video", "atlas-kling4.5-preview"), "kling-4.5");
+  assert.equal(id("image", "atlas-kling-image4"), "kling-image");
+  // 4.5 has no reference mode, so its guide never teaches a tag for one
+  assert.doesNotMatch(PROMPT_GUIDES["kling-4.5"].rules, /@image/);
+  assert.equal(guideFor({ family: "elevenlabs", kind: "speech", model: "elevenlabs-v3" }).id, "elevenlabs-v3");
+  assert.equal(guideFor({ family: "elevenlabs", kind: "speech", model: "elevenlabs-v4" }).id, "elevenlabs-v4");
+});
+
+test("references are spelled the way each vendor reads them", () => {
+  const sys = (family, model) => enhanceSystem({ guide: guideFor({ family, kind: "video", mode: "r2v", model }),
+                                                 kind: "video", mode: "r2v", refs: 2 });
+  assert.match(sys("kling", "atlas-kling4"), /@image_1 to @image_2/);
+  assert.match(sys("pixverse"), /@Image1 to @Image2/);
+});
+
+test("a guide that asks for a shot list is not told to write one paragraph", () => {
+  for (const [id, g] of Object.entries(PROMPT_GUIDES)) {
+    if (g.kind !== "video" || !/\*\*Shot 1|"0-4s:"/.test(g.rules)) continue;
+    const sys = enhanceSystem({ guide: guideFor({ family: id, kind: "video" }), kind: "video" });
+    assert.doesNotMatch(sys, /Output one continuous paragraph/, id);
+  }
+});
+
+test("the Director is told what each castable voice does with a note", async () => {
+  const { speechGuideHead } = await import("./modelGuide.js");
+  const head = speechGuideHead();
+  for (const word of ['"breeze"', '"qwen"', "with no el_model"]) assert.ok(head.includes(word), word);
+  // v3's words are the ones the studio really turns into a tag
+  const { readFileSync } = await import("node:fs");
+  const map = readFileSync(new URL("../worker/dialogue_synth.py", import.meta.url), "utf8").split("TAG_MAP = [")[1].split("\n]")[0];
+  for (const w of ["whisper", "laugh", "weary", "sarcas", "excited", "curious", "angry", "sad", "cry", "pleased",
+    "firm", "afraid", "nervous", "teasing", "surprised", "annoy", "thoughtful", "awe", "happy"]) assert.ok(map.includes(w), w);
 });

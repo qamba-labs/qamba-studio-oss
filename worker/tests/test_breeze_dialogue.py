@@ -32,7 +32,7 @@ def _cast():
                  "voice": "a low, dry contralto"}},
         {"id": "m2", "name": "Mara Voss — Sable extraction kit",
          "doc": {"variant_of": "m1"}},
-        {"id": "o1", "name": "Odile", "doc": {"el_voice_id": "pFZP5JQG7iQjIQuC4Bku"}},
+        {"id": "o1", "name": "Odile", "doc": {"el_voice_id": "22N9cF8z0o7y23njdyaY"}},
     ]
 
 
@@ -41,7 +41,7 @@ def test_a_breeze_voice_is_a_string_id_the_variant_inherits():
     by_id = {c["id"]: c for c in cast}
     assert DS._entry_voice(cast[0], by_id) == "breeze:aaaa-1"
     assert DS._entry_voice(cast[1], by_id) == "breeze:aaaa-1"
-    assert DS.is_breeze("breeze:aaaa-1") and not DS.is_breeze("pFZP5JQG7iQjIQuC4Bku")
+    assert DS.is_breeze("breeze:aaaa-1") and not DS.is_breeze("22N9cF8z0o7y23njdyaY")
     assert DS.breeze_asset_id("breeze:aaaa-1") == "aaaa-1"
 
 

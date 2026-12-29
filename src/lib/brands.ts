@@ -12,7 +12,8 @@ export type Brand =
   | "minimax" | "bytedance" | "alibaba" | "qwen" | "gemini" | "openai" | "claude"
   | "lightricks" | "krea" | "bfl" | "sensenova" | "stability" | "ollama"
   | "elevenlabs" | "atlascloud" | "fal"
-  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep";
+  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep" | "meta" | "openmoss"
+  | "pixverse" | "mureka";
 
 /** The file each brand renders from, and whether it is single-colour. A
  *  single-colour mark is drawn as a mask over `currentColor`, so it follows
@@ -40,19 +41,25 @@ export const BRAND_FILE: Record<Brand, { file: string; ext?: "svg" | "png"; mono
   suno: { file: "suno", mono: true, label: "Suno" },
   yue2: { file: "yue2-color", mono: false, label: "YuE2" },
   acestep: { file: "acestep", ext: "png", mono: false, label: "ACE-Step" },
+  meta: { file: "meta-color", mono: false, label: "Meta" },
+  openmoss: { file: "openmoss", ext: "png", mono: false, label: "OpenMOSS" },
+  pixverse: { file: "pixverse-color", mono: false, label: "PixVerse" },
+  mureka: { file: "mureka", ext: "png", mono: false, label: "Mureka" },
 };
 
 /** First match wins, so a more specific prefix goes above a broader one. */
 const BY_FAMILY: [string, Brand][] = [
   ["minimax", "minimax"], ["music3", "minimax"], ["h3", "minimax"],
   ["seedance", "bytedance"], ["seedream", "bytedance"], ["seedvr", "bytedance"],
-  ["wan", "alibaba"], ["qwen", "qwen"],
+  ["wan", "alibaba"], ["happywan", "alibaba"], ["qwen", "qwen"],
   ["gemini", "gemini"], ["openai", "openai"], ["gpt", "openai"],
   ["ltx", "lightricks"], ["krea", "krea"], ["flux", "bfl"],
   ["sensenova", "sensenova"], ["stable-audio", "stability"], ["sdxl", "stability"],
   ["elevenlabs", "elevenlabs"],
   ["kling", "kling"], ["fish", "fish"], ["drama", "fish"], ["breeze", "breeze"],
   ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
+  ["muse", "meta"], ["moss", "openmoss"],
+  ["pixverse", "pixverse"], ["mureka", "mureka"],
 ];
 
 /** The maker of a catalogue row: by family, then by provider. Null when the

@@ -822,6 +822,29 @@ row("minimax-h3-image-local", "minimax-h3-image", "MiniMax-H3-Image", "image", "
                           "until MiniMax authorises hosted use."},
     local_files=im["minimax-h3-image"], sort=52)
 
+# MOSS-Image SFT (OpenMOSS, Apache 2.0) through Comfy-Org's repack; core nodes
+# since ComfyUI 0.46, which is the version the workers run. Text to image, and
+# an edit of ONE picture through the published edit adapter. It composes nothing
+# from a reference SET — a job carrying one goes to Qwen-Edit, like Anima.
+# Not distilled: the negative prompt is evaluated.
+MOSS_SIZES = [
+    {"id": "1mp", "label": "1MP",
+     "dims": {"16:9": [1360, 768], "9:16": [768, 1360], "1:1": [1024, 1024]}},
+    {"id": "1.5mp", "label": "1.5MP",
+     "dims": {"16:9": [1664, 944], "9:16": [944, 1664], "1:1": [1248, 1248]}},
+    {"id": "2mp", "label": "2MP",
+     "dims": {"16:9": [1920, 1088], "9:16": [1088, 1920], "1:1": [1440, 1440]}},
+]
+row("moss-image-local", "moss", "MOSS-Image", "image", "local",
+    modes=["t2i", "edit"], pricing=GPU_PRICING, sizes=MOSS_SIZES,
+    capabilities={"refs": 1, "edit": True, "negativePrompt": True,
+                  "defaultNegative": im["moss-image"]["negative"],
+                  "note": "Open model (Apache 2.0) that follows long, detailed "
+                          "prompts and writes English and Chinese text well. "
+                          "Edits one picture at a time, at about 1MP. Takes a "
+                          "negative prompt."},
+    local_files=im["moss-image"], sort=53)
+
 # GPT Image 2.6 (OpenAI, 2026-11) replaces 1.5, 2 and 2.5 Flare, which it
 # beats at the same token rates. Sunburst and Flare share OpenAI's price
 # ($/1M: text in 5, image in 8, image out 30 — providers/openai_image.py
@@ -842,6 +865,7 @@ row("gpt-image-2.6-flare", "openai", "GPT Image 2.6 Flare", "image", "openai",
     capabilities={"multiRef": 8, "edit": True,
                   "note": "the faster 2.6 variant; holds a staged cast and follows the written camera"},
     local_files={"model": "gpt-image-2.6-flare"}, sort=60)
+
 # ---- Gemini image (Nano Banana) -------------------------------------------
 #
 # WHY: measured on Rei E3's storyboard, CITY_CAPTURE_2 b5, one variable changed
@@ -1072,11 +1096,14 @@ row("mmaudio-large-44k-v2-local", "mmaudio", "MMAudio · Large 44k v2", "audio",
 # The fourth audio mode. These are the providers `handle_tts` can actually
 # reach, which is the whole point of listing them: the panel this replaced
 # offered Fish Speech v2, Cartesia Sonic, Kokoro and ElevenLabs Turbo v2.5 in a
-# picker the worker never read, so every one of them rendered as OpenAI's
-# `alloy`. A row here means `payload.provider` resolves to a real code path.
+# picker the worker never read, so every one of them rendered as one stock voice. A row here means `payload.provider` resolves to a real code path.
 #
 # `provider` is the vendor column; the MODE (`tts`) is what separates these
 # from music (`t2m`) and sound effects (`t2sfx`) inside `kind: "audio"`.
+# RETIRED: OpenAI shut gpt-4o-mini-tts, tts-1 and tts-1-hd down on 2027-01-06 and
+# sells nothing that reads a line word for word. The row is kept, switched off,
+# because finished clips and old jobs name it. Same values as
+# supabase/migrations/20261226100000_retire_openai_tts.sql.
 row("openai-tts", "openai-tts", "OpenAI · gpt-4o-mini-tts", "audio", "openai",
     modes=["tts"],
     pricing={"unit": "mtok", "usd": 0.60, "estimate": True,
@@ -1084,10 +1111,11 @@ row("openai-tts", "openai-tts", "OpenAI · gpt-4o-mini-tts", "audio", "openai",
     capabilities={
         "voices": ["alloy", "echo", "fable", "onyx", "nova", "shimmer"],
         "delivery": "instructions",
-        "note": "Six stock voices, no cloning. Delivery is passed as a plain "
-                "instruction ('whispered, urgent'), so it takes prose rather "
-                "than tags. The dependable default for narration."},
-    sort=52)
+        "blocked": "OpenAI shut this model down on 6 January 2027",
+        "note": "Retired. OpenAI shut its text-to-speech models down on 6 "
+                "January 2027. Clips it recorded still play; new lines use "
+                "ElevenLabs or a local voice engine."},
+    enabled=False, sort=52)
 row("elevenlabs-v3", "elevenlabs", "ElevenLabs v3 · tags", "audio", "elevenlabs",
     modes=["tts"],
     pricing={"unit": "mtok", "usd": 30.0, "estimate": True,

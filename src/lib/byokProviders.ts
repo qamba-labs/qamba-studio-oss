@@ -74,13 +74,12 @@ export const BYOK_PROVIDERS: ByokProvider[] = [
   {
     id: "openai",
     label: "OpenAI",
-    blurb: "GPT Image for stills and edits, gpt-4o-mini-tts for narration, and GPT as a director backend.",
+    blurb: "GPT Image for stills and edits, and GPT as a director backend. No speech: OpenAI shut those models down.",
     keysUrl: "https://platform.openai.com/api-keys",
-    // `speak` too: `openai-tts` is a real row and gpt-4o-mini-tts is what
-    // `handle_tts` reaches for by default. It does NOT enable the planner's
-    // line measurement, which `dialogue_synth.enabled()` gates on an
-    // ElevenLabs key specifically — a distinction the card's own blurb makes.
-    unlocks: ["generate", "chat", "planner", "speak"],
+    // NOT `speak` since OpenAI's speech models went (2027-01-06): the key is
+    // still good for everything else, and offering speech would send a `tts`
+    // job to this machine for a key nothing here can speak with.
+    unlocks: ["generate", "chat", "planner"],
     looksLike: { prefix: ["sk-"], note: "OpenAI keys start with sk-" },
     verify: { path: "/v1/models" },
   },
