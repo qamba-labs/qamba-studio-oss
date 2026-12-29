@@ -30,6 +30,8 @@ MAP = {
                          "negative": "worst quality, low quality"},
         "moss-image": {"family": "moss", "unet": "m.safetensors", "text_encoder": "mq.safetensors",
                        "vae": "mv.safetensors", "edit_lora": "me.safetensors", "max_refs": 1},
+        "ideogram-4.6": {"family": "ideogram", "unet": "i.safetensors",
+                         "text_encoder": "iq.safetensors", "vae": "v.safetensors", "max_refs": 4},
         # H3 names no files of its own — it borrows the video entry's weights.
         "h3-image": {"family": "h3", "from_model": "minimax-h3", "mode": "r2v",
                      "steps": 20, "image_vae": "h3_t1_image_vae.safetensors",
@@ -47,7 +49,7 @@ MAP = {
 
 BUILDERS = ("krea2_ref_graph", "krea2_graph", "flux2_klein_graph", "flux2_ref_graph",
             "flux_kontext_graph", "flux_ref_graph", "h3_image_graph", "anima_graph",
-            "moss_graph")
+            "moss_graph", "ideogram46_graph")
 
 
 @pytest.fixture
@@ -287,6 +289,14 @@ def test_moss_edits_one_picture_and_composes_nothing(run):
         assert s["builder"] != "moss_graph", "references it cannot read must not be dropped"
 
 
+def test_ideogram_keeps_its_references(run):
+    s = run({"prompt": "x", "model_key": "ideogram-4.6", "ref_asset_ids": ["a", "b"]})
+    assert s["builder"] == "ideogram46_graph" and not s["kwargs"].get("edit")
+    s = run({"prompt": "x", "model_key": "ideogram-4.6", "ref_asset_ids": ["a"], "mode": "edit"})
+    assert s["kwargs"]["edit"] is True
+
+
 def test_a_worker_whose_comfyui_is_too_old_says_so(run):
-    with pytest.raises(Exception, match="ComfyUI"):
-        run({"prompt": "x", "model_key": "moss-image"}, rebalance=False)
+    for key in ("moss-image", "ideogram-4.6"):
+        with pytest.raises(Exception, match="ComfyUI"):
+            run({"prompt": "x", "model_key": key}, rebalance=False)

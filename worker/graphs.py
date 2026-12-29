@@ -1687,6 +1687,76 @@ def moss_graph(ms, prompt, seed, width, height, refs=None, *, edit=False,
     return g
 
 
+# ------------------------------------------------------------- Ideogram 4.6
+def ideogram46_graph(ig, prompt, seed, width, height, refs=None, *, edit=False,
+                     steps=None, loras=None):
+    """Ideogram 4.6 dev — text to image, compose and edit in one checkpoint.
+
+    NEEDS ComfyUI 0.48: 4.6's reference projection, the scheduler's `alpha` and
+    `Ideogram46Snapback` all arrived there. An older engine reads the file as
+    Ideogram 4.0 and samples the wrong schedule, so the caller refuses first.
+
+    Guidance-distilled: BasicGuider, no negative branch, 12 steps of euler on
+    `Ideogram4Scheduler` (mu 1.25, std 2.25, alpha 0.25), whose schedule moves
+    with the OUTPUT size — so an edit hands it the source's size, not the
+    requested one. Every picture is a ReferenceLatent chained on the positive,
+    in the order the prompt calls "image 1", "image 2"….
+
+    An EDIT keeps picture 1's shape and ends on Snapback, which puts back the
+    pixels the edit did not change; a compose does neither, because there
+    picture 1 is only a character sheet.
+    """
+    refs = [r for r in (refs or []) if r][:int(ig.get("max_refs") or 4)]
+    edit = bool(edit and refs)
+    w, h = (max(256, int(round(int(v) / 32)) * 32) for v in (width, height))
+    g = {
+        "1": _unet_loader(ig["unet"]),
+        "2": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": ig["text_encoder"], "type": ig.get("clip_type", "ideogram4"),
+            "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": ig["vae"]}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": prompt}},
+    }
+    model = _lora_chain(g, ["1", 0],
+                        _norm_loras(loras, default_strength=ig.get("lora_strength", 1.0)))
+    cond, pics = ["4", 0], []
+    for i, name in enumerate(refs):
+        # the picture being edited keeps up to 4MP; a sheet is read at 1MP
+        mp = min(max(w * h / 1048576.0, 1.0), 4.0) if (edit and i == 0) else 1.0
+        pics.append(_ref_source(g, name, str(20 + i), str(30 + i), round(mp, 2), 32))
+        g[str(40 + i)] = {"class_type": "VAEEncode",
+                          "inputs": {"pixels": pics[-1], "vae": ["3", 0]}}
+        g[str(50 + i)] = {"class_type": "ReferenceLatent",
+                          "inputs": {"conditioning": cond, "latent": [str(40 + i), 0]}}
+        cond = [str(50 + i), 0]
+    size = {"width": w, "height": h}
+    if edit:
+        g["12"] = {"class_type": "GetImageSize", "inputs": {"image": pics[0]}}
+        size = {"width": ["12", 0], "height": ["12", 1]}
+    g["5"] = {"class_type": "BasicGuider", "inputs": {"model": model, "conditioning": cond}}
+    g["6"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}}
+    g["7"] = {"class_type": "KSamplerSelect",
+              "inputs": {"sampler_name": ig.get("sampler", "euler")}}
+    g["8"] = {"class_type": "Ideogram4Scheduler", "inputs": {
+        "steps": int(steps or ig.get("steps", 12)), **size,
+        "mu": float(ig.get("mu", 1.25)), "std": float(ig.get("std", 2.25)),
+        "alpha": float(ig.get("alpha", 0.25))}}
+    g["9"] = {"class_type": "EmptyFlux2LatentImage", "inputs": {**size, "batch_size": 1}}
+    g["10"] = {"class_type": "SamplerCustomAdvanced", "inputs": {
+        "noise": ["6", 0], "guider": ["5", 0], "sampler": ["7", 0],
+        "sigmas": ["8", 0], "latent_image": ["9", 0]}}
+    g["11"] = {"class_type": "VAEDecode", "inputs": {"samples": ["10", 0], "vae": ["3", 0]}}
+    out = ["11", 0]
+    if edit:
+        g["13"] = {"class_type": "Ideogram46Snapback", "inputs": {
+            "image": out, "reference": pics[0], "change_threshold": 15.0,
+            "blur": 8.0, "feather": 60.0, "shade_match": True}}
+        out = ["13", 0]
+    g["14"] = {"class_type": "SaveImage",
+               "inputs": {"images": out, "filename_prefix": "neon/ideogram"}}
+    return g
+
+
 def qwen_edit_graph(qe, prompt, seed, width, height, refs=None, *, negative="",
                     steps=None, cfg=None, loras=None, node_spec=None,
                     negative_refs=None):

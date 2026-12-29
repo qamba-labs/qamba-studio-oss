@@ -61,9 +61,11 @@ SHAPES = {
     # guide asks for descriptive prose; references are addressed in the
     # prompt as `<image1>`… in their staged order (see _qwen21_bind).
     "qwen21": "prose",
-    # MOSS-Image conditions through a Qwen3.5-9B encoder; its vendor's examples
-    # are long plain prose.
+    # MOSS-Image conditions through a Qwen3.5-9B encoder and Ideogram 4.6
+    # through Qwen3-VL-8B; both vendors' examples are long plain prose.
+    # Ideogram names its references "image 1", "image 2" (_ideogram_bind).
     "moss": "prose",
+    "ideogram": "prose",
 }
 
 
@@ -506,6 +508,10 @@ def compose(spec, family=None):
         bind = _picture_bind(spec)
         if bind:
             body = f"{body} {bind}"
+    elif family == "ideogram":
+        bind = _ideogram_bind(spec)
+        if bind:
+            body = f"{body} {bind}"
     elif _blocking_key(spec) is not None:
         body = f"{body} {blocking_clause(spec)}"
     return body
@@ -532,6 +538,19 @@ def _picture_bind(spec):
     return (f"References: {listed}. Keep each person's face, hair and wardrobe "
             f"and each place's design exactly as in its picture; take the "
             f"framing from this description, not from the pictures.")
+
+
+def _ideogram_bind(spec):
+    """Ideogram 4.6's reference grammar: "image 1", "image 2"… in staged order
+    (its own prompting guide), or '' when nothing is staged. Pure."""
+    spec = spec if isinstance(spec, dict) else {}
+    labels = [_clean(str(r)) for r in (spec.get("refs") or []) if _clean(str(r))]
+    if not labels:
+        return ""
+    listed = "; ".join(f"image {i + 1} is {lab}" for i, lab in enumerate(labels[:4]))
+    return (f"References: {listed}. Keep each person's face, hair and wardrobe "
+            f"and each place's design exactly as in its image; take the "
+            f"framing from this description, not from the images.")
 
 
 def _qwen21_bind(spec):

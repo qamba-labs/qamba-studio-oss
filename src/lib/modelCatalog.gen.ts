@@ -2200,6 +2200,14 @@ const CATALOG: ModelCatalogRow[] = [
       "multiRef": 16,
       "edit": true,
       "attribution": "Powered by MiniMax-H3-Image",
+      "styleLoras": [
+        {
+          "key": "animeclassic",
+          "label": "Anime Classic HD",
+          "hint": "Clean cel-shaded anime in the look of classic TV and film. No trigger word."
+        }
+      ],
+      "maxLoras": 3,
       "note": "MiniMax's own image model: native 4MP, up to 16 references, and edits that keep whatever you do not name. 6 steps, about two minutes cold. Admin-only until MiniMax authorises hosted use."
     },
     "local_files": {
@@ -2213,7 +2221,11 @@ const CATALOG: ModelCatalogRow[] = [
       "cfg": 1.0,
       "sampler": "euler",
       "scheduler": "simple",
-      "max_refs": 16
+      "max_refs": 16,
+      "lora_strength": 1.0,
+      "style_loras": {
+        "animeclassic": "minimax-h3-hd-anime.safetensors"
+      }
     },
     "enabled": true,
     "sort": 52
@@ -2297,6 +2309,14 @@ const CATALOG: ModelCatalogRow[] = [
       "edit": true,
       "negativePrompt": true,
       "defaultNegative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+      "styleLoras": [
+        {
+          "key": "animeclassic",
+          "label": "Anime Classic HD",
+          "hint": "Clean cel-shaded anime in the look of classic TV and film. No trigger word."
+        }
+      ],
+      "maxLoras": 3,
       "note": "Open model (Apache 2.0) that follows long, detailed prompts and writes English and Chinese text well. Edits one picture at a time, at about 1MP. Takes a negative prompt."
     },
     "local_files": {
@@ -2320,6 +2340,9 @@ const CATALOG: ModelCatalogRow[] = [
       "min_comfy": "0.46.0",
       "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
       "lora_strength": 1.0,
+      "style_loras": {
+        "animeclassic": "moss-classic-anime-hd.safetensors"
+      },
       "license": "Apache 2.0"
     },
     "enabled": true,

@@ -526,6 +526,22 @@ separate negative prompt field for that.`,
   },
 
 
+  ideogram: {
+    label: "Ideogram 4.6",
+    kind: "image",
+    rules: `Ideogram 4.6 is a design and lettering model as much as a photographic
+one. Write 80-200 words of plain prose: the kind of picture (photograph,
+poster, title card, logo, illustration), the subject and what it is doing, the
+setting, the layout (what sits where, what is empty), the light, and the
+palette. Put every piece of lettering in double quotes, exactly as it must be
+spelled, with its position, size and style of type. There is NO negative
+prompt: say what you want instead of what you do not.`,
+    modes: {
+      edit: "Image 1 is the picture being edited. Describe only the change and what must stay the same (\"Replace the lawn behind the dog from image 1 with a wide sandy beach. Keep the dog, its pose and the collar unchanged\"). Do not re-describe the whole picture.",
+      r2i: "Several references are supplied. Call them \"image 1\", \"image 2\" in the order given, say what is taken from each, then describe the single new picture they make.",
+    },
+  },
+
   seedream: {
     label: "Seedream",
     kind: "image",

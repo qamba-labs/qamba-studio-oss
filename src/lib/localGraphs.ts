@@ -1236,6 +1236,69 @@ function buildMoss(b: BuildInput): ApiGraph {
   return g;
 }
 
+/** Ideogram 4.6's reference ceiling here — `max_refs` on the pod's entry. */
+export const IDEOGRAM_MAX_REFS = 4;
+
+/**
+ * Ideogram 4.6 — text to image, compose and edit (ComfyUI 0.48 or newer).
+ *
+ * A port of `worker/graphs.py::ideogram46_graph`. No negative branch
+ * (BasicGuider), 12 steps on `Ideogram4Scheduler`, whose schedule moves with
+ * the OUTPUT size. Each picture is a ReferenceLatent on the positive, in the
+ * order the prompt calls "image 1", "image 2"…. An edit keeps picture 1's
+ * shape and ends on Snapback, which restores the pixels it did not change.
+ */
+function buildIdeogram46(b: BuildInput): ApiGraph {
+  const files = variantFiles(b.family, b.variant);
+  const snap = (v: number) => Math.max(256, Math.round(v / 32) * 32);
+  const w = snap(b.width), h = snap(b.height);
+  const g: ApiGraph = {
+    1: modelLoader(b.variant, unets(b.variant)[0]),
+    2: clipLoader(filesIn(files, "text_encoders")[0], "ideogram4"),
+    3: { class_type: "VAELoader", inputs: { vae_name: one(files, "vae") } },
+    4: { class_type: "CLIPTextEncode", inputs: { clip: ["2", 0], text: b.prompt } },
+  };
+  const { last } = spliceLoras(g, "1", b.loras, 60);
+  const refs = (b.refImages ?? []).slice(0, IDEOGRAM_MAX_REFS);
+  const edit = !!b.edit && refs.length > 0;
+  let cond: [string, number] = ["4", 0];
+  const pics = refs.map((name, i) => {
+    // the picture being edited keeps up to 4MP; a sheet is read at 1MP
+    const mp = edit && i === 0
+      ? Math.round(Math.min(Math.max((w * h) / 1048576, 1), 4) * 100) / 100 : 1;
+    const pic = refSource(g, name, String(20 + i), String(30 + i), mp, 32);
+    g[String(40 + i)] = { class_type: "VAEEncode", inputs: { pixels: pic, vae: ["3", 0] } };
+    g[String(50 + i)] = { class_type: "ReferenceLatent",
+      inputs: { conditioning: cond, latent: [String(40 + i), 0] } };
+    cond = [String(50 + i), 0];
+    return pic;
+  });
+  let size: Record<string, unknown> = { width: w, height: h };
+  if (edit) {
+    g["12"] = { class_type: "GetImageSize", inputs: { image: pics[0] } };
+    size = { width: ["12", 0], height: ["12", 1] };
+  }
+  g["5"] = { class_type: "BasicGuider", inputs: { model: [last, 0], conditioning: cond } };
+  g["6"] = { class_type: "RandomNoise", inputs: { noise_seed: b.seed } };
+  g["7"] = { class_type: "KSamplerSelect", inputs: { sampler_name: b.sampling.sampler } };
+  g["8"] = { class_type: "Ideogram4Scheduler", inputs: {
+    steps: b.sampling.steps, ...size, mu: 1.25, std: 2.25, alpha: 0.25 } };
+  g["9"] = { class_type: "EmptyFlux2LatentImage", inputs: { ...size, batch_size: 1 } };
+  g["10"] = { class_type: "SamplerCustomAdvanced", inputs: {
+    noise: ["6", 0], guider: ["5", 0], sampler: ["7", 0], sigmas: ["8", 0],
+    latent_image: ["9", 0] } };
+  g["11"] = { class_type: "VAEDecode", inputs: { samples: ["10", 0], vae: ["3", 0] } };
+  let out: [string, number] = ["11", 0];
+  if (edit) {
+    g["13"] = { class_type: "Ideogram46Snapback", inputs: {
+      image: out, reference: pics[0], change_threshold: 15, blur: 8, feather: 60,
+      shade_match: true } };
+    out = ["13", 0];
+  }
+  g["14"] = { class_type: "SaveImage", inputs: { images: out, filename_prefix: b.prefix } };
+  return g;
+}
+
 /** Qwen Image 2.1's own ceiling — `graphs.QWEN21_MAX_REFS` on the pod. */
 export const QWEN21_MAX_REFS = 10;
 
@@ -1845,6 +1908,13 @@ export const RECIPES: Record<string, LocalRecipe> = {
     negative: "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
     portedFrom: ["worker/graphs.py::moss_graph"],
     build: buildMoss,
+  },
+  ideogram46: {
+    family: "ideogram46", kind: "image", modes: ["t2i", "r2i", "edit"], dimStep: 32,
+    sampling: { steps: 12, cfg: 1, sampler: "euler", scheduler: "simple" },
+    sizes: imageSizes([1024, 1440, 2048]),
+    portedFrom: ["worker/graphs.py::ideogram46_graph"],
+    build: buildIdeogram46,
   },
   sdxl: {
     family: "sdxl", kind: "image", modes: ["t2i"], dimStep: 8,

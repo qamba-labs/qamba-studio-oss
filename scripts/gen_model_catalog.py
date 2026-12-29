@@ -806,6 +806,16 @@ row("anima-29b-local", "anima", "Anima 2.9B", "image", "local",
 # are excluded territories, and the UI must say "Powered by MiniMax-H3-Image".
 # It shipped admins-only (migration 20261122220000) and was opened to everyone
 # on 2026-11-23 (20261123090000): the owner holds the licence.
+# Anime Classic HD (civitai 3017030, by _Envy_): a separate adapter per base
+# model. Each user downloads it from Civitai with their own token; it is never
+# re-hosted.
+def _anime_classic(trigger=None):
+    return {"key": "animeclassic", "label": "Anime Classic HD",
+            "hint": "Clean cel-shaded anime in the look of classic TV and film. "
+                    + ("Its trigger is added for you." if trigger else "No trigger word."),
+            **({"trigger": trigger} if trigger else {})}
+
+
 H3_NATIVE_IMAGE_SIZES = [
     {"id": "4mp", "label": "4MP",
      "dims": {"16:9": [2720, 1536], "9:16": [1536, 2720], "1:1": [2048, 2048]}},
@@ -816,6 +826,7 @@ row("minimax-h3-image-local", "minimax-h3-image", "MiniMax-H3-Image", "image", "
     modes=["t2i", "r2i", "edit"], pricing=GPU_PRICING, sizes=H3_NATIVE_IMAGE_SIZES,
     capabilities={"refs": 16, "multiRef": 16, "edit": True,
                   "attribution": "Powered by MiniMax-H3-Image",
+                  "styleLoras": [_anime_classic()], "maxLoras": 3,
                   "note": "MiniMax's own image model: native 4MP, up to 16 "
                           "references, and edits that keep whatever you do not "
                           "name. 6 steps, about two minutes cold. Admin-only "
@@ -839,6 +850,7 @@ row("moss-image-local", "moss", "MOSS-Image", "image", "local",
     modes=["t2i", "edit"], pricing=GPU_PRICING, sizes=MOSS_SIZES,
     capabilities={"refs": 1, "edit": True, "negativePrompt": True,
                   "defaultNegative": im["moss-image"]["negative"],
+                  "styleLoras": [_anime_classic()], "maxLoras": 3,
                   "note": "Open model (Apache 2.0) that follows long, detailed "
                           "prompts and writes English and Chinese text well. "
                           "Edits one picture at a time, at about 1MP. Takes a "

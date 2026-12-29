@@ -1,4 +1,4 @@
-"""MOSS-Image: the graphs, against the node schema the desktop
+"""MOSS-Image and Ideogram 4.6: the graphs, against the node schema the desktop
 fixture carries (transcribed from ComfyUI's own source)."""
 import json
 import pathlib
@@ -41,3 +41,22 @@ def test_moss_t2i_and_edit():
     assert "b.png" not in json.dumps(e), "one picture is all the adapter reads"
     names = [n["inputs"]["lora_name"] for n in e.values() if n["class_type"] == "LoraLoaderModelOnly"]
     assert names == [ms["edit_lora"], "mine.safetensors"]
+
+
+def test_ideogram_compose_and_edit():
+    ig = MAP["ideogram-4.6"]
+    check(G.ideogram46_graph(ig, "a sign", 1, 1000, 700))
+    c = G.ideogram46_graph(ig, "x", 1, 1024, 1024, ["a.png", "b.png"])
+    check(c)
+    assert c["5"]["inputs"]["conditioning"] == ["51", 0]
+    assert "13" not in c
+    e = G.ideogram46_graph(ig, "x", 1, 1024, 1024, ["a.png"], edit=True)
+    check(e)
+    assert e["8"]["inputs"]["width"] == e["9"]["inputs"]["width"] == ["12", 0]
+    assert e["14"]["inputs"]["images"] == ["13", 0]
+
+
+def test_every_model_with_the_anime_adapter_names_its_own_build_of_it():
+    files = {k: MAP[k]["style_loras"]["animeclassic"]
+             for k in ("minimax-h3-image", "moss-image", "ideogram-4.6")}
+    assert len({json.dumps(f) for f in files.values()}) == 3

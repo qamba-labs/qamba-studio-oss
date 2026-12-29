@@ -1197,6 +1197,26 @@ def handle_image_gen(job):
             sb.job_patch(jid, {"comfy_prompt_id": pid})
             outs = comfy.wait(pid, on_tick=tick)
             comfy.fetch_output(outs, list(outs.keys()), png)
+        elif fam == "ideogram" and imodels.get(model):
+            # Asked of a node 4.6 brought with it: an older engine opens the
+            # checkpoint as Ideogram 4.0 and samples the wrong schedule.
+            if not _has_node("Ideogram46Snapback"):
+                raise RuntimeError(
+                    "Ideogram 4.6 needs ComfyUI 0.48 or later — this engine has no "
+                    "Ideogram46Snapback node")
+            ig = imodels[model]
+            cap = int(ig.get("max_refs") or 4)
+            if len(ref_names) > cap:
+                log(f"image_gen {model}: {len(ref_names)} refs staged but this "
+                    f"entry takes {cap} — the last {len(ref_names) - cap} won't reach it")
+            log(f"image_gen {model}: '{prompt[:60]}' {width}x{height} "
+                f"refs={min(len(ref_names), cap)}{' EDIT' if editing else ''}{loras_note}")
+            pid = comfy.submit(graphs.ideogram46_graph(
+                ig, prompt, seed, width, height, refs=ref_names, edit=editing,
+                steps=payload.get("steps"), loras=lora_stack))
+            sb.job_patch(jid, {"comfy_prompt_id": pid})
+            outs = comfy.wait(pid, on_tick=tick)
+            comfy.fetch_output(outs, list(outs.keys()), png)
         elif fam == "qwen" and imodels.get(model):
             qe = imodels[model]
             neg_ref_names, _ = _stage_refs(

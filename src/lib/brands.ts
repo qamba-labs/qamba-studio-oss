@@ -12,7 +12,7 @@ export type Brand =
   | "minimax" | "bytedance" | "alibaba" | "qwen" | "gemini" | "openai" | "claude"
   | "lightricks" | "krea" | "bfl" | "sensenova" | "stability" | "ollama"
   | "elevenlabs" | "atlascloud" | "fal"
-  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep" | "meta" | "openmoss"
+  | "kling" | "fish" | "breeze" | "suno" | "yue2" | "acestep" | "meta" | "ideogram" | "openmoss"
   | "pixverse" | "mureka";
 
 /** The file each brand renders from, and whether it is single-colour. A
@@ -42,6 +42,7 @@ export const BRAND_FILE: Record<Brand, { file: string; ext?: "svg" | "png"; mono
   yue2: { file: "yue2-color", mono: false, label: "YuE2" },
   acestep: { file: "acestep", ext: "png", mono: false, label: "ACE-Step" },
   meta: { file: "meta-color", mono: false, label: "Meta" },
+  ideogram: { file: "ideogram", mono: true, label: "Ideogram" },
   openmoss: { file: "openmoss", ext: "png", mono: false, label: "OpenMOSS" },
   pixverse: { file: "pixverse-color", mono: false, label: "PixVerse" },
   mureka: { file: "mureka", ext: "png", mono: false, label: "Mureka" },
@@ -58,7 +59,7 @@ const BY_FAMILY: [string, Brand][] = [
   ["elevenlabs", "elevenlabs"],
   ["kling", "kling"], ["fish", "fish"], ["drama", "fish"], ["breeze", "breeze"],
   ["suno", "suno"], ["yue", "yue2"], ["acestep", "acestep"], ["ace-step", "acestep"],
-  ["muse", "meta"], ["moss", "openmoss"],
+  ["muse", "meta"], ["ideogram", "ideogram"], ["moss", "openmoss"],
   ["pixverse", "pixverse"], ["mureka", "mureka"],
 ];
 

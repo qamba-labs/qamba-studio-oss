@@ -152,7 +152,8 @@ export const HUB_BASE_TAGS: Readonly<Record<string, readonly string[]>> = {
   "flux2-klein-4b": ["Flux.2 Klein 4B"],
   "flux2-klein-9b": ["Flux.2 Klein 9B"],
   flux2: ["Flux.2 D"],
-  // Civitai's own base-model names, read 2026-12-23.
+  // read off the Anime Classic HD listing, 2026-12-23. Ideogram's builds are
+  // tagged plain "Other" there, which names nothing and so is not mapped.
   "minimax-h3-image": ["MiniMax H3 Image"],
   "moss-image": ["MOSS Image"],
 };

@@ -336,6 +336,7 @@ const GUIDE_FAMILY: Record<string, string> = {
   qwen21: "qwen21",
   anima: "anima",
   "moss-image": "moss",
+  ideogram46: "ideogram",
   "hidream-o1": "hidream_o1",
   flux2: "flux2",
   "flux2-klein-4b": "flux2",
@@ -383,7 +384,7 @@ export const engineTree = (status: EngineStatus | null): boolean =>
  * patch_gguf_loader`), and the engine lists `minimax_h3_image` when it does.
  */
 export const GGUF_ARCH_NEEDED: Record<string, string> = {
-  qwen21: "qwen_image21", "minimax-h3-image": "minimax_h3_image",
+  qwen21: "qwen_image21", "minimax-h3-image": "minimax_h3_image", ideogram46: "ideogram4",
 };
 
 export function ggufArchBlocker(famId: string, famName: string, v: { precision: string },

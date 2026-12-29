@@ -56,6 +56,7 @@ const GROUP_PREFIXES: [string, string][] = [
   ["sensenova", "sensenova"],
   ["anima", "anima"],
   ["moss", "moss"],
+  ["ideogram", "ideogram"],
 ];
 
 /** Canonical family bucket so closely related versions sit together. */

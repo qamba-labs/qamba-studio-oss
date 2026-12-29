@@ -319,7 +319,9 @@ test("a recipe declares a negative only where the graph can sample one", () => {
   const NO_UNCOND = new Set(["krea2", "minimax-h3", "music3", "flux2", "acestep", "ltx25",
     "flux2-klein-4b", "flux2-klein-9b", "qwen21",
     // MiniMax H3-Image is Krea 2's shape: cfg 1 into a ConditioningZeroOut.
-    "minimax-h3-image"]);
+    "minimax-h3-image",
+    // Ideogram 4.6 is H3 video's shape: BasicGuider, which has no uncond.
+    "ideogram46"]);
   for (const [id, r] of Object.entries(RECIPES)) {
     if (NO_UNCOND.has(id)) assert.equal(r.negative, undefined, `${id} should declare none`);
     else assert.ok(r.negative, `${id} should still declare a default negative`);
@@ -1059,6 +1061,27 @@ test("MOSS-Image: t2i is one recipe, an edit is the adapter's own", () => {
   // both prompts see the picture, on the 0-based namespaced key
   for (const id of ["6", "7"]) assert.deepEqual(edit[id].inputs["images.image_0"], ["30", 0]);
   assert.deepEqual(edit["8"].inputs.width, ["12", 0], "the canvas is the picture's own size");
+});
+
+test("Ideogram 4.6: references chain on the positive, and only an edit keeps the size and snaps back", () => {
+  for (const v of fam("ideogram46").variants) {
+    const t2i = build("ideogram46", v.id, { width: 1000, height: 700 });
+    assert.deepEqual(validate(t2i), [], v.id);
+    assert.equal(t2i["1"].class_type, "UnetLoaderGGUF");
+    assert.deepEqual([t2i["8"].inputs.width, t2i["8"].inputs.height], [992, 704]);
+  }
+  const refs = { refImages: ["a.png", "b.png"] };
+  const compose = build("ideogram46", "ideo-q4", { ...refs, edit: false });
+  assert.deepEqual(validate(compose), []);
+  assert.deepEqual(compose["51"].inputs.conditioning, ["50", 0]);
+  assert.deepEqual(compose["5"].inputs.conditioning, ["51", 0]);
+  assert.equal(compose["13"], undefined);
+  const edit = build("ideogram46", "ideo-q4", { ...refs, edit: true });
+  assert.deepEqual(validate(edit), []);
+  // the schedule moves with the OUTPUT size, so an edit hands it the picture's
+  assert.deepEqual(edit["8"].inputs.width, edit["9"].inputs.width);
+  assert.deepEqual(edit["8"].inputs.width, ["12", 0]);
+  assert.deepEqual(edit["14"].inputs.images, ["13", 0]);
 });
 
 test("h3ImageDims is the pod's h3_native_image_dims", () => {

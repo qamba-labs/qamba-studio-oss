@@ -508,6 +508,8 @@ const QWEN21Q = `${HF}/unsloth/Qwen-Image-2.1-GGUF/resolve/2c31ccd392b367a663784
 const QWEN21_NO_MIRROR = "Qwen Research License weights (non-commercial) — the studio "
   + "never redistributes them; they download from Hugging Face straight to this machine";
 const MOSS = "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main";
+const IDEOQ = "https://huggingface.co/leejet/Ideogram-4.6-dev-GGUF/resolve/main";
+const IDEO_NO_MIRROR = "Ideogram licence: a copy must carry the agreement and its notice";
 const MUSIC3 = `${HF}/Comfy-Org/MiniMax-Music-3/resolve/main`;
 // Kijai's safetensors repack of MMAudio. MIT, ungated — verified by an
 // anonymous ranged GET (206) rather than taken from the model card, the
@@ -622,6 +624,24 @@ const GATE_DASIWA = "Civitai serves this only to a signed-in account";
  *  source a first run has. */
 const GATE_COMBAT = "Civitai serves this only to a signed-in account";
 
+/** Anime Classic HD (civitai 3017030, by _Envy_), one file per base model.
+ *  Civitai serves it only to a signed-in account, so it downloads with the
+ *  user's own Civitai token (`resolveSource`). NEVER MIRRORED: the creator's
+ *  page grants selling images, not re-hosting. */
+const animeClassic = (
+  id: string, version: number, file: number,
+  // named at the call, where `gen_desktop_model_map.mjs` reads this file as text
+  on: Pick<EngineFile, "filename" | "dir" | "size_mb">, trigger?: string,
+): FamilyAddon => ({
+  id, name: "Anime Classic HD", kind: "quality", tag: "anime look",
+  recipe: trigger ? `Start the prompt with "${trigger}"` : "Needs no trigger word",
+  blurb: "Clean cel-shaded anime in the look of classic TV and film. "
+    + "Downloads from Civitai with your own token.",
+  license: "Creator's terms on Civitai",
+  licenseUrl: `https://civitai.com/models/3017030?modelVersionId=${version}`,
+  files: [{ url: `https://civitai.com/api/download/models/${version}?fileId=${file}`,
+    ...on, noMirror: "the creator has not granted re-hosting" }],
+});
 
 /** Every Wan wants this text encoder, and it is bigger than the 1.3B model
  *  itself — which is why the second Wan family costs almost nothing. */
@@ -1463,6 +1483,8 @@ export const FAMILIES: ModelFamily[] = [
     id: "minimax-h3-image", name: "MiniMax H3 Image", media: "image",
     license: "MiniMax H3-Image community",
     licenseUrl: "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE",
+    addons: [animeClassic("h3i-anime-classic", 3466709, 3370015,
+      { filename: "minimax-h3-hd-anime.safetensors", dir: "loras", size_mb: 85 })],
     blurb: "MiniMax's own image model: 4MP stills, up to 16 references, edits that keep what you don't name.",
     recipe: "6 steps",
     minCore: "0.46.0",
@@ -1533,6 +1555,8 @@ export const FAMILIES: ModelFamily[] = [
         filename: "moss_image_edit_lora_rank_64_bf16.safetensors", dir: "loras", size_mb: 284 },
     ],
     swappable: ["moss-bf16", "moss-int8"],
+    addons: [animeClassic("moss-anime-classic", 3450757, 3350718,
+      { filename: "moss-classic-anime-hd.safetensors", dir: "loras", size_mb: 144 })],
     variants: [
       { id: "moss-bf16", label: "bf16", precision: "fp16", vram_gb: 15, vramEstimated: true,
         quality: "best quality; the version for a Mac", tag: "matches the cloud",
@@ -1542,6 +1566,47 @@ export const FAMILIES: ModelFamily[] = [
         quality: "half the size, for NVIDIA cards",
         files: [{ url: `${MOSS}/diffusion_models/moss_image_sft_int8_convrot.safetensors`,
           filename: "moss_image_sft_int8_convrot.safetensors", dir: "diffusion_models", size_mb: 5163 }] },
+    ],
+  },
+  {
+    // Ideogram 4.6 dev. NOT INSTALLABLE UNTIL THE ENGINE MOVES: 4.6 needs
+    // ComfyUI 0.48 (its reference projection, the scheduler's `alpha`,
+    // Snapback) and this app installs 0.46, so `minCore` refuses every rung
+    // with that reason. A linked ComfyUI on 0.48 or newer runs it today.
+    //
+    // THE CHECKPOINTS ARE leejet's, because Ideogram's own files are gated.
+    // They carry no `general.architecture`, and our pinned loader identifies
+    // them by `embed_image_indicator.weight` as `ideogram4` — read off the real
+    // header on 2026-12-23. Abiray's fuller ladder declares an architecture
+    // only another fork knows, so it is not offered.
+    //
+    // NOT MIRRORED: a redistributor must pass on the agreement and a notice.
+    id: "ideogram46", name: "Ideogram 4.6", media: "image",
+    license: "Ideogram Non-Commercial",
+    licenseUrl: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev",
+    blurb: "Posters, titles, signs and layouts with exact lettering, plus edits and up to "
+      + "four references. Commercial use is free under US$1M annual revenue.",
+    recipe: "12 steps · up to 4 references",
+    minCore: "0.48.0",
+    shared: [
+      // the encoder Qwen Image 2.1 already uses, byte for byte Ideogram's own
+      { url: `${QWEN21}/text_encoders/qwen3vl_8b_int8_convrot.safetensors`,
+        filename: "qwen3vl_8b_int8_convrot.safetensors", dir: "text_encoders",
+        size_mb: 8918, noMirror: QWEN21_NO_MIRROR },
+      FLUX2_VAE,
+    ],
+    swappable: ["ideo-q8", "ideo-q4"],
+    addons: [animeClassic("ideogram-anime-classic", 3511312, 3426811,
+      { filename: "ideogram4.6-anime-classic-hd.safetensors", dir: "loras", size_mb: 206 }, "cel-shaded anime style illustration")],
+    variants: [
+      { id: "ideo-q8", label: "Q8_0", precision: "gguf", vram_gb: 15, vramEstimated: true,
+        quality: "close to full quality",
+        files: [{ ...gguf(`${IDEOQ}/ideogram_4.6-Q8_0.gguf`, "ideogram_4.6-Q8_0.gguf", 9671),
+          noMirror: IDEO_NO_MIRROR }] },
+      { id: "ideo-q4", label: "Q4_K_M", precision: "gguf", vram_gb: 11, vramEstimated: true,
+        quality: "small details may change; best value", tag: "recommended",
+        files: [{ ...gguf(`${IDEOQ}/ideogram_4.6-Q4_K_M.gguf`, "ideogram_4.6-Q4_K_M.gguf", 5540),
+          noMirror: IDEO_NO_MIRROR }] },
     ],
   },
   {

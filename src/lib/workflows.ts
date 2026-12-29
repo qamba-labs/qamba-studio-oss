@@ -622,6 +622,7 @@ export const IMAGE_BUILDERS: Record<string, string> = {
   sensenova: "graphs.sensenova_graph",
   h3img: "graphs.h3_native_image_graph",
   moss: "graphs.moss_graph",
+  ideogram: "graphs.ideogram46_graph",
 };
 
 export function imageFamilies(mm: ModelMap, tier: string) {
