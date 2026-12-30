@@ -96,3 +96,8 @@ export function catalogIdOf(params, catalog, fallback = "h3-local") {
   }
   return fallback;
 }
+
+/** Music models a provider renders, so they have no model_map key: the
+ *  Director's `model_key` -> the catalogue id. `HOSTED_SONGS` in
+ *  worker/director_tools.py is its twin. */
+export const HOSTED_SONGS = { "mureka-v9.6": "atlas-mureka-9.6" };

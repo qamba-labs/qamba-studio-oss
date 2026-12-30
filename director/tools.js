@@ -24,7 +24,7 @@ import {
 } from "./refs.js";
 import { guideFor } from "./prompt_guides.js";
 import { dialogueMs } from "./speech_time.js";
-import { catalogIdOf, modelKeyOf } from "./model_keys.js";
+import { catalogIdOf, modelKeyOf, HOSTED_SONGS } from "./model_keys.js";
 import { blockKindOf, isClipBornBlock, kindLabel } from "./block_kind.js";
 import { isPictureAsset } from "./asset_kind.js";
 import { blockLimits as capBlockLimits, gridLimits as capGridLimits, planRender as capPlanRender,
@@ -837,6 +837,12 @@ const TOOLS = [
       "`prompt` is a CAPTION: " + guideFor({ family: "minimax-music3", kind: "music" }).rules +
       "\n- acestep-1.5 is ~4x faster and better for beds. `prompt` is TAGS: " +
       guideFor({ family: "acestep", kind: "music" }).rules +
+      "\n- mureka-v9.6 is a hosted song model (a paid provider call, dearer than the " +
+      "studio's own; use it when the user asks for it). It sings written lyrics, 2 to 5 " +
+      "minutes, and takes `vocal_gender`. With no lyrics it renders an instrumental, " +
+      "which picks its own length; pass instrumental:false with no lyrics only when the " +
+      "user wants Mureka to write the words, which costs over three times as much. " +
+      "`prompt` is a BRIEF: " + guideFor({ family: "mureka", kind: "music" }).rules +
       "\n- yue2-3b renders a written SCORE (`abc`: the native two-voice ABC — chords " +
       "sit on the Vocal voice, and a Vocal line of rests makes it instrumental). " +
       "To REVISE a YuE2 track, start from the score stored on its asset " +
@@ -848,15 +854,17 @@ const TOOLS = [
     input_schema: {
       type: "object",
       properties: {
-        prompt: { type: "string", description: "caption (music3) or tags (acestep)" },
+        prompt: { type: "string", description: "caption (music3), tags (acestep) or brief (mureka)" },
         lyrics: { type: "string",
                   description: "what the voice sings, with [Verse]/[Chorus] section tags. " +
                                "Leave empty for an instrumental." },
         instrumental: { type: "boolean", description: "no vocals" },
-        duration_ms: { type: "integer", description: "up to 360000 on music3, 300000 on acestep" },
+        duration_ms: { type: "integer",
+                       description: "up to 360000 on music3, 300000 on acestep; 120000-300000 for a mureka song" },
         model_key: { type: "string",
                      enum: ["minimax-music3", "acestep-1.5", "acestep-1.5-xl",
-                            "acestep-1.5-xl-sft", "yue2-3b", "yue2-3b-bf16"] },
+                            "acestep-1.5-xl-sft", "yue2-3b", "yue2-3b-bf16", "mureka-v9.6"] },
+        vocal_gender: { type: "string", enum: ["female", "male"], description: "mureka only: the singer" },
         // YuE2 only. The score IS the plan: the worker validates it in the
         // native dialect before a GPU is asked for anything.
         abc: { type: "string",
@@ -3387,6 +3395,40 @@ async function runToolInner(name, input, ctx) {
         const sbId = await currentStoryboardId(ctx);
         if (!sbId) return { error: "no storyboard to attach a master track to — plan one first" };
         target = { storyboard_id: sbId };
+      }
+      // A HOSTED song is the provider's render, not the studio GPU's: an
+      // `api_generate` job on the api lane, named by its catalogue id (there is
+      // no model_map entry to resolve), with no typed tempo, key or score.
+      const hostedId = HOSTED_SONGS[key];
+      if (hostedId) {
+        const words = String(input.lyrics || "").trim();
+        const instrumental = input.instrumental ?? !words;
+        const job = await sbIns("jobs", {
+          kind: "api_generate", lane: "api", status: "queued",
+          priority: USER_PRIORITY, project_id: ctx.projectId, episode_id: episodeId || null,
+          model_id: hostedId,
+          payload: dropNulls({
+            prompt: input.prompt,
+            lyrics: instrumental ? null : words || null,
+            instrumental,
+            // Mureka's instrumental endpoint takes no length.
+            duration_ms: instrumental ? null : input.duration_ms,
+            vocal_gender: instrumental ? null : input.vocal_gender,
+            target,
+            project_id: ctx.projectId,
+            label: `music · ${String(input.prompt).slice(0, 48)}`,
+          }),
+        });
+        return {
+          job_id: job.id,
+          note: target
+            ? "rendering — it becomes the episode's master track when it lands"
+            : "rendering — it lands in the library",
+          ...(input.bpm || input.key_scale
+            ? { warning: "Mureka has no BPM or key inputs — put the tempo and key in the "
+                         + "brief instead. They were dropped." }
+            : {}),
+        };
       }
       const job = await sbIns("jobs", {
         kind: "music_gen", lane: yue && ctx.plannerHere ? "local" : "gpu", status: "queued",
