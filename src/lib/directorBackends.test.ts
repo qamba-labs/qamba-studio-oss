@@ -83,6 +83,16 @@ test("a queued plan names gpt-6-luna only for an openai backend", () => {
   assert.doesNotMatch(fn, /claude/);
 });
 
+test("no screen that queues a plan names the pipeline model itself", () => {
+  // WizardPage sent `llm_model: "gpt-6-luna"` beside every backend, Claude
+  // included.
+  for (const p of ["../routes/WizardPage.tsx", "../components/modals/WizardModal.tsx"]) {
+    const screen = readFileSync(new URL(p, import.meta.url), "utf8");
+    assert.match(screen, /const planModel = pipelineLlmModel\(/, p);
+    assert.doesNotMatch(screen, /"gpt-6-luna"/, p);
+  }
+});
+
 test("every backend picker is the SAME picker", () => {
   // The wizard's was its own flat list — every backend in one column, "your
   // Anthropic key" beside the studio's subscription — and because it was its

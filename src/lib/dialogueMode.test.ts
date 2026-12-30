@@ -70,3 +70,15 @@ test("the wizard session whitelists exactly these mode ids", async () => {
   assert.equal(wizardStateTo({ dialogueMode: "locked" }).dialogue_mode, "locked");
   assert.equal(wizardStateTo({ dialogueMode: "nope" }).dialogue_mode, null);
 });
+
+test("the chosen dialogue card fills its dot", () => {
+  // The cards' radios are spans, and a span is never `:checked`: the ring of
+  // the chosen one stayed empty. The rule hangs on the card's own `on`.
+  const picker = readFileSync("src/components/ui/DialogueModePicker.tsx", "utf8").replace(/\r\n/g, "\n");
+  assert.match(picker, /className=\{"wz-card" \+ \(sel \? " on" : ""\)/);
+  assert.match(picker, /\}\}>\n\s*<span className="wz-radio" \/>/, "the dot is the card's direct child");
+  const css = readFileSync("src/styles/workspace.css", "utf8");
+  const rule = css.match(/\.wz-card\.on > span\.wz-radio \{([^}]*)\}/);
+  assert.ok(rule, "the chosen card has no dot of its own");
+  assert.match(rule[1], /background: radial-gradient\(circle, var\(--acc-t\) 0 3px/);
+});

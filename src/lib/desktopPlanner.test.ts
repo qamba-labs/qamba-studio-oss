@@ -175,6 +175,19 @@ test("an image job follows the model: local, ready, hosted, or a named refusal",
   assert.match("error" in blocked ? blocked.error : "", /Python is not installed/);
 });
 
+test("enqueueJob asks about the model before it refuses an image job", () => {
+  // Parsed: `db/jobs.ts` reaches Supabase at import. The decision above is
+  // worth nothing when the kind is turned away first, which is what happened.
+  const jobs = read("src/lib/db/jobs.ts");
+  const body = jobs.slice(jobs.indexOf("export async function enqueueJob"));
+  const image = body.indexOf('if (j.kind === "image_gen")');
+  assert.ok(image > 0 && body.indexOf("await imageLaneFor(j)") > image);
+  assert.ok(image < body.indexOf("LOCAL_PROJECT_KINDS.has(j.kind)"), "the kind list is read second");
+  // A hosted picture is an API call, so it must not wait for ComfyUI either.
+  assert.match(body, /payload\.runner = "hosted"/);
+  assert.match(read("src/lib/localWorker.ts"), /const needsComfy = !hosted && /);
+});
+
 test("a LOCAL project's image job is decided by the MODEL, not by the kind", () => {
   // The one exception to `LOCAL_PROJECT_KINDS = PY_KINDS`, and it is not a
   // tidy-up: whether an image job can run here depends on which model was
@@ -266,4 +279,15 @@ test("the pipeline's Python is told the SAME answer the pickers used", () => {
   assert.match(rs, /let mps = host_mps\(\);\s*\n\s*let chosen/);
   assert.match(read("worker/resolve.py"),
     /apply_rungs\(tier, mps=host_mps\(\), precision=mm\.get\("_precision"\)\)/);
+});
+
+test("a debug build finds the pipeline in the checkout", () => {
+  // `tauri dev` looks beside the binary, where current Cargo does not leave the
+  // copy, and the app then says Python was never installed. planner.rs tests
+  // the lookup itself; this pins that all three resources go through it.
+  const rs = read("src-tauri/src/planner.rs");
+  for (const rel of ["worker", "infra/model_map.desktop.json", "workflows"]) {
+    assert.ok(rs.includes(`bundled(app, "${rel}")`), rel);
+  }
+  assert.match(rs, /#\[cfg\(debug_assertions\)\]\s*\{\s*let dev = PathBuf::from\(env!\("CARGO_MANIFEST_DIR"\)\)/);
 });
