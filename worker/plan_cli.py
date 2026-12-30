@@ -167,6 +167,9 @@ KINDS = {
     # what a coverage take conditions on), so `renderableHere` is asked about
     # the video map rather than the image one before anything routes here.
     "orbit_sheet": "comfy",
+    # An H3 reference module: a bible entry's sheets through H3's video VAE into
+    # one small file. No diffusion model and no ffmpeg, so "comfy".
+    "refmod_create": "comfy",
 }
 
 #: Of those, the ones that submit a graph to ComfyUI. The caller pings the
@@ -328,6 +331,7 @@ def main(argv):
     # Imported AFTER preflight so a missing dependency is the message above
     # rather than a traceback, and after the env is read so `sb` picks up the
     # session credential it was started with.
+    import comfy
     import sb
     from status import log
 
@@ -355,8 +359,18 @@ def main(argv):
     try:
         if sb.cancel_requested(jid):
             sb.job_canceled(jid, "canceled before start")
+            print(json.dumps({"ok": False, "error": "canceled"}))
             return 0
         fn(job)
+    except (comfy.Canceled, InterruptedError):
+        # STOPPED IS NOT FAILED, and the pod's loop makes the same split. The
+        # word is the contract: `localWorker` closes a job whose error is
+        # exactly "canceled" as canceled, and any other as a failure.
+        log(f"desktop job {jid} canceled")
+        sb.job_canceled(jid)
+        sb.fail_dependents(jid)
+        print(json.dumps({"ok": False, "error": "canceled"}))
+        return 1
     except Exception as e:  # noqa: BLE001 — the message is the product here
         # A READABLE `error_msg`, and the dependents taken down so the DAG
         # cannot deadlock on a dead dependency. Every queue surface in the app

@@ -286,8 +286,8 @@ export interface EngineStatus {
    *  from absent because the fix is "reinstall the engine", not "download it".
    *  Absent on a build older than the field. */
   nodes_broken?: string[];
-  /** Packs of OUR engine at a revision other than the one this build pins
-   *  (infra/comfy_lock.json). Re-running the install refreshes them. Empty on a
+  /** Packs of OUR engine that are absent, or at a revision other than the one
+   *  this build pins (infra/comfy_lock.json). Re-running the install refreshes them. Empty on a
    *  linked ComfyUI, whose packs are the user's. Absent on older builds. */
   nodes_stale?: string[];
   /** The architectures the installed ComfyUI-GGUF recognises by tensor keys —

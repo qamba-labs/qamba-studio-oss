@@ -96,13 +96,17 @@ export const PY_KINDS: ReadonlySet<string> = new Set([
   // models refuse). It resolves a VIDEO key, so `sheetsHere` asks the video
   // map about it rather than the image one.
   "orbit_sheet",
+  // A bible entry's sheets packed into one H3 reference module. It loads H3's
+  // video VAE and nothing else, so what it needs is asked in the bible
+  // (`refmods.missingHere`) and not through `renderableHere`.
+  "refmod_create",
 ]);
 
 /** Those that submit a graph to ComfyUI, so the worker pings the engine before
  *  claiming one. Mirrors `plan_cli.RENDER_KINDS`. */
 export const RENDER_KINDS: ReadonlySet<string> = new Set([
   "master_pass", "patch_flf", "music_gen", "sfx_gen", "v2a_gen", "image_gen",
-  "orbit_sheet",
+  "orbit_sheet", "refmod_create",
 ]);
 
 /** Those of them that shell out to ffmpeg, which the engine installer does not

@@ -441,10 +441,12 @@
    "archived": false,
    "pushed_at": "2026-09-16T15:50:43Z",
    "installers": [
-    "install_custom_nodes.sh"
+    "install_custom_nodes.sh",
+    "engine.rs"
    ],
    "planes": [
-    "pod"
+    "pod",
+    "desktop"
    ]
   }
  ]

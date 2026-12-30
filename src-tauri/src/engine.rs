@@ -216,6 +216,17 @@ const KJNODES_NODE_URL: &str =
 const H3FACE_NODE_URL: &str =
     "https://github.com/Carasibana/ComfyUI-H3-FaceRefine/archive/d8521d14fe0d721d80cd9417fff5a559cbc21aba.tar.gz";
 
+/// Luisacaotica/ComfyUI-MiniMaxH3Mod provides `MiniMaxH3RefModExtract` and
+/// `MiniMaxH3RefModInspect`, which build an H3 reference module, and
+/// `MiniMaxH3RefModsLoader` and `MiniMaxH3RefModApply`, which a render uses it
+/// through (`worker/handlers/refmods.py`).
+///
+/// Its `requirements.txt` names bare `torch` beside safetensors, numpy and
+/// Pillow. All four are ComfyUI's own and already here; the constraints file is
+/// what keeps pip from answering that line with another build. MIT.
+const REFMOD_NODE_URL: &str =
+    "https://github.com/Luisacaotica/ComfyUI-MiniMaxH3Mod/archive/6131c1f62c612a074d6aac8435c26ffa19c00563.tar.gz";
+
 /// Every custom node pack the installer provides, as
 /// `(directory, tarball, step label, why)`.
 ///
@@ -225,7 +236,7 @@ const H3FACE_NODE_URL: &str =
 /// `modePacks`, and `gen_desktop_model_map.mjs`'s view of what this installer
 /// can provide. A renamed directory here silently withdraws a mode.
 type NodePack = (&'static str, &'static str, &'static str, &'static str);
-const NODE_PACKS: [NodePack; 7] = [
+const NODE_PACKS: [NodePack; 8] = [
     ("ComfyUI-GGUF", GGUF_NODE_URL, "the GGUF loader", "for quantised models"),
     ("ComfyUI-LTX2.5-MSR", MSR_NODE_URL, "LTX reference nodes",
      "for reference-to-video on LTX 2.5"),
@@ -242,6 +253,8 @@ const NODE_PACKS: [NodePack; 7] = [
      "for the Color Match finishing pass"),
     ("ComfyUI-H3-FaceRefine", H3FACE_NODE_URL, "the H3 face nodes",
      "for the Face Refine (H3) finishing pass"),
+    ("ComfyUI-MiniMaxH3Mod", REFMOD_NODE_URL, "the H3 reference module nodes",
+     "for building and using reference modules"),
 ];
 
 /// The pip constraints a pack's dependencies are installed against.
@@ -477,6 +490,15 @@ fn pack_current(target: &Path, marker: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Would running the install again change this pack of OUR engine? True for one
+/// at another revision, and for one that is not there at all: a pack this build
+/// added after the engine was installed, or one whose download failed. Without
+/// the second half an engine that is otherwise up to date shows no Update, and
+/// nothing else in the window would ever fetch the pack.
+fn pack_behind(target: &Path, marker: &str) -> bool {
+    !target.join("__init__.py").is_file() || !pack_current(target, marker)
+}
+
 /// The GGUF loader's directory, and the revision of the edit this build makes
 /// to it (`patch_gguf_loader`). Bump the revision when the edit changes.
 const GGUF_DIR: &str = "ComfyUI-GGUF";
@@ -623,6 +645,11 @@ async fn install_node_pack(
             };
             let _ = std::fs::write(target.join(PACK_SRC), mark);
         }
+    }
+    // An archive that did not unpack leaves no pack and no requirements file,
+    // which would read as a finished install below.
+    if !target.join("__init__.py").is_file() {
+        return Err(format!("{label}: the download could not be unpacked"));
     }
     let _ = std::fs::remove_file(target.join(PACK_FAILED));
     let req = target.join("requirements.txt");
@@ -1131,7 +1158,7 @@ pub fn set_linked_comfy(app: AppHandle, dir: Option<String>) -> Result<String, S
 /// models/embeddings/", and then failed on `unknown model directory`. Even had
 /// the write succeeded the file would have been invisible to `files`, which is
 /// what every "is this installed" question reads.
-const MODEL_DIRS: [&str; 13] = [
+const MODEL_DIRS: [&str; 14] = [
     "checkpoints", "diffusion_models", "text_encoders", "vae", "loras", "upscale_models",
     "embeddings", "controlnet",
     // Core reads FILM and RIFE from here via `FrameInterpolationModelLoader`,
@@ -1164,6 +1191,12 @@ const MODEL_DIRS: [&str; 13] = [
     // plus a head bank, and the loader that reads this folder is the only one
     // that applies both.
     "pdd_acc",
+    // H3 reference modules, in the folder their own pack registers
+    // (`folder_paths.add_model_folder_path("refmods", …)`). Modules the studio
+    // built sit deeper, under `qamba/<project>/`, and stay out of `files` like
+    // MMAudio's vocoder: the project's own media folder is where they live, and
+    // this is the engine's copy.
+    "refmods",
     // NESTED, and that is the Subpack's own layout rather than a choice:
     // `UltralyticsDetectorProvider` lists `models/ultralytics/bbox` and
     // `models/ultralytics/segm` separately, and a `.pt` in the parent is
@@ -1298,14 +1331,13 @@ pub fn engine_status(app: AppHandle, proc: State<EngineProc>) -> EngineStatus {
         all_nodes.iter().filter(|(_, bad)| *bad).map(|(n, _)| n.clone()).collect();
     // Only OUR packs can be out of date with respect to this build: a linked
     // ComfyUI's are the user's own, and nothing here replaces them.
-    let nodes_stale: Vec<String> = if linked {
+    let nodes_stale: Vec<String> = if linked || !installed {
         Vec::new()
     } else {
         NODE_PACKS
             .iter()
             .filter(|(dir, url, ..)| {
-                let t = home.join("custom_nodes").join(dir);
-                t.join("__init__.py").is_file() && !pack_current(&t, &pack_marker(dir, url))
+                pack_behind(&home.join("custom_nodes").join(dir), &pack_marker(dir, url))
             })
             .map(|(dir, ..)| (*dir).to_string())
             .collect()
@@ -1836,6 +1868,7 @@ fn model_dir_kind(kind: &str) -> Result<&'static str, String> {
         // add-on would answer `unknown model directory` after the catalogue had
         // already offered it.
         "pdd_acc" => "pdd_acc",
+        "refmods" => "refmods",
         other => return Err(format!("unknown model directory '{other}'")),
     })
 }
@@ -2498,6 +2531,32 @@ mod tests {
         assert_eq!(ok, vec!["ComfyUI-GGUF".to_string()]);
         assert_eq!(bad, vec!["ComfyUI-MMAudio".to_string()]);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A PACK THIS BUILD ADDS REACHES A MACHINE THAT ALREADY INSTALLED. The
+    /// engine window offers Update on what is behind, so an absent pack has to
+    /// count, or an engine that is otherwise current could never get it.
+    #[test]
+    fn a_pack_added_after_the_engine_was_installed_counts_as_behind() {
+        let tmp = std::env::temp_dir().join(format!("qamba-packnew-{}", std::process::id()));
+        let pack = tmp.join("ComfyUI-MiniMaxH3Mod");
+        assert!(pack_behind(&pack, REFMOD_NODE_URL), "never installed");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("__init__.py"), "").unwrap();
+        assert!(pack_behind(&pack, REFMOD_NODE_URL), "an unknown revision");
+        std::fs::write(pack.join(PACK_SRC), REFMOD_NODE_URL).unwrap();
+        assert!(!pack_behind(&pack, REFMOD_NODE_URL));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Reference modules need the pack AND the folder it reads from, and the
+    /// folder is listed the same for our engine and for a linked ComfyUI.
+    #[test]
+    fn reference_modules_have_their_pack_and_their_folder() {
+        assert!(NODE_PACKS.iter().any(|(d, u, ..)| *d == "ComfyUI-MiniMaxH3Mod"
+                                                 && *u == REFMOD_NODE_URL));
+        assert!(MODEL_DIRS.contains(&"refmods"));
+        assert_eq!(model_dir_kind("refmods"), Ok("refmods"));
     }
 
     /// A MOVED LOCK REACHES A MACHINE THAT ALREADY INSTALLED (COSTU-44). The

@@ -30,8 +30,10 @@ import { cancelJob, enqueueJob } from "../../lib/db/jobs";
 import { trashAssets } from "../../lib/db/assets";
 import { planeIsLocal } from "../../lib/planeRouter";
 import { sheetFor } from "../../lib/bibleSheet";
+import { useLocalEngine } from "../../hooks/useLocalEngine";
+import { useWorkspaceStore } from "../../stores/useWorkspaceStore";
 import {
-  DEFAULT_RESOLUTION, MAX_TOKENS, SHEET_ROLES, defaultSources, slug, validateSources,
+  DEFAULT_RESOLUTION, MAX_TOKENS, SHEET_ROLES, defaultSources, missingHere, slug, validateSources,
   withModule, type RefModMode, type RefModule,
 } from "../../lib/refmods";
 import type { Asset, BibleAsset, BibleEntry } from "../../lib/db/types";
@@ -39,7 +41,6 @@ import "../../styles/qs-tools.css";
 import "../../styles/qs-tools-cast.css";
 
 const RESOLUTIONS = [768, 1024, 1536];
-const LOCAL_REASON = "Reference modules cannot be built on this computer yet.";
 
 /** Seams for the review harness (`/ui/refmods`): a review screen must not be
  *  able to spend GPU time by being opened, and its fixtures have no media on
@@ -79,7 +80,12 @@ export default function BibleRefMods({ entry, links, assets, onChanged, seams = 
   const [confirmDel, setConfirmDel] = useState<RefModule | null>(null);
   const [showPrev, setShowPrev] = useState<string | null>(null);
   const [hold, setHold] = useState<Record<string, number>>({});
+  // A project on this computer builds here, so what can be missing is on this
+  // computer too. A cloud project builds on Studio Cloud and is never blocked.
   const local = planeIsLocal();
+  const engine = useLocalEngine();
+  const missing = local ? missingHere(engine.status) : null;
+  const openModal = useWorkspaceStore((s) => s.openModal);
   const base = entry.name.split(" — ")[0].trim();
 
   // This entry's module jobs, newest first — the progress, and the failure that
@@ -145,10 +151,9 @@ export default function BibleRefMods({ entry, links, assets, onChanged, seams = 
           <p className="qs-cap">
             A module packs {base}'s sheets into one file. H3 shots with {pronoun(entry) === "its" ? "it" : base} use
             it and keep their picture slots free for the place and props.
-            {local && <> {LOCAL_REASON}</>}
           </p>
           <div className="qs-rmacts">
-            <button type="button" className="qs-btn sm" disabled={local} title={local ? LOCAL_REASON : undefined}
+            <button type="button" className="qs-btn sm" disabled={!!missing} title={missing ?? undefined}
                     onClick={() => { setOpen({}); setErr(null); }}>
               <Plus size={14} />New module
             </button>
@@ -204,13 +209,13 @@ export default function BibleRefMods({ entry, links, assets, onChanged, seams = 
               <div className="qs-rmwarn bad"><AlertTriangle size={13} />Its file is in the bin. A render that uses it fails until it is restored or rebuilt.</div>
             )}
             <div className="qs-rmacts">
-              <button type="button" className="qs-btn sm" disabled={local || !!running}
-                      title={local ? LOCAL_REASON : running ? "A module is already building" : "Pick the sheets again and build it over this one"}
+              <button type="button" className="qs-btn sm" disabled={!!missing || !!running}
+                      title={missing ? missing : running ? "A module is already building" : "Pick the sheets again and build it over this one"}
                       onClick={() => { setOpen({ from: m }); setErr(null); }}>
                 <RefreshCw size={14} />Rebuild
               </button>
-              <button type="button" className="qs-btn sm" disabled={local || !!running}
-                      title={local ? LOCAL_REASON : undefined}
+              <button type="button" className="qs-btn sm" disabled={!!missing || !!running}
+                      title={missing ?? undefined}
                       onClick={() => { setOpen({}); setErr(null); }}>
                 <Plus size={14} />New module
               </button>
@@ -232,11 +237,19 @@ export default function BibleRefMods({ entry, links, assets, onChanged, seams = 
         );
       })}
 
+      {missing && (
+        <div className="qs-rmwarn">
+          <AlertTriangle size={13} />
+          <span>{missing}</span>
+          <button type="button" className="qs-btn sm" onClick={() => openModal({ kind: "engine" })}>Engine window</button>
+        </div>
+      )}
+
       {running && (
         <div className="qs-rmcard">
           <div className="qs-rmjob">
             <Loader2 size={14} className="ns-spin" />
-            <span>{running.progress_note || (running.status === "queued" ? "Waiting to start" : "Building")}</span>
+            <span>{running.progress_note || (running.status === "queued" ? "Waiting for the engine on this computer" : "Building")}</span>
             <span className="num">{Math.round((running.progress ?? 0) * 100)}%</span>
             <button type="button" className="qs-btn sm" onClick={() => void cancelJob(running.id)}>Cancel</button>
           </div>
@@ -330,7 +343,7 @@ function CreateFlow({ entry, links, assets, modules, seams, from, onCancel, onQu
     setQueueing(true); setErr(null);
     try {
       await (seams.enqueue ?? enqueueJob)({
-        kind: "refmod_create", lane: "gpu", model_id: "h3-refmod",
+        kind: "refmod_create", lane: planeIsLocal() ? "local" : "gpu", model_id: "h3-refmod",
         project_id: entry.project_id ?? undefined,
         payload: {
           label: `${base} · reference module`, entry_id: entry.id, asset_ids: picked,
@@ -427,7 +440,7 @@ function CreateFlow({ entry, links, assets, modules, seams, from, onCancel, onQu
         <div className="qs-note">
           <Layers size={15} />
           <span>
-            Packed once. After that, MiniMax H3 shots with {base} use the module and keep
+            Packed once on this computer. After that, MiniMax H3 shots with {base} use the module and keep
             their picture slots free for the place and props. {from ? "Its switch stays as it is, and Hold goes back to 1.0." : "It starts switched off."}
           </span>
         </div>

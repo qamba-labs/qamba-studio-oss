@@ -7,6 +7,7 @@
 // instead of in a failed job. A transcription of worker/refmods.py, pinned case
 // by case by a fixture the real Python writes (scripts/gen_refmod_golden.py ->
 // __fixtures__/refmod_golden.json).
+import type { EngineStatus } from "./desktop.ts";
 
 export const MODES = { full: "encode", compressed: "training" } as const;
 export type RefModMode = keyof typeof MODES;
@@ -32,6 +33,38 @@ export interface RefModule {
 export interface SourceAsset {
   id: string; kind?: string; b2_key?: string; project_id?: string | null;
   width?: number | null; height?: number | null; deleted_at?: string | null;
+}
+
+/** What a build loads besides the pictures: the node pack and H3's video VAE. */
+export const REFMOD_PACK = "ComfyUI-MiniMaxH3Mod";
+export const REFMOD_VAE = "minimax_h3_video_vae_fp16.safetensors";
+
+/** What this computer still lacks to build a module for a project stored on it,
+ *  with where to get it — or null when nothing is missing. The engine window has
+ *  every fix named here. A machine nobody has asked yet (`null`) blocks nothing:
+ *  the job checks again and says the same. */
+export function missingHere(s: Pick<EngineStatus,
+  "installed" | "planner" | "models_linked" | "nodes" | "nodes_broken" | "files"> | null): string | null {
+  if (!s) return null;
+  if (!s.installed && !s.models_linked) {
+    return "Building a module needs the render engine. Install it in the engine window.";
+  }
+  if (!s.planner) {
+    return "Building a module needs the studio's own Python. Get it in the engine window, under Utilities only.";
+  }
+  if (!s.nodes.includes(REFMOD_PACK)) {
+    if (s.models_linked) {
+      return `Your own ComfyUI does not have the node pack ${REFMOD_PACK}. Add it there and restart ComfyUI, `
+        + "or switch back to the studio's engine in the engine window.";
+    }
+    return s.nodes_broken?.includes(REFMOD_PACK)
+      ? `The node pack ${REFMOD_PACK} would not install. Reinstall the engine in the engine window.`
+      : `This engine does not have the node pack ${REFMOD_PACK} yet. Update the engine in the engine window.`;
+  }
+  if (!s.files.includes(REFMOD_VAE)) {
+    return "MiniMax H3's video VAE is not on this computer. Download MiniMax H3 in the engine window, which brings it.";
+  }
+  return null;
 }
 
 export function slug(name: string): string {

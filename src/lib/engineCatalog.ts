@@ -76,7 +76,10 @@ export type ModelDir =
   // silently drops the heads and spams ~50 `ERROR lora … adaln_proj` lines.
   // Filing them under `loras` would put them in front of the composer's LoRA
   // picker, which is exactly the loader that cannot apply them.
-  | "pdd_acc";
+  | "pdd_acc"
+  // H3 reference modules, in the folder ComfyUI-MiniMaxH3Mod registers for
+  // itself. Built rather than downloaded, so no row below names it.
+  | "refmods";
 
 export interface EngineFile {
   /** Where the weights come from upstream. */
