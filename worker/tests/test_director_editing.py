@@ -317,8 +317,7 @@ def test_every_editing_tool_is_registered(db):
     for name in ("list_blocks", "get_block", "list_takes", "rerender_block",
                  "rerender_stale", "activate_take", "add_block", "generate_clip",
                  "edit_video", "add_take", "set_block_params", "set_beat_image",
-                 "list_voices", "recast_voice",
-                 "inspect_take", "get_job", "delete_bible_entry",
+                 "list_voices", "recast_voice", "inspect_take", "get_job", "delete_bible_entry",
                  "propose_options"):
         assert name in dt.TOOL_NAMES, f"{name} has no schema"
         out = dt.execute(name, {}, CTX)

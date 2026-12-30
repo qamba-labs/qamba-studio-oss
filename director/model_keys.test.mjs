@@ -21,7 +21,7 @@
  * scanner that follows quotes swallows the file. The same trap
  * `tool_parity.test.mjs` documents.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_KEY_EXCEPTIONS, catalogIdOf, modelKeyOf } from "./model_keys.js";
@@ -32,9 +32,16 @@ import { MODEL_KEY_EXCEPTIONS, catalogIdOf, modelKeyOf } from "./model_keys.js";
 const read = (rel) =>
   readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
+/** The worker's rows for models only the studio has. The open build does not
+ *  carry this file, but its canonical table may still have these ids. */
+const CLOUD = new URL("../worker/director_cloud.py", import.meta.url);
+const CLOUD_ROWS = existsSync(CLOUD)
+  ? tableAfter(read(CLOUD), "MODEL_KEY_EXCEPTIONS = {", 1) : null;
+const STUDIO_ONLY = ["h3-nsfw-local", "h3-nsfw-turbo-local", "h3-uncensored-local"];
+
 /** Every `"catalog-id": "model-key"` pair inside the table that follows the
  *  named declaration, in either language — the literal shapes agree. */
-function tableAfter(src, decl) {
+function tableAfter(src, decl, least = 4) {
   const at = src.indexOf(decl);
   assert.ok(at > 0, `${decl} is gone — did it move or get renamed?`);
   const body = src.slice(at, src.indexOf("\n}", at));
@@ -42,7 +49,7 @@ function tableAfter(src, decl) {
   for (const m of body.matchAll(/"([a-z0-9.\-]+)"\s*:\s*"([a-z0-9.\-]+)"/g)) {
     out[m[1]] = m[2];
   }
-  assert.ok(Object.keys(out).length > 3, `parsed ${decl} as almost empty`);
+  assert.ok(Object.keys(out).length >= least, `parsed ${decl} as almost empty`);
   return out;
 }
 
@@ -55,12 +62,24 @@ const COPIES = {
 
 for (const [where, table] of Object.entries(COPIES)) {
   test(`${where} carries the same table as director/model_keys.js`, () => {
-    assert.deepEqual(table, MODEL_KEY_EXCEPTIONS,
+    let got = table, want = MODEL_KEY_EXCEPTIONS;
+    // The worker keeps its studio-only rows in director_cloud.py.
+    if (where === "worker/director_tools.py") {
+      if (CLOUD_ROWS) got = { ...table, ...CLOUD_ROWS };
+      else want = Object.fromEntries(
+        Object.entries(want).filter(([id]) => !STUDIO_ONLY.includes(id)));
+    }
+    assert.deepEqual(got, want,
       `${where} has drifted. Every id here translates a CATALOG id to a `
       + "model_map key; a missing row derives a key that is not a model and "
       + "the render dies naming a string nobody typed.");
   });
 }
+
+test("the studio-only ids are exactly the rows of director_cloud.py", (t) => {
+  if (!CLOUD_ROWS) return t.skip("the open build has no director_cloud.py");
+  assert.deepEqual(Object.keys(CLOUD_ROWS).sort(), [...STUDIO_ONLY].sort());
+});
 
 test("the browser does not keep a second copy any more", () => {
   const ts = read("../src/lib/projectSettings.ts");

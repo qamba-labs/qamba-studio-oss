@@ -29,6 +29,15 @@ import sb
 import video_capabilities as VC
 from status import log
 
+# What only the cloud build does. The open build carries this file and not that
+# one, so a cloud-only model or tool never goes in here.
+try:
+    import director_cloud as CLOUD
+except ModuleNotFoundError as e:
+    if e.name != "director_cloud":
+        raise
+    CLOUD = None
+
 MAX_ROUNDS = 6          # tool calls per turn before we make it answer
 
 
@@ -58,7 +67,17 @@ _REF_ASSET_IDS = {
                    "of them. Only ever an id the user attached; never invent one.",
 }
 
-SCHEMAS = [
+_MUSIC_NOTE = CLOUD.MUSIC_NOTE if CLOUD else (
+    "YuE2 renders on the user's own machine; its weights are "
+    "CC BY-NC, so the output is non-commercial unless the user holds a "
+    "licence from the model's authors.")
+
+
+def _music_properties(shared):
+    return CLOUD.music_properties(shared) if CLOUD else shared
+
+
+SCHEMAS = [*(CLOUD.schemas(_fn) if CLOUD else []),
     _fn("get_project_state",
         "Read the project: medium, episodes, bible entries, lore documents, "
         "latest storyboard with its blocks, recent jobs and pod state. Call "
@@ -578,10 +597,9 @@ SCHEMAS = [
         "(`abc`, the native two-voice ABC; a Vocal line of rests makes it "
         "instrumental) — to revise a YuE2 track, start from the score on its "
         "asset (meta.abc), change only what was asked and pass the old track "
-        "as `revision_of`. YuE2 renders on the user's own machine; its weights are "
-        "CC BY-NC, so the output is non-commercial unless the user holds a "
-        "licence from the model's authors.",
-        {"prompt": {"type": "string", "description": "caption (music3) or tags (acestep)"},
+        "as `revision_of`. " + _MUSIC_NOTE,
+        _music_properties({
+         "prompt": {"type": "string", "description": "caption (music3) or tags (acestep)"},
          "lyrics": {"type": "string",
                     "description": "what the voice sings, with [Verse]/[Chorus] "
                                    "section tags. Leave empty for an instrumental."},
@@ -606,7 +624,7 @@ SCHEMAS = [
                             "description": "acestep only"},
          "attach": {"type": "boolean",
                     "description": "make it this episode's master track (music videos lock to it)"},
-         "seed": {"type": "integer"}},
+         "seed": {"type": "integer"}}),
         ["prompt"]),
     _fn("cue_sheet",
         # THE CUE SHEET (COSTU-59): the hosted twin's three tools, same names and
@@ -1790,7 +1808,7 @@ USER_PRIORITY = 5
 # A catalog id is not a model_map key, and the two disagree for exactly the
 # rows below. Kept identical to MODEL_KEY_EXCEPTIONS in
 # director/model_keys.js (the canonical copy, which the browser and the hosted
-# director both import) and scripts/gen_model_catalog.py — a tool may be
+# director both import) and the catalogue script in scripts/ — a tool may be
 # handed either spelling, because the user reads catalog ids off the pickers.
 # director/model_keys.test.mjs parses this table and fails on a disagreement:
 # `h3-pdd-local` was added to two of the four copies when the PDD row shipped
@@ -1808,6 +1826,8 @@ MODEL_KEY_EXCEPTIONS = {
     "h3-q5-local": "minimax-h3-q5", "h3-q4-local": "minimax-h3-q4",
     "h3-q3-local": "minimax-h3-q3",
 }
+if CLOUD:
+    MODEL_KEY_EXCEPTIONS.update(CLOUD.MODEL_KEY_EXCEPTIONS)
 
 
 def _model_key(value):
@@ -1945,6 +1965,19 @@ def _block_label(block):
     return _block_ref(block['idx'])
 
 
+def _route(row, block):
+    """The job that renders this block: a provider's when its model is one."""
+    return CLOUD.route(row, block) if CLOUD else row
+
+
+def _is_hosted(model_key):
+    return bool(CLOUD) and CLOUD.is_hosted_block_model(model_key)
+
+
+def _hosted_limits(model_key):
+    return CLOUD.hosted_block_limits(model_key) if CLOUD else None
+
+
 def _rerender_payload(block, args, label_suffix=""):
     """The master_pass payload for a chat-driven re-render.
 
@@ -2032,7 +2065,7 @@ def _rerender_refusal(block, args, pid):
     model_key = _render_params(block.get("params") or {}, want, pid).get("model_key")
     if not model_key:
         return None
-    lim = VC.model_block_limits(
+    lim = _hosted_limits(model_key) or VC.model_block_limits(
         model_key, extended=bool((block.get("params") or {}).get("extended_duration")))
     span = int(block.get("t_end_ms") or 0) - int(block.get("t_start_ms") or 0)
     if lim is None or span <= lim["block_max_ms"]:
@@ -2137,7 +2170,7 @@ def _rerender_row(block, args, pid, eid, depends_on=None, suffix=""):
         "model_id": _job_model_id(effective, pid),
         **({"depends_on": depends_on} if depends_on else {}),
         "payload": payload}
-    return row, effective, stored
+    return _route(row, block), effective, stored
 
 
 def _queue_rerender(block, args, pid, eid, depends_on=None, suffix=""):
@@ -2196,9 +2229,10 @@ def _render_params(block_params, payload, pid):
     for k in ("loras", "steps", "mode"):
         if payload and payload.get(k) is not None:
             p[k] = payload[k]
-    # A model picked for THIS scene is a choice the project's default must not
-    # replace.
-    own = p.get("model_key") if p.get("model_from") == "scene" else None
+    # A model picked for THIS scene, or a hosted one (a different length and a
+    # different bill), is a choice the project's default must not replace.
+    own = p.get("model_key") if (p.get("model_from") == "scene"
+                                 or _is_hosted(p.get("model_key"))) else None
     chosen = ((payload or {}).get("model_key") or own or _project_video_key(pid)
               or p.get("model_key"))
     if chosen:
@@ -2441,7 +2475,7 @@ def _shot_block_limits(model_key):
     """The capability contract's block limits for the model a new shot renders
     on (COSTU-20), off its model_map entry; plain H3's when the model has no
     grid on this tier (the worker's own default)."""
-    lim = VC.model_block_limits(model_key) if model_key else None
+    lim = (_hosted_limits(model_key) or VC.model_block_limits(model_key)) if model_key else None
     return lim or VC.grid_limits("h3")
 
 def _clip_duration_refusal(model, mode, duration):
@@ -2540,7 +2574,12 @@ def _add_block(args, pid, eid, after=None, before=None):
     lim = _shot_block_limits(_render_params(_mp, None, pid).get("model_key"))
     cap_ms = lim["block_max_ms"]
     duration_ms = max(2000, min(max(requested_ms, speech_ms), cap_ms))
-    plan = (VC.plan_render("ltx", duration_ms) if lim["grid"] == "ltx"
+    # A hosted pass has no frame grid and no warmup: it is cut to length.
+    plan = (h3_timing.TimingPlan(content_ms=duration_ms, warmup_f=0, cooldown_f=0, content_f=0,
+                                 render_f=0, render_ms=duration_ms, trim_start_ms=0,
+                                 trim_ms=duration_ms, audio_offset_ms=0, audio_ms=duration_ms)
+            if lim.get("plane") == "hosted"
+            else VC.plan_render("ltx", duration_ms) if lim["grid"] == "ltx"
             else h3_timing.plan_block(duration_ms))
     # Inserting in the middle: shift the followers back-to-front, because the
     # (storyboard_id, idx) pair is unique and a forward shift collides with the
@@ -2840,13 +2879,13 @@ def _add_block(args, pid, eid, after=None, before=None):
                        "is no final frame to open on. Render it first, then set the "
                        "chain if the action should continue.")
     if args.get("render", True):
-        job = _insert_job({
+        job = _insert_job(_route({
             "kind": "master_pass", "lane": "gpu", "status": "queued",
             "priority": USER_PRIORITY, "project_id": pid, "episode_id": episode_id,
             "model_id": _job_model_id(effective, pid),
             "payload": {"block_id": block["id"], "activate": "replace",
                         "recompute_refs": True,
-                        "label": f"{_block_ref(at_idx)} new shot"}})
+                        "label": f"{_block_ref(at_idx)} new shot"}}, block))
         sb.patch(f"generation_blocks?id=eq.{block['id']}", {"status": "queued"})
         out["job_id"] = job["id"]
     return out
@@ -3044,6 +3083,11 @@ def execute(name, args, ctx):
             pl = {"storyboard_id": args.get("storyboard_id"),
                   "dims": ({"w": args["width"], "h": args.get("height")}
                            if args.get("width") else {})}
+            # A hosted default has to be named: the launch falls back to the
+            # studio's own H3 when it is told nothing.
+            default = _project_settings(pid).get("video_model") if pid else None
+            if _is_hosted(default):
+                pl["params"] = {"model_key": default}
             if scenes:
                 pl["render_scenes"] = scenes
             if args.get("resume"):
@@ -3063,16 +3107,17 @@ def execute(name, args, ctx):
             return out
 
         if name == "retake_block":
-            blocks = sb.get(f"generation_blocks?id=eq.{args.get('block_id')}&select=id,idx")
+            blocks = sb.get(f"generation_blocks?id=eq.{args.get('block_id')}&select=id,idx,"
+                            f"beat_ids,t_start_ms,t_end_ms,params,ref_plan")
             if not blocks:
                 return {"error": "block not found"}
-            job = _insert_job({
+            job = _insert_job(_route({
                 "kind": "master_pass", "lane": "gpu", "status": "queued", "priority": 10,
                 "project_id": pid, "episode_id": eid, "model_id": "h3-local",
                 "payload": {"block_id": args["block_id"], "auto_activate": False, "take_of": True,
                             "seed": args.get("seed") if args.get("seed") is not None
                             else random.randint(1, 10 ** 9)},
-            })
+            }, blocks[0]))
             return {"job_id": job["id"], "block_idx": blocks[0]["idx"],
                     "note": "new take — the user keeps it from the takes browser"}
 
@@ -3096,7 +3141,7 @@ def execute(name, args, ctx):
             if img_m:
                 payload["model_key"] = img_m
             # A STUDIO-HOSTED image render needs no pod: the deployment makes
-            # the provider call (the cloud build's hosted-image route) and the user's own machine runs
+            # the provider call and the user's own machine runs
             # the tail on `lane: "local"`. The hosted twin of this tool has
             # routed that way since the route shipped; this one hard-coded
             # "gpu", so the LOCAL director sent every hosted image to a $3.36/hr
@@ -3790,7 +3835,7 @@ def execute(name, args, ctx):
                     "status": b["status"], "mode": b.get("mode"),
                     "has_take": bool(b.get("active_take_id")),
                     "chained": bool(b.get("chain_from_block_id")),
-                    })
+                    **(CLOUD.block_review(b["id"]) if CLOUD else {})})
             return {"storyboard_id": sid, "blocks": out}
 
         if name == "get_block":
@@ -3803,6 +3848,7 @@ def execute(name, args, ctx):
             beats.sort(key=lambda b: block["beat_ids"].index(b["id"]))
             takes = sb.get(f"block_takes?block_id=eq.{block['id']}&order=created_at"
                            f"&select=id,kind,state,asset_id,created_at")
+            reviews = CLOUD.take_reviews(block["id"], issues=True) if CLOUD else {}
             params = block.get("params") or {}
             kind = _block_kind(block)
             return {
@@ -3837,7 +3883,7 @@ def execute(name, args, ctx):
                 "takes": [{"index": i + 1, "take_id": t["id"], "kind": t["kind"],
                            "state": t["state"], "asset_id": t.get("asset_id"),
                            "active": t["id"] == block.get("active_take_id"),
-                           }
+                           **reviews.get(t["id"], {})}
                           for i, t in enumerate(takes)]}
 
         if name == "list_takes":
@@ -3846,10 +3892,12 @@ def execute(name, args, ctx):
                 return err
             takes = sb.get(f"block_takes?block_id=eq.{block['id']}&order=created_at"
                            f"&select=id,kind,state,asset_id,created_at")
+            reviews = CLOUD.take_reviews(block["id"]) if CLOUD else {}
             return {"block": _block_label(block), "takes": [
                 {"index": i + 1, "take_id": t["id"], "kind": t["kind"], "state": t["state"],
                  "active": t["id"] == block.get("active_take_id"),
-                 "made": t.get("created_at")}
+                 "made": t.get("created_at"),
+                 **reviews.get(t["id"], {})}
                 for i, t in enumerate(takes)]}
 
         if name == "activate_take":
@@ -4066,6 +4114,13 @@ def execute(name, args, ctx):
                 if not sid:
                     return {"error": "no storyboard to attach a master track to — plan one first"}
                 target = {"storyboard_id": sid}
+            if CLOUD and key in CLOUD.HOSTED_SONGS:
+                row, warning = CLOUD.song_job(key, args, pid, eid, target, USER_PRIORITY)
+                job = _insert_job(row)
+                return {"job_id": job["id"],
+                        "note": ("rendering — it becomes the episode's master track when it lands"
+                                 if target else "rendering — it lands in the library"),
+                        **({"warning": warning} if warning else {})}
             job = _insert_job({
                 "kind": "music_gen", "lane": "gpu", "status": "queued",
                 "priority": USER_PRIORITY, "project_id": pid, "episode_id": eid,
@@ -4390,6 +4445,9 @@ def execute(name, args, ctx):
                     "voice_name": known[voice_id], "voice_ref_job_id": job["id"],
                     "stale_blocks": cleared,
                     "note": "their recordings were dropped; rerender_stale to hear it"}
+
+        if CLOUD and name == "search_transcript":
+            return CLOUD.search_transcript(args, pid, _block_ref)
 
         if name == "inspect_take":
             take_id, asset_id = args.get("take_id"), args.get("asset_id")
