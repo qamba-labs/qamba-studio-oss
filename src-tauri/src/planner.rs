@@ -112,10 +112,13 @@ pub(crate) fn worker_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// was never installed even when the engine under Application Support is the
 /// one the packaged app already uses. The checkout is the same source.
 fn bundled(app: &AppHandle, rel: &str) -> Option<PathBuf> {
-    if let Ok(p) = app.path().resolve(rel, tauri::path::BaseDirectory::Resource) {
-        if p.exists() {
-            return Some(p);
-        }
+    shipped_or_checkout(app.path().resolve(rel, tauri::path::BaseDirectory::Resource).ok(), rel)
+}
+
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn shipped_or_checkout(shipped: Option<PathBuf>, rel: &str) -> Option<PathBuf> {
+    if let Some(p) = shipped.filter(|p| p.exists()) {
+        return Some(p);
     }
     #[cfg(debug_assertions)]
     {
@@ -739,6 +742,20 @@ mod tests {
         assert!(root.join("worker/plan_cli.py").is_file());
         assert!(root.join("infra/model_map.desktop.json").is_file());
         assert!(root.join("workflows").is_dir());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_debug_build_reads_the_checkout_when_the_copy_is_missing() {
+        let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let missing = here.join("no-such-resource");
+        for rel in ["worker", "infra/model_map.desktop.json", "workflows"] {
+            let found = shipped_or_checkout(Some(missing.clone()), rel).expect(rel);
+            assert!(found.exists() && found.ends_with(rel), "{found:?}");
+        }
+        // A copy that is there wins, and a name nobody ships is still nothing.
+        assert_eq!(shipped_or_checkout(Some(here.clone()), "worker"), Some(here));
+        assert_eq!(shipped_or_checkout(None, "no-such-resource"), None);
     }
 
     /// A map with one entry declaring fp8 and offering the Q4 rung.
